@@ -1,16 +1,17 @@
 <script setup>
-defineProps({
-  title: String,
-  icon: String,
-  text: String,
-})
+// Página genérica "llega en Fx": título/texto desde i18n por clave.
+import { useI18n } from 'vue-i18n'
+defineProps({ k: String })
+const { t } = useI18n()
 </script>
 
 <template>
-  <div>
-    <h2 class="text-h5 mb-4">{{ title }}</h2>
-    <v-card variant="outlined">
-      <v-empty-state :icon="icon" :title="title" :text="text" headlining="h6" />
-    </v-card>
-  </div>
+  <v-card variant="outlined">
+    <v-empty-state
+      :icon="$route.meta.icon || 'mdi-hourglass-low-outline'"
+      :title="t(`placeholders.${k}.title`)"
+      :text="t(`placeholders.${k}.text`)"
+      headlining="h6"
+    />
+  </v-card>
 </template>

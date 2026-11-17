@@ -1,0 +1,50 @@
+<script setup>
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import SettingsCard from '../components/SettingsCard.vue'
+
+const { t } = useI18n()
+const view = ref(localStorage.getItem('va-settings-view') || 'grid')
+
+function toggleView() {
+  view.value = view.value === 'grid' ? 'list' : 'grid'
+  localStorage.setItem('va-settings-view', view.value)
+}
+
+const cards = [
+  { key: 'sources', icon: 'mdi-database-import', color: '#2979ff', to: '/settings/sources' },
+  { key: 'players', icon: 'mdi-tune', color: '#00bfa5', to: '/settings/players' },
+  { key: 'transcoding', icon: 'mdi-memory', color: '#2979ff', to: '/plugins/transcode' },
+  { key: 'homeassistant', icon: 'mdi-home-automation', color: '#43a047', to: '/plugins/homeassistant' },
+  { key: 'interface', icon: 'mdi-palette', color: '#fb8c00', to: '/settings/interface' },
+  { key: 'users', icon: 'mdi-account-group', color: '#00acc1', to: '/settings/users' },
+  { key: 'system', icon: 'mdi-server', color: '#7c4dff', to: '/settings/system' },
+  { key: 'about', icon: 'mdi-information', color: '#9e9e9e', to: '/settings/about' },
+]
+</script>
+
+<template>
+  <div>
+    <div class="d-flex align-center mb-5">
+      <h2 class="text-h5">{{ t('settings.title') }}</h2>
+      <v-spacer />
+      <v-btn icon variant="text" :title="view === 'grid' ? t('settings.viewList') : t('settings.viewGrid')"
+             @click="toggleView">
+        <v-icon>{{ view === 'grid' ? 'mdi-view-list-outline' : 'mdi-view-grid-outline' }}</v-icon>
+      </v-btn>
+    </div>
+
+    <v-row v-if="view === 'grid'">
+      <v-col v-for="c in cards" :key="c.key" cols="12" sm="6" md="4">
+        <SettingsCard :icon="c.icon" :color="c.color" :to="c.to"
+                      :title="t(`settings.${c.key}.title`)"
+                      :desc="t(`settings.${c.key}.desc`)" />
+      </v-col>
+    </v-row>
+    <div v-else class="d-flex flex-column ga-2 mx-auto" style="max-width: 900px">
+      <SettingsCard v-for="c in cards" :key="c.key" :icon="c.icon" :color="c.color"
+                    :to="c.to" :title="t(`settings.${c.key}.title`)"
+                    :desc="t(`settings.${c.key}.desc`)" />
+    </div>
+  </div>
+</template>

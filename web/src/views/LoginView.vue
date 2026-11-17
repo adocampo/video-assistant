@@ -1,8 +1,11 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
+import VaLogo from '../components/VaLogo.vue'
 
+const { t } = useI18n()
 const router = useRouter()
 const tab = ref('local')
 const status = ref({ ha_login: false })
@@ -41,35 +44,35 @@ async function submitHa() {
 </script>
 
 <template>
-  <v-main class="d-flex align-center justify-content-center fill-height"
-          style="min-height: 100vh; background: rgb(18, 18, 24)">
+  <v-main class="d-flex align-center justify-center"
+          style="min-height: 100vh; background: rgb(18, 18, 22)">
     <v-container style="max-width: 440px">
       <div class="text-center mb-6">
-        <v-icon size="56" color="primary">mdi-filmstrip-box-multiple</v-icon>
-        <h1 class="text-h5 mt-2">Video Assistant</h1>
+        <VaLogo :size="64" class="mx-auto" />
+        <h1 class="text-h5 mt-3">{{ t('app.name') }}</h1>
         <div class="text-caption text-medium-emphasis">
-          vídeo para reproductores que no pueden con todo
+          {{ t('app.tagline') }}
         </div>
       </div>
       <v-card elevation="8" rounded="lg">
         <v-card-text class="pt-4">
           <v-tabs v-model="tab" block density="comfortable">
-            <v-tab value="local">Local</v-tab>
-            <v-tab v-if="status.ha_login" value="ha">Home Assistant</v-tab>
+            <v-tab value="local">{{ t('login.local') }}</v-tab>
+            <v-tab v-if="status.ha_login" value="ha">{{ t('login.ha') }}</v-tab>
           </v-tabs>
 
           <v-window v-model="tab" class="mt-4">
             <v-window-item value="local">
               <v-form @submit.prevent="submitLocal">
-                <v-text-field v-model="local.username" label="Usuario"
+                <v-text-field v-model="local.username" :label="t('login.username')"
                               autocomplete="username" variant="outlined"
                               density="comfortable" autofocus />
-                <v-text-field v-model="local.password" label="Contraseña"
+                <v-text-field v-model="local.password" :label="t('login.password')"
                               type="password" autocomplete="current-password"
                               variant="outlined" density="comfortable" />
                 <v-btn type="submit" color="primary" block :loading="busy"
                        :disabled="!local.username || !local.password">
-                  Entrar
+                  {{ t('login.signIn') }}
                 </v-btn>
               </v-form>
             </v-window-item>
@@ -77,15 +80,14 @@ async function submitHa() {
             <v-window-item v-if="status.ha_login" value="ha">
               <v-form @submit.prevent="submitHa">
                 <div class="text-body-2 text-medium-emphasis mb-3">
-                  Pega un <b>Personal Access Token</b> de Home Assistant
-                  ({{ status.ha_url }}). Se valida contra HA y crea tu sesión.
+                  {{ t('login.haHelp', { url: status.ha_url }) }}
                 </div>
                 <v-text-field v-model="pat" label="Token (eyJab...)"
                               type="password" variant="outlined"
                               density="comfortable" autofocus />
                 <v-btn type="submit" color="primary" block :loading="busy"
                        :disabled="pat.length < 10">
-                  Entrar con HA
+                  {{ t('login.signInHa') }}
                 </v-btn>
               </v-form>
             </v-window-item>

@@ -1,10 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { api } from './lib/api'
 import ShellView from './views/ShellView.vue'
-import HomeView from './views/HomeView.vue'
+import DiscoverView from './views/DiscoverView.vue'
 import LoginView from './views/LoginView.vue'
 import SetupView from './views/SetupView.vue'
 import PlaceholderView from './views/PlaceholderView.vue'
+import SettingsHubView from './views/SettingsHubView.vue'
+import SettingsInterfaceView from './views/SettingsInterfaceView.vue'
+import SettingsSystemView from './views/SettingsSystemView.vue'
+import SettingsUsersView from './views/SettingsUsersView.vue'
+import SettingsAboutView from './views/SettingsAboutView.vue'
+import TranscodeView from './views/TranscodeView.vue'
+import HaStatusView from './views/HaStatusView.vue'
 
 const routes = [
   { path: '/login', component: LoginView, meta: { public: true } },
@@ -13,34 +20,36 @@ const routes = [
     path: '/',
     component: ShellView,
     children: [
-      { path: '', component: HomeView },
-      {
-        path: 'fuentes',
-        component: PlaceholderView,
-        props: {
-          title: 'Fuentes',
-          icon: 'mdi-video-input-component',
-          text: 'Conexión con Plex (Sign in with Plex) y sus librerías. Llega en F1.',
-        },
-      },
-      {
-        path: 'stream',
-        component: PlaceholderView,
-        props: {
-          title: 'Stream',
-          icon: 'mdi-filmstrip',
-          text: 'Catálogo de las librerías añadidas: navegar, elegir audio y subtítulos, lanzar al reproductor. Llega en F1–F2.',
-        },
-      },
-      {
-        path: 'reproductores',
-        component: PlaceholderView,
-        props: {
-          title: 'Reproductores',
-          icon: 'mdi-television-classic',
-          text: 'TECHO5 (hardcodeado) y el navegador como reproductor. Llega en F2–F3.',
-        },
-      },
+      { path: '', component: DiscoverView,
+        meta: { icon: 'mdi-compass-outline', titleKey: 'nav.discover' } },
+      { path: 'search', component: PlaceholderView, props: { k: 'search' },
+        meta: { icon: 'mdi-magnify', titleKey: 'nav.search' } },
+      { path: 'browse', component: PlaceholderView, props: { k: 'browse' },
+        meta: { icon: 'mdi-folder-outline', titleKey: 'nav.browse' } },
+      { path: 'library/movies', component: PlaceholderView, props: { k: 'movies' },
+        meta: { icon: 'mdi-movie-open-outline', titleKey: 'nav.movies' } },
+      { path: 'library/shows', component: PlaceholderView, props: { k: 'shows' },
+        meta: { icon: 'mdi-television-classic', titleKey: 'nav.shows' } },
+      { path: 'library/libraries', component: PlaceholderView, props: { k: 'libraries' },
+        meta: { icon: 'mdi-database-outline', titleKey: 'nav.libraries' } },
+      { path: 'plugins/transcode', component: TranscodeView,
+        meta: { icon: 'mdi-memory', titleKey: 'settings.transcoding.title' } },
+      { path: 'plugins/homeassistant', component: HaStatusView,
+        meta: { icon: 'mdi-home-automation', titleKey: 'settings.homeassistant.title' } },
+      { path: 'settings', component: SettingsHubView,
+        meta: { icon: 'mdi-cog-outline', titleKey: 'settings.title' } },
+      { path: 'settings/sources', component: PlaceholderView, props: { k: 'sources' },
+        meta: { icon: 'mdi-database-import', titleKey: 'settings.sources.title' } },
+      { path: 'settings/players', component: PlaceholderView, props: { k: 'players' },
+        meta: { icon: 'mdi-tune', titleKey: 'settings.players.title' } },
+      { path: 'settings/interface', component: SettingsInterfaceView,
+        meta: { icon: 'mdi-palette', titleKey: 'settings.interface.title' } },
+      { path: 'settings/users', component: SettingsUsersView,
+        meta: { icon: 'mdi-account-group', titleKey: 'settings.users.title' } },
+      { path: 'settings/system', component: SettingsSystemView,
+        meta: { icon: 'mdi-server', titleKey: 'settings.system.title' } },
+      { path: 'settings/about', component: SettingsAboutView,
+        meta: { icon: 'mdi-information', titleKey: 'settings.about.title' } },
     ],
   },
 ]

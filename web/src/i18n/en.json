@@ -1,0 +1,121 @@
+{
+  "app": {
+    "name": "Video Assistant",
+    "tagline": "video for players that can't handle everything"
+  },
+  "common": {
+    "logout": "Sign out",
+    "back": "Back",
+    "language": "Language",
+    "theme": "Theme",
+    "dark": "Dark",
+    "light": "Light"
+  },
+  "nav": {
+    "explore": "Explore",
+    "discover": "Discover",
+    "search": "Search",
+    "browse": "Browse",
+    "library": "Library",
+    "movies": "Movies",
+    "shows": "TV Shows",
+    "libraries": "Libraries",
+    "plugins": "Plugins",
+    "transcode": "Transcoding",
+    "homeassistant": "Home Assistant",
+    "system": "System",
+    "settings": "Settings"
+  },
+  "placeholders": {
+    "search": { "title": "Search", "text": "Unified search across your added libraries. Coming in F1." },
+    "browse": { "title": "Browse", "text": "Browse Plex sources and everything added to Video Assistant. Coming in F1." },
+    "movies": { "title": "Movies", "text": "Your added movie libraries, poster grid included. Coming in F1." },
+    "shows": { "title": "TV Shows", "text": "Series, seasons and episodes. Coming in F1." },
+    "libraries": { "title": "Libraries", "text": "Add or remove Plex libraries from Video Assistant. Coming in F1." },
+    "sources": { "title": "Video sources", "text": "Connect Plex with your Plex account (sign-in pin flow). Coming in F1." },
+    "players": { "title": "Players", "text": "TECHO5 and the browser as players, with per-device profiles. Coming in F2–F3." }
+  },
+  "discover": {
+    "title": "Discover",
+    "welcome": "Welcome to Video Assistant",
+    "welcomeText": "The F0 skeleton is up: auth, API and the transcode engine. The catalog will show up here as the phases land.",
+    "roadmap": "Roadmap",
+    "f0": "F0 — skeleton: auth (local + HA PAT), API, transcode-proxy",
+    "f1": "F1 — Sources: Sign in with Plex, libraries → VA",
+    "f2": "F2 — Stream + playback on TECHO5",
+    "f3": "F3 — browser player + resume points / scrobbling",
+    "f4": "F4 — player management, HA OAuth2, HA custom component"
+  },
+  "transcode": {
+    "title": "Transcoding",
+    "gpu": "GPU (NVENC)",
+    "available": "available",
+    "cpu": "CPU (libx264)",
+    "sessions": "Active sessions",
+    "version": "Version",
+    "note": "The /transcode endpoint keeps the v0.1 contract (LAN, no auth) so the Home Assistant script keeps working."
+  },
+  "ha": {
+    "title": "Home Assistant",
+    "configured": "Configured",
+    "notConfigured": "Not configured",
+    "connectedAs": "Connected as {name}",
+    "error": "Error: {error}",
+    "notConfiguredText": "Set VA_HA_URL and VA_HA_TOKEN so Video Assistant can control players and offer PAT sign-in.",
+    "note": "The service token (VA_HA_TOKEN) drives players from F2 on; user sign-in with personal PATs works with VA_HA_URL alone."
+  },
+  "settings": {
+    "title": "Settings",
+    "viewGrid": "Grid view",
+    "viewList": "List view",
+    "sources": { "title": "Video sources", "desc": "Manage your Plex servers and local libraries" },
+    "players": { "title": "Players", "desc": "Configure and manage your output devices" },
+    "transcoding": { "title": "Transcoding", "desc": "GPU status, active sessions and engine settings" },
+    "homeassistant": { "title": "Home Assistant", "desc": "Connection to Home Assistant for players and sign-in" },
+    "interface": { "title": "User interface", "desc": "Personalize the theme, language and look of the app" },
+    "users": { "title": "User management", "desc": "Manage accounts, roles and permissions" },
+    "system": { "title": "System", "desc": "Server settings and main modules" },
+    "about": { "title": "About", "desc": "Version information, credits and more" }
+  },
+  "users": {
+    "title": "User management",
+    "username": "Username",
+    "role": "Role",
+    "admin": "administrator",
+    "user": "user",
+    "created": "Created",
+    "local": "Local login",
+    "yes": "yes",
+    "no": "no",
+    "notAllowed": "You need the administrator role to view this page."
+  },
+  "system": {
+    "title": "System",
+    "version": "Version",
+    "python": "Python",
+    "dataDir": "Data directory",
+    "subCache": "Subtitle cache",
+    "maxSessions": "Max transcode sessions",
+    "defaultMaxh": "Default max height",
+    "bitrate": "Video bitrate"
+  },
+  "about": {
+    "title": "About",
+    "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
+    "motto": "Music Assistant is to music what Video Assistant wants to be to video."
+  },
+  "login": {
+    "local": "Local",
+    "ha": "Home Assistant",
+    "username": "Username",
+    "password": "Password",
+    "signIn": "Sign in",
+    "signInHa": "Sign in with HA",
+    "haHelp": "Paste a Home Assistant Personal Access Token ({url}). It is validated against HA and creates your session."
+  },
+  "setup": {
+    "title": "First run",
+    "subtitle": "Create the Video Assistant administrator account",
+    "create": "Create administrator"
+  }
+}

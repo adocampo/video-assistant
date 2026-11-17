@@ -1,0 +1,121 @@
+{
+  "app": {
+    "name": "Video Assistant",
+    "tagline": "vídeo para reproductores que no pueden con todo"
+  },
+  "common": {
+    "logout": "Salir",
+    "back": "Volver",
+    "language": "Idioma",
+    "theme": "Tema",
+    "dark": "Oscuro",
+    "light": "Claro"
+  },
+  "nav": {
+    "explore": "Explorar",
+    "discover": "Descubrir",
+    "search": "Buscar",
+    "browse": "Navegar",
+    "library": "Biblioteca",
+    "movies": "Películas",
+    "shows": "Series",
+    "libraries": "Librerías",
+    "plugins": "Plugins",
+    "transcode": "Transcodificación",
+    "homeassistant": "Home Assistant",
+    "system": "Sistema",
+    "settings": "Ajustes"
+  },
+  "placeholders": {
+    "search": { "title": "Buscar", "text": "Búsqueda unificada en tus librerías añadidas. Llega en F1." },
+    "browse": { "title": "Navegar", "text": "Navega por las fuentes Plex y todo lo añadido a Video Assistant. Llega en F1." },
+    "movies": { "title": "Películas", "text": "Tus librerías de películas añadidas, rejilla de pósters incluida. Llega en F1." },
+    "shows": { "title": "Series", "text": "Series, temporadas y episodios. Llega en F1." },
+    "libraries": { "title": "Librerías", "text": "Añade o quita librerías de Plex a Video Assistant. Llega en F1." },
+    "sources": { "title": "Fuentes de vídeo", "text": "Conecta Plex con tu cuenta (pin flow de inicio de sesión). Llega en F1." },
+    "players": { "title": "Reproductores", "text": "TECHO5 y el navegador como reproductores, con perfiles por dispositivo. Llega en F2–F3." }
+  },
+  "discover": {
+    "title": "Descubrir",
+    "welcome": "Bienvenido a Video Assistant",
+    "welcomeText": "El esqueleto F0 está en marcha: auth, API y motor de transcode. El catálogo aparecerá aquí conforme aterricen las fases.",
+    "roadmap": "Hoja de ruta",
+    "f0": "F0 — esqueleto: auth (local + PAT de HA), API, transcode-proxy",
+    "f1": "F1 — Fuentes: Sign in with Plex, librerías → VA",
+    "f2": "F2 — Stream + reproducción en TECHO5",
+    "f3": "F3 — reproductor web + resume points / scrobble",
+    "f4": "F4 — gestión de reproductores, OAuth2 con HA, custom component HA"
+  },
+  "transcode": {
+    "title": "Transcodificación",
+    "gpu": "GPU (NVENC)",
+    "available": "disponible",
+    "cpu": "CPU (libx264)",
+    "sessions": "Sesiones activas",
+    "version": "Versión",
+    "note": "El endpoint /transcode mantiene el contrato v0.1 (LAN, sin auth) para que el script de Home Assistant siga funcionando."
+  },
+  "ha": {
+    "title": "Home Assistant",
+    "configured": "Configurado",
+    "notConfigured": "Sin configurar",
+    "connectedAs": "Conectado como {name}",
+    "error": "Error: {error}",
+    "notConfiguredText": "Define VA_HA_URL y VA_HA_TOKEN para que Video Assistant controle reproductores y ofrezca login con PAT.",
+    "note": "El token de servicio (VA_HA_TOKEN) manejará reproductores a partir de F2; el login de usuarios con PAT personales funciona solo con VA_HA_URL."
+  },
+  "settings": {
+    "title": "Ajustes",
+    "viewGrid": "Vista de tarjetas",
+    "viewList": "Vista de lista",
+    "sources": { "title": "Fuentes de vídeo", "desc": "Gestiona tus servidores Plex y librerías locales" },
+    "players": { "title": "Reproductores", "desc": "Configura y gestiona tus dispositivos de salida" },
+    "transcoding": { "title": "Transcodificación", "desc": "Estado de la GPU, sesiones activas y ajustes del motor" },
+    "homeassistant": { "title": "Home Assistant", "desc": "Conexión con Home Assistant para reproductores y login" },
+    "interface": { "title": "Interfaz de usuario", "desc": "Personaliza el tema, el idioma y la apariencia de la app" },
+    "users": { "title": "Gestión de usuarios", "desc": "Gestiona las cuentas, los roles y los permisos" },
+    "system": { "title": "Sistema", "desc": "Ajustes del servidor y módulos principales" },
+    "about": { "title": "Acerca de", "desc": "Información de versión, créditos y más" }
+  },
+  "users": {
+    "title": "Gestión de usuarios",
+    "username": "Usuario",
+    "role": "Rol",
+    "admin": "administrador",
+    "user": "usuario",
+    "created": "Creado",
+    "local": "Login local",
+    "yes": "sí",
+    "no": "no",
+    "notAllowed": "Necesitas el rol de administrador para ver esta página."
+  },
+  "system": {
+    "title": "Sistema",
+    "version": "Versión",
+    "python": "Python",
+    "dataDir": "Directorio de datos",
+    "subCache": "Caché de subtítulos",
+    "maxSessions": "Máx. sesiones de transcode",
+    "defaultMaxh": "Altura máx. por defecto",
+    "bitrate": "Bitrate de vídeo"
+  },
+  "about": {
+    "title": "Acerca de",
+    "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
+    "motto": "Music Assistant es a la música lo que Video Assistant quiere ser al vídeo."
+  },
+  "login": {
+    "local": "Local",
+    "ha": "Home Assistant",
+    "username": "Usuario",
+    "password": "Contraseña",
+    "signIn": "Entrar",
+    "signInHa": "Entrar con HA",
+    "haHelp": "Pega un Personal Access Token de Home Assistant ({url}). Se valida contra HA y crea tu sesión."
+  },
+  "setup": {
+    "title": "Primer arranque",
+    "subtitle": "Crea el usuario administrador de Video Assistant",
+    "create": "Crear administrador"
+  }
+}

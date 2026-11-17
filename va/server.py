@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, config
 from .db import init_db
 from .routers import auth as auth_router
+from .routers import system as system_router
 from .transcode import core
 from .transcode import router as transcode_router
 
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Video Assistant", version=__version__, lifespan=lifespan)
     app.include_router(auth_router.router)
+    app.include_router(system_router.router)
     app.include_router(transcode_router.router)
 
     @app.get("/api/health")
