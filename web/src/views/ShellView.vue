@@ -177,7 +177,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 2px 15px 8px 7px;
+  margin: 15px 15px 8px 15px;
   cursor: pointer;
 }
 .sidebar-header.is-rail {
@@ -197,7 +197,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   display: flex;
   align-items: center;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.7);
 }
@@ -210,11 +210,12 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
 .menu-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   height: 36px;
   padding: 8px;
   border-radius: 6px;
   font-size: 14px;
+  font-weight: 500;
   line-height: 20px;
   color: #fff;
   text-decoration: none;
