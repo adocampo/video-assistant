@@ -29,10 +29,10 @@
   backdrop-filter: blur(6px);
 }
 
-/* Toast estilo MA: verde clarito, auto-cierre */
+/* Toast estilo MA: verde menta con texto verde oscuro, auto-cierre */
 .va-toast .v-snackbar__surface {
-  background: #d8f2dc !important;
-  color: #1e4620 !important;
+  background: #e4f6e8 !important;
+  color: #1e7d37 !important;
   border-radius: 8px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
   opacity: 1 !important;

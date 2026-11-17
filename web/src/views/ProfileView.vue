@@ -20,6 +20,7 @@ const avatarBroken = ref(false)
 const tokenDialog = ref(false)
 const tokenName = ref('')
 const tokenShown = ref(null) // { name, token } recién creado
+const revokeDialog = ref(null) // token pendiente de confirmación de borrado
 const snackbar = ref({ show: false, text: '' })
 const error = ref('')
 const pwdError = ref('')
@@ -112,6 +113,13 @@ async function createToken() {
 async function deleteToken(id) {
   await api.delete(`/api/auth/tokens/${id}`)
   tokens.value = await api.get('/api/auth/tokens')
+}
+
+function confirmRevoke() {
+  if (!revokeDialog.value) return
+  const tk = revokeDialog.value
+  revokeDialog.value = null
+  deleteToken(tk.id).then(() => notify(t('profile.tokens.revokedToast')))
 }
 
 async function copyToken(token) {
@@ -259,7 +267,7 @@ const avatarDirty = computed(() => !!me.value &&
           </div>
           <v-btn icon="mdi-delete-outline" variant="text" size="small"
                  :title="t('profile.tokens.revoke')" color="error"
-                 @click="deleteToken(tk.id)" />
+                 @click="revokeDialog = tk" />
         </div>
       </v-card-text>
     </v-card>
@@ -347,6 +355,32 @@ const avatarDirty = computed(() => !!me.value &&
           <v-btn color="primary" variant="flat"
                  @click="tokenShown = null">
             {{ t('profile.tokens.close') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Diálogo: confirmar revocación de token -->
+    <v-dialog :model-value="!!revokeDialog" max-width="480"
+              @update:model-value="v => { if (!v) revokeDialog = null }">
+      <v-card variant="flat" color="grey-darken-4" class="pa-2">
+        <div class="d-flex align-center">
+          <v-card-title class="flex-grow-1 text-center text-h6">
+            {{ t('profile.tokens.revokeTitle') }}
+          </v-card-title>
+          <v-btn icon="mdi-close" variant="text" size="small"
+                 @click="revokeDialog = null" />
+        </div>
+        <v-card-text>
+          <div class="mb-3">{{ t('profile.tokens.revokeConfirm') }}</div>
+          <div class="revoke-box">{{ revokeDialog?.name }}</div>
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" @click="revokeDialog = null">
+            {{ t('profile.avatar.cancel') }}
+          </v-btn>
+          <v-btn color="error" variant="flat" @click="confirmRevoke">
+            {{ t('profile.tokens.revokeBtn') }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -440,5 +474,13 @@ const avatarDirty = computed(() => !!me.value &&
   border: 1px solid #3d3d3d;
   border-radius: 8px;
   padding: 10px 14px;
+}
+
+/* caja rojiza del token a revocar en la confirmación */
+.revoke-box {
+  background: rgba(244, 67, 54, 0.16);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-weight: 600;
 }
 </style>
