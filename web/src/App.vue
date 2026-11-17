@@ -51,14 +51,12 @@
   color: #3d3d3d !important;
   --v-field-border-opacity: 1 !important;
 }
-.v-field--variant-outlined {
-  --v-field-padding-top: 28px !important;
-  --v-field-padding-bottom: 28px !important;
-}
-.v-field__input {
+/* Altura del campo: el hueco vertical vive en el padding del input
+   (las variables --v-field-padding-* no aplican con density comfortable) */
+.v-field--variant-outlined .v-field__input {
   min-height: 24px !important;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
 }
 
 /* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
