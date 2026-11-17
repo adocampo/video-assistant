@@ -85,10 +85,14 @@ const sections = [
 
 const toolbarIcon = computed(() => icons[route.meta.lucide])
 
-// ¿Se puede volver atrás en el historial? (para la flecha del toolbar)
-const canBack = computed(() => {
+// "Subir un nivel": padre de la ruta actual, solo si ese padre existe como
+// página (los items del sidebar no tienen padre, sus subpáginas sí)
+const parentRoute = computed(() => {
   void route.fullPath // reevaluar en cada navegación
-  return !!router.options.history.state.back
+  const idx = route.path.lastIndexOf('/')
+  if (idx <= 0) return null // raíz o nivel superior (/algo)
+  const parent = route.path.slice(0, idx)
+  return router.resolve(parent).matched.length ? parent : null
 })
 
 // --- modo edición de la barra lateral (como el "Menú de edición" de MA) ---
@@ -280,8 +284,8 @@ function applyRename() {
           </span>
         </div>
         <v-spacer />
-        <v-btn v-if="canBack" icon="mdi-arrow-left" variant="text"
-               :title="t('common.back')" @click="router.back()" />
+        <v-btn v-if="parentRoute" icon="mdi-arrow-left" variant="text"
+               :title="t('common.back')" @click="router.push(parentRoute)" />
         <v-btn v-if="toolbarAction" icon variant="text"
                :title="toolbarAction.title" @click="toolbarAction.onClick">
           <v-icon>{{ toolbarAction.icon }}</v-icon>
