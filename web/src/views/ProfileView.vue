@@ -123,6 +123,16 @@ async function copyToken(token) {
 
 const roleLabel = computed(() =>
   me.value?.role === 'admin' ? t('profile.roleAdmin') : t('profile.roleUser'))
+
+// Los botones solo se encienden si su formulario tiene cambios
+const accountDirty = computed(() => !!me.value && (
+  form.value.display_name !== (me.value.display_name || '') ||
+  form.value.avatar_url !== (me.value.avatar_url || '')
+))
+const pwdReady = computed(() =>
+  pwd.value.password.length >= 4 && pwd.value.password === pwd.value.confirm)
+const avatarDirty = computed(() => !!me.value &&
+  avatarUrl.value !== (me.value.avatar_url || ''))
 </script>
 
 <template>
@@ -164,7 +174,8 @@ const roleLabel = computed(() =>
                    class="mt-4">
             {{ error }}
           </v-alert>
-          <v-btn color="primary" class="mt-5" @click="saveProfile">
+          <v-btn color="primary" class="mt-5" :disabled="!accountDirty"
+                 @click="saveProfile">
             {{ t('profile.save') }}
           </v-btn>
         </div>
@@ -189,7 +200,7 @@ const roleLabel = computed(() =>
           {{ pwdError }}
         </v-alert>
         <v-btn color="primary" class="mt-5"
-               :disabled="pwd.password.length < 4"
+               :disabled="!pwdReady"
                @click="changePassword">
           {{ t('profile.password.update') }}
         </v-btn>
@@ -280,7 +291,7 @@ const roleLabel = computed(() =>
           <div class="field-label w-100">{{ t('profile.avatar.url') }}</div>
           <v-text-field v-model="avatarUrl" variant="outlined"
                         density="comfortable" autofocus
-                        hide-details="auto"
+                        hide-details="auto" class="w-100"
                         @keyup.enter="saveAvatar" />
           <div class="text-caption text-medium-emphasis w-100 mt-1">
             {{ avatarBroken ? t('profile.avatar.broken') : t('profile.avatar.hint') }}
@@ -294,7 +305,8 @@ const roleLabel = computed(() =>
           <v-btn variant="text" @click="avatarDialog = false">
             {{ t('profile.avatar.cancel') }}
           </v-btn>
-          <v-btn color="primary" variant="flat" @click="saveAvatar">
+          <v-btn color="primary" variant="flat" :disabled="!avatarDirty"
+                 @click="saveAvatar">
             {{ t('profile.avatar.save') }}
           </v-btn>
         </v-card-actions>
