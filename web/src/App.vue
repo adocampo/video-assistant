@@ -43,6 +43,7 @@
 }
 .v-field__field {
   background: rgba(255, 255, 255, 0.05) !important;
+  border-radius: 10px;
 }
 .v-field--focused .v-field__field {
   background: rgba(3, 169, 244, 0.08) !important;
@@ -55,8 +56,8 @@
    (las variables --v-field-padding-* no aplican con density comfortable) */
 .v-field--variant-outlined .v-field__input {
   min-height: 24px !important;
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+  padding-top: 14px !important;
+  padding-bottom: 14px !important;
 }
 
 /* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
