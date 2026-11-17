@@ -1,11 +1,12 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { LogOut, Settings } from 'lucide-vue-next'
 import UserAvatar from './UserAvatar.vue'
 
 defineProps({ me: Object })
-const emit = defineEmits(['lang', 'logout', 'close-menu'])
-const { t, locale } = useI18n()
+const emit = defineEmits(['close-menu'])
+const { t } = useI18n()
 const router = useRouter()
 
 function goProfile() {
@@ -15,24 +16,70 @@ function goProfile() {
 </script>
 
 <template>
-  <v-list density="compact" min-width="230">
-    <v-list-item>
-      <template #prepend>
-        <UserAvatar :user="me" :size="40" />
-      </template>
-      <v-list-item-title class="font-weight-medium">
-        {{ me?.display_name || me?.username }}
-      </v-list-item-title>
-      <v-list-item-subtitle>{{ me?.username }}</v-list-item-subtitle>
-    </v-list-item>
-    <v-divider class="my-1" />
-    <v-list-item prepend-icon="mdi-account-cog-outline" :title="t('menu.profile')"
-                 @click="goProfile" />
-    <v-list-item prepend-icon="mdi-translate"
-                 :title="locale === 'en' ? 'Español' : 'English'"
-                 @click="emit('lang')" />
-    <v-divider class="my-1" />
-    <v-list-item prepend-icon="mdi-logout" :title="t('common.logout')"
-                 @click="emit('logout')" />
-  </v-list>
+  <div class="va-user-menu">
+    <div class="um-header">
+      <UserAvatar :user="me" :size="44" />
+      <div style="min-width: 0">
+        <div class="um-name text-truncate">{{ me?.display_name || me?.username }}</div>
+        <div class="um-sub text-truncate">{{ me?.username }}</div>
+      </div>
+    </div>
+    <div class="um-divider" />
+    <div class="um-item" @click="goProfile">
+      <Settings :size="18" />
+      <span>{{ t('menu.profile') }}</span>
+    </div>
+    <div class="um-divider" />
+    <div class="um-item" @click="emit('logout')">
+      <LogOut :size="18" />
+      <span>{{ t('common.logout') }}</span>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+/* Menú de usuario estilo MA: filas holgadas, iconos lucide 18, separadores */
+.va-user-menu {
+  background: #232323;
+  border: 1px solid #3d3d3d;
+  border-radius: 8px;
+  min-width: 240px;
+  padding: 6px 0;
+}
+.um-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px 12px;
+}
+.um-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.um-sub {
+  font-size: 13px;
+  color: #a0a0a0;
+  line-height: 1.3;
+}
+.um-divider {
+  height: 1px;
+  background: #3d3d3d;
+  margin: 6px 0;
+}
+.um-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.um-item:hover {
+  background: #ffffff1f;
+}
+.um-item svg {
+  flex: none;
+}
+</style>

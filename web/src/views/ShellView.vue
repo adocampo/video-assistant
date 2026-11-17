@@ -7,12 +7,11 @@ import {
   Info, Palette, Search, Server, Settings, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
-import { setLocale } from '../i18n'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const me = ref(null)
@@ -45,10 +44,6 @@ onUnmounted(() => window.removeEventListener('va:me', refreshMe))
 async function logout() {
   await api.post('/api/auth/logout').catch(() => {})
   router.push('/login')
-}
-
-function toggleLang() {
-  setLocale(locale.value === 'en' ? 'es' : 'en')
 }
 
 function isActive(to) {
@@ -141,7 +136,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                 <UserAvatar v-bind="props" :user="me" :size="32"
                             style="cursor: pointer" />
               </template>
-              <UserMenuContent :me="me" @lang="toggleLang" @logout="logout"
+              <UserMenuContent :me="me" @logout="logout"
                                @close-menu="menu = false" />
             </v-menu>
             <template v-else>
@@ -160,7 +155,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                     <EllipsisVertical :size="16" />
                   </v-btn>
                 </template>
-                <UserMenuContent :me="me" @lang="toggleLang" @logout="logout"
+                <UserMenuContent :me="me" @logout="logout"
                                  @close-menu="menu = false" />
               </v-menu>
             </template>
