@@ -42,7 +42,7 @@ const sections = [
     label: 'nav.library',
     items: [
       { to: '/library/movies', icon: 'mdi-movie-open-outline', title: 'nav.movies' },
-      { to: '/library/shows', icon: 'mdi-television-classic', title: 'nav.shows' },
+      { to: '/library/shows', icon: 'mdi-television-box-outline', title: 'nav.shows' },
       { to: '/library/libraries', icon: 'mdi-database-outline', title: 'nav.libraries' },
     ],
   },
@@ -64,36 +64,43 @@ const sections = [
 
 <template>
   <v-layout>
-    <v-navigation-drawer permanent :rail="rail" :scrim="false" width="240">
+    <v-navigation-drawer permanent :rail="rail" :scrim="false" width="250"
+                         class="va-drawer">
       <div class="d-flex align-center pa-4" :class="{ 'justify-center': rail }">
-        <VaLogo :size="rail ? 30 : 34" />
-        <span v-if="!rail" class="text-h6 ml-3 text-no-wrap">
+        <VaLogo :size="38" />
+        <span v-if="!rail" class="text-h6 ml-3 text-no-wrap font-weight-bold">
           {{ t('app.name') }}
         </span>
       </div>
 
-      <v-list density="compact" nav class="pt-0">
+      <v-list nav class="pt-0 va-nav">
         <template v-for="section in sections" :key="section.label">
-          <v-list-subheader v-if="!rail">{{ t(section.label) }}</v-list-subheader>
+          <v-list-subheader v-if="!rail" class="va-subheader">
+            {{ t(section.label) }}
+          </v-list-subheader>
           <v-list-item
             v-for="item in section.items" :key="item.to" :to="item.to"
             :prepend-icon="item.icon" :title="t(item.title)"
-            :value="item.to" rounded="lg" color="primary"
+            :value="item.to" rounded="lg"
           >
             <template v-if="item.badge && !rail" #append>
-              <v-chip size="x-small" variant="tonal" class="text-caption">
-                {{ item.badge }}
-              </v-chip>
+              <span class="text-caption text-medium-emphasis">{{ item.badge }}</span>
             </template>
           </v-list-item>
         </template>
       </v-list>
 
       <template #append>
-        <div class="px-2 pb-2">
-          <div class="d-flex align-center" :class="{ 'justify-center': rail }">
-            <v-avatar size="34" color="primary">
-              <v-icon>mdi-account</v-icon>
+        <div class="px-2 pb-3">
+          <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end'">
+            <v-btn icon variant="text" size="x-small"
+                   @click="rail = !rail">
+              <v-icon size="20">{{ rail ? 'mdi-dock-right' : 'mdi-dock-left' }}</v-icon>
+            </v-btn>
+          </div>
+          <div class="d-flex align-center px-2" :class="{ 'justify-center': rail }">
+            <v-avatar size="38" color="primary">
+              <v-icon size="24">mdi-account</v-icon>
             </v-avatar>
             <div v-if="!rail" class="ml-3 flex-grow-1" style="min-width: 0">
               <div class="text-body-2 text-truncate">{{ me?.username }}</div>
@@ -116,10 +123,6 @@ const sections = [
               </v-list>
             </v-menu>
           </div>
-          <v-btn icon variant="text" size="small" class="mt-1"
-                 :title="rail ? '→' : '←'" @click="rail = !rail">
-            <v-icon>{{ rail ? 'mdi-chevron-right' : 'mdi-chevron-left' }}</v-icon>
-          </v-btn>
         </div>
       </template>
     </v-navigation-drawer>
@@ -138,3 +141,27 @@ const sections = [
     </v-main>
   </v-layout>
 </template>
+
+<style scoped>
+/* Clon del estilo MA: item activo en gris neutro (no azul), texto blanco */
+.va-nav :deep(.v-list-item) {
+  min-height: 46px;
+  margin: 2px 8px;
+}
+.va-nav :deep(.v-list-item .v-list-item__title) {
+  font-size: 0.95rem;
+}
+.va-nav :deep(.v-list-item--active) {
+  background: rgba(255, 255, 255, 0.10) !important;
+  color: rgb(var(--v-theme-on-surface)) !important;
+}
+.va-nav :deep(.v-list-item:hover) {
+  background: rgba(255, 255, 255, 0.06);
+}
+.va-subheader {
+  font-size: 0.9rem;
+  letter-spacing: normal;
+  opacity: 0.65;
+  margin-top: 10px;
+}
+</style>
