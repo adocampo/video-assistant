@@ -95,19 +95,24 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
       <!-- SidebarGroup p-2 · label h-8 12px/500/70% · menu gap-4px ·
            button 36px p-2 gap-8 text-14 radius-6 icono 16 -->
       <div class="sidebar-groups">
-        <div v-for="section in sections" :key="section.label" class="group">
+        <div v-for="section in sections" :key="section.label" class="group"
+             :class="{ 'is-rail': rail }">
           <div v-if="!rail" class="group-label">{{ t(section.label) }}</div>
-          <div class="menu">
+          <div class="menu" :class="{ 'is-rail': rail }">
             <router-link v-for="item in section.items" :key="item.to" :to="item.to"
                          custom v-slot="{ navigate }">
-              <div class="menu-btn" :class="{ active: isActive(item.to) }"
-                   @click="navigate">
-                <component :is="icons[item.icon]" :size="16" />
-                <span v-if="!rail" class="menu-label">{{ t(item.title) }}</span>
-                <span v-if="item.badge && !rail" class="menu-shortcut">
-                  {{ item.badge }}
-                </span>
-              </div>
+              <v-tooltip :text="t(item.title)" :disabled="!rail" location="right">
+                <template #activator="{ props: tip }">
+                  <div v-bind="tip" class="menu-btn"
+                       :class="{ active: isActive(item.to) }" @click="navigate">
+                    <component :is="icons[item.icon]" :size="16" />
+                    <span v-if="!rail" class="menu-label">{{ t(item.title) }}</span>
+                    <span v-if="item.badge && !rail" class="menu-shortcut">
+                      {{ item.badge }}
+                    </span>
+                  </div>
+                </template>
+              </v-tooltip>
             </router-link>
           </div>
         </div>
@@ -226,6 +231,9 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   gap: 4px;
   padding-bottom: 8px;
 }
+/* en rail no queda el hueco de los labels: grupos pegados */
+.group.is-rail { padding: 2px 8px 0; }
+.menu.is-rail { padding-bottom: 2px; }
 .menu-btn {
   display: flex;
   align-items: center;
