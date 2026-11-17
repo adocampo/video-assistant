@@ -52,13 +52,13 @@ function goEdit() {
   border: 1px solid #3d3d3d;
   border-radius: 8px;
   min-width: 220px;
-  padding: 4px 0;
+  padding: 3px 0;
 }
 .um-header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 12px 9px;
+  padding: 6px 12px 8px;
 }
 .um-name {
   font-size: 14px;
@@ -73,13 +73,13 @@ function goEdit() {
 .um-divider {
   height: 1px;
   background: #3d3d3d;
-  margin: 4px 0;
+  margin: 3px 0;
 }
 .um-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 12px;
+  padding: 6px 12px;
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
