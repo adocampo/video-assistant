@@ -143,12 +143,11 @@ const avatarDirty = computed(() => !!me.value &&
 <template>
   <div>
     <v-snackbar v-model="snackbar.show" timeout="3000" location="bottom right"
-                class="va-toast">
+                timer="#1e7d37">
       <div class="d-flex align-center" style="gap: 8px">
         <v-icon size="18">mdi-check-circle-outline</v-icon>
         <span>{{ snackbar.text }}</span>
       </div>
-      <div class="toast-progress"></div>
     </v-snackbar>
 
     <!-- Configuración de la cuenta -->

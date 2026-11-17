@@ -29,30 +29,17 @@
   backdrop-filter: blur(6px);
 }
 
-/* Toasts estilo MA: verde menta con texto verde oscuro y barrita de tiempo.
-   Se ataca la surface directamente (Vuetify mueve el class prop de sitio) */
-.v-snackbar .v-snackbar__surface,
-.v-snackbar__surface.va-toast {
+/* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
+   caja del snackbar es .v-snackbar__wrapper (no existe __surface) */
+.v-snackbar .v-snackbar__wrapper {
   background: #e4f6e8 !important;
   color: #1e7d37 !important;
   border-radius: 8px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
-  opacity: 1 !important;
-  position: relative;
-  overflow: hidden;
 }
-.toast-progress {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 3px;
-  width: 100%;
-  background: rgba(30, 125, 55, 0.55);
-  transform-origin: left;
-  animation: toast-progress 3s linear forwards;
-}
-@keyframes toast-progress {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
+/* el timer nativo del snackbar, abajo en vez de arriba */
+.v-snackbar__timer {
+  top: auto !important;
+  bottom: 0 !important;
 }
 </style>
