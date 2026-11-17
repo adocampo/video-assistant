@@ -25,12 +25,12 @@ defineProps({
 
 <style scoped>
 .va-settings-card {
-  background: rgba(255, 255, 255, 0.05);
+  background: #232323;
   min-height: 86px;
   cursor: pointer;
 }
 .va-settings-card:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: #2d2d2d;
 }
 .va-icon {
   width: 44px;

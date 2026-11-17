@@ -27,7 +27,7 @@ async function submit() {
 
 <template>
   <v-main class="d-flex align-center justify-center"
-          style="min-height: 100vh; background: rgb(18, 18, 22)">
+          style="min-height: 100vh; background: #181818">
     <v-container style="max-width: 440px">
       <div class="text-center mb-6">
         <VaLogo :size="64" class="mx-auto" />

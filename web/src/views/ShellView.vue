@@ -64,13 +64,13 @@ const sections = [
 
 <template>
   <v-layout>
-    <v-navigation-drawer permanent :rail="rail" :scrim="false" width="250"
-                         class="va-drawer">
-      <div class="d-flex align-center pa-4" :class="{ 'justify-center': rail }">
-        <VaLogo :size="38" />
-        <span v-if="!rail" class="text-h6 ml-3 text-no-wrap font-weight-bold">
-          {{ t('app.name') }}
-        </span>
+    <v-navigation-drawer permanent :rail="rail" :rail-width="48" :scrim="false"
+                         width="256" class="va-drawer">
+      <!-- Cabecera: logo 30px + título 1.2rem/700 (clon de .sidebar-header de MA) -->
+      <div class="va-drawer-header" :class="{ 'is-rail': rail }"
+           @click="router.push('/')">
+        <VaLogo :size="30" />
+        <span v-if="!rail" class="va-drawer-title">{{ t('app.name') }}</span>
       </div>
 
       <v-list nav class="pt-0 va-nav">
@@ -80,8 +80,7 @@ const sections = [
           </v-list-subheader>
           <v-list-item
             v-for="item in section.items" :key="item.to" :to="item.to"
-            :prepend-icon="item.icon" :title="t(item.title)"
-            :value="item.to" rounded="lg"
+            :prepend-icon="item.icon" :title="t(item.title)" :value="item.to"
           >
             <template v-if="item.badge && !rail" #append>
               <span class="text-caption text-medium-emphasis">{{ item.badge }}</span>
@@ -91,20 +90,23 @@ const sections = [
       </v-list>
 
       <template #append>
-        <div class="px-2 pb-3">
-          <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end'">
-            <v-btn icon variant="text" size="x-small"
-                   @click="rail = !rail">
-              <v-icon size="20">{{ rail ? 'mdi-dock-right' : 'mdi-dock-left' }}</v-icon>
+        <div class="px-2 pb-2">
+          <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-1'">
+            <v-btn icon variant="text" size="x-small" @click="rail = !rail">
+              <v-icon size="20">mdi-page-layout-sidebar-left</v-icon>
             </v-btn>
           </div>
-          <div class="d-flex align-center px-2" :class="{ 'justify-center': rail }">
-            <v-avatar size="38" color="primary">
-              <v-icon size="24">mdi-account</v-icon>
+          <div class="d-flex align-center pl-2 pr-1"
+               :class="{ 'justify-center': rail }">
+            <v-avatar size="32" color="primary" rounded="lg">
+              <v-icon size="20">mdi-account</v-icon>
             </v-avatar>
             <div v-if="!rail" class="ml-3 flex-grow-1" style="min-width: 0">
-              <div class="text-body-2 text-truncate">{{ me?.username }}</div>
-              <div class="text-caption text-medium-emphasis text-truncate">
+              <div class="text-truncate" style="font-size: 14px">
+                {{ me?.username }}
+              </div>
+              <div class="text-truncate"
+                   style="font-size: 12px; color: #a0a0a0">
                 {{ me?.role === 'admin' ? t('users.admin') : t('users.user') }}
               </div>
             </div>
@@ -127,11 +129,12 @@ const sections = [
       </template>
     </v-navigation-drawer>
 
-    <v-app-bar flat density="comfortable">
-      <v-icon v-if="$route.meta.icon" class="ml-4 mr-3">{{ $route.meta.icon }}</v-icon>
-      <v-app-bar-title class="text-body-1 font-weight-medium">
+    <!-- Toolbar: 56px, icono + título, borde inferior #3d3d3d -->
+    <v-app-bar flat class="va-toolbar">
+      <v-icon v-if="$route.meta.icon" size="20">{{ $route.meta.icon }}</v-icon>
+      <span class="va-toolbar-title">
         {{ t($route.meta.titleKey || 'app.name') }}
-      </v-app-bar-title>
+      </span>
     </v-app-bar>
 
     <v-main>
@@ -143,25 +146,76 @@ const sections = [
 </template>
 
 <style scoped>
-/* Clon del estilo MA: item activo en gris neutro (no azul), texto blanco */
+/* ===== Medidas clonadas del CSS real de Music Assistant =====
+   sidebar #232323 · item 36px (p-2, text-sm 14px, icono 16px, gap 8px,
+   radius 6px) · activo/hover #ffffff1f · label 12px/500 al 70% ·
+   header logo 30 + título 1.2rem/700 · toolbar 56px · fondo #181818 */
+
+.va-drawer {
+  background: #232323 !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.va-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 15px 8px 15px;
+  cursor: pointer;
+}
+.va-drawer-header.is-rail {
+  margin: 10px 0 8px;
+  justify-content: center;
+}
+.va-drawer-title {
+  font-size: 1.2rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* items: 36px, 14px, icono 16px, gap 8px, radius 6px */
 .va-nav :deep(.v-list-item) {
-  min-height: 46px;
+  min-height: 36px;
   margin: 2px 8px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+.va-nav :deep(.v-list-item .v-list-item__prepend) {
+  margin-inline-end: 8px !important;
+}
+.va-nav :deep(.v-list-item .v-list-item__prepend .v-icon) {
+  font-size: 16px !important;
 }
 .va-nav :deep(.v-list-item .v-list-item__title) {
-  font-size: 0.95rem;
+  font-size: 14px;
+  font-weight: 400;
 }
-.va-nav :deep(.v-list-item--active) {
-  background: rgba(255, 255, 255, 0.10) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
-}
+/* activo y hover: sidebar-accent de MA (#ffffff1f), texto blanco */
+.va-nav :deep(.v-list-item--active),
 .va-nav :deep(.v-list-item:hover) {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #fff !important;
 }
+
+/* label de sección: 12px/500, blanco al 70%, h-8 */
 .va-subheader {
-  font-size: 0.9rem;
-  letter-spacing: normal;
-  opacity: 0.65;
-  margin-top: 10px;
+  height: 32px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, 0.7) !important;
+  letter-spacing: normal !important;
+  padding-inline: 8px !important;
+}
+
+/* toolbar de contenido: 56px con borde */
+.va-toolbar :deep(.v-toolbar__content) {
+  min-height: 56px;
+  padding-inline: 16px;
+  gap: 12px;
+  border-bottom: 1px solid #3d3d3d;
+}
+.va-toolbar-title {
+  font-size: 16px;
+  font-weight: 500;
 }
 </style>

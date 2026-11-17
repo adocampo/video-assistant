@@ -19,14 +19,14 @@ export default createVuetify({
       dark: {
         dark: true,
         colors: {
-          primary: '#1E9AEF',
-          background: '#121216',
-          surface: '#1d1f25',
+          primary: '#03a9f4',
+          background: '#181818',
+          surface: '#232323',
         },
       },
       light: {
         dark: false,
-        colors: { primary: '#1E9AEF' },
+        colors: { primary: '#03a9f4' },
       },
     },
   },
