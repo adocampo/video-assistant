@@ -56,8 +56,8 @@
    (las variables --v-field-padding-* no aplican con density comfortable) */
 .v-field--variant-outlined .v-field__input {
   min-height: 24px !important;
-  padding-top: 14px !important;
-  padding-bottom: 14px !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
 }
 
 /* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
