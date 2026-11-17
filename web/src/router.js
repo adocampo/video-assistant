@@ -6,6 +6,7 @@ import LoginView from './views/LoginView.vue'
 import SetupView from './views/SetupView.vue'
 import PlaceholderView from './views/PlaceholderView.vue'
 import SettingsHubView from './views/SettingsHubView.vue'
+import ProfileView from './views/ProfileView.vue'
 import SettingsInterfaceView from './views/SettingsInterfaceView.vue'
 import SettingsSystemView from './views/SettingsSystemView.vue'
 import SettingsUsersView from './views/SettingsUsersView.vue'
@@ -38,6 +39,8 @@ const routes = [
         meta: { icon: 'mdi-home-automation', lucide: 'house', titleKey: 'settings.homeassistant.title' } },
       { path: 'settings', component: SettingsHubView,
         meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title' } },
+      { path: 'profile', component: ProfileView,
+        meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title', subKey: 'profile.title' } },
       { path: 'settings/sources', component: PlaceholderView, props: { k: 'sources' },
         meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
       { path: 'settings/players', component: PlaceholderView, props: { k: 'players' },

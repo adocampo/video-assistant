@@ -9,6 +9,7 @@ import {
 import { api } from '../lib/api'
 import { setLocale } from '../i18n'
 import VaLogo from '../components/VaLogo.vue'
+import UserMenuContent from '../components/UserMenuContent.vue'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -130,29 +131,25 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
             <v-menu v-if="rail" v-model="menu" location="top" offset="8">
               <template #activator="{ props }">
                 <v-avatar v-bind="props" size="32" color="primary" rounded="lg"
+                          :image="me?.avatar_url || undefined"
                           style="cursor: pointer">
-                  <v-icon size="20">mdi-account</v-icon>
+                  <v-icon v-if="!me?.avatar_url" size="20">mdi-account</v-icon>
                 </v-avatar>
               </template>
-              <v-list density="compact" min-width="180">
-                <v-list-item prepend-icon="mdi-translate"
-                             :title="locale === 'en' ? 'Español' : 'English'"
-                             @click="toggleLang" />
-                <v-divider />
-                <v-list-item prepend-icon="mdi-logout" :title="t('common.logout')"
-                             @click="logout" />
-              </v-list>
+              <UserMenuContent :me="me" @lang="toggleLang" @logout="logout"
+                               @close-menu="menu = false" />
             </v-menu>
             <template v-else>
-              <v-avatar size="32" color="primary" rounded="lg">
-                <v-icon size="20">mdi-account</v-icon>
+              <v-avatar size="32" color="primary" rounded="lg"
+                        :image="me?.avatar_url || undefined">
+                <v-icon v-if="!me?.avatar_url" size="20">mdi-account</v-icon>
               </v-avatar>
               <div class="ml-3 flex-grow-1" style="min-width: 0">
                 <div class="text-truncate" style="font-size: 14px">
-                  {{ me?.username }}
+                  {{ me?.display_name || me?.username }}
                 </div>
                 <div class="text-truncate" style="font-size: 12px; color: #a0a0a0">
-                  {{ me?.role === 'admin' ? t('users.admin') : t('users.user') }}
+                  {{ me?.username }}
                 </div>
               </div>
               <v-menu v-model="menu" location="top" offset="8">
@@ -161,14 +158,8 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                     <EllipsisVertical :size="16" />
                   </v-btn>
                 </template>
-                <v-list density="compact" min-width="180">
-                  <v-list-item prepend-icon="mdi-translate"
-                               :title="locale === 'en' ? 'Español' : 'English'"
-                               @click="toggleLang" />
-                  <v-divider />
-                  <v-list-item prepend-icon="mdi-logout" :title="t('common.logout')"
-                               @click="logout" />
-                </v-list>
+                <UserMenuContent :me="me" @lang="toggleLang" @logout="logout"
+                                 @close-menu="menu = false" />
               </v-menu>
             </template>
           </div>
@@ -176,10 +167,15 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
       </template>
     </v-navigation-drawer>
 
-    <!-- Toolbar de MA: 55px, icono 20 + título 1rem/500, gap 10, borde #3d3d3d -->
+    <!-- Toolbar de MA: 55px, icono 20 + título 1rem/500 (+ subtítulo), borde #3d3d3d -->
     <div class="va-toolbar">
       <component :is="toolbarIcon" v-if="toolbarIcon" :size="20" />
-      <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
+      <div class="va-toolbar-heading">
+        <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
+        <span v-if="$route.meta.subKey" class="va-toolbar-sub">
+          {{ t($route.meta.subKey) }}
+        </span>
+      </div>
     </div>
 
     <v-main>
@@ -282,9 +278,17 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   margin-left: var(--v-layout-left, 0px);
   transition: margin-left 0.2s;
 }
+.va-toolbar-heading {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
 .va-toolbar-title {
   font-size: 1rem;
   font-weight: 500;
-  line-height: 1.2;
+}
+.va-toolbar-sub {
+  font-size: 0.7rem;
+  color: #a0a0a0;
 }
 </style>

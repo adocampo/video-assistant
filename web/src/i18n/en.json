@@ -104,6 +104,23 @@
     "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
     "motto": "Music Assistant is to music what Video Assistant wants to be to video."
   },
+  "menu": { "profile": "Profile", "language": "Language" },
+  "profile": {
+    "title": "Profile",
+    "account": { "title": "Account settings", "desc": "Manage your profile information and settings." },
+    "username": "Username",
+    "displayName": "Display name",
+    "optional": "Optional",
+    "role": "Role",
+    "roleAdmin": "Administrator",
+    "roleUser": "User",
+    "save": "Save changes",
+    "saved": "Changes saved",
+    "avatar": { "title": "Change avatar", "desc": "Enter the URL of the avatar image", "url": "Avatar URL", "hint": "Enter the URL of the avatar image", "cancel": "Cancel", "save": "Save changes" },
+    "password": { "title": "Change password", "desc": "Update your account password", "new": "New password", "confirm": "Confirm password", "update": "Update password", "mismatch": "Passwords do not match", "updated": "Password updated" },
+    "sessions": { "title": "Active sessions", "desc": "Review and manage your active sessions.", "created": "Created", "expires": "Expires", "current": "current" },
+    "tokens": { "title": "Long-lived access tokens", "desc": "Create and manage API tokens for external integrations.", "create": "Create new token", "name": "Token name", "created": "Created", "lastUsed": "Last used", "never": "never", "createdMsg": "Copy your token now — it will not be shown again:", "revoke": "Delete token" }
+  },
   "login": {
     "local": "Local",
     "ha": "Home Assistant",

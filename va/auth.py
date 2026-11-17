@@ -94,13 +94,32 @@ async def authenticate_ha(db: Session, pat: str) -> User:
 
 # --- dependencias FastAPI ---
 
+def _user_from_bearer(db: Session, request: Request) -> User | None:
+    """Auth por token de API: Authorization: Bearer vat_..."""
+    header = request.headers.get("authorization", "")
+    if not header.startswith("Bearer vat_"):
+        return None
+    import hashlib
+    from .db import ApiToken
+    token_hash = hashlib.sha256(header[7:].encode()).hexdigest()
+    tok = db.exec(select(ApiToken).where(ApiToken.token_hash == token_hash)).first()
+    if not tok:
+        return None
+    tok.last_used_at = utcnow()
+    db.add(tok)
+    db.commit()
+    return db.get(User, tok.user_id)
+
+
 def current_user_from_request(
     request: Request, db: Session = Depends(get_session)
 ) -> User | None:
     token = request.cookies.get(config.SESSION_COOKIE)
-    if not token:
-        return None
-    return user_by_token(db, token)
+    if token:
+        user = user_by_token(db, token)
+        if user:
+            return user
+    return _user_from_bearer(db, request)
 
 
 def require_user(user: User | None = Depends(current_user_from_request)) -> User:
@@ -119,6 +138,9 @@ def user_public(user: User) -> dict:
     return {
         "id": user.id,
         "username": user.username,
+        "display_name": user.display_name,
+        "avatar_url": user.avatar_url,
         "role": user.role,
         "ha_name": user.ha_name,
+        "local": bool(user.password_hash),
     }

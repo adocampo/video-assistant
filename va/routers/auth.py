@@ -1,12 +1,15 @@
-"""Endpoints /api/auth: setup first-run, login local, login HA, sesión."""
+"""Endpoints /api/auth: setup first-run, login local, login HA, sesión, perfil."""
+import hashlib
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import config
 from ..auth import (authenticate_ha, authenticate_local, create_session,
-                    hash_password, require_user, user_public)
-from ..db import AuthSession, User, get_session
+                    hash_password, require_user, user_public, verify_password)
+from ..db import ApiToken, AuthSession, User, get_session, utcnow
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -20,8 +23,39 @@ class HaLoginIn(BaseModel):
     pat: str = Field(min_length=10)
 
 
-def _start_session(response: Response, db: Session, user: User) -> dict:
+class ProfileIn(BaseModel):
+    display_name: str | None = Field(default=None, max_length=64)
+    avatar_url: str | None = Field(default=None, max_length=512)
+
+
+class PasswordIn(BaseModel):
+    password: str = Field(min_length=4)
+
+
+class TokenIn(BaseModel):
+    name: str = Field(min_length=1, max_length=48)
+
+
+def _client_label(request: Request) -> str:
+    """Resumen del user-agent para 'sesiones activas' (estilo MA)."""
+    ua = request.headers.get("user-agent", "")
+    if "Firefox" in ua:
+        return "Web (Firefox)"
+    if "Edg" in ua:
+        return "Web (Edge)"
+    if "Chrome" in ua:
+        return "Web (Chrome)"
+    if "Safari" in ua:
+        return "Web (Safari)"
+    return "Web"
+
+
+def _start_session(request: Request, response: Response, db: Session,
+                   user: User) -> dict:
     s = create_session(db, user)
+    s.client = _client_label(request)
+    db.add(s)
+    db.commit()
     response.set_cookie(
         config.SESSION_COOKIE, s.token,
         max_age=config.SESSION_DAYS * 86400,
@@ -41,7 +75,8 @@ def status(db: Session = Depends(get_session)):
 
 
 @router.post("/setup")
-def setup(payload: LoginIn, response: Response, db: Session = Depends(get_session)):
+def setup(payload: LoginIn, request: Request, response: Response,
+          db: Session = Depends(get_session)):
     """Crea el primer admin. Solo funciona si no hay usuarios todavía."""
     if db.exec(select(User)).first() is not None:
         raise HTTPException(403, "ya hay usuarios: el setup está cerrado")
@@ -50,22 +85,23 @@ def setup(payload: LoginIn, response: Response, db: Session = Depends(get_sessio
     db.add(user)
     db.commit()
     db.refresh(user)
-    return _start_session(response, db, user)
+    return _start_session(request, response, db, user)
 
 
 @router.post("/login")
-def login(payload: LoginIn, response: Response, db: Session = Depends(get_session)):
+def login(payload: LoginIn, request: Request, response: Response,
+          db: Session = Depends(get_session)):
     user = authenticate_local(db, payload.username, payload.password)
     if user is None:
         raise HTTPException(401, "usuario o contraseña incorrectos")
-    return _start_session(response, db, user)
+    return _start_session(request, response, db, user)
 
 
 @router.post("/login/ha")
-async def login_ha(payload: HaLoginIn, response: Response,
+async def login_ha(payload: HaLoginIn, request: Request, response: Response,
                    db: Session = Depends(get_session)):
     user = await authenticate_ha(db, payload.pat)
-    return _start_session(response, db, user)
+    return _start_session(request, response, db, user)
 
 
 @router.post("/logout")
@@ -82,3 +118,99 @@ def logout(request: Request, response: Response, db: Session = Depends(get_sessi
 @router.get("/me")
 def me(user: User = Depends(require_user)):
     return user_public(user)
+
+
+# --- perfil ---
+
+@router.post("/profile")
+def update_profile(payload: ProfileIn, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    if payload.display_name is not None:
+        user.display_name = payload.display_name.strip() or None
+    if payload.avatar_url is not None:
+        url = payload.avatar_url.strip()
+        if url and not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "la URL del avatar debe empezar por http(s)://")
+        user.avatar_url = url or None
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user_public(user)
+
+
+@router.post("/password")
+def change_password(payload: PasswordIn, user: User = Depends(require_user),
+                    db: Session = Depends(get_session)):
+    user.password_hash = hash_password(payload.password)
+    db.add(user)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/sessions")
+def my_sessions(request: Request, user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    current = request.cookies.get(config.SESSION_COOKIE)
+    sessions = db.exec(
+        select(AuthSession)
+        .where(AuthSession.user_id == user.id)
+        .order_by(AuthSession.created_at.desc())
+    ).all()
+    return [
+        {
+            "client": s.client or "Web",
+            "created_at": s.created_at.isoformat(),
+            "expires_at": s.expires_at.isoformat(),
+            "current": s.token == current,
+        }
+        for s in sessions
+    ]
+
+
+# --- tokens de API ---
+
+@router.get("/tokens")
+def list_tokens(user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    toks = db.exec(
+        select(ApiToken).where(ApiToken.user_id == user.id)
+        .order_by(ApiToken.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": t.id,
+            "name": t.name,
+            "prefix": t.prefix,
+            "created_at": t.created_at.isoformat(),
+            "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
+        }
+        for t in toks
+    ]
+
+
+@router.post("/tokens")
+def create_token(payload: TokenIn, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    raw = "vat_" + secrets.token_urlsafe(40)
+    tok = ApiToken(
+        user_id=user.id,
+        name=payload.name.strip(),
+        token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+        prefix=raw[:12],
+    )
+    db.add(tok)
+    db.commit()
+    db.refresh(tok)
+    # el token completo solo se muestra una vez
+    return {"id": tok.id, "name": tok.name, "token": raw}
+
+
+@router.delete("/tokens/{token_id}")
+def delete_token(token_id: int, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    tok = db.get(ApiToken, token_id)
+    if not tok or tok.user_id != user.id:
+        raise HTTPException(404, "token no encontrado")
+    db.delete(tok)
+    db.commit()
+    return {"ok": True}

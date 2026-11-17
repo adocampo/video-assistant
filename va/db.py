@@ -19,6 +19,22 @@ engine = create_engine(
 def init_db() -> None:
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     SQLModel.metadata.create_all(engine)
+    _migrate()
+
+
+def _migrate() -> None:
+    """Columnas añadidas sobre tablas existentes (SQLite no las añade solo)."""
+    stmts = [
+        "ALTER TABLE users ADD COLUMN avatar_url TEXT",
+        "ALTER TABLE users ADD COLUMN display_name TEXT",
+        "ALTER TABLE auth_sessions ADD COLUMN client TEXT",
+    ]
+    for s in stmts:
+        try:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(s)
+        except Exception:
+            pass  # ya existe
 
 
 def get_session():
@@ -39,6 +55,8 @@ class User(SQLModel, table=True):
     role: str = "user"  # admin | user
     ha_user_id: str | None = Field(default=None, index=True)
     ha_name: str | None = None
+    display_name: str | None = None
+    avatar_url: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -50,6 +68,20 @@ class AuthSession(SQLModel, table=True):
     user_id: int = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
+    client: str | None = None  # user-agent resumido al crearla
+
+
+class ApiToken(SQLModel, table=True):
+    """Token de API de larga duración (se guarda solo su hash SHA-256)."""
+    __tablename__ = "api_tokens"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    name: str
+    token_hash: str = Field(index=True)
+    prefix: str  # primeros caracteres, para mostrar en el listado
+    created_at: datetime = Field(default_factory=utcnow)
+    last_used_at: datetime | None = None
 
 
 class Source(SQLModel, table=True):
