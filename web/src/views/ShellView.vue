@@ -117,7 +117,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
         <div class="pb-2">
           <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">
             <v-btn icon variant="text" size="x-small" @click="rail = !rail">
-              <v-icon size="20">mdi-page-layout-sidebar-left</v-icon>
+              <v-icon size="20">mdi-dock-left</v-icon>
             </v-btn>
           </div>
           <div class="d-flex align-center pl-4" :class="rail ? 'justify-center' : 'pr-2'">
@@ -177,7 +177,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 15px 15px 8px 15px;
+  margin: 12px 15px 8px 15px;
   cursor: pointer;
 }
 .sidebar-header.is-rail {
@@ -210,7 +210,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
 .menu-btn {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   height: 36px;
   padding: 8px;
   border-radius: 6px;
