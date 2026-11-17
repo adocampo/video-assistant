@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -26,13 +26,20 @@ const icons = {
   settings: Settings, palette: Palette, users: Users, server: Server, info: Info,
 }
 
+async function refreshMe() {
+  me.value = await api.get('/api/auth/me')
+}
+
 onMounted(async () => {
   try {
-    me.value = await api.get('/api/auth/me')
+    await refreshMe()
   } catch {
     router.push('/login')
   }
+  // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
+  window.addEventListener('va:me', () => refreshMe().catch(() => {}))
 })
+onUnmounted(() => window.removeEventListener('va:me', refreshMe))
 
 async function logout() {
   await api.post('/api/auth/logout').catch(() => {})
@@ -179,7 +186,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
     </div>
 
     <v-main>
-      <v-container class="py-4">
+      <v-container class="py-4" fluid>
         <router-view />
       </v-container>
     </v-main>
@@ -271,9 +278,13 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
+  padding: 0 20px;
   border-bottom: 1px solid #3d3d3d;
   background: #181818;
+  /* fijo arriba: al hacer scroll el contenido pasa por debajo */
+  position: sticky;
+  top: 0;
+  z-index: 5;
   /* el drawer es fijo: desplazamos el toolbar con la variable de v-layout */
   margin-left: var(--v-layout-left, 0px);
   transition: margin-left 0.2s;

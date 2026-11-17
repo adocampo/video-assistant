@@ -116,9 +116,9 @@
     "roleUser": "Usuario",
     "save": "Guardar cambios",
     "saved": "Cambios guardados",
-    "avatar": { "title": "Cambiar avatar", "desc": "Introduce la URL de la imagen del avatar", "url": "URL del avatar", "hint": "Introduce la URL de la imagen del avatar", "cancel": "Cancelar", "save": "Guardar cambios" },
+    "avatar": { "title": "Cambiar avatar", "desc": "Introduce la URL de la imagen del avatar", "url": "URL del avatar", "hint": "Introduce la URL de la imagen del avatar", "broken": "No se pudo cargar la imagen, revisa la URL", "cancel": "Cancelar", "save": "Guardar cambios" },
     "password": { "title": "Cambiar contraseña", "desc": "Actualiza la contraseña de tu cuenta", "new": "Nueva contraseña", "confirm": "Confirmar contraseña", "update": "Actualizar contraseña", "mismatch": "Las contraseñas no coinciden", "updated": "Contraseña actualizada" },
-    "sessions": { "title": "Sesiones activas", "desc": "Consulta y gestiona tus sesiones activas.", "created": "Creada", "expires": "Caduca", "current": "actual" },
+    "sessions": { "title": "Sesiones activas", "desc": "Consulta y gestiona tus sesiones activas.", "created": "Creada", "expires": "Caduca", "current": "actual", "revoke": "Cerrar sesión" },
     "tokens": { "title": "Tokens de acceso de larga duración", "desc": "Crea y gestiona tokens de API para integraciones externas.", "create": "Crear nuevo token", "name": "Nombre del token", "created": "Creado", "lastUsed": "Usado por última vez", "never": "nunca", "createdMsg": "Copia tu token ahora — no se volverá a mostrar:", "revoke": "Eliminar token" }
   },
   "login": {

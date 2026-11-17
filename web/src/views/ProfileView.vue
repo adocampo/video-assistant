@@ -1,23 +1,27 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 
 const { t } = useI18n()
+const router = useRouter()
 
 const me = ref(null)
 const form = ref({ display_name: '', avatar_url: '' })
 const pwd = ref({ password: '', confirm: '' })
 const sessions = ref([])
 const tokens = ref([])
+const fresh = ref([]) // tokens recién creados (se muestran una vez cada uno)
 
 const avatarDialog = ref(false)
 const avatarUrl = ref('')
+const avatarBroken = ref(false)
 const tokenDialog = ref(false)
 const tokenName = ref('')
-const newToken = ref('')
 const snackbar = ref({ show: false, text: '' })
 const error = ref('')
+const pwdError = ref('')
 
 onMounted(async () => {
   me.value = await api.get('/api/auth/me').catch(() => null)
@@ -33,6 +37,10 @@ function notify(text) {
   snackbar.value = { show: true, text }
 }
 
+function announceMe() {
+  window.dispatchEvent(new Event('va:me'))
+}
+
 function fmt(iso) {
   return new Date(iso).toLocaleString(undefined, {
     day: '2-digit', month: '2-digit', year: 'numeric',
@@ -44,24 +52,37 @@ async function saveProfile() {
   error.value = ''
   try {
     me.value = await api.post('/api/auth/profile', form.value)
+    announceMe()
     notify(t('profile.saved'))
   } catch (e) {
     error.value = e.message
   }
 }
 
+function openAvatarDialog() {
+  avatarUrl.value = form.value.avatar_url || ''
+  avatarBroken.value = false
+  error.value = ''
+  avatarDialog.value = true
+}
+
 async function saveAvatar() {
-  await api.post('/api/auth/profile', { avatar_url: avatarUrl.value })
-  me.value = await api.get('/api/auth/me')
-  form.value.avatar_url = me.value.avatar_url || ''
-  avatarDialog.value = false
-  notify(t('profile.saved'))
+  error.value = ''
+  try {
+    me.value = await api.post('/api/auth/profile', { avatar_url: avatarUrl.value })
+    form.value.avatar_url = me.value.avatar_url || ''
+    avatarDialog.value = false
+    announceMe()
+    notify(t('profile.saved'))
+  } catch (e) {
+    error.value = e.message
+  }
 }
 
 async function changePassword() {
-  error.value = ''
+  pwdError.value = ''
   if (pwd.value.password !== pwd.value.confirm) {
-    error.value = t('profile.password.mismatch')
+    pwdError.value = t('profile.password.mismatch')
     return
   }
   await api.post('/api/auth/password', { password: pwd.value.password })
@@ -69,12 +90,25 @@ async function changePassword() {
   notify(t('profile.password.updated'))
 }
 
+async function deleteSession(s) {
+  await api.delete(`/api/auth/sessions/${s.token}`)
+  if (s.current) {
+    router.push('/login')
+    return
+  }
+  sessions.value = await api.get('/api/auth/sessions')
+}
+
 async function createToken() {
   const res = await api.post('/api/auth/tokens', { name: tokenName.value })
   tokens.value = await api.get('/api/auth/tokens')
+  fresh.value.unshift({ key: res.id, name: res.name, token: res.token })
   tokenDialog.value = false
-  newToken.value = res.token
   tokenName.value = ''
+}
+
+function dismissToken(key) {
+  fresh.value = fresh.value.filter((f) => f.key !== key)
 }
 
 async function deleteToken(id) {
@@ -82,8 +116,8 @@ async function deleteToken(id) {
   tokens.value = await api.get('/api/auth/tokens')
 }
 
-async function copyToken() {
-  await navigator.clipboard.writeText(newToken.value)
+async function copyToken(token) {
+  await navigator.clipboard.writeText(token)
 }
 
 const roleLabel = computed(() =>
@@ -91,7 +125,7 @@ const roleLabel = computed(() =>
 </script>
 
 <template>
-  <div class="mx-auto" style="max-width: 900px">
+  <div>
     <v-snackbar v-model="snackbar.show" timeout="2500" color="primary"
                 location="bottom right">
       {{ snackbar.text }}
@@ -101,33 +135,37 @@ const roleLabel = computed(() =>
     <v-card class="va-card mb-6" variant="flat">
       <v-card-title class="va-card-title">{{ t('profile.account.title') }}</v-card-title>
       <v-card-subtitle class="va-card-desc">{{ t('profile.account.desc') }}</v-card-subtitle>
-      <v-card-text class="d-flex gap-6 pt-2">
-        <div class="d-flex flex-column align-center" style="flex: none">
+      <v-card-text class="d-flex account-body">
+        <div class="avatar-col">
           <div style="position: relative">
-            <v-avatar :size="96" color="primary"
+            <v-avatar :size="96" color="primary" rounded="circle"
                       :image="me?.avatar_url || undefined">
               <v-icon v-if="!me?.avatar_url" size="48">mdi-account</v-icon>
             </v-avatar>
-            <v-btn icon="mdi-camera" size="small" variant="flat"
-                   color="grey-darken-2" style="position: absolute; right: -4px; bottom: -4px"
-                   @click="avatarUrl = form.avatar_url; avatarDialog = true" />
+            <button class="cam-btn" :title="t('profile.avatar.title')"
+                    @click="openAvatarDialog">
+              <v-icon size="15">mdi-camera</v-icon>
+            </button>
           </div>
         </div>
-        <div class="flex-grow-1" style="max-width: 560px">
-          <v-text-field v-model="me.username" :label="t('profile.username')"
-                        readonly variant="outlined" density="comfortable"
-                        bg-color="grey-darken-4" class="mb-4" />
-          <div class="mb-1">{{ t('profile.displayName') }}</div>
+        <div class="flex-grow-1 fields-col" style="min-width: 0">
+          <div class="field-label">{{ t('profile.username') }}</div>
+          <v-text-field :model-value="me?.username" readonly variant="outlined"
+                        density="comfortable" bg-color="grey-darken-4"
+                        hide-details="auto" class="mb-4" />
+          <div class="field-label">{{ t('profile.displayName') }}</div>
           <v-text-field v-model="form.display_name" variant="outlined"
                         density="comfortable" bg-color="grey-darken-4"
                         hide-details="auto" />
-          <div class="text-caption text-medium-emphasis my-1">
-            {{ t('profile.optional') }}
-          </div>
-          <div class="mb-1">{{ t('profile.role') }}</div>
+          <div class="field-hint">{{ t('profile.optional') }}</div>
+          <div class="field-label">{{ t('profile.role') }}</div>
           <v-text-field :model-value="roleLabel" readonly variant="outlined"
                         density="comfortable" bg-color="grey-darken-4"
                         hide-details="auto" />
+          <v-alert v-if="error" type="error" density="compact" variant="tonal"
+                   class="mt-4">
+            {{ error }}
+          </v-alert>
           <v-btn color="primary" class="mt-5" @click="saveProfile">
             {{ t('profile.save') }}
           </v-btn>
@@ -139,18 +177,18 @@ const roleLabel = computed(() =>
     <v-card v-if="me?.local" class="va-card mb-6" variant="flat">
       <v-card-title class="va-card-title">{{ t('profile.password.title') }}</v-card-title>
       <v-card-subtitle class="va-card-desc">{{ t('profile.password.desc') }}</v-card-subtitle>
-      <v-card-text class="pt-2" style="max-width: 560px">
-        <div class="mb-1">{{ t('profile.password.new') }}</div>
+      <v-card-text class="pt-2">
+        <div class="field-label">{{ t('profile.password.new') }}</div>
         <v-text-field v-model="pwd.password" type="password" variant="outlined"
                       density="comfortable" bg-color="grey-darken-4"
                       hide-details="auto" />
-        <div class="mb-1 mt-4">{{ t('profile.password.confirm') }}</div>
+        <div class="field-label mt-4">{{ t('profile.password.confirm') }}</div>
         <v-text-field v-model="pwd.confirm" type="password" variant="outlined"
                       density="comfortable" bg-color="grey-darken-4"
                       hide-details="auto" />
-        <v-alert v-if="error" type="error" density="compact" variant="tonal"
+        <v-alert v-if="pwdError" type="error" density="compact" variant="tonal"
                  class="mt-4">
-          {{ error }}
+          {{ pwdError }}
         </v-alert>
         <v-btn color="primary" class="mt-5"
                :disabled="pwd.password.length < 4"
@@ -180,13 +218,16 @@ const roleLabel = computed(() =>
               · {{ t('profile.sessions.expires') }}: {{ fmt(s.expires_at) }}
             </div>
           </div>
+          <v-btn icon="mdi-delete-outline" variant="text" size="small"
+                 :title="t('profile.sessions.revoke')" color="error"
+                 @click="deleteSession(s)" />
         </div>
       </v-card-text>
     </v-card>
 
     <!-- Tokens de API -->
     <v-card class="va-card" variant="flat">
-      <div class="d-flex align-center pa-4 pb-0">
+      <div class="d-flex align-center tokens-head">
         <div class="flex-grow-1">
           <div class="va-card-title">{{ t('profile.tokens.title') }}</div>
           <div class="va-card-desc">{{ t('profile.tokens.desc') }}</div>
@@ -197,13 +238,16 @@ const roleLabel = computed(() =>
         </v-btn>
       </div>
       <v-card-text>
-        <v-alert v-if="newToken" type="info" variant="tonal" class="mb-4"
-                 closable>
-          <div class="mb-1">{{ t('profile.tokens.createdMsg') }}</div>
+        <v-alert v-for="f in fresh" :key="f.key" type="info" variant="tonal"
+                 class="mb-4" closable @click:close="dismissToken(f.key)">
+          <div class="mb-1">
+            {{ t('profile.tokens.createdMsg') }}
+            <span class="font-weight-medium">{{ f.name }}</span>:
+          </div>
           <div class="d-flex align-center gap-2">
-            <code style="word-break: break-all">{{ newToken }}</code>
+            <code style="word-break: break-all">{{ f.token }}</code>
             <v-btn icon="mdi-content-copy" size="x-small" variant="text"
-                   @click="copyToken" />
+                   @click="copyToken(f.token)" />
           </div>
         </v-alert>
         <div v-for="tk in tokens" :key="tk.id" class="va-row">
@@ -229,16 +273,24 @@ const roleLabel = computed(() =>
         <v-card-title class="text-h6 text-center">{{ t('profile.avatar.title') }}</v-card-title>
         <v-card-subtitle class="text-center">{{ t('profile.avatar.desc') }}</v-card-subtitle>
         <v-card-text class="d-flex flex-column align-center">
-          <v-avatar :size="120" color="primary" class="mb-4"
-                    :image="avatarUrl || me?.avatar_url || undefined">
-            <v-icon v-if="!(avatarUrl || me?.avatar_url)" size="56">mdi-account</v-icon>
-          </v-avatar>
-          <div class="w-100 mb-1">{{ t('profile.avatar.url') }}</div>
-          <v-text-field v-model="avatarUrl" variant="outlined"
-                        density="comfortable" autofocus />
-          <div class="text-caption text-medium-emphasis w-100">
-            {{ t('profile.avatar.hint') }}
+          <div class="avatar-preview mb-4">
+            <img v-if="avatarUrl && !avatarBroken" :src="avatarUrl"
+                 style="width: 100%; height: 100%; object-fit: cover"
+                 @error="avatarBroken = true" @load="avatarBroken = false">
+            <v-icon v-else size="56">mdi-account</v-icon>
           </div>
+          <div class="field-label w-100">{{ t('profile.avatar.url') }}</div>
+          <v-text-field v-model="avatarUrl" variant="outlined"
+                        density="comfortable" autofocus
+                        hide-details="auto"
+                        @keyup.enter="saveAvatar" />
+          <div class="text-caption text-medium-emphasis w-100 mt-1">
+            {{ avatarBroken ? t('profile.avatar.broken') : t('profile.avatar.hint') }}
+          </div>
+          <v-alert v-if="error" type="error" density="compact" variant="tonal"
+                   class="mt-3 w-100">
+            {{ error }}
+          </v-alert>
         </v-card-text>
         <v-card-actions class="justify-end">
           <v-btn variant="text" @click="avatarDialog = false">
@@ -256,8 +308,9 @@ const roleLabel = computed(() =>
       <v-card variant="flat" color="grey-darken-4" class="pa-2">
         <v-card-title class="text-h6">{{ t('profile.tokens.create') }}</v-card-title>
         <v-card-text>
-          <v-text-field v-model="tokenName" :label="t('profile.tokens.name')"
-                        variant="outlined" density="comfortable" autofocus
+          <div class="field-label">{{ t('profile.tokens.name') }}</div>
+          <v-text-field v-model="tokenName" variant="outlined" density="comfortable"
+                        autofocus hide-details="auto"
                         @keyup.enter="tokenName && createToken()" />
         </v-card-text>
         <v-card-actions class="justify-end">
@@ -275,21 +328,75 @@ const roleLabel = computed(() =>
 </template>
 
 <style scoped>
-/* Cards estilo MA: #232323 sobre #181818, radius 12 */
+/* Cards estilo MA: #232323 sobre #181818, radius 12, padding simétrico */
 .va-card {
   background: #232323 !important;
   border-radius: 12px !important;
 }
-.va-card-title {
+.va-card :deep(.v-card-title) {
   font-size: 1.05rem;
   font-weight: 600;
-  padding-bottom: 0;
+  padding: 16px 24px 0;
 }
-.va-card-desc {
+.va-card :deep(.v-card-subtitle) {
   font-size: 0.85rem;
   color: #a0a0a0;
-  padding-bottom: 8px;
+  padding: 0 24px 8px;
 }
+.va-card :deep(.v-card-text) {
+  padding: 12px 24px 24px;
+}
+.tokens-head {
+  padding: 16px 24px 0;
+}
+
+/* avatar separado de los campos */
+.account-body { gap: 32px; }
+.avatar-col { flex: none; }
+
+/* labels consistentes por encima de cada campo */
+.field-label {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.field-hint {
+  font-size: 12px;
+  color: #a0a0a0;
+  margin: 4px 0 14px;
+}
+
+/* botón de cámara: círculo transparente sobre el avatar */
+.cam-btn {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.cam-btn:hover { background: rgba(0, 0, 0, 0.6); }
+
+/* previsualización del avatar en el diálogo */
+.avatar-preview {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: rgb(var(--v-theme-primary));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .va-row {
   display: flex;
   align-items: center;

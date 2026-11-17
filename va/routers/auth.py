@@ -158,6 +158,7 @@ def my_sessions(request: Request, user: User = Depends(require_user),
     ).all()
     return [
         {
+            "token": s.token,
             "client": s.client or "Web",
             "created_at": s.created_at.isoformat(),
             "expires_at": s.expires_at.isoformat(),
@@ -165,6 +166,18 @@ def my_sessions(request: Request, user: User = Depends(require_user),
         }
         for s in sessions
     ]
+
+
+@router.delete("/sessions/{session_token}")
+def delete_session(session_token: str, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    """Cierra una sesión del usuario (si es la actual, el cliente se desconecta)."""
+    s = db.get(AuthSession, session_token)
+    if not s or s.user_id != user.id:
+        raise HTTPException(404, "sesión no encontrada")
+    db.delete(s)
+    db.commit()
+    return {"ok": True}
 
 
 # --- tokens de API ---
