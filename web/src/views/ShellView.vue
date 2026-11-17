@@ -120,23 +120,14 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
               <v-icon size="20">mdi-dock-left</v-icon>
             </v-btn>
           </div>
-          <div class="d-flex align-center pl-4" :class="rail ? 'justify-center' : 'pr-2'">
-            <v-avatar size="32" color="primary" rounded="lg">
-              <v-icon size="20">mdi-account</v-icon>
-            </v-avatar>
-            <div v-if="!rail" class="ml-3 flex-grow-1" style="min-width: 0">
-              <div class="text-truncate" style="font-size: 14px">
-                {{ me?.username }}
-              </div>
-              <div class="text-truncate" style="font-size: 12px; color: #a0a0a0">
-                {{ me?.role === 'admin' ? t('users.admin') : t('users.user') }}
-              </div>
-            </div>
-            <v-menu v-model="menu" location="top" offset="8">
+          <div class="d-flex align-center" :class="rail ? 'justify-center' : 'pl-4 pr-2'">
+            <!-- rail: el avatar se centra y abre el menú él solo -->
+            <v-menu v-if="rail" v-model="menu" location="top" offset="8">
               <template #activator="{ props }">
-                <v-btn v-bind="props" variant="text" size="small">
-                  <EllipsisVertical :size="16" />
-                </v-btn>
+                <v-avatar v-bind="props" size="32" color="primary" rounded="lg"
+                          style="cursor: pointer">
+                  <v-icon size="20">mdi-account</v-icon>
+                </v-avatar>
               </template>
               <v-list density="compact" min-width="180">
                 <v-list-item prepend-icon="mdi-translate"
@@ -147,6 +138,34 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                              @click="logout" />
               </v-list>
             </v-menu>
+            <template v-else>
+              <v-avatar size="32" color="primary" rounded="lg">
+                <v-icon size="20">mdi-account</v-icon>
+              </v-avatar>
+              <div class="ml-3 flex-grow-1" style="min-width: 0">
+                <div class="text-truncate" style="font-size: 14px">
+                  {{ me?.username }}
+                </div>
+                <div class="text-truncate" style="font-size: 12px; color: #a0a0a0">
+                  {{ me?.role === 'admin' ? t('users.admin') : t('users.user') }}
+                </div>
+              </div>
+              <v-menu v-model="menu" location="top" offset="8">
+                <template #activator="{ props }">
+                  <v-btn v-bind="props" variant="text" size="small">
+                    <EllipsisVertical :size="16" />
+                  </v-btn>
+                </template>
+                <v-list density="compact" min-width="180">
+                  <v-list-item prepend-icon="mdi-translate"
+                               :title="locale === 'en' ? 'Español' : 'English'"
+                               @click="toggleLang" />
+                  <v-divider />
+                  <v-list-item prepend-icon="mdi-logout" :title="t('common.logout')"
+                               @click="logout" />
+                </v-list>
+              </v-menu>
+            </template>
           </div>
         </div>
       </template>
