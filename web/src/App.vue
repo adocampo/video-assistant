@@ -29,6 +29,38 @@
   backdrop-filter: blur(6px);
 }
 
+/* Textboxes estilo MA (valores extraídos de su CSS real):
+   fondo blanco al 5%, foco teñido de primario, radio 10px, borde #3d3d3d,
+   altura ~40px */
+.v-field {
+  border-radius: 10px !important;
+}
+.v-field--variant-outlined .v-field__outline__start {
+  border-radius: 10px 0 0 10px !important;
+}
+.v-field--variant-outlined .v-field__outline__end {
+  border-radius: 0 10px 10px 0 !important;
+}
+.v-field__field {
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+.v-field--focused .v-field__field {
+  background: rgba(3, 169, 244, 0.08) !important;
+}
+.v-field--variant-outlined:not(.v-field--focused) .v-field__outline {
+  color: #3d3d3d !important;
+  --v-field-border-opacity: 1 !important;
+}
+.v-field--variant-outlined {
+  --v-field-padding-top: 8px !important;
+  --v-field-padding-bottom: 8px !important;
+}
+.v-field__input {
+  min-height: 24px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
 /* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
    caja del snackbar es .v-snackbar__wrapper (no existe __surface) */
 .v-snackbar .v-snackbar__wrapper {

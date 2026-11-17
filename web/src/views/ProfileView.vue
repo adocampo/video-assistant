@@ -167,16 +167,16 @@ const avatarDirty = computed(() => !!me.value &&
         <div class="flex-grow-1 fields-col" style="min-width: 0">
           <div class="field-label">{{ t('profile.username') }}</div>
           <v-text-field :model-value="me?.username" readonly variant="outlined"
-                        density="comfortable" bg-color="grey-darken-4"
+                        density="comfortable"
                         hide-details="auto" class="mb-4" />
           <div class="field-label">{{ t('profile.displayName') }}</div>
           <v-text-field v-model="form.display_name" variant="outlined"
-                        density="comfortable" bg-color="grey-darken-4"
+                        density="comfortable"
                         hide-details="auto" />
           <div class="field-hint">{{ t('profile.optional') }}</div>
           <div class="field-label">{{ t('profile.role') }}</div>
           <v-text-field :model-value="roleLabel" readonly variant="outlined"
-                        density="comfortable" bg-color="grey-darken-4"
+                        density="comfortable"
                         hide-details="auto" />
           <v-alert v-if="error" type="error" density="compact" variant="tonal"
                    class="mt-4">
@@ -197,11 +197,11 @@ const avatarDirty = computed(() => !!me.value &&
       <v-card-text class="pt-2">
         <div class="field-label">{{ t('profile.password.new') }}</div>
         <v-text-field v-model="pwd.password" type="password" variant="outlined"
-                      density="comfortable" bg-color="grey-darken-4"
+                      density="comfortable"
                       hide-details="auto" />
         <div class="field-label mt-4">{{ t('profile.password.confirm') }}</div>
         <v-text-field v-model="pwd.confirm" type="password" variant="outlined"
-                      density="comfortable" bg-color="grey-darken-4"
+                      density="comfortable"
                       hide-details="auto" />
         <v-alert v-if="pwdError" type="error" density="compact" variant="tonal"
                  class="mt-4">
