@@ -5,10 +5,14 @@
 </template>
 
 <style>
-/* Estilo MA: botones en minúsculas (solo la primera letra) */
+/* Estilo MA: botones en minúsculas (solo la primera letra) y radio 8px
+   (shadcn rounded-md con --radius .625rem); los de icono siguen circulares */
 .v-btn {
   text-transform: none !important;
   letter-spacing: normal !important;
+}
+.v-btn:not(.v-btn--icon):not(.v-btn--icon-round) {
+  border-radius: 8px !important;
 }
 
 /* Dos únicos estados: habilitado (color del tema) y apagado (sin clic) */
