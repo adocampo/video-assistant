@@ -29,12 +29,30 @@
   backdrop-filter: blur(6px);
 }
 
-/* Toast estilo MA: verde menta con texto verde oscuro, auto-cierre */
-.va-toast .v-snackbar__surface {
+/* Toasts estilo MA: verde menta con texto verde oscuro y barrita de tiempo.
+   Se ataca la surface directamente (Vuetify mueve el class prop de sitio) */
+.v-snackbar .v-snackbar__surface,
+.v-snackbar__surface.va-toast {
   background: #e4f6e8 !important;
   color: #1e7d37 !important;
   border-radius: 8px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
   opacity: 1 !important;
+  position: relative;
+  overflow: hidden;
+}
+.toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: rgba(30, 125, 55, 0.55);
+  transform-origin: left;
+  animation: toast-progress 3s linear forwards;
+}
+@keyframes toast-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
 }
 </style>

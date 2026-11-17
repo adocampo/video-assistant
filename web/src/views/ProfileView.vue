@@ -148,6 +148,7 @@ const avatarDirty = computed(() => !!me.value &&
         <v-icon size="18">mdi-check-circle-outline</v-icon>
         <span>{{ snackbar.text }}</span>
       </div>
+      <div class="toast-progress"></div>
     </v-snackbar>
 
     <!-- Configuración de la cuenta -->
