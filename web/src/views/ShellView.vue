@@ -3,8 +3,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Clapperboard, Compass, Cpu, Database, EllipsisVertical, Folder, House,
-  Info, Palette, Search, Server, Settings, TvMinimal, Users,
+  Clapperboard, Compass, Cpu, Database, EllipsisVertical, Eye, EyeOff, Folder,
+  House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import VaLogo from '../components/VaLogo.vue'
@@ -83,6 +83,72 @@ const sections = [
 ]
 
 const toolbarIcon = computed(() => icons[route.meta.lucide])
+
+// --- modo edición de la barra lateral (como el "Menú de edición" de MA) ---
+const EDIT_KEY = 'va-sidebar'
+const editMode = ref(false)
+const renameDialog = ref(false)
+const renameTarget = ref('')
+const renameValue = ref('')
+
+function emptyCfg() { return { sections: {}, items: {} } }
+function loadCfg() {
+  try {
+    return { ...emptyCfg(), ...JSON.parse(localStorage.getItem(EDIT_KEY)) }
+  } catch {
+    return emptyCfg()
+  }
+}
+const sidebarCfg = ref(loadCfg())
+const draft = ref(emptyCfg())
+const cfg = computed(() => (editMode.value ? draft.value : sidebarCfg.value))
+
+function startEdit() {
+  rail.value = false
+  draft.value = JSON.parse(JSON.stringify(sidebarCfg.value))
+  draft.value.sections ??= {}
+  draft.value.items ??= {}
+  editMode.value = true
+}
+function cancelEdit() { editMode.value = false }
+function saveEdit() {
+  sidebarCfg.value = JSON.parse(JSON.stringify(draft.value))
+  localStorage.setItem(EDIT_KEY, JSON.stringify(sidebarCfg.value))
+  editMode.value = false
+}
+
+function itemCfg(to) { return cfg.value.items?.[to] || {} }
+function sectionCfg(key) { return cfg.value.sections?.[key] || {} }
+function itemLabel(item) { return itemCfg(item.to).title || t(item.title) }
+function sectionLabel(key) { return sectionCfg(key).label || t(key) }
+
+function visibleSections() {
+  return sections
+    .map(s => ({
+      ...s,
+      items: s.items.filter(i => editMode.value || !itemCfg(i.to).hidden),
+    }))
+    .filter(s => editMode.value || !sectionCfg(s.label).hidden)
+}
+
+function toggleItem(to) {
+  const it = (draft.value.items[to] ??= {})
+  it.hidden = !it.hidden
+}
+function toggleSection(key) {
+  const sec = (draft.value.sections[key] ??= {})
+  sec.hidden = !sec.hidden
+}
+function openRename(key) {
+  renameTarget.value = key
+  renameValue.value = sectionCfg(key).label || t(key)
+  renameDialog.value = true
+}
+function applyRename() {
+  const sec = (draft.value.sections[renameTarget.value] ??= {})
+  sec.label = renameValue.value.trim() || null
+  renameDialog.value = false
+}
 </script>
 
 <template>
@@ -99,20 +165,42 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
       <!-- SidebarGroup p-2 · label h-8 12px/500/70% · menu gap-4px ·
            button 36px p-2 gap-8 text-14 radius-6 icono 16 -->
       <div class="sidebar-groups">
-        <div v-for="section in sections" :key="section.label" class="group"
+        <div v-for="section in visibleSections()" :key="section.label" class="group"
              :class="{ 'is-rail': rail }">
-          <div v-if="!rail" class="group-label">{{ t(section.label) }}</div>
+          <div v-if="!rail" class="group-label">
+            <span :class="{ 'edit-hidden': editMode && sectionCfg(section.label).hidden }">
+              {{ sectionLabel(section.label) }}
+            </span>
+            <template v-if="editMode">
+              <span class="edit-act" :title="t('menu.rename')"
+                    @click="openRename(section.label)">
+                <SquarePen :size="15" />
+              </span>
+              <span class="edit-act" @click="toggleSection(section.label)">
+                <EyeOff v-if="sectionCfg(section.label).hidden" :size="15" />
+                <Eye v-else :size="15" />
+              </span>
+            </template>
+          </div>
           <div class="menu" :class="{ 'is-rail': rail }">
             <router-link v-for="item in section.items" :key="item.to" :to="item.to"
                          custom v-slot="{ navigate }">
-              <v-tooltip :text="t(item.title)" :disabled="!rail" location="right">
+              <v-tooltip :text="itemLabel(item)" :disabled="!rail || editMode"
+                         location="right">
                 <template #activator="{ props: tip }">
                   <div v-bind="tip" class="menu-btn"
-                       :class="{ active: isActive(item.to) }" @click="navigate">
+                       :class="{ active: isActive(item.to) && !editMode,
+                                 'edit-hidden': editMode && itemCfg(item.to).hidden }"
+                       @click="editMode ? null : navigate">
                     <component :is="icons[item.icon]" :size="16" />
-                    <span v-if="!rail" class="menu-label">{{ t(item.title) }}</span>
-                    <span v-if="item.badge && !rail" class="menu-shortcut">
+                    <span v-if="!rail" class="menu-label">{{ itemLabel(item) }}</span>
+                    <span v-if="item.badge && !rail && !editMode" class="menu-shortcut">
                       {{ item.badge }}
+                    </span>
+                    <span v-if="editMode && !rail" class="edit-act"
+                          @click.stop="toggleItem(item.to)">
+                      <EyeOff v-if="itemCfg(item.to).hidden" :size="15" />
+                      <Eye v-else :size="15" />
                     </span>
                   </div>
                 </template>
@@ -124,6 +212,15 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
 
       <template #append>
         <div class="pb-2">
+          <div v-if="editMode"
+               class="d-flex align-center justify-end pr-3 pb-1" style="gap: 6px">
+            <v-btn variant="text" size="small" @click="cancelEdit">
+              {{ t('common.cancel') }}
+            </v-btn>
+            <v-btn color="primary" variant="flat" size="small" @click="saveEdit">
+              {{ t('common.save') }}
+            </v-btn>
+          </div>
           <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">
             <v-btn icon variant="text" size="x-small" @click="rail = !rail">
               <v-icon size="20">mdi-dock-left</v-icon>
@@ -136,7 +233,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                 <UserAvatar v-bind="props" :user="me" :size="32"
                             style="cursor: pointer" />
               </template>
-              <UserMenuContent :me="me" @logout="logout"
+              <UserMenuContent :me="me" @logout="logout" @edit-menu="startEdit"
                                @close-menu="menu = false" />
             </v-menu>
             <template v-else>
@@ -155,7 +252,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
                     <EllipsisVertical :size="16" />
                   </v-btn>
                 </template>
-                <UserMenuContent :me="me" @logout="logout"
+                <UserMenuContent :me="me" @logout="logout" @edit-menu="startEdit"
                                  @close-menu="menu = false" />
               </v-menu>
             </template>
@@ -180,6 +277,26 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
         <router-view />
       </v-container>
     </v-main>
+
+    <!-- Diálogo: renombrar sección -->
+    <v-dialog v-model="renameDialog" max-width="380">
+      <v-card variant="flat" color="grey-darken-4" class="pa-2">
+        <v-card-title class="text-h6">{{ t('menu.rename') }}</v-card-title>
+        <v-card-text>
+          <v-text-field v-model="renameValue" variant="outlined"
+                        density="comfortable" autofocus hide-details="auto"
+                        @keyup.enter="applyRename" />
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" @click="renameDialog = false">
+            {{ t('common.cancel') }}
+          </v-btn>
+          <v-btn color="primary" @click="applyRename">
+            {{ t('common.save') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-layout>
 </template>
 
@@ -213,10 +330,26 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   height: 32px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 8px;
   font-size: 14px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.7);
+}
+/* modo edición: acciones a la derecha y elementos ocultos tachados */
+.edit-act {
+  margin-left: 10px;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.65;
+  cursor: pointer;
+}
+.group-label > span:first-child { flex: 1; }
+.menu-btn .edit-act { margin-left: auto; }
+.edit-act:hover { opacity: 1; }
+.edit-hidden {
+  text-decoration: line-through;
+  opacity: 0.45;
 }
 .menu {
   display: flex;

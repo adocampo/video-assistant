@@ -1,16 +1,20 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { LogOut, Settings } from 'lucide-vue-next'
+import { LogOut, Settings, SquarePen } from 'lucide-vue-next'
 import UserAvatar from './UserAvatar.vue'
 
 defineProps({ me: Object })
-const emit = defineEmits(['close-menu'])
+const emit = defineEmits(['close-menu', 'edit-menu'])
 const { t } = useI18n()
 const router = useRouter()
 
 function goProfile() {
   router.push('/profile')
+  emit('close-menu')
+}
+function goEdit() {
+  emit('edit-menu')
   emit('close-menu')
 }
 </script>
@@ -28,6 +32,10 @@ function goProfile() {
     <div class="um-item" @click="goProfile">
       <Settings :size="18" />
       <span>{{ t('menu.profile') }}</span>
+    </div>
+    <div class="um-item" @click="goEdit">
+      <SquarePen :size="18" />
+      <span>{{ t('menu.editMenu') }}</span>
     </div>
     <div class="um-divider" />
     <div class="um-item" @click="emit('logout')">

@@ -5,6 +5,8 @@
   },
   "common": {
     "logout": "Salir",
+    "save": "Guardar",
+    "cancel": "Cancelar",
     "back": "Volver",
     "language": "Idioma",
     "theme": "Tema",
@@ -104,7 +106,7 @@
     "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
     "motto": "Music Assistant es a la música lo que Video Assistant quiere ser al vídeo."
   },
-  "menu": { "profile": "Perfil", "language": "Idioma" },
+  "menu": { "profile": "Perfil", "editMenu": "Menú de edición", "rename": "Renombrar sección", "language": "Idioma" },
   "profile": {
     "title": "Perfil",
     "account": { "title": "Configuración de la cuenta", "desc": "Gestiona la información y la configuración de tu perfil." },
