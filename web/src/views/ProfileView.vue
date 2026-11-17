@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
+import UserAvatar from '../components/UserAvatar.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -138,10 +139,7 @@ const roleLabel = computed(() =>
       <v-card-text class="d-flex account-body">
         <div class="avatar-col">
           <div style="position: relative">
-            <v-avatar :size="96" color="primary" rounded="circle"
-                      :image="me?.avatar_url || undefined">
-              <v-icon v-if="!me?.avatar_url" size="48">mdi-account</v-icon>
-            </v-avatar>
+            <UserAvatar :user="me" :size="96" circle />
             <button class="cam-btn" :title="t('profile.avatar.title')"
                     @click="openAvatarDialog">
               <v-icon size="15">mdi-camera</v-icon>

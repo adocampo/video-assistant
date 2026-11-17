@@ -9,6 +9,7 @@ import {
 import { api } from '../lib/api'
 import { setLocale } from '../i18n'
 import VaLogo from '../components/VaLogo.vue'
+import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
 
 const { t, locale } = useI18n()
@@ -137,20 +138,14 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
             <!-- rail: el avatar se centra y abre el menú él solo -->
             <v-menu v-if="rail" v-model="menu" location="top" offset="8">
               <template #activator="{ props }">
-                <v-avatar v-bind="props" size="32" color="primary" rounded="lg"
-                          :image="me?.avatar_url || undefined"
-                          style="cursor: pointer">
-                  <v-icon v-if="!me?.avatar_url" size="20">mdi-account</v-icon>
-                </v-avatar>
+                <UserAvatar v-bind="props" :user="me" :size="32"
+                            style="cursor: pointer" />
               </template>
               <UserMenuContent :me="me" @lang="toggleLang" @logout="logout"
                                @close-menu="menu = false" />
             </v-menu>
             <template v-else>
-              <v-avatar size="32" color="primary" rounded="lg"
-                        :image="me?.avatar_url || undefined">
-                <v-icon v-if="!me?.avatar_url" size="20">mdi-account</v-icon>
-              </v-avatar>
+              <UserAvatar :user="me" :size="32" />
               <div class="ml-3 flex-grow-1" style="min-width: 0">
                 <div class="text-truncate" style="font-size: 14px">
                   {{ me?.display_name || me?.username }}
@@ -174,18 +169,18 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
       </template>
     </v-navigation-drawer>
 
-    <!-- Toolbar de MA: 55px, icono 20 + título 1rem/500 (+ subtítulo), borde #3d3d3d -->
-    <div class="va-toolbar">
-      <component :is="toolbarIcon" v-if="toolbarIcon" :size="20" />
-      <div class="va-toolbar-heading">
-        <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
-        <span v-if="$route.meta.subKey" class="va-toolbar-sub">
-          {{ t($route.meta.subKey) }}
-        </span>
-      </div>
-    </div>
-
     <v-main>
+      <!-- Toolbar de MA: 55px sticky, icono 20 + título 1rem/500 + subtítulo.
+           Vive dentro de v-main para heredar el offset del drawer -->
+      <div class="va-toolbar">
+        <component :is="toolbarIcon" v-if="toolbarIcon" :size="20" />
+        <div class="va-toolbar-heading">
+          <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
+          <span v-if="$route.meta.subKey" class="va-toolbar-sub">
+            {{ t($route.meta.subKey) }}
+          </span>
+        </div>
+      </div>
       <v-container class="py-4" fluid>
         <router-view />
       </v-container>
@@ -284,10 +279,7 @@ const toolbarIcon = computed(() => icons[route.meta.lucide])
   /* fijo arriba: al hacer scroll el contenido pasa por debajo */
   position: sticky;
   top: 0;
-  z-index: 5;
-  /* el drawer es fijo: desplazamos el toolbar con la variable de v-layout */
-  margin-left: var(--v-layout-left, 0px);
-  transition: margin-left 0.2s;
+  z-index: 4;
 }
 .va-toolbar-heading {
   display: flex;

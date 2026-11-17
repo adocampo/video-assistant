@@ -1,6 +1,7 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import UserAvatar from './UserAvatar.vue'
 
 defineProps({ me: Object })
 const emit = defineEmits(['lang', 'logout', 'close-menu'])
@@ -17,10 +18,7 @@ function goProfile() {
   <v-list density="compact" min-width="230">
     <v-list-item>
       <template #prepend>
-        <v-avatar size="40" color="primary" rounded="lg"
-                  :image="me?.avatar_url || undefined">
-          <v-icon v-if="!me?.avatar_url" size="24">mdi-account</v-icon>
-        </v-avatar>
+        <UserAvatar :user="me" :size="40" />
       </template>
       <v-list-item-title class="font-weight-medium">
         {{ me?.display_name || me?.username }}
