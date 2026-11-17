@@ -13,13 +13,13 @@ const form = ref({ display_name: '', avatar_url: '' })
 const pwd = ref({ password: '', confirm: '' })
 const sessions = ref([])
 const tokens = ref([])
-const fresh = ref([]) // tokens recién creados (se muestran una vez cada uno)
 
 const avatarDialog = ref(false)
 const avatarUrl = ref('')
 const avatarBroken = ref(false)
 const tokenDialog = ref(false)
 const tokenName = ref('')
+const tokenShown = ref(null) // { name, token } recién creado
 const snackbar = ref({ show: false, text: '' })
 const error = ref('')
 const pwdError = ref('')
@@ -103,13 +103,10 @@ async function deleteSession(s) {
 async function createToken() {
   const res = await api.post('/api/auth/tokens', { name: tokenName.value })
   tokens.value = await api.get('/api/auth/tokens')
-  fresh.value.unshift({ key: res.id, name: res.name, token: res.token })
   tokenDialog.value = false
   tokenName.value = ''
-}
-
-function dismissToken(key) {
-  fresh.value = fresh.value.filter((f) => f.key !== key)
+  tokenShown.value = { name: res.name, token: res.token }
+  notify(t('profile.tokens.createdToast'))
 }
 
 async function deleteToken(id) {
@@ -137,9 +134,12 @@ const avatarDirty = computed(() => !!me.value &&
 
 <template>
   <div>
-    <v-snackbar v-model="snackbar.show" timeout="2500" color="primary"
-                location="bottom right">
-      {{ snackbar.text }}
+    <v-snackbar v-model="snackbar.show" timeout="3000" location="bottom right"
+                class="va-toast">
+      <div class="d-flex align-center" style="gap: 8px">
+        <v-icon size="18">mdi-check-circle-outline</v-icon>
+        <span>{{ snackbar.text }}</span>
+      </div>
     </v-snackbar>
 
     <!-- Configuración de la cuenta -->
@@ -247,18 +247,6 @@ const avatarDirty = computed(() => !!me.value &&
         </v-btn>
       </div>
       <v-card-text>
-        <v-alert v-for="f in fresh" :key="f.key" type="info" variant="tonal"
-                 class="mb-4" closable @click:close="dismissToken(f.key)">
-          <div class="mb-1">
-            {{ t('profile.tokens.createdMsg') }}
-            <span class="font-weight-medium">{{ f.name }}</span>:
-          </div>
-          <div class="d-flex align-center gap-2">
-            <code style="word-break: break-all">{{ f.token }}</code>
-            <v-btn icon="mdi-content-copy" size="x-small" variant="text"
-                   @click="copyToken(f.token)" />
-          </div>
-        </v-alert>
         <div v-for="tk in tokens" :key="tk.id" class="va-row">
           <v-icon class="mr-4" color="grey-lighten-1" size="26">mdi-key-variant</v-icon>
           <div class="flex-grow-1" style="min-width: 0">
@@ -330,6 +318,35 @@ const avatarDirty = computed(() => !!me.value &&
           <v-btn color="primary" variant="flat" :disabled="!tokenName"
                  @click="createToken">
             {{ t('profile.tokens.create') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Diálogo: token recién creado (se muestra una sola vez) -->
+    <v-dialog :model-value="!!tokenShown" max-width="520"
+              @update:model-value="v => { if (!v) tokenShown = null }">
+      <v-card variant="flat" color="grey-darken-4" class="pa-2">
+        <div class="d-flex align-center">
+          <v-card-title class="flex-grow-1 text-center text-h6">
+            {{ tokenShown?.name }}
+          </v-card-title>
+          <v-btn icon="mdi-close" variant="text" size="small"
+                 @click="tokenShown = null" />
+        </div>
+        <v-card-text>
+          <div class="mb-3">{{ t('profile.tokens.createdMsg') }}</div>
+          <div class="token-box d-flex align-center" style="gap: 10px">
+            <code class="flex-grow-1"
+                  style="word-break: break-all">{{ tokenShown?.token }}</code>
+            <v-btn icon="mdi-content-copy" variant="text" size="small"
+                   @click="copyToken(tokenShown?.token)" />
+          </div>
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn color="primary" variant="flat"
+                 @click="tokenShown = null">
+            {{ t('profile.tokens.close') }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -415,5 +432,13 @@ const avatarDirty = computed(() => !!me.value &&
   border-radius: 10px;
   padding: 14px 16px;
   margin-bottom: 10px;
+}
+
+/* caja del token recién creado */
+.token-box {
+  background: #1b1b1b;
+  border: 1px solid #3d3d3d;
+  border-radius: 8px;
+  padding: 10px 14px;
 }
 </style>

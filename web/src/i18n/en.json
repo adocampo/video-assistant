@@ -119,7 +119,7 @@
     "avatar": { "title": "Change avatar", "desc": "Enter the URL of the avatar image", "url": "Avatar URL", "hint": "Enter the URL of the avatar image", "broken": "The image could not be loaded, check the URL", "cancel": "Cancel", "save": "Save changes" },
     "password": { "title": "Change password", "desc": "Update your account password", "new": "New password", "confirm": "Confirm password", "update": "Update password", "mismatch": "Passwords do not match", "updated": "Password updated" },
     "sessions": { "title": "Active sessions", "desc": "Review and manage your active sessions.", "created": "Created", "expires": "Expires", "current": "current", "revoke": "End session" },
-    "tokens": { "title": "Long-lived access tokens", "desc": "Create and manage API tokens for external integrations.", "create": "Create new token", "name": "Token name", "created": "Created", "lastUsed": "Last used", "never": "never", "createdMsg": "Copy your token now — it will not be shown again:", "revoke": "Delete token" }
+    "tokens": { "title": "Long-lived access tokens", "desc": "Create and manage API tokens for external integrations.", "create": "Create new token", "name": "Token name", "created": "Created", "lastUsed": "Last used", "never": "never", "createdMsg": "Copy your access token. It will not be shown again.", "createdToast": "Token created successfully.", "close": "Close", "revoke": "Delete token" }
   },
   "login": {
     "local": "Local",
