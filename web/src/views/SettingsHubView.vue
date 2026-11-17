@@ -1,7 +1,8 @@
 <script setup>
-import { ref } from 'vue'
+import { onUnmounted, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from '../components/SettingsCard.vue'
+import { toolbarAction } from '../lib/toolbar'
 
 const { t } = useI18n()
 const view = ref(localStorage.getItem('va-settings-view') || 'grid')
@@ -10,6 +11,16 @@ function toggleView() {
   view.value = view.value === 'grid' ? 'list' : 'grid'
   localStorage.setItem('va-settings-view', view.value)
 }
+
+// el botón de vista vive en el toolbar, arriba a la derecha
+watchEffect(() => {
+  toolbarAction.value = {
+    icon: view.value === 'grid' ? 'mdi-view-list-outline' : 'mdi-view-grid-outline',
+    title: view.value === 'grid' ? t('settings.viewList') : t('settings.viewGrid'),
+    onClick: toggleView,
+  }
+})
+onUnmounted(() => { toolbarAction.value = null })
 
 const cards = [
   { key: 'sources', icon: 'mdi-database-import', color: '#2979ff', to: '/settings/sources' },
@@ -25,14 +36,7 @@ const cards = [
 
 <template>
   <div>
-    <div class="d-flex align-center mb-5">
-      <h2 class="text-h5">{{ t('settings.title') }}</h2>
-      <v-spacer />
-      <v-btn icon variant="text" :title="view === 'grid' ? t('settings.viewList') : t('settings.viewGrid')"
-             @click="toggleView">
-        <v-icon>{{ view === 'grid' ? 'mdi-view-list-outline' : 'mdi-view-grid-outline' }}</v-icon>
-      </v-btn>
-    </div>
+    <h2 class="text-h5 mb-5">{{ t('settings.title') }}</h2>
 
     <v-row v-if="view === 'grid'">
       <v-col v-for="c in cards" :key="c.key" cols="12" sm="6" md="4">

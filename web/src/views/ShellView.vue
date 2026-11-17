@@ -7,6 +7,7 @@ import {
   House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { toolbarAction } from '../lib/toolbar'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -272,6 +273,11 @@ function applyRename() {
             {{ t($route.meta.subKey) }}
           </span>
         </div>
+        <v-spacer />
+        <v-btn v-if="toolbarAction" icon variant="text"
+               :title="toolbarAction.title" @click="toolbarAction.onClick">
+          <v-icon>{{ toolbarAction.icon }}</v-icon>
+        </v-btn>
       </div>
       <v-container class="py-4" fluid>
         <router-view />
