@@ -52,8 +52,8 @@
   --v-field-border-opacity: 1 !important;
 }
 .v-field--variant-outlined {
-  --v-field-padding-top: 8px !important;
-  --v-field-padding-bottom: 8px !important;
+  --v-field-padding-top: 12px !important;
+  --v-field-padding-bottom: 12px !important;
 }
 .v-field__input {
   min-height: 24px !important;
