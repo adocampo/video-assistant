@@ -191,7 +191,7 @@ function applyRename() {
                   <div v-bind="tip" class="menu-btn"
                        :class="{ active: isActive(item.to) && !editMode,
                                  'edit-hidden': editMode && itemCfg(item.to).hidden }"
-                       @click="editMode ? null : navigate">
+                       @click="editMode || navigate()">
                     <component :is="icons[item.icon]" :size="16" />
                     <span v-if="!rail" class="menu-label">{{ itemLabel(item) }}</span>
                     <span v-if="item.badge && !rail && !editMode" class="menu-shortcut">
