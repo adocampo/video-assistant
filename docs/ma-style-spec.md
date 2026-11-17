@@ -32,8 +32,19 @@ VA replica estos valores en `ShellView.vue`, `vuetify.js` y `SettingsCard.vue`.
 
 ## Toolbar de contenido
 
-- Altura **56px** (`h-14`), `px-4`, `gap-3` (12px), borde inferior `#3d3d3d`,
-  icono 20px + título 16px/500.
+- Altura **55px**, `px-4`, icono 20px + título **1rem/500** (gap 10px),
+  borde inferior `#3d3d3d`.
+
+## Iconos: MA usa LUCIDE en la sidebar (no MDI)
+
+Config real (`Default-*.js`): discover=`compass`, search=`search`,
+browse=`folder`, albums=`disc`, tracks=`music`, playlists=`list-music`,
+audiobooks=`book-audio`, radios=`radio`, genres=`layers`, party=`party-popper`,
+visualizer=`droplet`, settings=`settings`. VA replica los comunes con
+`lucide-vue-next` (16px en items, 20px en toolbar) y usa equivalentes para lo
+propio: movies=`clapperboard`, shows=`tv-minimal`, libraries=`database`,
+transcoding=`cpu`, homeassistant=`house`. El toggle del drawer sí es MDI
+(`mdi-page-layout-sidebar-left`).
 
 ## Notas
 
