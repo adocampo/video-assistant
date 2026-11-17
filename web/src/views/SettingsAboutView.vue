@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import DetailHeader from '../components/DetailHeader.vue'
 import VaLogo from '../components/VaLogo.vue'
 
 const { t } = useI18n()
@@ -14,7 +13,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-information" :title="t('settings.about.title')" />
     <v-card variant="outlined">
       <v-card-text class="d-flex flex-column align-center text-center py-8">
         <VaLogo :size="72" />

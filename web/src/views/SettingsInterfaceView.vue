@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
 import { setLocale } from '../i18n'
-import DetailHeader from '../components/DetailHeader.vue'
 
 const { t, locale } = useI18n()
 const theme = useTheme()
@@ -23,7 +22,6 @@ function pickTheme(th) {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-palette" :title="t('settings.interface.title')" />
     <v-card variant="outlined" class="mb-4">
       <v-card-title>{{ t('common.language') }}</v-card-title>
       <v-card-text>

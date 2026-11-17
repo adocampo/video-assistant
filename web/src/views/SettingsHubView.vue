@@ -36,7 +36,6 @@ const cards = [
 
 <template>
   <div>
-    <h2 class="text-h5 mb-5">{{ t('settings.title') }}</h2>
 
     <v-row v-if="view === 'grid'">
       <v-col v-for="c in cards" :key="c.key" cols="12" sm="6" md="4">

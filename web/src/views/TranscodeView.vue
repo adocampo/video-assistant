@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import DetailHeader from '../components/DetailHeader.vue'
 
 const { t } = useI18n()
 const health = ref(null)
@@ -13,7 +12,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-memory" :title="t('transcode.title')" />
     <v-row v-if="health">
       <v-col cols="12" sm="6" md="4">
         <v-card variant="tonal">

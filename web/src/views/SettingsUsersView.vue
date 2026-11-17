@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import DetailHeader from '../components/DetailHeader.vue'
 
 const { t } = useI18n()
 const users = ref(null)
@@ -19,7 +18,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-account-group" :title="t('settings.users.title')" />
     <v-alert v-if="denied" type="warning" variant="tonal">
       {{ t('users.notAllowed') }}
     </v-alert>

@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import DetailHeader from '../components/DetailHeader.vue'
 
 const { t } = useI18n()
 const sys = ref(null)
@@ -16,7 +15,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-server" :title="t('settings.system.title')" />
     <v-card v-if="sys" variant="outlined">
       <v-list lines="two">
         <v-list-item :title="t('system.version')" :subtitle="sys.version" />

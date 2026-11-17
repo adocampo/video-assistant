@@ -85,6 +85,12 @@ const sections = [
 
 const toolbarIcon = computed(() => icons[route.meta.lucide])
 
+// ¿Se puede volver atrás en el historial? (para la flecha del toolbar)
+const canBack = computed(() => {
+  void route.fullPath // reevaluar en cada navegación
+  return !!router.options.history.state.back
+})
+
 // --- modo edición de la barra lateral (como el "Menú de edición" de MA) ---
 const EDIT_KEY = 'va-sidebar'
 const editMode = ref(false)
@@ -274,6 +280,8 @@ function applyRename() {
           </span>
         </div>
         <v-spacer />
+        <v-btn v-if="canBack" icon="mdi-arrow-left" variant="text"
+               :title="t('common.back')" @click="router.back()" />
         <v-btn v-if="toolbarAction" icon variant="text"
                :title="toolbarAction.title" @click="toolbarAction.onClick">
           <v-icon>{{ toolbarAction.icon }}</v-icon>

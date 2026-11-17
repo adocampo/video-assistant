@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import DetailHeader from '../components/DetailHeader.vue'
 
 const { t } = useI18n()
 const status = ref(null)
@@ -13,7 +12,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <DetailHeader icon="mdi-home-automation" :title="t('ha.title')" />
     <template v-if="status">
       <v-alert v-if="!status.configured" type="warning" variant="tonal"
                :title="t('ha.notConfigured')">
