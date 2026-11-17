@@ -2,9 +2,12 @@
 
 > **Music Assistant es a la música lo que Video Assistant quiere ser al vídeo.**
 >
-> **Estado: v0.1 en producción** (desde 2026-11-17). El primer módulo —el proxy de
-> transcode— vive funcionando en `samael:8098` y ya se usa por voz desde el Echo
-> Show del despacho. Esto no es un boceto: hay código desplegado y en uso.
+> **Estado: v0.1 en producción** (desde 2026-11-17) y **v0.2 en desarrollo**. El
+> primer módulo —el proxy de transcode— vive funcionando en `samael:8098` y ya
+> se usa por voz desde el Echo Show del despacho. La v0.2 (servidor con interfaz
+> web, auth y fuentes) tiene el esqueleto F0 funcionando en el repo: FastAPI +
+> SQLite + SPA Vue, con el `/transcode` heredado intacto y verificado contra
+> Plex real.
 
 Un agregador de vídeo con **perfiles de reproductor**: conoce qué traga cada
 pantalla y prepara el stream a medida por servidor (audio por idioma, subtítulos
@@ -45,12 +48,36 @@ curl -D- -o peli.ts "http://192.168.1.100:8098/transcode?src=<url-encoded-plex-u
 
 Endpoints, parámetros y respuestas: [`docs/architecture.md`](docs/architecture.md).
 
+## Desarrollo (v0.2)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e .
+(cd web && npm install && npm run build)          # SPA → va/static
+VA_DATA_DIR=/tmp/va SUBCACHE=/tmp/va/subcache \
+  .venv/bin/python -m uvicorn va.server:app --port 8099
+# → http://localhost:8099 (first-run: crea el admin)
+```
+
+`VA_HA_URL` + `VA_HA_TOKEN` activan el login con PAT de HA y el control de
+reproductores. La API vive en `/api/*` (OpenAPI en `/docs`); `/transcode` y
+`/health` mantienen el contrato v0.1 sin auth (LAN) para el script de HA.
+
 ## Estructura
 
 ```
 video-assistant/
 ├── README.md                 ← estás aquí
-├── transcode-proxy/          ← el servicio (app.py, Dockerfile, docker-compose.yml)
+├── va/                       ← servidor v0.2 (FastAPI)
+│   ├── server.py             ← app: /api/* + SPA + /transcode heredado
+│   ├── auth.py               ← usuarios locales (argon2) + PAT de HA
+│   ├── ha.py                 ← cliente websocket HA (auth/current_user, call_service)
+│   ├── db.py                 ← SQLite/SQLModel: usuarios, fuentes, librerías, reproductores
+│   ├── routers/auth.py       ← /api/auth: setup, login, login/ha, me, logout
+│   └── transcode/            ← el proxy v0.1 absorbido como módulo (core + router)
+├── web/                      ← SPA Vue 3 + Vuetify (build → va/static)
+├── transcode-proxy/          ← el servicio v0.1 desplegado (se retira al activar la v0.2)
+├── Dockerfile                ← imagen única: SPA + FastAPI + ffmpeg
+├── docker-compose.yml        ← despliegue en samael (host network + GPU)
 └── docs/
     ├── architecture.md       ← endpoints, diseño, decisiones técnicas
     ├── plex-api.md           ← todo lo que duele de la API de Plex 1.43 (lecciones duras)

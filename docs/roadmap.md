@@ -9,6 +9,27 @@
 - ✅ Integración script↔proxy (direct-play vs proxy, `audio`/`subs` por idioma).
 - ✅ Caché de subtítulos no bloqueante + preferencia de subs completos sobre forzados.
 
+## v0.2 — servidor con interfaz (en curso)
+
+Plan completo en la conversación de diseño (no forkear Music Assistant: su core
+es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
+
+- ✅ **F0 esqueleto**: FastAPI + SQLite + auth (usuarios locales argon2 + login
+  con PAT de HA vía `auth/current_user`) + SPA Vue/Vuetify + transcode-proxy
+  absorbido como módulo (`va/transcode/`). Verificado e2e contra Plex real
+  (X-Audio-Lang/X-Audio-Matched/X-Subs intactos). Pendiente: desplegar en
+  samael (apagar el contenedor proxy-viejo al activar este).
+- 🔜 **F1 fuentes**: Plex por pin flow (`MyPlexPinLogin`, token de cuenta),
+  listar librerías y añadir/quitar de VA, navegación con pósters, detalle con
+  pistas de audio/subtítulos.
+- **F2 reproducción TECHO5**: registro de reproductores, direct-play vs proxy
+  desde la web, control vía HA (`call_service` ESPHome), "reproduciendo ahora".
+- **F3 navegador-reproductor + resume**: perfil browser (fMP4, audio→AAC),
+  `<video>` en la SPA, parámetro `start=` en el proxy, scrobble y resume points
+  vía `/:/timeline` de Plex, fila "Seguir viendo".
+- **F4**: reproductores gestionables por UI + descubrimiento HA, OAuth2 con HA,
+  custom component (media_source para Assist), más fuentes.
+
 ## Corto plazo (lo siguiente natural)
 
 ### Fase B — panel táctil «Cine» en el Show (dashcast)

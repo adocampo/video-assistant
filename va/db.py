@@ -1,0 +1,110 @@
+"""Modelos y motor SQLite (SQLModel)."""
+from datetime import datetime, timezone
+
+from sqlmodel import Session, SQLModel, Field, create_engine
+
+from . import config
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+engine = create_engine(
+    f"sqlite:///{config.DB_PATH}",
+    connect_args={"check_same_thread": False},
+)
+
+
+def init_db() -> None:
+    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SQLModel.metadata.create_all(engine)
+
+
+def get_session():
+    """Dependencia FastAPI: sesión de BD por petición."""
+    with Session(engine) as session:
+        yield session
+
+
+# --- modelos ---
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(index=True, unique=True)
+    # None en usuarios creados solo-vía-HA (sin contraseña local)
+    password_hash: str | None = None
+    role: str = "user"  # admin | user
+    ha_user_id: str | None = Field(default=None, index=True)
+    ha_name: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuthSession(SQLModel, table=True):
+    """Sesión de navegador: token aleatorio en cookie httpOnly."""
+    __tablename__ = "auth_sessions"
+
+    token: str = Field(primary_key=True)
+    user_id: int = Field(index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+
+
+class Source(SQLModel, table=True):
+    """Una fuente de contenido conectada (Plex por ahora)."""
+    __tablename__ = "sources"
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = "plex"
+    name: str
+    # JSON: {baseurl, token, client_id, ...}. En LAN y sin secretos de terceros:
+    # se guarda en claro; cifrar queda para cuando haya exposición exterior.
+    config_json: str = "{}"
+    enabled: bool = True
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Library(SQLModel, table=True):
+    """Librería de una fuente, con el flag de "añadida a VA"."""
+    __tablename__ = "libraries"
+
+    id: int | None = Field(default=None, primary_key=True)
+    source_id: int = Field(index=True)
+    source_key: str  # ratingKey de la sección en Plex
+    title: str
+    kind: str  # movie | show | ...
+    added: bool = False
+    sort_order: int = 0
+
+
+class Player(SQLModel, table=True):
+    """Reproductor registrado (TECHO5 hardcodeado en v0.2, gestionable luego)."""
+    __tablename__ = "players"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    kind: str  # techo5 | browser | dlna | ...
+    # JSON: capacidades (codecs, maxh, subs quemados...) → ver players/base.py
+    profile_json: str = "{}"
+    config_json: str = "{}"
+    builtin: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PlaybackSession(SQLModel, table=True):
+    """Historial/sesión viva de reproducción."""
+    __tablename__ = "playback_sessions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    player_id: int = Field(index=True)
+    source_id: int | None = None
+    item_ref: str  # ej. "plex:<ratingKey>"
+    title: str = ""
+    started_at: datetime = Field(default_factory=utcnow)
+    state: str = "playing"  # playing | stopped | done
+    via_proxy: bool = False
+    stream_url: str = ""
+    position_s: int = 0
