@@ -1,0 +1,76 @@
+# Roadmap
+
+## Hecho (2026-11-17)
+
+- ✅ **Fase A — voz**: `script.plex_a_despacho` expuesto a Assist; Mephisto rellena
+  campos (librería, título, audio, subs) del lenguaje natural.
+- ✅ **Fase C — transcode-proxy v0.1**: módulo 1 del Video Assistant, en
+  producción en `samael:8098`. Ver `architecture.md`.
+- ✅ Integración script↔proxy (direct-play vs proxy, `audio`/`subs` por idioma).
+- ✅ Caché de subtítulos no bloqueante + preferencia de subs completos sobre forzados.
+
+## Corto plazo (lo siguiente natural)
+
+### Fase B — panel táctil «Cine» en el Show (dashcast)
+- Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
+- Vista «Cine» pensada para la pantalla del Show (botones por librería, estado,
+  después rejilla de pósters vía API de Plex → cada toque lanza el script).
+- Modo *streamed* del Show (ahora está en Tessera; Tessera queda para idle/reloj).
+- `dashboard_show` para abrir el panel por voz («abre el panel de pelis»).
+- Nota: el Media browser nativo de HA **no** verá Plex nunca (sin media_source de
+  Plex y DLNA muerto) — el panel «Cine» a medida es el camino, no un apaño.
+
+### Fase D — YouTube por voz (primer proveedor extra)
+- `yt-dlp` en el propio proxy: `GET /youtube/search?q=` + `/youtube/play?id=`
+  → URL h264 directa → `play_video`. Sin DRM, sin transcode casi nunca.
+- Advertencia permanente: yt-dlp es carrera de mantenimiento (actualizar el
+  contenedor cuando Google cambie algo). Twitch: sin OAuth la calidad va capada.
+
+###series por voz
+- Añadir librerías `show` (TV Shows=2, Dibujos Animados=18, Series Anime=22,
+  Series Documentales=3) al script: elegir serie → último episodio sin ver /
+  SxxExx. Mismo mecanismo de proxy (el ratingKey del episodio funciona igual).
+
+### Calidad de vida
+- Que el script **devuelva texto** («Reproduciendo X (Y) vía proxy con subs es»)
+  para que Mephisto narre bien en vez de alucinar «no lo he encontrado».
+- Cron nocturno de pre-calentamiento de subs para las últimas añadidas.
+- `mem_limit` en los contenedores de samael + decidir la VM `haos` (ver operations.md).
+
+## v0.2 — extraer a servicio real «video-assistant»
+
+Cuando haya 2+ proveedores (Plex + YouTube), el proxy deja de ser un script
+mono-archivo y pasa a:
+
+```
+video-assistant/
+├── va/
+│   ├── providers/        plex.py, youtube.py, (jellyfin.py, local.py…)
+│   │     cada provider: search(q) → [Item{ref, título, streams, directo?}]
+│   │                    resolve(ref, player_profile) → ffmpeg spec
+│   ├── players.py        perfiles: techo5_show (h264/aac/720/subs-quemados), dmr, genérico
+│   ├── subs.py           extracción + caché (hoy en app.py)
+│   └── server.py         /search /stream /health
+└── tests/
+```
+
+- `/search` unificado (qué proveedor tiene qué, preferir directo sobre proxy)
+  — el Jinja del script HA se simplifica a una llamada.
+- Tests de selección (streamType/index/idiomas/forced) con fixtures JSON reales
+  — hoy todo eso se verificó a mano contra el servidor.
+- Mantener compatibilidad del endpoint `/transcode` actual (el script HA lo usa).
+
+## v1.0 — integración custom de HA (el sueño MA-style)
+
+- Custom component que registra un **media_source** propio: «Video Assistant»
+  aparece en el Media browser con sus fuentes por proveedor (como hace Music
+  Assistant), navegable también en modo streamed del Show.
+- Posible `media_player` virtual «Despacho Cine» que envuelva play/stop del ESPHome.
+- Instalar vía **Marketplace como repo personalizado** (HACS no existe en 2026.x;
+  websocket `marketplace/repositories/add` + `marketplace/repository/install`).
+
+## No contar con esto
+
+- DRM (Netflix/Disney/HBO/Prime): imposible por diseño. El VA cubre no-DRM.
+- PGS quemado: no (bitmap). Si algún día aprieta, overlay de PNG con filter_complex, qué asco.
+- Plex transcodificando para clientes anónimos: no lo va a hacer (probado 4 vías).
