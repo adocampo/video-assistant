@@ -20,10 +20,13 @@
   box-shadow: none !important;
 }
 
-/* Diálogos estilo MA: fondo de la página desenfocado detrás */
+/* Diálogos estilo MA: fondo de la página desenfocado detrás.
+   Ojo: el scrim de Vuetify trae opacity < 1 y Firefox entonces ignora
+   backdrop-filter; hay que forzarlo a 1 con fondo translúcido propio */
 .v-dialog > .v-overlay__scrim {
-  backdrop-filter: blur(5px);
-  background: rgba(0, 0, 0, 0.45);
+  opacity: 1 !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: blur(6px);
 }
 
 /* Toast estilo MA: verde clarito, auto-cierre */
