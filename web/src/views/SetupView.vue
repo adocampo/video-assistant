@@ -37,16 +37,19 @@ async function submit() {
         </div>
       </div>
       <v-card elevation="8" rounded="lg">
-        <v-card-text class="pt-4">
+        <v-card-text class="pa-8">
           <v-form @submit.prevent="submit">
-            <v-text-field v-model="form.username" :label="t('login.username')"
-                          variant="outlined" density="comfortable" autofocus />
-            <v-text-field v-model="form.password" :label="t('login.password')"
-                          type="password" variant="outlined"
-                          density="comfortable"
-                          :rules="[v => v.length >= 4 || 'min 4']" />
+            <div class="lf-label">{{ t('login.username') }}</div>
+            <v-text-field v-model="form.username" variant="outlined"
+                          density="comfortable" hide-details="auto"
+                          autofocus class="mb-4" />
+            <div class="lf-label">{{ t('login.password') }}</div>
+            <v-text-field v-model="form.password" type="password"
+                          variant="outlined" density="comfortable"
+                          hide-details="auto" />
             <v-btn type="submit" color="primary" block :loading="busy"
-                   :disabled="!form.username || form.password.length < 4">
+                   :disabled="!form.username || form.password.length < 4"
+                   class="mt-6">
               {{ t('setup.create') }}
             </v-btn>
           </v-form>
@@ -59,3 +62,10 @@ async function submit() {
     </v-container>
   </v-main>
 </template>
+
+<style scoped>
+.lf-label {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+</style>

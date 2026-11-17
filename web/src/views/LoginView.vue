@@ -46,7 +46,7 @@ async function submitHa() {
 <template>
   <v-main class="d-flex align-center justify-center"
           style="min-height: 100vh; background: #181818">
-    <v-container style="max-width: 440px">
+    <v-container style="max-width: 520px">
       <div class="text-center mb-6">
         <VaLogo :size="64" class="mx-auto" />
         <h1 class="text-h5 mt-3">{{ t('app.name') }}</h1>
@@ -55,23 +55,27 @@ async function submitHa() {
         </div>
       </div>
       <v-card elevation="8" rounded="lg">
-        <v-card-text class="pt-4">
+        <v-card-text class="pa-8">
           <v-tabs v-model="tab" block density="comfortable">
             <v-tab value="local">{{ t('login.local') }}</v-tab>
             <v-tab v-if="status.ha_login" value="ha">{{ t('login.ha') }}</v-tab>
           </v-tabs>
 
-          <v-window v-model="tab" class="mt-4">
+          <v-window v-model="tab" class="mt-6">
             <v-window-item value="local">
               <v-form @submit.prevent="submitLocal">
-                <v-text-field v-model="local.username" :label="t('login.username')"
-                              autocomplete="username" variant="outlined"
-                              density="comfortable" autofocus />
-                <v-text-field v-model="local.password" :label="t('login.password')"
+                <div class="lf-label">{{ t('login.username') }}</div>
+                <v-text-field v-model="local.username" autocomplete="username"
+                              variant="outlined" density="comfortable"
+                              hide-details="auto" autofocus class="mb-4" />
+                <div class="lf-label">{{ t('login.password') }}</div>
+                <v-text-field v-model="local.password"
                               type="password" autocomplete="current-password"
-                              variant="outlined" density="comfortable" />
+                              variant="outlined" density="comfortable"
+                              hide-details="auto" />
                 <v-btn type="submit" color="primary" block :loading="busy"
-                       :disabled="!local.username || !local.password">
+                       :disabled="!local.username || !local.password"
+                       class="mt-6">
                   {{ t('login.signIn') }}
                 </v-btn>
               </v-form>
@@ -82,11 +86,12 @@ async function submitHa() {
                 <div class="text-body-2 text-medium-emphasis mb-3">
                   {{ t('login.haHelp', { url: status.ha_url }) }}
                 </div>
-                <v-text-field v-model="pat" label="Token (eyJab...)"
-                              type="password" variant="outlined"
-                              density="comfortable" autofocus />
+                <div class="lf-label">Token (eyJab...)</div>
+                <v-text-field v-model="pat" type="password" variant="outlined"
+                              density="comfortable" hide-details="auto"
+                              autofocus />
                 <v-btn type="submit" color="primary" block :loading="busy"
-                       :disabled="pat.length < 10">
+                       :disabled="pat.length < 10" class="mt-6">
                   {{ t('login.signInHa') }}
                 </v-btn>
               </v-form>
@@ -102,3 +107,10 @@ async function submitHa() {
     </v-container>
   </v-main>
 </template>
+
+<style scoped>
+.lf-label {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+</style>
