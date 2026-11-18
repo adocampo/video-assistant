@@ -1,0 +1,376 @@
+"""Endpoints de fuentes de ficheros (local/NFS/CIFS) y Dispatcharr.
+
+Fuente = Source(kind=local|nfs|cifs|dispatcharr) con config_json:
+  local        {path}
+  nfs          {server, export, options}
+  cifs         {server, share, username, password, options}
+  dispatcharr  {url, username, password, token?}
+"""
+import json
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from .. import dispatcharr, fsutil
+from ..auth import require_user
+from ..db import Library, Source, User, get_session
+
+router = APIRouter(prefix="/api", tags=["sources"])
+
+FS_KINDS = ("local", "nfs", "cifs")
+
+
+def _cfg(s: Source) -> dict:
+    return json.loads(s.config_json or "{}")
+
+
+def _json(s: Source) -> dict:
+    cfg = _cfg(s)
+    if s.kind == "local":
+        sub = cfg.get("path", "")
+    elif s.kind == "nfs":
+        sub = f"{cfg.get('server')}:{cfg.get('export')}"
+    elif s.kind == "cifs":
+        sub = f"\\\\{cfg.get('server')}\\{cfg.get('share')}"
+    elif s.kind == "dispatcharr":
+        sub = cfg.get("url", "")
+    else:
+        sub = ""
+    return {"id": s.id, "kind": s.kind, "name": s.name, "sub": sub}
+
+
+def _get_source(db: Session, source_id: int, kind: str | None = None) -> Source:
+    s = db.get(Source, source_id)
+    if not s or (kind and s.kind != kind):
+        raise HTTPException(404, "fuente no encontrada")
+    return s
+
+
+def _fs_root(s: Source) -> Path:
+    cfg = _cfg(s)
+    if s.kind == "local":
+        root = Path(cfg["path"])
+        if not root.is_dir():
+            raise HTTPException(404, "la ruta local no existe")
+        return root
+    mp = fsutil.mount_point(s.id)
+    if not fsutil.is_mounted(mp):
+        # intento de remontaje perezoso
+        ok, err = mount_source(s)
+        if not ok:
+            raise HTTPException(502, f"montaje caído: {err}")
+    return mp
+
+
+def mount_source(s: Source) -> tuple[bool, str]:
+    cfg = _cfg(s)
+    mp = fsutil.mount_point(s.id)
+    if s.kind == "nfs":
+        return fsutil.mount_nfs(mp, cfg["server"], cfg["export"],
+                                cfg.get("options", ""))
+    if s.kind == "cifs":
+        return fsutil.mount_cifs(mp, cfg["server"], cfg["share"],
+                                 cfg.get("username", ""),
+                                 cfg.get("password", ""),
+                                 cfg.get("options", ""))
+    return True, ""
+
+
+# --- alta / baja ---
+
+class LocalIn(BaseModel):
+    name: str
+    path: str
+
+
+class NfsIn(BaseModel):
+    name: str
+    server: str
+    export: str
+    options: str = ""
+
+
+class CifsIn(BaseModel):
+    name: str
+    server: str
+    share: str
+    username: str = ""
+    password: str = ""
+    options: str = ""
+
+
+class DarrIn(BaseModel):
+    name: str
+    url: str
+    username: str
+    password: str
+
+
+def _add(db: Session, kind: str, name: str, cfg: dict) -> Source:
+    s = Source(kind=kind, name=name, config_json=json.dumps(cfg))
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return s
+
+
+@router.post("/sources/local")
+def add_local(payload: LocalIn, user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    p = Path(payload.path)
+    if not p.is_dir():
+        raise HTTPException(400, f"la ruta no existe: {payload.path}")
+    return _json(_add(db, "local", payload.name, {"path": str(p)}))
+
+
+@router.post("/sources/nfs")
+def add_nfs(payload: NfsIn, user: User = Depends(require_user),
+            db: Session = Depends(get_session)):
+    s = _add(db, "nfs", payload.name, payload.model_dump())
+    ok, err = mount_source(s)
+    if not ok:
+        db.delete(s)
+        db.commit()
+        raise HTTPException(400, f"no se pudo montar el NFS: {err}")
+    return _json(s)
+
+
+@router.post("/sources/cifs")
+def add_cifs(payload: CifsIn, user: User = Depends(require_user),
+             db: Session = Depends(get_session)):
+    s = _add(db, "cifs", payload.name, payload.model_dump())
+    ok, err = mount_source(s)
+    if not ok:
+        db.delete(s)
+        db.commit()
+        raise HTTPException(400, f"no se pudo montar el CIFS: {err}")
+    return _json(s)
+
+
+@router.post("/sources/dispatcharr")
+async def add_darr(payload: DarrIn, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    base = payload.url.rstrip("/")
+    try:
+        tok = await dispatcharr.get_token(base, payload.username, payload.password)
+    except httpx.HTTPError as e:
+        raise HTTPException(400, f"no se pudo autenticar en Dispatcharr: {e}")
+    return _json(_add(db, "dispatcharr", payload.name, {
+        "url": base, "username": payload.username,
+        "password": payload.password, "token": tok}))
+
+
+def _status(s: Source) -> str:
+    """Estado visible en la página de configuración de la fuente."""
+    cfg = _cfg(s)
+    if s.kind == "local":
+        return "ok" if Path(cfg.get("path", "")).is_dir() else "missing"
+    if s.kind in FS_KINDS:
+        return "mounted" if fsutil.is_mounted(fsutil.mount_point(s.id)) else "down"
+    return "ok"  # dispatcharr: el token se comprueba al editar
+
+
+def _safe_cfg(s: Source) -> dict:
+    return {k: v for k, v in _cfg(s).items() if k not in ("password", "token")}
+
+
+@router.get("/sources/{source_id}")
+def get_source(source_id: int, user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    s = _get_source(db, source_id)
+    if s.kind == "plex":
+        raise HTTPException(404, "fuente no encontrada")
+    return {**_json(s), "config": _safe_cfg(s), "status": _status(s)}
+
+
+class SourceUpdate(BaseModel):
+    name: str = ""
+    path: str | None = None
+    server: str | None = None
+    export: str | None = None
+    share: str | None = None
+    username: str | None = None
+    password: str | None = None  # vacío = mantener la actual
+    options: str | None = None
+    url: str | None = None
+
+
+@router.put("/sources/{source_id}")
+async def upd_source(source_id: int, payload: SourceUpdate,
+                     user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    from fastapi.concurrency import run_in_threadpool
+
+    s = _get_source(db, source_id)
+    if s.kind == "plex":
+        raise HTTPException(404, "fuente no encontrada")
+    new = _cfg(s)
+    if payload.name.strip():
+        s.name = payload.name.strip()
+
+    if s.kind == "local":
+        if payload.path is not None:
+            new["path"] = payload.path.strip()
+        if not Path(new.get("path", "")).is_dir():
+            raise HTTPException(400, f"la ruta no existe: {new.get('path')}")
+    elif s.kind == "nfs":
+        for k in ("server", "export", "options"):
+            if getattr(payload, k) is not None:
+                new[k] = getattr(payload, k).strip()
+    elif s.kind == "cifs":
+        for k in ("server", "share", "username", "options"):
+            if getattr(payload, k) is not None:
+                new[k] = getattr(payload, k).strip()
+        if payload.password:  # vacío = mantener la contraseña guardada
+            new["password"] = payload.password
+    elif s.kind == "dispatcharr":
+        if payload.url is not None:
+            new["url"] = payload.url.strip().rstrip("/")
+        if payload.username is not None:
+            new["username"] = payload.username.strip()
+        if payload.password:
+            new["password"] = payload.password
+        try:
+            new["token"] = await dispatcharr.get_token(
+                new.get("url", ""), new.get("username", ""),
+                new.get("password", ""))
+        except httpx.HTTPError as e:
+            raise HTTPException(400, f"no se pudo autenticar en Dispatcharr: {e}")
+
+    s.config_json = json.dumps(new)
+    db.commit()
+    db.refresh(s)
+
+    # NFS/CIFS: remontar con la config nueva (si falla, la fuente queda
+    # guardada y se reintentará al navegar; avisamos con el warning)
+    warning = ""
+    if s.kind in FS_KINDS:
+        await run_in_threadpool(fsutil.umount, fsutil.mount_point(s.id))
+        ok, err = await run_in_threadpool(mount_source, s)
+        if not ok:
+            warning = err
+    return {**_json(s), "config": _safe_cfg(s), "status": _status(s),
+            "warning": warning}
+
+
+@router.get("/sources")
+def list_sources(user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    kinds = (*FS_KINDS, "dispatcharr")
+    rows = db.exec(select(Source).where(Source.kind.in_(kinds))).all()  # type: ignore
+    return [_json(s) for s in rows]
+
+
+@router.delete("/sources/{source_id}")
+def del_source(source_id: int, user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    s = _get_source(db, source_id)
+    if s.kind in FS_KINDS:
+        fsutil.umount(fsutil.mount_point(s.id))
+    db.delete(s)
+    db.commit()
+    return {"ok": True}
+
+
+# --- navegación de ficheros ---
+
+@router.get("/fs/{source_id}/ls")
+def fs_ls(source_id: int, path: str = "",
+          user: User = Depends(require_user),
+          db: Session = Depends(get_session)):
+    s = _get_source(db, source_id)
+    if s.kind not in FS_KINDS:
+        raise HTTPException(400, "no es una fuente de ficheros")
+    root = _fs_root(s)
+    try:
+        entries = fsutil.ls(root, path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    parent = "/".join(path.strip("/").split("/")[:-1])
+    return {"path": path.strip("/"), "parent": parent, "entries": entries}
+
+
+# --- Dispatcharr ---
+
+async def _darr(s: Source) -> tuple[str, str]:
+    cfg = _cfg(s)
+    return cfg["url"], cfg["token"]
+
+
+async def _darr_refresh(db: Session, s: Source) -> str:
+    """El JWT de Dispatcharr caduca: pedir token nuevo con las credenciales
+    guardadas y persistirlo."""
+    cfg = _cfg(s)
+    tok = await dispatcharr.get_token(cfg["url"], cfg["username"],
+                                      cfg["password"])
+    cfg["token"] = tok
+    s.config_json = json.dumps(cfg)
+    db.commit()
+    return tok
+
+
+@router.get("/darr/{source_id}/channels")
+async def darr_channels(source_id: int, user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    s = _get_source(db, source_id, "dispatcharr")
+    base, tok = await _darr(s)
+    try:
+        return await dispatcharr.list_channels(base, tok)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 401:
+            try:
+                return await dispatcharr.list_channels(base,
+                                                       await _darr_refresh(db, s))
+            except httpx.HTTPError:
+                raise HTTPException(401, "sesión de Dispatcharr caducada "
+                                         "(revisa usuario/contraseña)")
+        raise HTTPException(502, f"Dispatcharr respondió {e.response.status_code}")
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Dispatcharr no responde: {e}")
+
+
+@router.get("/darr/{source_id}/logo/{logo_id}")
+async def darr_logo(source_id: int, logo_id: int,
+                    user: User = Depends(require_user),
+                    db: Session = Depends(get_session)):
+    s = _get_source(db, source_id, "dispatcharr")
+    base, tok = await _darr(s)
+    try:
+        r = await dispatcharr.get_logo(base, tok, logo_id)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 401:
+            raise HTTPException(404, "logo no disponible")
+        try:
+            r = await dispatcharr.get_logo(base, await _darr_refresh(db, s),
+                                           logo_id)
+        except httpx.HTTPError:
+            raise HTTPException(404, "logo no disponible")
+    except httpx.HTTPError:
+        raise HTTPException(404, "logo no disponible")
+    return Response(content=r.content,
+                    media_type=r.headers.get("content-type", "image/png"),
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# --- raíz unificada del explorador ---
+
+@router.get("/browse")
+def browse_root(user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    """Todo lo navegable: librerías Plex + fuentes de ficheros + Dispatcharr."""
+    out = []
+    for l in db.exec(select(Library)).all():
+        server = json.loads(l.config_json or "{}").get("server", "")
+        out.append({"kind": "library", "id": l.id, "title": l.title,
+                    "sub": server, "icon": "plex", "lib_kind": l.kind})
+    for s in db.exec(select(Source).where(
+            Source.kind.in_((*FS_KINDS, "dispatcharr")))).all():  # type: ignore
+        j = _json(s)
+        out.append({"kind": j["kind"], "id": j["id"], "title": j["name"],
+                    "sub": j["sub"],
+                    "icon": {"local": "harddisk", "nfs": "nas",
+                             "cifs": "samba", "dispatcharr": "tv"}[j["kind"]]})
+    return out

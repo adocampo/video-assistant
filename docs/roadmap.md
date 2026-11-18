@@ -32,6 +32,19 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
 
 ## Corto plazo (lo siguiente natural)
 
+### F1 follow-up — TODO
+- ✅ **Fuentes por tipo** (hecho): «Ajustes → Fuentes de vídeo» es un hub
+  (Plex → subpágina propia) y hay alta de fuentes **local, NFS, CIFS y
+  Dispatcharr** (`va/fsutil.py`, `va/dispatcharr.py`, `va/routers/sources.py`).
+  Montajes NFS/CIFS dentro del contenedor (SYS_ADMIN) o vía `sudo -n` en
+  bare-metal; se re-montan al arrancar. Navegables desde Browse.
+  Pendiente: reproducción de ficheros y canales (F2), EPG de Dispatcharr.
+- **Proveedores de metadatos** (al estilo «Metadata Providers» de MA): Plex ya
+  trae metadatos base (sinopsis, géneros, pistas), pero para trailers, fanart,
+  colecciones enriquecidas etc. hará falta un scraper externo — candidatos
+  TMDB / TVDB / IMDB (con API key del usuario). Página de ajustes para
+  activar/desactivar proveedores, y enriquecer el detalle de ítems con ellos.
+
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
 - Vista «Cine» pensada para la pantalla del Show (botones por librería, estado,

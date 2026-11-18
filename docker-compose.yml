@@ -12,6 +12,9 @@ services:
         image: local/video-assistant:latest
         network_mode: host
         restart: always
+        # montaje de fuentes NFS/CIFS desde dentro del contenedor (va/fsutil.py)
+        cap_add:
+            - SYS_ADMIN
         environment:
             - PORT=8098
             - TZ=Europe/Madrid
@@ -23,6 +26,7 @@ services:
             #- VA_HA_TOKEN=...
         volumes:
             - /etc/localtime:/etc/localtime:ro
+            - ./va-data/mounts:/data/va/mounts
             # espejo de los mounts de plex (solo-lectura): los paths `file`
             # que devuelve Plex son válidos tal cual dentro de este contenedor
             - /data:/NAS:ro
