@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import { refreshPlayers, defaultPlayer, playOn } from '../lib/players'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -41,6 +42,15 @@ async function load() {
   if (!disposed) { myCrumb = src.value?.name || ''; toolbarCrumb.value = myCrumb }
 }
 
+async function play(c) {
+  const p = defaultPlayer()
+  if (!p) { toast(t('play.noPlayers')); return }
+  try {
+    const r = await playOn(p.id, { kind: 'darr', src_id: srcId.value, channel_id: c.id })
+    toast(t('play.started', { title: r.title, player: r.player }))
+  } catch (e) { toast(e.message || String(e)) }
+}
+
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
   localStorage.setItem('va-browse-view', view.value)
@@ -65,6 +75,7 @@ watchEffect(() => {
 })
 
 onMounted(async () => {
+  refreshPlayers()
   const all = await api.get('/api/sources').catch(() => [])
   src.value = all.find((s) => String(s.id) === String(srcId.value)) || null
   await load()
@@ -99,7 +110,7 @@ onUnmounted(() => {
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
     <div v-if="view === 'list'" class="rows">
-      <div v-for="c in shown" :key="c.id" class="row" @click="toast(t('browse.playF2'))">
+      <div v-for="c in shown" :key="c.id" class="row" @click="play(c)">
         <div class="row-thumb">
           <img v-if="c.logo_id && !broken.has(c.id)" :src="logoUrl(c)" loading="lazy"
                :alt="c.name" @error="broken.add(c.id)" />
@@ -113,8 +124,7 @@ onUnmounted(() => {
     </div>
 
     <div v-else class="tiles">
-      <div v-for="c in shown" :key="c.id" class="tile"
-           @click="toast(t('browse.playF2'))">
+      <div v-for="c in shown" :key="c.id" class="tile" @click="play(c)">
         <div class="tile-img">
           <img v-if="c.logo_id && !broken.has(c.id)" :src="logoUrl(c)" loading="lazy"
                :alt="c.name" @error="broken.add(c.id)" />

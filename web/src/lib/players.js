@@ -1,0 +1,49 @@
+// Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
+import { ref } from 'vue'
+import { api } from './api'
+import { playWeb, stopWeb } from './webplayer'
+import { browserCaps } from './caps'
+import { i18n } from '../i18n'
+
+export const players = ref([])
+export const nowPlaying = ref([])
+let timer = null
+
+export async function refreshPlayers() {
+  try { players.value = await api.get('/api/players') } catch { players.value = [] }
+}
+
+export async function refreshNow() {
+  try { nowPlaying.value = await api.get('/api/play/now') } catch { nowPlaying.value = [] }
+}
+
+export function startNowPolling() {
+  if (timer) return
+  refreshPlayers()
+  refreshNow()
+  timer = setInterval(refreshNow, 5000)
+}
+
+// el reproductor por defecto es el de la propia pestaña (como MA)
+export function defaultPlayer() {
+  return players.value.find((p) => p.kind === 'browser') || players.value[0] || null
+}
+
+export async function playOn(playerId, target, audio = '', subs = '') {
+  const r = await api.post('/api/play',
+    { player_id: playerId, target, audio, subs, caps: browserCaps() })
+  if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '')
+  if (r.subsPending) {
+    // los subs pedidos se están extrayendo: esta vez irán sin ellos
+    window.dispatchEvent(new CustomEvent('va:toast', {
+      detail: i18n.global.t('play.subsPending'),
+    }))
+  }
+  return r
+}
+
+export async function stopOn(playerId) {
+  const p = players.value.find((x) => x.id === playerId)
+  if (p?.kind === 'browser') stopWeb()
+  return api.post('/api/play/stop', { player_id: playerId })
+}

@@ -17,6 +17,13 @@ async def get_token(base: str, username: str, password: str) -> str:
         return r.json()["access"]
 
 
+async def refresh_token(cfg: dict) -> tuple[str, dict]:
+    """El JWT caduca: pedir uno nuevo con las credenciales del config.
+    Devuelve (token, cfg_actualizado); persistirlo corre a cargo del llamante."""
+    tok = await get_token(cfg["url"], cfg["username"], cfg["password"])
+    return tok, {**cfg, "token": tok}
+
+
 async def _get(base: str, token: str, path: str, params: dict | None = None):
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.get(f"{base}{path}", params=params,
@@ -44,6 +51,7 @@ async def list_channels(base: str, token: str) -> list[dict]:
             epg = ch.get("epg_data") or {}
             out.append({
                 "id": ch["id"],
+                "uuid": ch.get("uuid"),
                 "name": ch.get("name") or ch.get("tvg_name") or "?",
                 "number": ch.get("number") or ch.get("channel_number"),
                 "group": groups.get(ch.get("group") or ch.get("channel_group_id")),

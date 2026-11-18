@@ -2,15 +2,27 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
+import { gsettings, loadSettings, saveSettings } from '../lib/settings'
 
 const { t } = useI18n()
 const sys = ref(null)
 const health = ref(null)
+const pgs = ref(false)
+const pgsBusy = ref(false)
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
   health.value = await api.get('/api/health').catch(() => null)
+  await loadSettings()
+  pgs.value = !!gsettings.value.pgsSubs
 })
+
+async function togglePgs() {
+  pgsBusy.value = true
+  try { await saveSettings({ pgsSubs: pgs.value }) }
+  catch { pgs.value = !pgs.value }          // no se guardó: revertir
+  finally { pgsBusy.value = false }
+}
 </script>
 
 <template>
@@ -28,6 +40,18 @@ onMounted(async () => {
                      :subtitle="health.gpu.nvenc ? health.gpu.note : t('transcode.cpu')" />
         <v-list-item v-if="health" :title="t('transcode.sessions')"
                      :subtitle="String(health.transcode_sessions)" />
+      </v-list>
+    </v-card>
+
+    <!-- ajustes avanzados: quemado de subtítulos de imagen (PGS) -->
+    <v-card variant="outlined" class="mt-4">
+      <v-list lines="two">
+        <v-list-item :title="t('system.pgs')" :subtitle="t('system.pgsDesc')">
+          <template #append>
+            <v-switch v-model="pgs" color="primary" hide-details density="compact"
+                      :loading="pgsBusy" @update:model-value="togglePgs" />
+          </template>
+        </v-list-item>
       </v-list>
     </v-card>
   </div>

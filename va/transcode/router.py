@@ -21,14 +21,15 @@ def health():
 
 @router.get("/transcode")
 def transcode(src: str = "", item: str = "", audio: str = "", subs: str = "",
-              fmt: str = "ts", maxh: int | None = None):
+              fmt: str = "ts", maxh: int | None = None, start: float = 0):
     if not src:
         return JSONResponse({"error": "falta src"}, status_code=400)
     if fmt not in ("ts", "mp4"):
         return JSONResponse({"error": "fmt debe ser ts o mp4"}, status_code=400)
     try:
         proc, sid, headers = core.start_session(
-            src, item or None, audio, subs, fmt, maxh or config.DEF_MAXH)
+            src, item or None, audio, subs, fmt, maxh or config.DEF_MAXH,
+            max(0.0, start))
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 

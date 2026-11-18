@@ -4,6 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import PreheatConfig from '../components/PreheatConfig.vue'
+
+const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
+                     start: '02:00', end: '07:00', lang: 'es', prio: 0 }
 
 const { t } = useI18n()
 const route = useRoute()
@@ -12,6 +16,7 @@ const srcId = computed(() => route.params.srcId)
 
 const src = ref(null) // {id, kind, name, sub, config, status}
 const fields = ref({}) // copia editable de config
+const ph = ref({ ...PH_DEFAULT }) // bloque de precalentado
 const busy = ref(false)
 const error = ref('')
 const renaming = ref(false)
@@ -60,6 +65,7 @@ async function load() {
   try {
     src.value = await api.get(`/api/sources/${srcId.value}`)
     fields.value = { ...src.value.config }
+    ph.value = { ...PH_DEFAULT, ...(src.value.config.preheat || {}) }
     if (!disposed) setCrumb(src.value.name)
   } catch (e) {
     toast(e.message || String(e), 'error')
@@ -72,11 +78,13 @@ async function save() {
   error.value = ''
   try {
     const r = await api.put(`/api/sources/${srcId.value}`,
-                            { name: src.value.name, ...fields.value })
+                            { name: src.value.name, ...fields.value,
+                              preheat: ph.value })
     if (r.warning) toast(t('sourceDetail.warning', { err: r.warning }), 'warning')
     else toast(t('sourceDetail.saved'))
     src.value = r
     fields.value = { ...r.config }
+    ph.value = { ...PH_DEFAULT, ...(r.config.preheat || {}) }
     setCrumb(r.name)
   } catch (e) {
     error.value = e.message || String(e)
@@ -171,6 +179,12 @@ async function delSource() {
                       :hint="hintFor(f)"
                       persistent-hint variant="outlined" density="compact"
                       class="mb-4" />
+      </v-card>
+
+      <!-- precalentado de subtítulos (no aplica a Dispatcharr) -->
+      <v-card v-if="src.kind !== 'dispatcharr'" variant="flat" color="#1e1e1e"
+              class="pa-4 mt-4">
+        <PreheatConfig :cfg="ph" />
       </v-card>
 
       <div class="d-flex justify-end mt-4">

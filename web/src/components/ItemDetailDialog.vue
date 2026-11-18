@@ -3,6 +3,8 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
+import { players, refreshPlayers, playOn } from '../lib/players'
+import { gsettings, loadSettings } from '../lib/settings'
 
 const props = defineProps({
   open: Boolean,
@@ -15,12 +17,113 @@ const stack = ref([]) // frames: item | show+seasons | season+episodes
 const loading = ref(false)
 const broken = ref(new Set())
 
+// --- reproducción (F2) ---
+const audioLang = ref('')
+const subLang = ref('')
+const playMsg = ref('')
+const playing = ref(false)
+const audioLangs = () => [...new Set(audios().map((a) => a.languageTag).filter(Boolean))]
+
+const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
+let cancelPrep = false
+
+// pistas de subtítulo ya extraídas a la caché (precalentado o reproducción):
+// la ficha lo muestra como "listos" y el selector marca las disponibles;
+// "partial" = cacheada pero con pocos cues (créditos/forzada): no da servicio
+const cachedSubs = ref(new Set())
+const partialSubs = ref(new Set())
+const anySubCached = () => subs().some((s) => cachedSubs.value.has(String(s.id)))
+const anySubPartial = () => subs().some((s) => partialSubs.value.has(String(s.id)))
+
+async function loadCachedSubs(libId, ratingKey) {
+  cachedSubs.value = new Set()
+  partialSubs.value = new Set()
+  try {
+    const r = await api.get(`/api/subs/cached/${libId}/${ratingKey}`)
+    cachedSubs.value = new Set(r.cached)
+    partialSubs.value = new Set(r.partial || [])
+  } catch { /* si falla, sin indicador */ }
+}
+
+// gestión de la caché: reprocesar desde cero (útil cuando una extracción de
+// texto salió parcial o mala; las PGS ya no pasan por caché)
+const subsBusy = ref(false)
+async function reprocessSubs() {
+  subsBusy.value = true
+  try {
+    await api.delete(`/api/subs/cache/${frame().libId}/${head().ratingKey}`)
+    await loadCachedSubs(frame().libId, head().ratingKey)
+    if (subLang.value) await prepareSubs()   // la barra de progreso lo muestra
+    await loadCachedSubs(frame().libId, head().ratingKey)
+  } catch { /* qué hacer */ } finally { subsBusy.value = false }
+}
+
+// Deja los subs en caché antes de reproducir: la extracción es una lectura
+// completa del fichero (≈1-3 min), así que mostramos progreso y esperamos.
+// true = listos (o no había nada que hacer); false = cancelado o falló.
+let prepPartial = false
+async function prepareSubs() {
+  prepPartial = false
+  const pr = await api.post('/api/subs/prepare', {
+    lib_id: frame().libId, rating_key: head().ratingKey, subs: subLang.value,
+  })
+  if (pr.ready) {
+    prepPartial = !!pr.partial
+    return true
+  }
+  subPrep.value = 0
+  cancelPrep = false
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000))
+    if (cancelPrep) return false
+    let s
+    try {
+      s = await api.get(`/api/subs/status/${pr.job}`)
+    } catch { return true }   // si VA reinició, adelante sin esperar más
+    subPrep.value = s.pct || 0
+    if (s.state === 'ready') {
+      // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
+      await loadCachedSubs(frame().libId, head().ratingKey)
+      if (partialSubs.value.has(String(subLang.value))) prepPartial = true
+      return true
+    }
+    if (s.state === 'error') return false
+  }
+}
+
+async function playOnPlayer(p) {
+  playing.value = true
+  playMsg.value = ''
+  try {
+    let subsWarn = false
+    if (subLang.value && !(await prepareSubs())) subsWarn = true
+    const r = await playOn(p.id,
+      { kind: 'plex', lib_id: frame().libId, rating_key: head().ratingKey },
+      audioLang.value, subLang.value)
+    // como en MA: al reproducir el diálogo se cierra y queda la barra
+    emit('update:open', false)
+    window.dispatchEvent(new CustomEvent('va:toast', {
+      detail: subsWarn
+        ? t('play.subsFailed')
+        : prepPartial
+          ? t('play.subsPartial')
+          : t('play.started', { title: r.title, player: r.player }),
+    }))
+  } catch (e) {
+    playMsg.value = e.message || String(e)
+  } finally {
+    playing.value = false
+    subPrep.value = -1
+  }
+}
+
 async function frameForItem(libId, ratingKey) {
   const d = await api.get(`/api/libraries/${libId}/item/${ratingKey}`)
   if (d.kind === 'show' && !d.leaf) {
     const seasons = await api.get(`/api/libraries/${libId}/children/${ratingKey}`)
     return { type: 'show', libId, item: d, seasons }
   }
+  loadCachedSubs(libId, ratingKey)
   return { type: 'item', libId, item: d }
 }
 
@@ -28,6 +131,12 @@ async function openTarget() {
   if (!props.target) return
   loading.value = true
   stack.value = []
+  playMsg.value = ''
+  audioLang.value = ''
+  subLang.value = ''
+  subPrep.value = -1
+  loadSettings()   // el toggle PGS puede haber cambiado desde otra pantalla
+  refreshPlayers()
   try {
     stack.value = [await frameForItem(props.target.libId, props.target.ratingKey)]
   } catch {
@@ -73,6 +182,34 @@ const parts = () => {
 }
 const audios = () => parts().flatMap((p) => p.audio_streams || [])
 const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
+// pistas de subtítulo utilizables: las de texto siempre; las de imagen (PGS)
+// solo si el ajuste global está activado — se queman vía pgssub→libass, más
+// caro. Si hay varias en el mismo idioma se listan aparte y se pide la pista
+// exacta por id de Plex, porque la primera no siempre es la completa
+const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'srt', 'webvtt', 'mov_text'])
+const PGS_SUBS = new Set(['hdmv_pgs_subtitle', 'pgs'])
+const isPgs = (s) => PGS_SUBS.has(s?.codec)
+const subUsable = (s) => TEXT_SUBS.has(s.codec)
+  || (gsettings.value.pgsSubs && PGS_SUBS.has(s.codec))
+const selIsPgs = () => isPgs(subs().find((x) => String(x.id) === String(subLang.value)))
+const subTracks = () => {
+  const list = subs().filter((s) => subUsable(s) && s.languageTag)
+  const perLang = {}
+  for (const s of list) perLang[s.languageTag] = (perLang[s.languageTag] || 0) + 1
+  const seen = {}
+  return list.map((s) => {
+    let label = s.languageTag.toUpperCase()
+    if (perLang[s.languageTag] > 1) {
+      seen[s.languageTag] = (seen[s.languageTag] || 0) + 1
+      label += ` ${seen[s.languageTag]}`
+    }
+    if (s.forced) label += ` ${t('play.subForced')}`
+    if (isPgs(s)) label += ` ${t('play.subPgs')}`
+    if (cachedSubs.value.has(String(s.id))) label += ' ✓'
+    else if (partialSubs.value.has(String(s.id))) label += ' ⚠'
+    return { title: label, value: String(s.id) }
+  })
+}
 </script>
 
 <template>
@@ -120,6 +257,55 @@ const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
           </div>
           <p v-if="head().summary" class="text-body-2 detail-summary">{{ head().summary }}</p>
 
+          <!-- controles de reproducción (solo ítems jugables) -->
+          <template v-if="frame().type === 'item'">
+            <div class="play-bar mt-4">
+              <v-select v-if="audioLangs().length" v-model="audioLang"
+                        :label="t('play.audioTrack')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="[{ title: t('play.default'), value: '' },
+                                 ...audioLangs().map((l) => ({ title: l.toUpperCase(), value: l }))]" />
+              <v-select v-if="subTracks().length" v-model="subLang"
+                        :label="t('play.subTrack')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="[{ title: t('play.subOff'), value: '' },
+                                 ...subTracks()]" />
+              <div v-if="selIsPgs()" class="pgs-note">
+                <v-icon size="14">mdi-information-outline</v-icon>
+                <span>{{ t('play.subPgsNote') }}</span>
+              </div>
+              <v-menu v-if="players.length" :offset="8" location="bottom start">
+                <template #activator="{ props: mprops }">
+                  <v-btn v-bind="mprops" color="primary" variant="flat"
+                         prepend-icon="mdi-play" :loading="playing">
+                    {{ t('play.playOn') }}
+                  </v-btn>
+                </template>
+                <v-list density="compact" min-width="200" class="py-1">
+                  <v-list-item v-for="p in players" :key="p.id"
+                               prepend-icon="mdi-television-play"
+                               @click="playOnPlayer(p)">
+                    <v-list-item-title>{{ p.name }}</v-list-item-title>
+                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+              <span v-else class="text-caption text-medium-emphasis">
+                {{ t('play.noPlayers') }}
+              </span>
+            </div>
+            <div v-if="subPrep >= 0" class="mt-2">
+              <div class="text-caption text-medium-emphasis">
+                {{ t('play.subsPreparing', { pct: subPrep }) }}
+              </div>
+              <v-progress-linear :model-value="subPrep" height="6" rounded
+                                 color="primary" class="mt-1" />
+              <v-btn size="x-small" variant="text" class="mt-1"
+                     @click="cancelPrep = true">{{ t('play.subsSkip') }}</v-btn>
+            </div>
+            <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
+          </template>
+
           <!-- pistas de audio / subtítulos -->
           <template v-if="frame().type === 'item'">
             <template v-if="audios().length">
@@ -140,11 +326,39 @@ const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
               </div>
             </template>
             <template v-if="subs().length">
-              <div class="stream-head">{{ t('detail.subtitles') }}</div>
+              <div class="stream-head">
+                {{ t('detail.subtitles') }}
+                <v-chip v-if="anySubCached()" size="x-small" color="success"
+                        variant="tonal" prepend-icon="mdi-check" class="ms-2">
+                  {{ t('detail.subsReady') }}
+                </v-chip>
+                <v-chip v-else-if="anySubPartial()" size="x-small" color="warning"
+                        variant="tonal" prepend-icon="mdi-alert-outline" class="ms-2">
+                  {{ t('detail.subsPartial') }}
+                </v-chip>
+                <v-spacer />
+                <v-btn icon size="x-small" variant="text"
+                       :title="t('detail.subsReprocess')"
+                       :disabled="subsBusy" @click="reprocessSubs">
+                  <v-icon size="15" :class="{ 'spin': subsBusy }">mdi-refresh</v-icon>
+                </v-btn>
+              </div>
               <div v-for="(s, i) in subs()" :key="'s' + i" class="stream-row">
                 <span class="stream-lang">{{ (s.languageTag || s.language || '?').toUpperCase() }}</span>
                 <span class="stream-codec">{{ (s.codec || '').toUpperCase() }}</span>
                 <span class="stream-title text-truncate">{{ s.title }}</span>
+                <v-icon v-if="cachedSubs.has(String(s.id))" size="15"
+                        color="success" :title="t('detail.subsReady')">
+                  mdi-check-circle
+                </v-icon>
+                <v-icon v-else-if="partialSubs.has(String(s.id))" size="15"
+                        color="warning" :title="t('detail.subsPartial')">
+                  mdi-alert-outline
+                </v-icon>
+                <v-chip v-if="isPgs(s) && gsettings.pgsSubs" size="x-small"
+                        color="info" variant="tonal" :title="t('detail.subPgsBurn')">
+                  {{ t('play.subPgs') }}
+                </v-chip>
                 <v-chip v-if="s.forced" size="x-small" variant="outlined">
                   {{ t('detail.forced') }}
                 </v-chip>
@@ -213,6 +427,18 @@ const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
 .detail-title { font-weight: 600; line-height: 1.2; }
 .detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
+.play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.play-select { max-width: 130px; }
+.pgs-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #e0b34c;
+  max-width: 420px;
+}
+.play-msg { color: #8fd19e; }
 .stream-head {
   font-size: 12px;
   font-weight: 600;
@@ -220,7 +446,11 @@ const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
   letter-spacing: 0.05em;
   color: #a0a0a0;
   margin: 18px 0 6px;
+  display: flex;
+  align-items: center;
 }
+.spin { animation: va-spin 1s linear infinite; }
+@keyframes va-spin { to { transform: rotate(360deg); } }
 .stream-row {
   display: flex;
   align-items: center;

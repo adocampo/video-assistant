@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
+import PreheatConfig from '../components/PreheatConfig.vue'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 
 const { t } = useI18n()
@@ -98,6 +99,40 @@ async function removeLib(r) {
   await loadLive()
 }
 
+// --- precalentado por librería (config igual que en "Mis librerías") ---
+const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
+                     start: '02:00', end: '07:00', lang: 'es', prio: 0 }
+const libCfg = ref({})          // lib_id -> preheat config
+const phDlg = ref(null)         // {libId, title, cfg, busy}
+async function loadLibCfg() {
+  try {
+    const libs = await api.get('/api/libraries')
+    libCfg.value = Object.fromEntries(
+      libs.map((l) => [l.id, l.preheat || null]))
+  } catch { /* sin config: la rueda mostrará valores por defecto */ }
+}
+loadLibCfg()
+function openPh(r) {
+  phDlg.value = {
+    libId: r.lib_id, title: r.title, busy: false,
+    cfg: { ...PH_DEFAULT, ...(libCfg.value[r.lib_id] || {}) },
+  }
+}
+async function savePh() {
+  const d = phDlg.value
+  d.busy = true
+  try {
+    const r = await api.put(`/api/libraries/${d.libId}/preheat`, d.cfg)
+    libCfg.value[d.libId] = r.preheat
+    phDlg.value = null
+    toast(t('sourceDetail.saved'))
+  } catch (e) {
+    toast(e.message || String(e))
+  } finally {
+    d.busy = false
+  }
+}
+
 // --- borrar cuenta (con confirmación) ---
 const confirmDel = ref(false)
 const delTarget = ref(null)
@@ -176,6 +211,12 @@ async function delAccount() {
                   {{ r.kind === 'movie' ? t('sources.typeMovie') : t('sources.typeShow') }}
                 </v-chip>
                 <v-spacer />
+                <v-icon v-if="libCfg[r.lib_id]?.enabled" size="15" color="#e5a00d"
+                        :title="t('preheat.title')">mdi-fire</v-icon>
+                <v-btn v-if="r.added" icon variant="text" size="small"
+                       :title="t('preheat.title')" @click="openPh(r)">
+                  <v-icon size="18">mdi-cog-outline</v-icon>
+                </v-btn>
                 <v-btn v-if="r.added" icon variant="text" size="small"
                        :title="t('sources.remove')" @click="removeLib(r)">
                   <v-icon size="18">mdi-delete-outline</v-icon>
@@ -222,6 +263,23 @@ async function delAccount() {
           <v-btn v-if="pinStatus === 'expired' || pinStatus === 'error'" color="primary"
                  @click="startPin">
             {{ t('sources.pinRetry') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- config de precalentado de la librería -->
+    <v-dialog :model-value="!!phDlg" max-width="560"
+              @update:model-value="phDlg = null">
+      <v-card v-if="phDlg" variant="flat" color="grey-darken-4" class="pa-2">
+        <v-card-title class="text-h6">{{ phDlg.title }}</v-card-title>
+        <v-card-text>
+          <PreheatConfig :cfg="phDlg.cfg" />
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" @click="phDlg = null">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="phDlg.busy" @click="savePh">
+            {{ t('common.save') }}
           </v-btn>
         </v-card-actions>
       </v-card>

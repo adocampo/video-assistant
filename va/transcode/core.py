@@ -5,6 +5,7 @@ lectura local cuando el fichero está montado, subs extraídos con caché y
 nunca bloqueando el stream, selección de audio con fallbacks, NVENC con
 fallback a CPU, vida de sesión ligada a la conexión.
 """
+import hashlib
 import json
 import os
 import re
@@ -21,11 +22,38 @@ LANG = {"es": ("spa", "es"), "en": ("eng", "en"), "fr": ("fre", "fr"),
         "de": ("ger", "de"), "it": ("ita", "it"), "pt": ("por", "pt"),
         "ja": ("jpn", "ja"), "ca": ("cat", "ca")}
 TEXT_SUBS = {"subrip", "ass", "ssa", "srt", "webvtt", "mov_text"}
+# subtítulos de imagen (PGS): se cachean como .sup y se queman vía pgssub→libass
+# (Plex reporta el codec como "pgs"; ffprobe, como "hdmv_pgs_subtitle")
+PGS_CODECS = {"hdmv_pgs_subtitle", "pgs"}
+PGS = {"enabled": False}   # lo activa va/settings.py (ajustes globales)
+
+
+def sub_codec_ok(codec: str) -> bool:
+    """¿Sabemos servir esta pista de subtítulo (según ajustes globales)?"""
+    return codec in TEXT_SUBS or (PGS["enabled"] and codec in PGS_CODECS)
 
 sessions: dict[str, subprocess.Popen] = {}
 sessions_lock = threading.Lock()
 GPU = {"nvenc": False, "note": "sin test"}
 sub_locks: dict = {}
+# trabajos de preparación de subs (progreso para el frontend)
+sub_jobs: dict[str, dict] = {}
+
+
+def sub_job_key(item, want) -> str:
+    return hashlib.sha1(f"{item}:{want}".encode()).hexdigest()
+
+
+def register_sub_job(key: str) -> dict:
+    """Trabajo en marcha para esa clave, o nuevo. Purga los terminados viejos."""
+    job = sub_jobs.get(key)
+    if not job or job["state"] != "running":
+        if len(sub_jobs) > 200:
+            for k in [k for k, v in sub_jobs.items() if v["state"] != "running"][:100]:
+                del sub_jobs[k]
+        job = {"state": "running", "pct": 0}
+        sub_jobs[key] = job
+    return job
 
 
 def probe_gpu():
@@ -49,58 +77,138 @@ def get_json(url, timeout=15):
         return json.load(r)
 
 
-def get_bytes(url, timeout=30):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
-        return r.read()
+def extract_sub(path, index, dest, job=None, total_s=0, mode="srt"):
+    """Extrae un subtítulo embebido a SRT (lectura completa del fichero).
+    mode="sup" vuelca PGS tal cual (stream copy, sin decodificar).
 
-
-def extract_sub(path, index, dest):
-    """Extrae un subtítulo embebido a SRT (lectura completa del fichero)."""
+    Con `job` + `total_s` reporta progreso (out_time de ffmpeg / duración)
+    para que el frontend pueda mostrar una barra mientras se prepara.
+    """
     tmp = dest + ".tmp"
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error",
-                        "-i", path, "-map", f"0:{index}", "-c:s", "srt",
-                        "-f", "srt", "-y", tmp],
-                       capture_output=True, timeout=900)
-    if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+    codec_args = (["-c:s", "copy", "-f", "sup"] if mode == "sup"
+                  else ["-c:s", "srt", "-f", "srt"])
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1",
+           "-i", path, "-map", f"0:{index}", *codec_args, "-y", tmp]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    try:
+        for line in proc.stdout:
+            if job is not None and total_s and line.startswith("out_time_us="):
+                try:
+                    us = int(line.split("=", 1)[1])
+                    job["pct"] = max(0, min(99, int(us / (total_s * 1e6) * 100)))
+                except ValueError:
+                    pass
+        proc.wait(timeout=60)
+    except Exception:
+        proc.kill()
+        raise
+    if proc.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
         if os.path.exists(tmp):
             os.unlink(tmp)
-        raise RuntimeError("fallo extrayendo subs: " + r.stderr.decode()[-160:])
+        raise RuntimeError(f"fallo extrayendo subs (rc={proc.returncode})")
     os.replace(tmp, dest)
-
-
-def cached_sub(sub, local, base, tok):
-    """Devuelve ruta SRT del stream `sub`, extrayéndola/cacheándola si hace falta."""
-    cache = os.path.join(config.CACHE_DIR, f"{sub['id']}.srt")
-    lock = sub_locks.setdefault(sub["id"], threading.Lock())
-    with lock:
-        if os.path.exists(cache) and os.path.getsize(cache) > 0:
-            return cache
-        if local and os.path.exists(local):
-            extract_sub(local, sub["index"], cache)
-        else:  # sin acceso al fichero: probar el endpoint de Plex (muerto en 1.43)
-            t = f"&X-Plex-Token={tok}" if tok else ""
-            with open(cache + ".tmp", "wb") as f:
-                f.write(get_bytes(f"{base}/library/streams/{sub['id']}?format=srt{t}"))
-            os.replace(cache + ".tmp", cache)
-    return cache
+    if job is not None:
+        job["pct"] = 100
 
 
 def sub_cached(sub):
+    """Fichero en caché de esa pista de texto (.srt).
+
+    Las PGS ya NO se cachean: el sup muxer reescribe los PTS desde las
+    cabeceras internas de los segmentos en vez de copiar los del contenedor,
+    y los subs quemados desde un .sup salen desincronizados ("empiezan antes
+    que el metraje"). Se queman in-stream con sub_pgs_pad sobre el propio
+    fichero, que es lo que hacen mpv/Plex."""
     cache = os.path.join(config.CACHE_DIR, f"{sub['id']}.srt")
-    return cache if (os.path.exists(cache) and os.path.getsize(cache) > 0) else None
+    return cache if (os.path.exists(cache) and os.path.getsize(cache) > 0) \
+        else None
 
 
-def extract_bg(sub, local):
+def sub_pgs_pad(streams, sub):
+    """Pad de filtro para quemar una PGS in-stream: '[0:s:N]' donde N es su
+    índice relativo entre las pistas de subtítulo del fichero. None si no es
+    PGS (o el frontend no la pidió por id y pick_sub devolvió otra cosa)."""
+    if not sub or (sub.get("codec") or "") not in PGS_CODECS:
+        return None
+    subs = sorted((s for s in streams if s.get("streamType") == SUB),
+                  key=lambda s: s.get("index")
+                  if s.get("index") is not None else 1 << 30)
+    for i, s in enumerate(subs):
+        if s.get("id") == sub.get("id"):
+            return f"[0:s:{i}]"
+    return None
+
+
+def sub_cue_count(path):
+    """Nº de cues de un subtítulo en caché.
+
+    SRT: líneas '-->'. PGS (.sup): nº de paquetes; sobrecontamos (cada cue
+    son varios segmentos + EOF) pero para el umbral de "pista completa" da
+    igual: una pista de créditos sigue teniendo muy pocos."""
+    if path.endswith(".sup"):
+        try:
+            r = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "s",
+                 "-count_packets", "-show_entries", "stream=nb_read_packets",
+                 "-of", "csv=p=0", path],
+                capture_output=True, text=True, timeout=60)
+            return int((r.stdout or "0").strip() or 0)
+        except Exception:
+            return 0
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            return sum(1 for ln in f if "-->" in ln)
+    except OSError:
+        return 0
+
+
+def extract_bg(sub, src, job=None, total_s=0):
     """Extrae subs en segundo plano: la primera reproducción irá sin ellos,
-    las siguientes ya los tendrán en caché (no hacemos esperar al reproductor)."""
+    las siguientes ya los tendrán en caché (no hacemos esperar al reproductor).
+    `src` puede ser un fichero local o la URL HTTP de Plex (ffmpeg lee ambos).
+    Devuelve el nº de cues extraídos (0 si falló). Las PGS no se extraen:
+    se queman in-stream (ver sub_pgs_pad)."""
+    if (sub.get("codec") or "") in PGS_CODECS:
+        return 0
     try:
         cache = os.path.join(config.CACHE_DIR, f"{sub['id']}.srt")
         lock = sub_locks.setdefault(sub["id"], threading.Lock())
         with lock:
             if not (os.path.exists(cache) and os.path.getsize(cache) > 0):
-                extract_sub(local, sub["index"], cache)
+                extract_sub(src, sub["index"], cache, job, total_s)
+        return sub_cue_count(cache)
     except Exception as e:
         sys.stderr.write(f"extract_bg {sub['id']} falló: {e}\n")
+        if job is not None:
+            job["state"] = "error"
+        return 0
+
+
+def extract_candidates_bg(cands, src, min_cues, job=None, total_s=0):
+    """Algunos releases traen SRTs parciales (solo señales) como primera pista:
+    extrae candidatas en serie hasta encontrar una que parezca completa."""
+    for s in cands:
+        hit = sub_cached(s)
+        if hit:
+            if sub_cue_count(hit) >= min_cues:
+                return
+            continue
+        if job is not None:
+            job["pct"] = 0
+        if extract_bg(s, src, job, total_s) >= min_cues:
+            return
+
+
+def subs_prepare_bg(cands, src, min_cues, job, total_s=0):
+    """Hilo de preparación: deja el job en ready/error para el polling."""
+    try:
+        extract_candidates_bg(cands, src, min_cues, job, total_s)
+        if job["state"] == "running":
+            job["state"] = "ready"
+    except Exception as e:
+        sys.stderr.write(f"subs_prepare falló: {e}\n")
+        job["state"] = "error"
 
 
 def part_from_src(src, item):
@@ -157,30 +265,73 @@ def pick_audio(streams, want):
 def pick_sub(streams, want):
     if not want:
         return None
+    if str(want).isdigit():
+        # el frontend puede pedir la pista exacta por id de Plex (varias pistas
+        # en el mismo idioma: la primera no tiene por qué ser la buena)
+        return next((s for s in streams if s.get("streamType") == SUB
+                     and s.get("id") == int(want)), None)
     subs = [s for s in streams if s.get("streamType") == SUB
-            and s.get("codec") in TEXT_SUBS and lang_ok(s, want)]
+            and sub_codec_ok(s.get("codec") or "") and lang_ok(s, want)]
     # preferir subtítulo completo: el "forzado" solo trae textos en pantalla
+    subs = [s for s in subs if not s.get("forced")] or subs
+    # si ya tenemos alguna extraída, quedarse con la más poblada: entre pistas
+    # del mismo idioma la primera a veces es solo de señales. Las de texto
+    # pisan a las PGS aunque tengan menos cues (baratas y editables)
+    best, best_n = None, -2
     for s in subs:
-        if not s.get("forced"):
-            return s
-    return subs[0] if subs else None
+        p = sub_cached(s)
+        n = sub_cue_count(p) if p else -1
+        if p and p.endswith(".sup"):
+            n -= 10 ** 9
+        if n > best_n:
+            best, best_n = s, n
+    return best
 
 
-def build_cmd(src, streams, video, audio, sub_file, maxh, fmt):
+def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
+              start=0.0):
+    # PGS: el filtro subtitles solo admite texto; las pistas de imagen se
+    # componen in-stream (sub2video + scale2ref al tamaño de salida + overlay)
+    # usando el propio fichero, con los PTS del contenedor (los de un .sup
+    # extraído vienen de las cabeceras PGS y salen desincronizados)
+    # `start` (segundos) habilita el seek: -ss en la ENTRADA (rápido: seek por
+    # bytes en ficheros y Range en HTTP) y el stream de salida arranca en ~0
+    pgs = bool(pgs_pad)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
     if GPU["nvenc"]:
         cmd += ["-hwaccel", "cuda"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-analyzeduration", "20000000", "-probesize", "20000000",
             "-rw_timeout", "20000000", "-i", src]
-    cmd += ["-map", f"0:{video['index']}", "-map", f"0:{audio['index']}",
-            "-sn", "-dn", "-map_chapters", "-1"]
-    vf = []
-    if (video.get("height") or 0) > maxh:
-        vf.append(f"scale=-2:{maxh}")
-    if sub_file:
-        vf += ["format=yuv420p", f"subtitles=filename={sub_file}"]
-    if vf:
-        cmd += ["-vf", ",".join(vf)]
+    scale = f"scale=-2:{maxh}" if (video.get("height") or 0) > maxh else None
+    if pgs:
+        ref = "[0:v]"
+        fc = []
+        if scale:
+            fc.append(f"[0:v]{scale}[base]")
+            ref = "[base]"
+        fc += [f"{pgs_pad}{ref}scale2ref[pgs][m]",
+               "[m][pgs]overlay=eof_action=pass,format=yuv420p[v]"]
+        cmd += ["-filter_complex", ";".join(fc), "-map", "[v]"]
+    else:
+        cmd += ["-map", f"0:{video['index']}"]
+    cmd += ["-map", f"0:{audio['index']}", "-sn", "-dn", "-map_chapters", "-1"]
+    if not pgs:
+        vf = []
+        if scale:
+            vf.append(scale)
+        if sub_file:
+            # tras -ss en la entrada los PTS salen rebasados a ~0, pero el SRT
+            # conserva sus tiempos absolutos: desplazamos la línea de tiempo
+            # para el filtro subtitles y la devolvemos justo después
+            if start > 0:
+                vf += [f"setpts=PTS+{start:.3f}/TB"]
+            vf += ["format=yuv420p", f"subtitles=filename={sub_file}"]
+            if start > 0:
+                vf += [f"setpts=PTS-{start:.3f}/TB"]
+        if vf:
+            cmd += ["-vf", ",".join(vf)]
     if GPU["nvenc"]:
         cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr",
                 "-b:v", config.VB, "-maxrate", config.VB, "-bufsize", "6000k"]
@@ -202,8 +353,11 @@ def drain_stderr(proc, sid):
 
 
 def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
-                  fmt: str, maxh: int):
+                  fmt: str, maxh: int, start: float = 0.0):
     """Prepara todo (metadatos Plex, subs, ffmpeg) antes de mandar cabeceras.
+
+    `start` = segundos de seek: el frontend reencola la sesión ahí cuando el
+    usuario arrastra la barra (un stream en vivo no se puede scrapear).
 
     Devuelve (proc, sid, headers). Cualquier fallo aquí se traduce en un
     JSON 502 en el router — igual que v0.1.
@@ -221,21 +375,41 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
     sub = pick_sub(streams, subs_want)
     sub_file = None
     sub_pending = False
+    pgs_pad = None
     if sub:
-        sub_file = sub_cached(sub)
-        if sub_file is None and local and os.path.exists(local):
-            # no bloquear el stream: extraer en background, sin subs esta vez
-            threading.Thread(target=extract_bg, args=(sub, local), daemon=True).start()
+        by_id = str(subs_want).isdigit()
+        pgs_pad = sub_pgs_pad(streams, sub)
+        # "completo" ≈ un cue cada 2 min de metraje (umbral conservador)
+        min_cues = max(10, int(part.get("duration") or 0) // 120000)
+        sub_file = sub_cached(sub) if pgs_pad is None else None
+        # una pista cacheada pero parcial (SRT de señales) no vale: mejor
+        # ir sin subs y dejar que el hilo pruebe las pistas hermanas
+        if sub_file and not by_id and sub_cue_count(sub_file) < min_cues:
+            sub_file = None
+        if pgs_pad is None and sub_file is None:
+            # nunca bloquear ni tumbar el stream por los subs: extraer en
+            # background (fichero montado o HTTP contra Plex) y reproducir
+            # esta vez sin ellos; la próxima ya estarán en caché
+            src_file = local if (local and os.path.exists(local)) else src
+            if by_id:
+                cands, min_cues = [sub], 0
+            else:
+                cands = [s for s in streams if s.get("streamType") == SUB
+                         and s.get("codec") in TEXT_SUBS
+                         and lang_ok(s, subs_want)
+                         and not s.get("forced")] or [sub]
+            job = register_sub_job(sub_job_key(item or "", subs_want))
+            threading.Thread(target=subs_prepare_bg,
+                             args=(cands, src_file, min_cues, job,
+                                   (part.get("duration") or 0) / 1000),
+                             daemon=True).start()
             sub_pending = True
-        elif sub_file is None:
-            sub_file = cached_sub(sub, local, part["_base"], part["_tok"])
-            if os.path.getsize(sub_file) == 0:
-                sub_file = None
     with sessions_lock:
         if len(sessions) >= config.MAX_SESSIONS:
             raise RuntimeError(f"proxy saturado ({config.MAX_SESSIONS} sesiones)")
         proc = subprocess.Popen(
-            build_cmd(input_src, streams, video, audio, sub_file, maxh, fmt),
+            build_cmd(input_src, streams, video, audio, sub_file, maxh, fmt,
+                      pgs_pad=pgs_pad, start=max(0.0, start)),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         sid = str(id(proc))
         sessions[sid] = proc
@@ -243,7 +417,7 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
     headers = {
         "X-Audio-Lang": audio.get("languageTag") or audio.get("languageCode") or "",
         "X-Audio-Matched": "1" if audio_matched else "0",
-        "X-Subs": "pending" if sub_pending else ("1" if sub_file else "0"),
+        "X-Subs": "pending" if sub_pending else ("1" if sub_file or pgs_pad else "0"),
     }
     return proc, sid, headers
 

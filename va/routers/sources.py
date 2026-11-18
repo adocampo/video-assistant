@@ -84,6 +84,7 @@ def mount_source(s: Source) -> tuple[bool, str]:
 class LocalIn(BaseModel):
     name: str
     path: str
+    preheat: dict | None = None
 
 
 class NfsIn(BaseModel):
@@ -91,6 +92,7 @@ class NfsIn(BaseModel):
     server: str
     export: str
     options: str = ""
+    preheat: dict | None = None
 
 
 class CifsIn(BaseModel):
@@ -100,6 +102,7 @@ class CifsIn(BaseModel):
     username: str = ""
     password: str = ""
     options: str = ""
+    preheat: dict | None = None
 
 
 class DarrIn(BaseModel):
@@ -107,6 +110,12 @@ class DarrIn(BaseModel):
     url: str
     username: str
     password: str
+
+
+def _ph_in(raw: dict | None) -> dict | None:
+    """Bloque preheat del alta de fuente, saneado (None = no tocar)."""
+    from .. import preheat as ph
+    return ph.sanitize_cfg(raw) if raw else None
 
 
 def _add(db: Session, kind: str, name: str, cfg: dict) -> Source:
@@ -123,13 +132,18 @@ def add_local(payload: LocalIn, user: User = Depends(require_user),
     p = Path(payload.path)
     if not p.is_dir():
         raise HTTPException(400, f"la ruta no existe: {payload.path}")
-    return _json(_add(db, "local", payload.name, {"path": str(p)}))
+    cfg = {"path": str(p)}
+    if (ph := _ph_in(payload.preheat)) is not None:
+        cfg["preheat"] = ph
+    return _json(_add(db, "local", payload.name, cfg))
 
 
 @router.post("/sources/nfs")
 def add_nfs(payload: NfsIn, user: User = Depends(require_user),
             db: Session = Depends(get_session)):
-    s = _add(db, "nfs", payload.name, payload.model_dump())
+    cfg = payload.model_dump()
+    cfg["preheat"] = _ph_in(cfg.get("preheat"))
+    s = _add(db, "nfs", payload.name, cfg)
     ok, err = mount_source(s)
     if not ok:
         db.delete(s)
@@ -141,7 +155,9 @@ def add_nfs(payload: NfsIn, user: User = Depends(require_user),
 @router.post("/sources/cifs")
 def add_cifs(payload: CifsIn, user: User = Depends(require_user),
              db: Session = Depends(get_session)):
-    s = _add(db, "cifs", payload.name, payload.model_dump())
+    cfg = payload.model_dump()
+    cfg["preheat"] = _ph_in(cfg.get("preheat"))
+    s = _add(db, "cifs", payload.name, cfg)
     ok, err = mount_source(s)
     if not ok:
         db.delete(s)
@@ -196,6 +212,7 @@ class SourceUpdate(BaseModel):
     password: str | None = None  # vacío = mantener la actual
     options: str | None = None
     url: str | None = None
+    preheat: dict | None = None  # bloque de precalentado (None = no tocar)
 
 
 @router.put("/sources/{source_id}")
@@ -210,6 +227,8 @@ async def upd_source(source_id: int, payload: SourceUpdate,
     new = _cfg(s)
     if payload.name.strip():
         s.name = payload.name.strip()
+    if payload.preheat is not None:
+        new["preheat"] = _ph_in(payload.preheat)
 
     if s.kind == "local":
         if payload.path is not None:
@@ -289,6 +308,16 @@ def fs_ls(source_id: int, path: str = "",
         entries = fsutil.ls(root, path)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    # marcamos los ficheros con los subtítulos ya extraídos (precalentado)
+    from ..db import PreheatItem
+    done = {r.item_key for r in db.exec(select(PreheatItem).where(
+        PreheatItem.scope == f"src:{source_id}",
+        PreheatItem.state == "done")).all()}
+    base = path.strip("/")
+    for e in entries:
+        if not e["dir"]:
+            rel = f"{base}/{e['name']}" if base else e["name"]
+            e["subs"] = rel in done
     parent = "/".join(path.strip("/").split("/")[:-1])
     return {"path": path.strip("/"), "parent": parent, "entries": entries}
 

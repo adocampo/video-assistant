@@ -29,6 +29,11 @@ HA_ALLOW_NEW = os.environ.get("VA_HA_ALLOW_NEW", "true").lower() in ("1", "true"
 SESSION_COOKIE = "va_session"
 SESSION_DAYS = int(os.environ.get("VA_SESSION_DAYS", "30"))
 
+# --- reproducción ---
+# Base URL con la que los REPRODUCTORES nos ven (si VA no está en la misma
+# máquina que ellos). Vacío = se deriva de la URL de la petición.
+PUBLIC_URL = os.environ.get("VA_PUBLIC_URL", "").rstrip("/")
+
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)

@@ -13,9 +13,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
+from . import preheat as preheat_mod
+from . import settings as settings_mod
 from .db import engine, init_db
 from .routers import auth as auth_router
 from .routers import plex as plex_router
+from .routers import playback as playback_router
+from .routers import preheat as preheat_router
+from .routers import settings as settings_router
 from .routers import sources as sources_router
 from .routers import system as system_router
 from .transcode import core
@@ -28,9 +33,18 @@ STATIC_DIR = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
     init_db()
+    from . import remuxcache
+    remuxcache.cleanup_parts()
+    from sqlmodel import Session
+    from . import players as players_mod
+    with Session(engine) as db:
+        players_mod.seed_builtin(db)
+        settings_mod.load(db)
     core.probe_gpu()
     _remount_sources()
+    await preheat_mod.start()
     yield
+    await preheat_mod.stop()
 
 
 def _remount_sources() -> None:
@@ -55,6 +69,10 @@ def create_app() -> FastAPI:
     app.include_router(auth_router.router)
     app.include_router(plex_router.router)
     app.include_router(sources_router.router)
+    app.include_router(playback_router.api)
+    app.include_router(playback_router.router)
+    app.include_router(preheat_router.router)
+    app.include_router(settings_router.router)
     app.include_router(system_router.router)
     app.include_router(transcode_router.router)
 

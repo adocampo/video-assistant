@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import { refreshPlayers, defaultPlayer, playOn } from '../lib/players'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -46,12 +47,18 @@ async function load() {
 function childPath(name) {
   return path.value ? `${path.value}/${name}` : name
 }
-function goEntry(e) {
+async function goEntry(e) {
   if (e.dir) {
     router.push(`/browse/fs/${srcId.value}/${childPath(e.name)
       .split('/').map(encodeURIComponent).join('/')}`)
   } else if (e.video) {
-    toast(t('browse.playF2'))
+    const p = defaultPlayer()
+    if (!p) { toast(t('play.noPlayers')); return }
+    try {
+      const r = await playOn(p.id,
+        { kind: 'file', src_id: srcId.value, path: childPath(e.name) })
+      toast(t('play.started', { title: r.title, player: r.player }))
+    } catch (err) { toast(err.message || String(err)) }
   }
 }
 function goParent() {
@@ -87,6 +94,7 @@ watchEffect(() => {
 
 watch([srcId, path], load)
 onMounted(async () => {
+  refreshPlayers()
   const all = await api.get('/api/sources').catch(() => [])
   src.value = all.find((s) => String(s.id) === String(srcId.value)) || null
   await load()
@@ -127,7 +135,11 @@ onUnmounted(() => {
           <v-icon v-else size="30" color="#6d6d6d">mdi-file-outline</v-icon>
         </div>
         <div class="row-text">
-          <div class="row-title">{{ e.name }}</div>
+          <div class="row-title">
+            {{ e.name }}
+            <v-icon v-if="e.subs" size="14" color="success"
+                    :title="t('detail.subsReady')">mdi-subtitles</v-icon>
+          </div>
           <div class="row-sub">
             {{ e.dir ? t('browse.folder') : fmtSize(e.size) || t('browse.file') }}
           </div>
@@ -150,7 +162,11 @@ onUnmounted(() => {
           <v-icon v-else-if="e.video" size="56" color="#42a5f5">mdi-file-video</v-icon>
           <v-icon v-else size="56" color="#6d6d6d">mdi-file-outline</v-icon>
         </div>
-        <div class="tile-title text-truncate">{{ e.name }}</div>
+        <div class="tile-title text-truncate">
+          {{ e.name }}
+          <v-icon v-if="e.subs" size="13" color="success"
+                  :title="t('detail.subsReady')">mdi-subtitles</v-icon>
+        </div>
         <div class="tile-sub">
           {{ e.dir ? t('browse.folder') : fmtSize(e.size) || t('browse.file') }}
         </div>

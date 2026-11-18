@@ -8,6 +8,9 @@ import {
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import { nowPlaying, startNowPolling, stopOn } from '../lib/players'
+import { webPlayer } from '../lib/webplayer'
+import WebPlayerBar from '../components/WebPlayerBar.vue'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -18,6 +21,16 @@ const router = useRouter()
 const me = ref(null)
 const menu = ref(false)
 const rail = ref(false)
+
+// toast global: cualquier vista puede lanzarlo con window.dispatchEvent(
+// new CustomEvent('va:toast', { detail: 'texto' }))
+const toastText = ref('')
+let toastTimer = null
+function onVaToast(e) {
+  toastText.value = e.detail
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toastText.value = '' }, 3500)
+}
 
 // MA usa lucide en la sidebar; estos son los iconos comunes exactos
 // (compass/search/folder/settings) más los equivalentes para las secciones VA.
@@ -37,8 +50,10 @@ onMounted(async () => {
   } catch {
     router.push('/login')
   }
+  startNowPolling()
   // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
   window.addEventListener('va:me', () => refreshMe().catch(() => {}))
+  window.addEventListener('va:toast', onVaToast)
 })
 onUnmounted(() => window.removeEventListener('va:me', refreshMe))
 
@@ -313,6 +328,27 @@ function applyRename() {
       <v-container class="py-4 w-100" fluid>
         <router-view />
       </v-container>
+
+      <!-- «Reproduciendo ahora» (MA-style), fija abajo; sube si hay reproductor web -->
+      <div v-if="nowPlaying.some((n) => n.playing || n.title)" class="np-bar"
+           :style="webPlayer.active ? 'bottom: 64px' : ''">
+        <template v-for="n in nowPlaying.filter((x) => x.playing || x.title)" :key="n.id">
+          <v-icon size="20" :color="n.playing ? 'primary' : 'grey'">
+            {{ n.playing ? 'mdi-play-circle' : 'mdi-stop-circle-outline' }}
+          </v-icon>
+          <div class="np-text">
+            <div class="np-title text-truncate">{{ n.title || n.name }}</div>
+            <div class="np-sub">{{ n.name }}<span v-if="n.error"> · {{ n.error }}</span></div>
+          </div>
+          <v-btn v-if="n.playing" icon variant="text" size="small"
+                 :title="t('play.stop')" @click="stopOn(n.id)">
+            <v-icon size="20">mdi-stop</v-icon>
+          </v-btn>
+        </template>
+      </div>
+
+      <!-- reproductor web integrado -->
+      <WebPlayerBar />
     </v-main>
 
     <!-- Diálogo: renombrar sección -->
@@ -335,6 +371,9 @@ function applyRename() {
       </v-card>
     </v-dialog>
   </v-layout>
+
+  <!-- toast global estilo MA (avisa de reproducciones al cerrar diálogos) -->
+  <div v-if="toastText" class="va-toast">{{ toastText }}</div>
 </template>
 
 <style scoped>
@@ -458,5 +497,34 @@ function applyRename() {
 .va-toolbar-sub {
   font-size: 0.7rem;
   color: #a0a0a0;
+}
+.np-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1590;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  background: #181818;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.np-text { min-width: 0; max-width: 40vw; }
+.np-title { font-size: 13.5px; }
+.np-sub { font-size: 11.5px; color: #a0a0a0; }
+.va-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 80px;
+  transform: translateX(-50%);
+  z-index: 3000;
+  background: #e4f6e8;
+  color: #1e7d37;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 </style>

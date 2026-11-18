@@ -14,6 +14,7 @@ import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
 import SearchView from './views/SearchView.vue'
+import PlayersView from './views/PlayersView.vue'
 import LibrariesView from './views/LibrariesView.vue'
 import ProfileView from './views/ProfileView.vue'
 import SettingsInterfaceView from './views/SettingsInterfaceView.vue'
@@ -68,7 +69,7 @@ const routes = [
         meta: { icon: 'mdi-plex', lucide: 'database', titleKey: 'settings.sources.title', subKey: 'sourcesHub.kinds.plex' } },
       { path: 'settings/sources/:srcId', component: SourceDetailView,
         meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
-      { path: 'settings/players', component: PlaceholderView, props: { k: 'players' },
+      { path: 'settings/players', component: PlayersView,
         meta: { icon: 'mdi-tune', lucide: 'tv-minimal', titleKey: 'settings.players.title' } },
       { path: 'settings/interface', component: SettingsInterfaceView,
         meta: { icon: 'mdi-palette', lucide: 'palette', titleKey: 'settings.interface.title' } },

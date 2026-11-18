@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import PreheatConfig from '../components/PreheatConfig.vue'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -12,6 +13,31 @@ const q = ref('')
 const view = ref(localStorage.getItem('va-sources-view') || 'list')
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
+
+// --- precalentado: estado global + control manual ---
+const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
+                     start: '02:00', end: '07:00', lang: 'es', prio: 0 }
+const ph = ref(null)
+async function loadPh() {
+  try { ph.value = await api.get('/api/preheat/status') } catch { /* sin datos */ }
+}
+let phTimer = null
+const phAny = computed(() => ph.value?.scopes?.some((s) => s.enabled))
+const phChip = computed(() => {
+  const s = ph.value
+  if (!s) return null
+  if (s.paused) return { color: 'warning', icon: 'mdi-pause-circle-outline', label: t('preheat.paused') }
+  if (s.current) return { color: 'primary', icon: 'mdi-cog-sync-outline', label: t('preheat.running', { title: s.current.title }) }
+  return { color: 'grey-darken-1', icon: 'mdi-cog-outline', label: t('preheat.idle') }
+})
+async function phToggle() {
+  await api.post(ph.value.paused ? '/api/preheat/start' : '/api/preheat/stop')
+  await loadPh()
+}
+async function phScan() {
+  await api.post('/api/preheat/scan')
+  toast(t('preheat.scanQueued'))
+}
 
 const ICONS = {
   plex: { icon: 'mdi-plex', color: '#e5a00d' },
@@ -49,7 +75,12 @@ watchEffect(() => {
 // el toolbar es determinista: esta vista fija los tres refs (lo que no usa, a vacío)
 toolbarMenu.value = null
 toolbarCrumb.value = ''
-onUnmounted(() => { if (toolbarAction.value === myAction) toolbarAction.value = null })
+onMounted(loadPh)
+phTimer = setInterval(loadPh, 10000)
+onUnmounted(() => {
+  clearInterval(phTimer)
+  if (toolbarAction.value === myAction) toolbarAction.value = null
+})
 
 async function load() { sources.value = await api.get('/api/sources') }
 onMounted(load)
@@ -78,14 +109,18 @@ const FORMS = {
 function openPicker() { picker.value = true }
 function openForm(kind) {
   picker.value = false
-  form.value = { kind, fields: {}, busy: false, error: '' }
+  form.value = { kind, fields: {}, preheat: { ...PH_DEFAULT },
+                 busy: false, error: '' }
 }
 async function submit() {
   const f = form.value
   f.busy = true
   f.error = ''
   try {
-    await api.post(`/api/sources/${f.kind}`, f.fields)
+    const body = f.kind === 'dispatcharr'
+      ? f.fields
+      : { ...f.fields, preheat: f.preheat }
+    await api.post(`/api/sources/${f.kind}`, body)
     form.value = null
     toast(t('sourcesHub.added'))
     await load()
@@ -116,6 +151,47 @@ async function delSource() {
         <span>{{ snackbar.text }}</span>
       </div>
     </v-snackbar>
+
+    <!-- precalentado de subtítulos: estado global + control manual -->
+    <v-card v-if="ph" variant="flat" color="#1e1e1e" class="pa-4 mb-4">
+      <div class="d-flex align-center flex-wrap" style="gap: 10px">
+        <v-icon size="20" color="primary">mdi-subtitles</v-icon>
+        <span class="text-subtitle-1">{{ t('preheat.title') }}</span>
+        <v-chip v-if="phChip" size="x-small" variant="flat" :color="phChip.color"
+                :prepend-icon="phChip.icon">
+          {{ phChip.label }}
+        </v-chip>
+        <v-spacer />
+        <v-btn size="small" variant="tonal" prepend-icon="mdi-radar"
+               @click="phScan">{{ t('preheat.scanNow') }}</v-btn>
+        <v-btn size="small" :variant="ph.paused ? 'flat' : 'tonal'"
+               :color="ph.paused ? 'success' : 'warning'"
+               :prepend-icon="ph.paused ? 'mdi-play' : 'mdi-pause'"
+               @click="phToggle">
+          {{ ph.paused ? t('preheat.resume') : t('preheat.pause') }}
+        </v-btn>
+      </div>
+      <div class="ph-sub mt-2">
+        <template v-if="!phAny">{{ t('preheat.nothing') }}</template>
+        <template v-else>
+          {{ t('preheat.pendingN', { n: ph.counts.pending }) }} ·
+          {{ t('preheat.doneN', { n: ph.counts.done }) }}
+          <template v-if="ph.counts.error">
+            · {{ t('preheat.errorN', { n: ph.counts.error }) }}
+          </template>
+        </template>
+      </div>
+      <div v-for="s in ph.scopes.filter((x) => x.enabled)" :key="s.scope"
+           class="ph-sub">
+        <v-icon size="14" color="primary">mdi-circle-small</v-icon>
+        {{ s.name }} · {{ t(`preheat.mode_${s.mode}`) }} ·
+        {{ s.schedule === 'night' ? `${s.start}–${s.end}` : t('preheat.sched_always') }}
+        · {{ t('preheat.pendingN', { n: s.pending }) }}
+        <span v-if="!s.inWindow" class="text-medium-emphasis">
+          ({{ t('preheat.outWindow') }})
+        </span>
+      </div>
+    </v-card>
 
     <!-- buscador + añadir (como MA) -->
     <div class="d-flex align-center flex-wrap" style="gap: 12px">
@@ -227,6 +303,8 @@ async function delSource() {
                         :hint="t(`sourcesHub.hints.${f}`)"
                         persistent-hint variant="outlined" density="compact"
                         class="mb-3" />
+          <v-divider v-if="form.kind !== 'dispatcharr'" class="my-3" />
+          <PreheatConfig v-if="form.kind !== 'dispatcharr'" :cfg="form.preheat" />
         </v-card-text>
         <v-card-actions class="justify-end">
           <v-btn variant="text" @click="form = null">{{ t('common.cancel') }}</v-btn>
@@ -254,6 +332,14 @@ async function delSource() {
 </template>
 
 <style scoped>
+.ph-sub {
+  font-size: 12.5px;
+  color: #c9c9c9;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
 /* filas estilo MA: icono + título + sub + tres puntos */
 .rows { display: flex; flex-direction: column; }
 .src-row {

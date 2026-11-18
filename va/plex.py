@@ -135,13 +135,16 @@ async def search_items(base: str, token: str, client_id: str, section_key: str,
 
 async def list_items(base: str, token: str, client_id: str, section_key: str,
                      start: int = 0, size: int = 60,
-                     sort: str = "addedAt:desc", query: str | None = None) -> dict:
+                     sort: str = "addedAt:desc", query: str | None = None,
+                     item_type: str | None = None) -> dict:
     params = {
         "X-Plex-Container-Start": start,
         "X-Plex-Container-Size": size,
         "sort": sort,
         "includeDetails": "1",
     }
+    if item_type:
+        params["type"] = item_type   # p.ej. "3" = todos los episodios sueltos
     if query:
         params["query"] = query
     async with httpx.AsyncClient(timeout=45) as c:
@@ -189,6 +192,7 @@ def _item(m: dict) -> dict:
     return {
         "ratingKey": m.get("ratingKey"),
         "parentRatingKey": m.get("parentRatingKey"),
+        "addedAt": m.get("addedAt"),
         "title": m.get("title"),
         "originalTitle": m.get("originalTitle"),
         "year": m.get("year"),
@@ -203,6 +207,8 @@ def _item(m: dict) -> dict:
         "viewCount": m.get("viewCount", 0),
         "index": m.get("index"),      # episodio
         "parentIndex": m.get("parentIndex"),  # temporada
+        "grandparentTitle": m.get("grandparentTitle"),
+        "parentTitle": m.get("parentTitle"),
     }
 
 
@@ -217,6 +223,7 @@ def _detail(m: dict) -> dict:
         for p in media.get("Part", []):
             parts.append({
                 "id": p.get("id"),
+                "key": p.get("key"),
                 "file": p.get("file"),
                 "size": p.get("size"),
                 "container": p.get("container"),
@@ -241,6 +248,7 @@ def _detail(m: dict) -> dict:
 
 def _stream(s: dict) -> dict:
     return {
+        "id": s.get("id"),
         "index": s.get("index"),
         "codec": s.get("codec"),
         "language": s.get("language"),

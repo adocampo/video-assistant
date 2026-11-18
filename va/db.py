@@ -72,6 +72,35 @@ class AuthSession(SQLModel, table=True):
     client: str | None = None  # user-agent resumido al crearla
 
 
+class KV(SQLModel, table=True):
+    """Clave-valor persistente: marcas de agua del precalentado, pausa global…"""
+    __tablename__ = "kv"
+
+    key: str = Field(primary_key=True)
+    value: str = ""
+
+
+class PreheatItem(SQLModel, table=True):
+    """Cola de precalentado de subtítulos: una fila por ítem/fichero visto.
+
+    scope = "lib:{id}" (librería Plex) | "src:{id}" (local/NFS/CIFS);
+    item_key = ratingKey de Plex o ruta relativa dentro de la fuente.
+    """
+    __tablename__ = "preheat_items"
+
+    id: int | None = Field(default=None, primary_key=True)
+    scope: str = Field(index=True)
+    item_key: str = Field(index=True)
+    title: str = ""
+    # pending | done | skipped (sin subs del idioma) | error
+    state: str = Field(default="pending", index=True)
+    prio: int = 0            # mayor se atiende antes (novedades llevan +10)
+    tries: int = 0           # reintentos tras error (máx 3)
+    detail: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    done_at: datetime | None = None
+
+
 class ApiToken(SQLModel, table=True):
     """Token de API de larga duración (se guarda solo su hash SHA-256)."""
     __tablename__ = "api_tokens"

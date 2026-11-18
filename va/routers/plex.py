@@ -39,10 +39,12 @@ def _account_json(s: Source) -> dict:
 
 
 def _lib_json(lib: Library) -> dict:
+    from .. import preheat as ph
     cfg = json.loads(lib.config_json or "{}")
     return {"id": lib.id, "source_id": lib.source_id, "title": lib.title,
             "kind": lib.kind, "section_key": lib.source_key,
-            "server": cfg.get("server"), "machine_id": cfg.get("machine_id")}
+            "server": cfg.get("server"), "machine_id": cfg.get("machine_id"),
+            "preheat": ph.ph_cfg(lib.config_json)}
 
 
 def _lib_conn(lib: Library) -> tuple[str, str]:

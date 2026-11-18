@@ -1,0 +1,446 @@
+"""Endpoints F2: reproductores y reproducción.
+
+Los /api/* van con sesión. /files y /play/darr van SIN auth (igual que
+/transcode): los consumen los reproductores tontos de la LAN, que no pueden
+mandar cookies ni tokens; la protección real es que solo escucha en LAN.
+"""
+import asyncio
+import json
+import mimetypes
+import os
+import re
+import subprocess
+import threading
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from .. import config, dispatcharr, fsutil, playback, plex, remuxcache
+from ..auth import require_user
+from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
+from .. import players as players_mod
+
+router = APIRouter(tags=["playback"])
+api = APIRouter(prefix="/api", tags=["playback"])
+
+
+# --- reproductores ---
+
+@api.get("/players")
+def list_players(user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    return [players_mod.player_json(p)
+            for p in db.exec(select(Player).order_by(Player.id)).all()]
+
+
+class PlayerIn(BaseModel):
+    name: str
+    kind: str = "generic"
+    play_service: str = ""   # p. ej. "esphome.salon_play_video"
+    stop_service: str = ""
+
+
+@api.post("/players")
+def add_player(payload: PlayerIn, user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    if payload.kind not in players_mod.PROFILES:
+        raise HTTPException(400, "perfil desconocido")
+    p = Player(name=payload.name, kind=payload.kind,
+               profile_json=json.dumps(players_mod.PROFILES[payload.kind]),
+               config_json=json.dumps({"play_service": payload.play_service,
+                                       "stop_service": payload.stop_service}))
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return players_mod.player_json(p)
+
+
+@api.delete("/players/{player_id}")
+def del_player(player_id: int, user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    p = db.get(Player, player_id)
+    if not p:
+        raise HTTPException(404, "reproductor no encontrado")
+    if p.builtin:
+        raise HTTPException(400, "los reproductores builtin no se borran")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+# --- reproducción ---
+
+class PlayIn(BaseModel):
+    player_id: int
+    target: dict            # {kind: plex|file|darr, ...}
+    audio: str = ""
+    subs: str = ""
+    caps: dict = {}         # códecs que digiere el navegador (player Web)
+
+
+@api.post("/play")
+async def play(payload: PlayIn, request: Request,
+               user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    return await playback.play(db, request, user.id, payload.player_id,
+                               payload.target, payload.audio, payload.subs,
+                               payload.caps or None)
+
+
+class StopIn(BaseModel):
+    player_id: int
+
+
+@api.post("/play/stop")
+async def stop(payload: StopIn, user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    return await playback.stop(db, payload.player_id)
+
+
+@api.get("/play/now")
+async def now(user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    return await playback.now_playing(db)
+
+
+class SubsPrepareIn(BaseModel):
+    lib_id: int
+    rating_key: str
+    subs: str
+
+
+@api.post("/subs/prepare")
+async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user),
+                       db: Session = Depends(get_session)):
+    """Calienta la caché de subtítulos antes de reproducir: la extracción es
+    una lectura completa del fichero (lento la primera vez), así que el
+    frontend muestra progreso y espera con esto en vez de arrancar sin subs.
+    Devuelve {ready} o {ready: false, job} para consultar /subs/status/{job}."""
+    from ..transcode import core as tcore
+    lib = db.get(Library, payload.lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    cfg = json.loads(lib.config_json or "{}")
+    base, tok = cfg.get("base"), cfg.get("access_token")
+    if not base or not tok:
+        raise HTTPException(500, "librería sin conexión guardada")
+    from .plex import client_id
+    d = await plex.get_item(base, tok, client_id(), payload.rating_key)
+    media = (d.get("media") or [{}])[0]
+    part = (media.get("parts") or [{}])[0]
+    want = payload.subs
+    subs_list = part.get("subtitle_streams") or []
+    if want.isdigit():
+        cands = [s for s in subs_list if str(s.get("id")) == want]
+    else:
+        cands = [s for s in subs_list
+                 if (s.get("languageTag") or "").startswith(want)
+                 and s.get("codec") in tcore.TEXT_SUBS]
+        cands = [s for s in cands if not s.get("forced")] or cands
+    # las PGS no se preparan ni se cachean: se queman in-stream al reproducir
+    cands = [s for s in cands if (s.get("codec") or "") not in tcore.PGS_CODECS]
+    if not cands:
+        return {"ready": True}          # nada que preparar: a reproducir
+    dur_ms = d.get("duration") or 0
+    # "completa" ≈ un cue cada 2 min de metraje (pistas de créditos no pasan)
+    min_cues = max(2, dur_ms // 120000)
+    for s in cands:
+        h = tcore.sub_cached(s)
+        if h and tcore.sub_cue_count(h) >= min_cues:
+            return {"ready": True}      # ya en caché (y completa)
+    if want.isdigit():
+        # pista exacta cacheada pero incompleta (créditos/forzada): re-extraer
+        # la misma pista no va a dar más de sí; avisamos de que es parcial
+        for s in cands:
+            if tcore.sub_cached(s):
+                return {"ready": True, "partial": True}
+    key = tcore.sub_job_key(payload.rating_key, want)
+    job = tcore.sub_jobs.get(key)
+    if not (job and job["state"] == "running"):
+        job = tcore.register_sub_job(key)
+        pkey = part.get("key") or \
+            f"/library/parts/{part.get('id')}/file.{part.get('container', 'mkv')}"
+        src = part.get("file")
+        src = src if (src and os.path.exists(src)) else f"{base}{pkey}?X-Plex-Token={tok}"
+        threading.Thread(target=tcore.subs_prepare_bg,
+                         args=(cands, src, min_cues, job, dur_ms / 1000),
+                         daemon=True).start()
+    return {"ready": False, "job": key}
+
+
+@api.get("/subs/status/{key}")
+def subs_status(key: str, user: User = Depends(require_user)):
+    """Progreso de un prepare: {state: running|ready|error, pct: 0-100}."""
+    from ..transcode import core as tcore
+    if not key.isalnum():
+        raise HTTPException(400, "clave inválida")
+    job = tcore.sub_jobs.get(key)
+    if not job:
+        raise HTTPException(404, "sin trabajo")
+    return {"state": job["state"], "pct": job.get("pct", 0)}
+
+
+@api.get("/play/history")
+def history(user: User = Depends(require_user),
+            db: Session = Depends(get_session)):
+    rows = db.exec(select(PlaybackSession).order_by(
+        PlaybackSession.started_at.desc()).limit(30)).all()
+    players_by_id = {p.id: p.name for p in db.exec(select(Player)).all()}
+    return [{"title": s.title, "player": players_by_id.get(s.player_id, "?"),
+             "started_at": s.started_at.isoformat(), "state": s.state,
+             "via_proxy": s.via_proxy} for s in rows]
+
+
+# --- URLs jugables para reproductores (sin auth, LAN) ---
+
+_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)$")
+
+
+def _range_or_full(p: Path, request: Request):
+    """FileResponse no entiende Range y los <video> del navegador necesitan
+    206 para poder hacer seek/avance rápido."""
+    ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    size = p.stat().st_size
+    m = _RANGE_RE.match(request.headers.get("range", ""))
+    if not m or (not m.group(1) and not m.group(2)):
+        return FileResponse(p, media_type=ctype, content_disposition_type="inline",
+                            headers={"Accept-Ranges": "bytes"})
+    if m.group(1):
+        start = int(m.group(1))
+        end = int(m.group(2)) if m.group(2) else size - 1
+    else:  # sufijo: últimos N bytes
+        start = max(0, size - int(m.group(2)))
+        end = size - 1
+    end = min(end, size - 1)
+    if start > end or start >= size:
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+    length = end - start + 1
+
+    def gen():
+        with open(p, "rb") as f:
+            f.seek(start)
+            left = length
+            while left > 0:
+                chunk = f.read(min(1 << 16, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(gen(), status_code=206, media_type=ctype,
+                             headers={"Content-Range": f"bytes {start}-{end}/{size}",
+                                      "Accept-Ranges": "bytes",
+                                      "Content-Length": str(length)})
+
+
+def _norm_cmd_file(p: Path, mode: str) -> list[str]:
+    """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
+    audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.)."""
+    from ..transcode import core as tcore
+    gpu = tcore.GPU.get("nvenc")
+    maxh = 1080 if gpu else 720
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
+    if mode == "va" and gpu:
+        cmd += ["-hwaccel", "cuda"]
+    cmd += ["-i", str(p), "-map", "0:v:0", "-map", "0:a?", "-sn"]
+    if mode == "va":
+        vf = f"scale=-2:'min({maxh},ih)'"
+        if gpu:
+            cmd += ["-vf", vf, "-c:v", "h264_nvenc", "-preset", "p4",
+                    "-rc", "vbr", "-b:v", config.VB]
+        else:
+            cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    else:
+        cmd += ["-c:v", "copy"]
+    return cmd + ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+
+
+def _stream_ffmpeg(cmd: list[str], mime: str):
+    """Ejecuta ffmpeg y saca su stdout por el response (cmd debe acabar en pipe:1)."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def gen():
+        try:
+            while True:
+                chunk = proc.stdout.read(1 << 16)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    return StreamingResponse(gen(), media_type=mime)
+
+
+def _frag_cmd(cmd: list[str]) -> list[str]:
+    return cmd + ["-f", "mp4",
+                  "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
+
+
+def _cache_cmd(cmd: list[str]) -> list[str]:
+    return cmd + ["-f", "mp4", "-movflags", "+faststart"]
+
+
+@router.get("/play/cached/{key}")
+def serve_cached(key: str, request: Request):
+    """El frontend pregunta aquí si el remux en background ya terminó
+    (206 con Range = listo y seekable; 404 = sigue el streaming original)."""
+    if not key.isalnum():
+        raise HTTPException(400, "clave inválida")
+    p = remuxcache.cached(key)
+    if not p:
+        raise HTTPException(404, "sin caché")
+    return _range_or_full(p, request)
+
+
+@router.get("/files/{source_id}/{path:path}")
+def serve_file(source_id: int, path: str, request: Request, stream: str = "",
+               db: Session = Depends(get_session)):
+    """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
+    o normalizado (?stream=aa|va) para navegadores sin el códec de turno."""
+    s = db.get(Source, source_id)
+    if not s or s.kind not in ("local", "nfs", "cifs"):
+        raise HTTPException(404, "fuente no encontrada")
+    cfg = json.loads(s.config_json or "{}")
+    root = Path(cfg["path"]) if s.kind == "local" else fsutil.mount_point(s.id)
+    if not fsutil.is_mounted(root) and s.kind != "local":
+        raise HTTPException(502, "montaje caído")
+    try:
+        p = fsutil.safe_join(root, path)
+    except ValueError:
+        raise HTTPException(400, "ruta inválida")
+    if not p.is_file():
+        raise HTTPException(404, "fichero no encontrado")
+    if stream in ("aa", "va"):
+        key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}")
+        hit = remuxcache.cached(key)
+        if hit:
+            return _range_or_full(hit, request)   # remux listo: con seek
+        remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream)))
+        return _stream_ffmpeg(_frag_cmd(_norm_cmd_file(p, stream)), "video/mp4")
+    return _range_or_full(p, request)
+
+
+@router.get("/play/plex/{lib_id}/{rating_key}")
+async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
+                           audio: str = "",
+                           db: Session = Depends(get_session)):
+    """Remux de Plex para el navegador: vídeo copiado tal cual + audio a AAC.
+    Barato (no re-codifica vídeo); mientras se remuxeaba en background no hay
+    seek, y cuando el fichero está listo el frontend salta a él y lo recupera."""
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    cfg = json.loads(lib.config_json or "{}")
+    base, tok = cfg.get("base"), cfg.get("access_token")
+    if not base or not tok:
+        raise HTTPException(500, "librería sin conexión guardada")
+    from .plex import client_id
+    d = await plex.get_item(base, tok, client_id(), rating_key)
+    media = (d.get("media") or [{}])[0]
+    part = (media.get("parts") or [{}])[0]
+    key = part.get("key") or f"/library/parts/{part.get('id')}/file.{part.get('container', 'mkv')}"
+    src = f"{base}{key}?X-Plex-Token={tok}"
+    streams = part.get("audio_streams") or []
+    chosen = None
+    if audio:
+        chosen = next((s for s in streams if s.get("languageTag") == audio), None)
+    if chosen is None:
+        chosen = next((s for s in streams if s.get("selected") or s.get("default")),
+                      streams[0] if streams else None)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning",
+           "-analyzeduration", "20000000", "-probesize", "20000000",
+           "-i", src, "-map", "0:v:0"]
+    cmd += ["-map", f"0:{chosen['index']}"] if chosen and chosen.get("index") is not None else ["-an"]
+    cmd += ["-sn", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+    ckey = remuxcache.key_for(f"plex:{lib_id}:{rating_key}:{audio}")
+    hit = remuxcache.cached(ckey)
+    if hit:
+        return _range_or_full(hit, request)
+    remuxcache.start(ckey, _cache_cmd(cmd))
+    return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
+
+
+@router.get("/play/darr/{source_id}/{channel_uuid}")
+async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
+                     db: Session = Depends(get_session)):
+    """Relay del TS de Dispatcharr (exige Bearer; el reproductor no tiene).
+    ?aa=1 normaliza el audio a AAC (vídeo copiado): muchos canales emiten
+    MP2/AC-3 que el navegador no decodifica y se oiría mudo."""
+    s = db.get(Source, source_id)
+    if not s or s.kind != "dispatcharr":
+        raise HTTPException(404, "fuente no encontrada")
+    cfg = json.loads(s.config_json or "{}")
+    url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
+
+    if aa:
+        proc = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+             "-map", "0:v:0", "-map", "0:a?", "-sn",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+             "-f", "mpegts", "pipe:1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        async def pump():
+            try:
+                async with httpx.AsyncClient(timeout=None) as c:
+                    async with c.stream("GET", url, headers={
+                            "Authorization": f"Bearer {cfg['token']}"}) as r:
+                        if r.status_code != 200:
+                            return
+                        async for chunk in r.aiter_bytes(1 << 16):
+                            await asyncio.to_thread(proc.stdin.write, chunk)
+            except (BrokenPipeError, OSError, httpx.HTTPError):
+                pass
+
+        task = asyncio.create_task(pump())
+
+        def gen_aa():
+            try:
+                while True:
+                    chunk = proc.stdout.read(1 << 16)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                task.cancel()
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+        return StreamingResponse(gen_aa(), media_type="video/mp2t")
+
+    async def pipe():
+        # el JWT puede haber caducado con el reproductor mirando: si 401,
+        # refrescamos (con sesión propia: la de la petición ya no aplica)
+        # y reabrimos el stream una vez.
+        async with httpx.AsyncClient(timeout=None) as c:
+            tok = cfg["token"]
+            for attempt in (1, 2):
+                async with c.stream("GET", url,
+                                    headers={"Authorization": f"Bearer {tok}"}) as r:
+                    if r.status_code == 200:
+                        async for chunk in r.aiter_bytes(65536):
+                            yield chunk
+                        return
+                    if r.status_code != 401 or attempt == 2:
+                        return
+                try:
+                    with Session(engine) as d:
+                        src2 = d.get(Source, source_id)
+                        new_cfg = json.loads(src2.config_json)
+                        tok, new_cfg = await dispatcharr.refresh_token(new_cfg)
+                        src2.config_json = json.dumps(new_cfg)
+                        d.commit()
+                except Exception:
+                    return
+
+    return StreamingResponse(pipe(), media_type="video/mp2t")
