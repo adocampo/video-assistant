@@ -126,10 +126,10 @@
   "login": {
     "local": "Local",
     "ha": "Home Assistant",
-    "username": "Usuario",
+    "username": "Nombre de usuario",
     "password": "Contraseña",
-    "signIn": "Entrar",
-    "signInHa": "Entrar con HA",
+    "signIn": "Iniciar sesión",
+    "signInHa": "Inicia sesión con Home Assistant",
     "haHelp": "Pega un Personal Access Token de Home Assistant ({url}). Se valida contra HA y crea tu sesión."
   },
   "setup": {

@@ -129,7 +129,7 @@
     "username": "Username",
     "password": "Password",
     "signIn": "Sign in",
-    "signInHa": "Sign in with HA",
+    "signInHa": "Sign in with Home Assistant",
     "haHelp": "Paste a Home Assistant Personal Access Token ({url}). It is validated against HA and creates your session."
   },
   "setup": {
