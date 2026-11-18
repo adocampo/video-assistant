@@ -7,6 +7,7 @@
     "logout": "Salir",
     "save": "Guardar",
     "cancel": "Cancelar",
+    "delete": "Eliminar",
     "back": "Volver",
     "language": "Idioma",
     "theme": "Tema",
@@ -29,13 +30,120 @@
     "settings": "Ajustes"
   },
   "placeholders": {
-    "search": { "title": "Buscar", "text": "Búsqueda unificada en tus librerías añadidas. Llega en F1." },
-    "browse": { "title": "Navegar", "text": "Navega por las fuentes Plex y todo lo añadido a Video Assistant. Llega en F1." },
-    "movies": { "title": "Películas", "text": "Tus librerías de películas añadidas, rejilla de pósters incluida. Llega en F1." },
-    "shows": { "title": "Series", "text": "Series, temporadas y episodios. Llega en F1." },
-    "libraries": { "title": "Librerías", "text": "Añade o quita librerías de Plex a Video Assistant. Llega en F1." },
-    "sources": { "title": "Fuentes de vídeo", "text": "Conecta Plex con tu cuenta (pin flow de inicio de sesión). Llega en F1." },
     "players": { "title": "Reproductores", "text": "TECHO5 y el navegador como reproductores, con perfiles por dispositivo. Llega en F2–F3." }
+  },
+  "search": {
+    "placeholder": "Buscar en todas las librerías…",
+    "hint": "Escribe para buscar en tus librerías añadidas."
+  },
+  "sources": {
+    "accounts": "Cuentas Plex",
+    "accountsDesc": "Inicia sesión con tu cuenta de Plex para que Video Assistant alcance tus servidores.",
+    "noAccounts": "Todavía no hay cuentas Plex conectadas.",
+    "connect": "Conectar cuenta Plex",
+    "disconnect": "Desconectar cuenta",
+    "disconnectConfirm": "¿Quitar {name} y todas sus librerías de Video Assistant?",
+    "pinTitle": "Iniciar sesión con Plex",
+    "pinText": "Introduce este código en la web de Plex:",
+    "pinOpen": "Abrir plex.tv/link",
+    "pinWaiting": "Esperando confirmación…",
+    "pinExpired": "El código ha caducado.",
+    "pinError": "No se ha podido crear el código de acceso. Revisa la conexión a internet.",
+    "pinRetry": "Nuevo código",
+    "pinSuccess": "Cuenta Plex conectada",
+    "libraries": "Librerías",
+    "librariesDesc": "Elige qué librerías de Plex quiere exponer Video Assistant.",
+    "noLive": "No se han encontrado librerías Plex en tus servidores.",
+    "noLiveNoAcct": "Conecta una cuenta Plex para ver aquí sus librerías.",
+    "addSelected": "Añadir seleccionadas",
+    "remove": "Quitar de Video Assistant",
+    "refresh": "Refrescar librerías",
+    "typeMovie": "Películas",
+    "typeShow": "Series"
+  },
+  "browse": {
+    "searchPlaceholder": "Buscar título…",
+    "allLibraries": "Todas",
+    "empty": "Aquí no hay nada todavía.",
+    "noResults": "Sin resultados para tu búsqueda.",
+    "goSources": "Añadir una librería",
+    "folder": "carpeta",
+    "file": "fichero",
+    "playF2": "La reproducción de este elemento llega en F2",
+    "refresh": "Actualizar la lista de elementos",
+    "sortAdded": "Ordenar: añadidas recientemente",
+    "sortTitle": "Ordenar: título",
+    "sortYear": "Ordenar: año",
+    "viewGrid": "Ver en miniaturas",
+    "viewList": "Ver en lista"
+  },
+  "detail": {
+    "close": "Cerrar",
+    "audio": "Pistas de audio",
+    "subtitles": "Pistas de subtítulos",
+    "season": "Temporada",
+    "seasons": "Temporadas",
+    "selected": "seleccionada",
+    "default": "por defecto",
+    "forced": "forzada",
+    "noStreams": "Sin información de medios disponible."
+  },
+  "sourceDetail": {
+    "settings": "Ajustes",
+    "saved": "Cambios guardados",
+    "rename": "Renombrar",
+    "openBrowse": "Abrir en Explorar",
+    "statusRunning": "En ejecución",
+    "statusMounted": "Montado",
+    "statusDown": "Montaje caído",
+    "statusMissing": "Ruta no encontrada",
+    "passwordKeep": "Déjalo vacío para mantener la contraseña actual",
+    "warning": "Guardado, pero el remontaje falló: {err}"
+  },
+  "sourcesHub": {
+    "add": "Añadir fuente",
+    "added": "Fuente añadida",
+    "search": "Buscar",
+    "open": "Abrir",
+    "total": "{count} fuente en total | {count} fuentes en total",
+    "remove": "Quitar fuente",
+    "removeConfirm": "¿Quitar {name} de Video Assistant?",
+    "plexDesc": "Servidores y librerías de tu cuenta Plex conectada",
+    "addForm": "Añadir — {kind}",
+    "kinds": {
+      "plex": "Plex",
+      "local": "Disco / ruta local",
+      "nfs": "Compartido NFS",
+      "cifs": "Compartido Samba (CIFS)",
+      "dispatcharr": "Dispatcharr (IPTV)"
+    },
+    "kindDesc": {
+      "plex": "Servidores y librerías de Plex",
+      "local": "Una carpeta del servidor donde corre Video Assistant",
+      "nfs": "Montar una exportación NFS",
+      "cifs": "Montar una compartición SMB/CIFS",
+      "dispatcharr": "Canales en directo de tu Dispatcharr"
+    },
+    "fields": {
+      "name": "Nombre", "path": "Ruta", "server": "Servidor", "export": "Exportación",
+      "options": "Opciones de montaje (opcional)", "share": "Compartido",
+      "username": "Usuario", "password": "Contraseña", "url": "URL"
+    },
+    "hints": {
+      "name": "Cómo se mostrará",
+      "path": "Ruta absoluta legible por Video Assistant",
+      "server": "IP o nombre de host",
+      "export": "Ruta exportada (p. ej. /volume1/media)",
+      "options": "p. ej. ro,soft,intr",
+      "share": "Nombre del compartido sin barras",
+      "username": "Opcional si hay acceso invitado",
+      "password": "Opcional si hay acceso invitado",
+      "url": "p. ej. http://192.168.1.50:9191"
+    }
+  },
+  "mylibs": {
+    "empty": "Todavía no has añadido ninguna librería.",
+    "goSources": "Gestionar fuentes"
   },
   "discover": {
     "title": "Descubrir",

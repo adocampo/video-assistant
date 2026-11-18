@@ -28,6 +28,7 @@ def _migrate() -> None:
         "ALTER TABLE users ADD COLUMN avatar_url TEXT",
         "ALTER TABLE users ADD COLUMN display_name TEXT",
         "ALTER TABLE auth_sessions ADD COLUMN client TEXT",
+        "ALTER TABLE libraries ADD COLUMN config_json TEXT DEFAULT '{}'",
     ]
     for s in stmts:
         try:
@@ -109,6 +110,8 @@ class Library(SQLModel, table=True):
     kind: str  # movie | show | ...
     added: bool = False
     sort_order: int = 0
+    # JSON: {machine_id, server, base, access_token} — conexión de esta sección
+    config_json: str = "{}"
 
 
 class Player(SQLModel, table=True):

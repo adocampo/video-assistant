@@ -2,7 +2,7 @@
 import { onUnmounted, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from '../components/SettingsCard.vue'
-import { toolbarAction } from '../lib/toolbar'
+import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 
 const { t } = useI18n()
 const view = ref(localStorage.getItem('va-settings-view') || 'grid')
@@ -13,14 +13,21 @@ function toggleView() {
 }
 
 // el botón de vista vive en el toolbar, arriba a la derecha
+// (ojo: el onUnmounted de la vista vieja corre DESPUÉS del setup de la nueva,
+// así que solo limpiamos si la acción registrada sigue siendo la nuestra)
+let myAction = null
 watchEffect(() => {
-  toolbarAction.value = {
+  myAction = {
     icon: view.value === 'grid' ? 'mdi-view-list-outline' : 'mdi-view-grid-outline',
     title: view.value === 'grid' ? t('settings.viewList') : t('settings.viewGrid'),
     onClick: toggleView,
   }
+  toolbarAction.value = myAction
 })
-onUnmounted(() => { toolbarAction.value = null })
+// el toolbar es determinista: esta vista fija los tres refs
+toolbarMenu.value = null
+toolbarCrumb.value = ''
+onUnmounted(() => { if (toolbarAction.value === myAction) toolbarAction.value = null })
 
 const cards = [
   { key: 'sources', icon: 'mdi-database-import', color: '#2979ff', to: '/settings/sources' },

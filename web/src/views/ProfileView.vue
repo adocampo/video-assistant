@@ -389,24 +389,6 @@ const avatarDirty = computed(() => !!me.value &&
 </template>
 
 <style scoped>
-/* Cards estilo MA: #232323 sobre #181818, radius 12, padding simétrico */
-.va-card {
-  background: #232323 !important;
-  border-radius: 12px !important;
-}
-.va-card :deep(.v-card-title) {
-  font-size: 1.05rem;
-  font-weight: 600;
-  padding: 16px 24px 0;
-}
-.va-card :deep(.v-card-subtitle) {
-  font-size: 0.85rem;
-  color: #a0a0a0;
-  padding: 0 24px 8px;
-}
-.va-card :deep(.v-card-text) {
-  padding: 12px 24px 24px;
-}
 .tokens-head {
   padding: 16px 24px 0;
 }

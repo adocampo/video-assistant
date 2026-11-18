@@ -13,8 +13,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
-from .db import init_db
+from .db import engine, init_db
 from .routers import auth as auth_router
+from .routers import plex as plex_router
+from .routers import sources as sources_router
 from .routers import system as system_router
 from .transcode import core
 from .transcode import router as transcode_router
@@ -27,12 +29,32 @@ async def lifespan(app: FastAPI):
     config.ensure_dirs()
     init_db()
     core.probe_gpu()
+    _remount_sources()
     yield
+
+
+def _remount_sources() -> None:
+    """NFS/CIFS se caen cuando reinicia VA: re-montar al arrancar (best effort)."""
+    import json
+    import logging
+
+    from sqlmodel import Session, select
+
+    from .db import Source
+    log = logging.getLogger("va.sources")
+    with Session(engine) as db:
+        for s in db.exec(select(Source).where(
+                Source.kind.in_(("nfs", "cifs")))).all():
+            ok, err = sources_router.mount_source(s)
+            log.info("remontaje %s (%s): %s", s.name, s.kind,
+                     "ok" if ok else f"falló: {err}")
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Video Assistant", version=__version__, lifespan=lifespan)
     app.include_router(auth_router.router)
+    app.include_router(plex_router.router)
+    app.include_router(sources_router.router)
     app.include_router(system_router.router)
     app.include_router(transcode_router.router)
 

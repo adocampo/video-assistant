@@ -3,6 +3,15 @@
 Todo lo que hemos aprendido a golpes. Servidor: `http://192.168.1.100:32400`
 (samael), token `plex_token_despacho` en el `secrets.yaml` de HA.
 
+## Pin flow (plex.tv/api/v2)
+
+- La API v2 vive en **`plex.tv`**, no `myplex.tv` (ése es el frontend web y
+  devuelve HTML).
+- `POST /api/v2/pins?pin=XXXX` responde **JSON pelado** (sin `MediaContainer`)
+  con `{id, code, authToken, ...}`; Plex genera él solo el código de 4 chars.
+- `GET /api/v2/pins/{id}`: `authToken` null = pendiente; 404 = caducado.
+- `GET /api/v2/resources` también devuelve una **lista JSON pelada**.
+
 ## JSON: pide el Accept o te come XML
 
 Plex responde **XML por defecto**. Sin `-H "Accept: application/json"` los
@@ -13,8 +22,12 @@ respuesta vacía; no lo es).
 
 ```
 /library/sections/                          → librerías (key → título)
-/library/sections/<key>/all?query=<t>       → filtro por título (funciona en movies;
-                                              en shows parece ignorarse: devuelve todo)
+/library/sections/<key>/all?query=<t>       → MUERTO en 1.43: el query se ignora
+                                              y devuelve la sección entera
+/library/search?query=<t>&sectionID=<key>&types=1|2
+                                              → búsqueda real (1=película, 2=episodio).
+                                              Devuelve MediaContainer.SearchResult[]
+                                              con {score, Metadata} (¡dict, no lista!)
 /library/sections/<key>/all?X-Plex-Container-Size=250&sort=addedAt:desc&includeDetails=1
                                             → las «recientes» con streams incluidos
 /library/metadata/<ratingKey>?includeDetails=1

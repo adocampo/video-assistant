@@ -7,6 +7,7 @@
     "logout": "Sign out",
     "save": "Save",
     "cancel": "Cancel",
+    "delete": "Delete",
     "back": "Back",
     "language": "Language",
     "theme": "Theme",
@@ -29,13 +30,120 @@
     "settings": "Settings"
   },
   "placeholders": {
-    "search": { "title": "Search", "text": "Unified search across your added libraries. Coming in F1." },
-    "browse": { "title": "Browse", "text": "Browse Plex sources and everything added to Video Assistant. Coming in F1." },
-    "movies": { "title": "Movies", "text": "Your added movie libraries, poster grid included. Coming in F1." },
-    "shows": { "title": "TV Shows", "text": "Series, seasons and episodes. Coming in F1." },
-    "libraries": { "title": "Libraries", "text": "Add or remove Plex libraries from Video Assistant. Coming in F1." },
-    "sources": { "title": "Video sources", "text": "Connect Plex with your Plex account (sign-in pin flow). Coming in F1." },
     "players": { "title": "Players", "text": "TECHO5 and the browser as players, with per-device profiles. Coming in F2–F3." }
+  },
+  "search": {
+    "placeholder": "Search all libraries…",
+    "hint": "Type to search across your added libraries."
+  },
+  "sources": {
+    "accounts": "Plex accounts",
+    "accountsDesc": "Sign in with your Plex account so Video Assistant can reach your servers.",
+    "noAccounts": "No Plex accounts connected yet.",
+    "connect": "Connect Plex account",
+    "disconnect": "Disconnect account",
+    "disconnectConfirm": "Remove {name} and all its libraries from Video Assistant?",
+    "pinTitle": "Sign in with Plex",
+    "pinText": "Enter this code on the Plex site:",
+    "pinOpen": "Open plex.tv/link",
+    "pinWaiting": "Waiting for confirmation…",
+    "pinExpired": "The code expired.",
+    "pinError": "Could not create the sign-in code. Check your internet connection.",
+    "pinRetry": "New code",
+    "pinSuccess": "Plex account connected",
+    "libraries": "Libraries",
+    "librariesDesc": "Pick which Plex libraries Video Assistant should expose.",
+    "noLive": "No Plex libraries found on your servers.",
+    "noLiveNoAcct": "Connect a Plex account to see its libraries here.",
+    "addSelected": "Add selected",
+    "remove": "Remove from Video Assistant",
+    "refresh": "Refresh libraries",
+    "typeMovie": "Movies",
+    "typeShow": "TV shows"
+  },
+  "browse": {
+    "searchPlaceholder": "Search title…",
+    "allLibraries": "All",
+    "empty": "Nothing here yet.",
+    "noResults": "No results for your search.",
+    "goSources": "Add a library",
+    "folder": "folder",
+    "file": "file",
+    "playF2": "Playing this item lands in F2",
+    "refresh": "Refresh item list",
+    "sortAdded": "Sort: recently added",
+    "sortTitle": "Sort: title",
+    "sortYear": "Sort: year",
+    "viewGrid": "Thumbnail view",
+    "viewList": "List view"
+  },
+  "detail": {
+    "close": "Close",
+    "audio": "Audio streams",
+    "subtitles": "Subtitle streams",
+    "season": "Season",
+    "seasons": "Seasons",
+    "selected": "selected",
+    "default": "default",
+    "forced": "forced",
+    "noStreams": "No media information available."
+  },
+  "sourceDetail": {
+    "settings": "Settings",
+    "saved": "Cambios guardados",
+    "rename": "Renombrar",
+    "openBrowse": "Abrir en Explorar",
+    "statusRunning": "En ejecución",
+    "statusMounted": "Montado",
+    "statusDown": "Montaje caído",
+    "statusMissing": "Ruta no encontrada",
+    "passwordKeep": "Déjalo vacío para mantener la contraseña actual",
+    "warning": "Guardado, pero el remontaje falló: {err}"
+  },
+  "sourcesHub": {
+    "add": "Add source",
+    "added": "Source added",
+    "search": "Search",
+    "open": "Open",
+    "total": "{count} source in total | {count} sources in total",
+    "remove": "Remove source",
+    "removeConfirm": "Remove {name} from Video Assistant?",
+    "plexDesc": "Servers and libraries of your connected Plex account",
+    "addForm": "Add — {kind}",
+    "kinds": {
+      "plex": "Plex",
+      "local": "Local disk / path",
+      "nfs": "NFS share",
+      "cifs": "Samba (CIFS) share",
+      "dispatcharr": "Dispatcharr (IPTV)"
+    },
+    "kindDesc": {
+      "plex": "Plex servers and libraries",
+      "local": "A folder on the server running Video Assistant",
+      "nfs": "Mount an NFS export",
+      "cifs": "Mount a SMB/CIFS share",
+      "dispatcharr": "Live channels from your Dispatcharr"
+    },
+    "fields": {
+      "name": "Name", "path": "Path", "server": "Server", "export": "Export",
+      "options": "Mount options (optional)", "share": "Share",
+      "username": "Username", "password": "Password", "url": "URL"
+    },
+    "hints": {
+      "name": "How it will be displayed",
+      "path": "Absolute path readable by Video Assistant",
+      "server": "IP or hostname",
+      "export": "Exported path (e.g. /volume1/media)",
+      "options": "e.g. ro,soft,intr",
+      "share": "Share name without slashes",
+      "username": "Optional with guest access",
+      "password": "Optional with guest access",
+      "url": "e.g. http://192.168.1.50:9191"
+    }
+  },
+  "mylibs": {
+    "empty": "You haven't added any libraries yet.",
+    "goSources": "Manage sources"
   },
   "discover": {
     "title": "Discover",

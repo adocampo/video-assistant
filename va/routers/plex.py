@@ -1,0 +1,305 @@
+"""Endpoints F1 — Fuentes Plex.
+
+Cuenta Plex = Source(kind="plex") con su token de cuenta (pin flow).
+Librería añadida a VA = Library(source_id=cuenta) con config_json
+{machine_id, base, access_token}.
+"""
+import json
+import secrets
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from .. import config, plex
+from ..auth import require_user
+from ..db import Library, Source, User, get_session
+
+router = APIRouter(prefix="/api", tags=["plex"])
+
+CLIENT_ID_FILE = config.DATA_DIR / "plex_client_id"
+
+
+def client_id() -> str:
+    """Identificador estable de esta instalación para MyPlex."""
+    if CLIENT_ID_FILE.exists():
+        return CLIENT_ID_FILE.read_text().strip()
+    cid = secrets.token_hex(16)
+    CLIENT_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CLIENT_ID_FILE.write_text(cid)
+    return cid
+
+
+def _account_json(s: Source) -> dict:
+    cfg = json.loads(s.config_json)
+    return {"id": s.id, "name": s.name, "email": cfg.get("email"),
+            "username": cfg.get("username")}
+
+
+def _lib_json(lib: Library) -> dict:
+    cfg = json.loads(lib.config_json or "{}")
+    return {"id": lib.id, "source_id": lib.source_id, "title": lib.title,
+            "kind": lib.kind, "section_key": lib.source_key,
+            "server": cfg.get("server"), "machine_id": cfg.get("machine_id")}
+
+
+def _lib_conn(lib: Library) -> tuple[str, str]:
+    cfg = json.loads(lib.config_json or "{}")
+    if not cfg.get("base") or not cfg.get("access_token"):
+        raise HTTPException(500, "librería sin conexión guardada")
+    return cfg["base"], cfg["access_token"]
+
+
+# --- cuenta: pin flow ---
+
+@router.get("/plex/accounts")
+def list_accounts(user: User = Depends(require_user),
+                  db: Session = Depends(get_session)):
+    srcs = db.exec(select(Source).where(Source.kind == "plex")).all()
+    return [_account_json(s) for s in srcs]
+
+
+@router.post("/plex/pin")
+async def pin_start(user: User = Depends(require_user)):
+    try:
+        return await plex.start_pin(client_id())
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"no se pudo crear el pin en Plex: {e}")
+
+
+@router.get("/plex/pin/{pin_id}")
+async def pin_poll(pin_id: str, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    res = await plex.poll_pin(client_id(), pin_id)
+    if res["status"] != "claimed":
+        return res
+    tok = res.pop("token")
+    label = res.get("username") or res.get("email") or "Plex"
+    existing = db.exec(select(Source).where(Source.kind == "plex")).all()
+    for s in existing:
+        if json.loads(s.config_json).get("auth_token") == tok:
+            res["account"] = _account_json(s)
+            return res
+    acct = Source(kind="plex", name=f"Plex ({label})",
+                  config_json=json.dumps({
+                      "auth_token": tok, "email": res.get("email"),
+                      "username": res.get("username")}))
+    db.add(acct)
+    db.commit()
+    db.refresh(acct)
+    res["account"] = _account_json(acct)
+    return res
+
+
+@router.delete("/plex/accounts/{source_id}")
+def del_account(source_id: int, user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    src = db.get(Source, source_id)
+    if not src or src.kind != "plex":
+        raise HTTPException(404, "cuenta no encontrada")
+    for lib in db.exec(select(Library).where(Library.source_id == source_id)):
+        db.delete(lib)
+    db.delete(src)
+    db.commit()
+    return {"ok": True}
+
+
+# --- librerías ---
+
+async def _live_libraries(db: Session) -> list[dict]:
+    """Todas las secciones de todos los servidores de todas las cuentas."""
+    out = []
+    for src in db.exec(select(Source).where(Source.kind == "plex")):
+        cfg = json.loads(src.config_json)
+        try:
+            servers = await plex.get_servers(cfg["auth_token"], client_id())
+        except httpx.HTTPError:
+            continue
+        for srv in servers:
+            try:
+                sections = await plex.get_sections(srv["base"],
+                                                   srv["access_token"],
+                                                   client_id())
+            except httpx.HTTPError:
+                continue
+            for sec in sections:
+                out.append({
+                    "account_id": src.id,
+                    "machine_id": srv["machine_id"],
+                    "server": srv["name"],
+                    "key": sec["key"],
+                    "title": sec["title"],
+                    "kind": sec["kind"],
+                    "base": srv["base"],
+                    "access_token": srv["access_token"],
+                })
+    added = {(l.source_id, l.source_key): l.id for l in
+             db.exec(select(Library)).all()}
+    for row in out:
+        row["added"] = (row["account_id"], row["key"]) in added
+        row["lib_id"] = added.get((row["account_id"], row["key"]))
+    return out
+
+
+@router.get("/plex/libraries")
+async def live_libraries(user: User = Depends(require_user),
+                         db: Session = Depends(get_session)):
+    rows = await _live_libraries(db)
+    # el token de servidor nunca viaja al navegador
+    for r in rows:
+        r.pop("access_token")
+        r.pop("base")
+    return rows
+
+
+class LibRefsIn(BaseModel):
+    refs: list[str]  # "account_id:machine_id:section_key"
+
+
+@router.post("/plex/libraries")
+async def add_libraries(payload: LibRefsIn, user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    live = await _live_libraries(db)
+    by_ref = {f"{r['account_id']}:{r['machine_id']}:{r['key']}": r for r in live}
+    added = []
+    for ref in payload.refs:
+        row = by_ref.get(ref)
+        if not row:
+            continue
+        exists = db.exec(select(Library).where(
+            Library.source_id == row["account_id"],
+            Library.source_key == row["key"])).first()
+        if exists:
+            continue
+        lib = Library(
+            source_id=row["account_id"], source_key=row["key"],
+            title=row["title"], kind=row["kind"], added=True,
+            config_json=json.dumps({
+                "machine_id": row["machine_id"], "server": row["server"],
+                "base": row["base"], "access_token": row["access_token"]}))
+        db.add(lib)
+        db.commit()
+        db.refresh(lib)
+        added.append(_lib_json(lib))
+    return added
+
+
+@router.get("/libraries")
+def my_libraries(user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    return [_lib_json(l) for l in db.exec(select(Library)).all()]
+
+
+@router.delete("/libraries/{lib_id}")
+def remove_library(lib_id: int, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    db.delete(lib)
+    db.commit()
+    return {"ok": True}
+
+
+# --- navegación ---
+
+@router.get("/libraries/{lib_id}/items")
+async def library_items(lib_id: int, start: int = 0, size: int = 60,
+                        sort: str = "addedAt:desc", q: str | None = None,
+                        user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    base, tok = _lib_conn(lib)
+    try:
+        if q:
+            items = await plex.search_items(base, tok, client_id(),
+                                            lib.source_key, lib.kind, q, size)
+            res = {"total": len(items), "start": 0, "items": items}
+        else:
+            res = await plex.list_items(base, tok, client_id(), lib.source_key,
+                                        start=start, size=size, sort=sort)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    for it in res["items"]:
+        it["library_id"] = lib_id
+    return res
+
+
+@router.get("/libraries/{lib_id}/item/{rating_key}")
+async def library_item(lib_id: int, rating_key: str,
+                       user: User = Depends(require_user),
+                       db: Session = Depends(get_session)):
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    base, tok = _lib_conn(lib)
+    try:
+        d = await plex.get_item(base, tok, client_id(), rating_key)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    d["library_id"] = lib_id
+    return d
+
+
+@router.get("/libraries/{lib_id}/children/{rating_key}")
+async def library_children(lib_id: int, rating_key: str,
+                           user: User = Depends(require_user),
+                           db: Session = Depends(get_session)):
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    base, tok = _lib_conn(lib)
+    try:
+        kids = await plex.get_children(base, tok, client_id(), rating_key)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    for k in kids:
+        k["library_id"] = lib_id
+    return kids
+
+
+@router.get("/search")
+async def global_search(q: str, user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    """Búsqueda por título en todas las librerías añadidas."""
+    out = []
+    for lib in db.exec(select(Library)).all():
+        base, tok = _lib_conn(lib)
+        try:
+            items = await plex.search_items(base, tok, client_id(),
+                                            lib.source_key, lib.kind, q)
+        except httpx.HTTPError:
+            continue
+        for it in items:
+            it["library_id"] = lib.id
+            it["library_title"] = lib.title
+            out.append(it)
+    return {"query": q, "items": out}
+
+
+# --- proxy de imágenes (el token nunca sale al navegador) ---
+
+@router.get("/plex/image/{lib_id}")
+async def image(lib_id: int, path: str,
+                user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    if not path.startswith("/") or "://" in path:
+        raise HTTPException(400, "path inválido")
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    base, tok = _lib_conn(lib)
+    try:
+        r = await plex.fetch_image(base, tok, client_id(), path)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    if r.status_code != 200:
+        raise HTTPException(404, "imagen no disponible")
+    return Response(content=r.content,
+                    media_type=r.headers.get("content-type", "image/jpeg"))

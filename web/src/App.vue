@@ -26,8 +26,10 @@
 
 /* Diálogos estilo MA: fondo de la página desenfocado detrás.
    Ojo: el scrim de Vuetify trae opacity < 1 y Firefox entonces ignora
-   backdrop-filter; hay que forzarlo a 1 con fondo translúcido propio */
-.v-dialog > .v-overlay__scrim {
+   backdrop-filter; hay que forzarlo a 1 con fondo translúcido propio.
+   Cubrimos también .v-overlay--dialog por si el orden de clases cambia */
+.v-dialog > .v-overlay__scrim,
+.v-overlay--dialog > .v-overlay__scrim {
   opacity: 1 !important;
   background: rgba(0, 0, 0, 0.45) !important;
   backdrop-filter: blur(6px);
@@ -76,5 +78,24 @@
 .v-snackbar__timer {
   top: auto !important;
   bottom: 0 !important;
+}
+
+/* Cards estilo MA: #232323 sobre #181818, radius 12, padding simétrico */
+.va-card {
+  background: #232323 !important;
+  border-radius: 12px !important;
+}
+.va-card .v-card-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  padding: 16px 24px 0;
+}
+.va-card .v-card-subtitle {
+  font-size: 0.85rem;
+  color: #a0a0a0;
+  padding: 0 24px 8px;
+}
+.va-card .v-card-text {
+  padding: 12px 24px 24px;
 }
 </style>

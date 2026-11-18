@@ -1,0 +1,254 @@
+"""Cliente Plex (F1): pin flow de MyPlex + servidores/librerías/metadatos.
+
+Gotchas verificados en docs/plex-api.md:
+- Accept: application/json obligatorio (si no, XML).
+- includeDetails=1 para que las listas traigan Stream[].
+- Las secciones frías tardan ~10-20 s: timeouts generosos.
+"""
+import secrets
+
+import httpx
+
+from . import __version__
+
+MYPLEX = "https://plex.tv"
+
+
+def headers(client_id: str, token: str | None = None) -> dict:
+    h = {
+        "X-Plex-Product": "Video Assistant",
+        "X-Plex-Product-Version": __version__,
+        "X-Plex-Client-Identifier": client_id,
+        "X-Plex-Device": "server",
+        "X-Plex-Device-Name": "Video Assistant",
+        "X-Plex-Platform": "Linux",
+        "Accept": "application/json",
+    }
+    if token:
+        h["X-Plex-Token"] = token
+    return h
+
+
+# --- pin flow (login por cuenta, no token pegado) ---
+
+async def start_pin(client_id: str) -> dict:
+    """Crea un pin en MyPlex; el usuario lo introduce en plex.tv/link.
+    Ojo: /api/v2/pins responde JSON pelado (sin MediaContainer) y Plex
+    genera él solo el código de 4 caracteres."""
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.post(f"{MYPLEX}/api/v2/pins",
+                         params={"pin": secrets.token_hex(2).upper()},
+                         headers=headers(client_id))
+        r.raise_for_status()
+        mc = r.json()
+    return {"id": mc["id"], "code": mc["code"]}
+
+
+async def poll_pin(client_id: str, pin_id: str | int) -> dict:
+    """¿Lo ha reclamado ya el usuario? Si sí, devolvemos su token de cuenta."""
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.get(f"{MYPLEX}/api/v2/pins/{pin_id}",
+                        headers=headers(client_id))
+        if r.status_code == 404:
+            return {"status": "expired"}
+        r.raise_for_status()
+        mc = r.json()
+        tok = mc.get("authToken") or mc.get("auth_token")
+        if not tok:
+            return {"status": "pending"}
+        me = await c.get(f"{MYPLEX}/api/v2/user", headers=headers(client_id, tok))
+        u = me.json() if me.is_success else {}
+    return {
+        "status": "claimed",
+        "token": tok,
+        "email": u.get("email"),
+        "username": u.get("username"),
+    }
+
+
+# --- servidores y librerías ---
+
+async def get_servers(token: str, client_id: str) -> list[dict]:
+    """Servidores PMS accesibles con ese token de cuenta (los propios primero)."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{MYPLEX}/api/v2/resources",
+                        params={"includeHttps": "1"},
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        data = r.json()
+    servers = data if isinstance(data, list) else data.get("servers", [])
+    out = []
+    for s in servers:
+        if s.get("product") != "Plex Media Server":
+            continue
+        conns = s.get("connections") or []
+        # preferimos la conexión local (más rápida y sin HTTPS de myplex)
+        conn = next((x for x in conns if x.get("local")), conns[0] if conns else None)
+        if not conn:
+            continue
+        out.append({
+            "machine_id": s.get("clientIdentifier"),
+            "name": s.get("name") or "Plex",
+            "base": conn["uri"].rstrip("/"),
+            "access_token": s.get("accessToken") or token,
+            "owned": bool(s.get("owned")),
+        })
+    return out
+
+
+async def get_sections(base: str, token: str, client_id: str) -> list[dict]:
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{base}/library/sections", headers=headers(client_id, token))
+        r.raise_for_status()
+        dirs = r.json()["MediaContainer"].get("Directory", [])
+    return [
+        {"key": d["key"], "title": d.get("title"), "kind": d.get("type"),
+         "agent": d.get("agent")}
+        for d in dirs if d.get("type") in ("movie", "show")
+    ]
+
+
+# --- navegación ---
+
+async def search_items(base: str, token: str, client_id: str, section_key: str,
+                       kind: str, query: str, size: int = 25) -> list[dict]:
+    """Búsqueda moderna de Plex (el `query=` de /all está muerto en 1.43)."""
+    params = {
+        "query": query,
+        "sectionID": section_key,
+        "types": "1" if kind == "movie" else "2",
+        "limit": size,
+    }
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.get(f"{base}/library/search", params=params,
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        mc = r.json()["MediaContainer"]
+    out = []
+    for sr in mc.get("SearchResult", []):
+        md = sr.get("Metadata")
+        for m in (md if isinstance(md, list) else [md]):
+            if m:
+                out.append(_item(m))
+    return out
+
+
+async def list_items(base: str, token: str, client_id: str, section_key: str,
+                     start: int = 0, size: int = 60,
+                     sort: str = "addedAt:desc", query: str | None = None) -> dict:
+    params = {
+        "X-Plex-Container-Start": start,
+        "X-Plex-Container-Size": size,
+        "sort": sort,
+        "includeDetails": "1",
+    }
+    if query:
+        params["query"] = query
+    async with httpx.AsyncClient(timeout=45) as c:
+        r = await c.get(f"{base}/library/sections/{section_key}/all",
+                        params=params, headers=headers(client_id, token))
+        r.raise_for_status()
+        mc = r.json()["MediaContainer"]
+    return {
+        "total": mc.get("totalSize") or mc.get("size") or 0,
+        "start": start,
+        "items": [_item(m) for m in mc.get("Metadata", [])],
+    }
+
+
+async def get_item(base: str, token: str, client_id: str, rating_key: str) -> dict:
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.get(f"{base}/library/metadata/{rating_key}",
+                        params={"includeDetails": "1"},
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        md = r.json()["MediaContainer"].get("Metadata", [])
+    if not md:
+        raise ValueError("item no encontrado")
+    return _detail(md[0])
+
+
+async def get_children(base: str, token: str, client_id: str,
+                       rating_key: str) -> list[dict]:
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.get(f"{base}/library/metadata/{rating_key}/children",
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        md = r.json()["MediaContainer"]
+    return [_item(m) for m in md.get("Metadata", [])]
+
+
+async def fetch_image(base: str, token: str, client_id: str, path: str) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
+        return await c.get(f"{base}{path}", headers=headers(client_id, token))
+
+
+# --- simplificación de metadatos para la SPA ---
+
+def _item(m: dict) -> dict:
+    return {
+        "ratingKey": m.get("ratingKey"),
+        "parentRatingKey": m.get("parentRatingKey"),
+        "title": m.get("title"),
+        "originalTitle": m.get("originalTitle"),
+        "year": m.get("year"),
+        "kind": m.get("type"),
+        "leaf": m.get("leaf", 1),
+        "summary": m.get("summary"),
+        "thumb": m.get("thumb"),
+        "art": m.get("art"),
+        "duration": m.get("duration"),
+        "contentRating": m.get("contentRating"),
+        "genre": [g.get("tag") for g in m.get("Genre", []) if g.get("tag")],
+        "viewCount": m.get("viewCount", 0),
+        "index": m.get("index"),      # episodio
+        "parentIndex": m.get("parentIndex"),  # temporada
+    }
+
+
+def _detail(m: dict) -> dict:
+    d = _item(m)
+    d["studio"] = m.get("studio")
+    d["tagline"] = m.get("tagline")
+    d["rating"] = m.get("rating")
+    medias = []
+    for media in m.get("Media", []):
+        parts = []
+        for p in media.get("Part", []):
+            parts.append({
+                "id": p.get("id"),
+                "file": p.get("file"),
+                "size": p.get("size"),
+                "container": p.get("container"),
+                "video_streams": [_stream(s) for s in p.get("Stream", [])
+                                  if s.get("streamType") == 1],
+                "audio_streams": [_stream(s) for s in p.get("Stream", [])
+                                  if s.get("streamType") == 2],
+                "subtitle_streams": [_stream(s) for s in p.get("Stream", [])
+                                     if s.get("streamType") == 3],
+            })
+        medias.append({
+            "videoCodec": media.get("videoCodec"),
+            "audioCodec": media.get("audioCodec"),
+            "width": media.get("width"),
+            "height": media.get("height"),
+            "bitrate": media.get("bitrate"),
+            "parts": parts,
+        })
+    d["media"] = medias
+    return d
+
+
+def _stream(s: dict) -> dict:
+    return {
+        "index": s.get("index"),
+        "codec": s.get("codec"),
+        "language": s.get("language"),
+        "languageTag": s.get("languageTag"),
+        "title": s.get("displayTitle") or s.get("title"),
+        "selected": bool(s.get("selected")),
+        "default": bool(s.get("default")),
+        "forced": bool(s.get("forced")),
+        "bitDepth": s.get("bitDepth"),
+        "channels": s.get("channels"),
+    }

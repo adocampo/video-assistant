@@ -7,7 +7,7 @@ import {
   House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
-import { toolbarAction } from '../lib/toolbar'
+import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -279,8 +279,8 @@ function applyRename() {
         <component :is="toolbarIcon" v-if="toolbarIcon" :size="20" />
         <div class="va-toolbar-heading">
           <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
-          <span v-if="$route.meta.subKey" class="va-toolbar-sub">
-            {{ t($route.meta.subKey) }}
+          <span v-if="$route.meta.subKey || toolbarCrumb" class="va-toolbar-sub">
+            {{ toolbarCrumb || t($route.meta.subKey) }}
           </span>
         </div>
         <v-spacer />
@@ -290,8 +290,27 @@ function applyRename() {
                :title="toolbarAction.title" @click="toolbarAction.onClick">
           <v-icon>{{ toolbarAction.icon }}</v-icon>
         </v-btn>
+        <v-menu v-if="toolbarMenu" :offset="8" location="bottom end">
+          <template #activator="{ props }">
+            <v-btn v-bind="props" icon variant="text">
+              <v-icon>mdi-dots-vertical</v-icon>
+            </v-btn>
+          </template>
+          <v-list density="compact" min-width="240" class="py-1">
+            <v-list-item v-for="it in toolbarMenu.items" :key="it.label"
+                         @click="it.onClick()">
+              <template #prepend>
+                <v-icon size="18">{{ it.icon }}</v-icon>
+              </template>
+              <v-list-item-title>{{ it.label }}</v-list-item-title>
+              <template v-if="it.checked" #append>
+                <v-icon size="16" color="primary">mdi-check</v-icon>
+              </template>
+            </v-list-item>
+          </v-list>
+        </v-menu>
       </div>
-      <v-container class="py-4" fluid>
+      <v-container class="py-4 w-100" fluid>
         <router-view />
       </v-container>
     </v-main>

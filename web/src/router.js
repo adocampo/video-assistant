@@ -6,6 +6,15 @@ import LoginView from './views/LoginView.vue'
 import SetupView from './views/SetupView.vue'
 import PlaceholderView from './views/PlaceholderView.vue'
 import SettingsHubView from './views/SettingsHubView.vue'
+import SourcesView from './views/SourcesView.vue'
+import SourcesHubView from './views/SourcesHubView.vue'
+import SourceDetailView from './views/SourceDetailView.vue'
+import LibraryBrowseView from './views/LibraryBrowseView.vue'
+import BrowseView from './views/BrowseView.vue'
+import FsBrowseView from './views/FsBrowseView.vue'
+import DarrBrowseView from './views/DarrBrowseView.vue'
+import SearchView from './views/SearchView.vue'
+import LibrariesView from './views/LibrariesView.vue'
 import ProfileView from './views/ProfileView.vue'
 import SettingsInterfaceView from './views/SettingsInterfaceView.vue'
 import SettingsSystemView from './views/SettingsSystemView.vue'
@@ -23,15 +32,27 @@ const routes = [
     children: [
       { path: '', component: DiscoverView,
         meta: { icon: 'mdi-compass-outline', lucide: 'compass', titleKey: 'nav.discover' } },
-      { path: 'search', component: PlaceholderView, props: { k: 'search' },
+      { path: 'search', component: SearchView,
         meta: { icon: 'mdi-magnify', lucide: 'search', titleKey: 'nav.search' } },
-      { path: 'browse', component: PlaceholderView, props: { k: 'browse' },
+      { path: 'browse', component: BrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
-      { path: 'library/movies', component: PlaceholderView, props: { k: 'movies' },
+      { path: 'browse/fs/:srcId', component: FsBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/fs/:srcId/:rest*', component: FsBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/darr/:srcId', component: DarrBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/:libId', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/:libId/:key', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/:libId/:key/:key2', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'library/movies', component: LibraryBrowseView, props: { kind: 'movie' },
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
-      { path: 'library/shows', component: PlaceholderView, props: { k: 'shows' },
+      { path: 'library/shows', component: LibraryBrowseView, props: { kind: 'show' },
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
-      { path: 'library/libraries', component: PlaceholderView, props: { k: 'libraries' },
+      { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
       { path: 'plugins/transcode', component: TranscodeView,
         meta: { icon: 'mdi-memory', lucide: 'cpu', titleKey: 'settings.transcoding.title' } },
@@ -41,7 +62,11 @@ const routes = [
         meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title' } },
       { path: 'profile', component: ProfileView,
         meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title', subKey: 'profile.title' } },
-      { path: 'settings/sources', component: PlaceholderView, props: { k: 'sources' },
+      { path: 'settings/sources', component: SourcesHubView,
+        meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
+      { path: 'settings/sources/plex', component: SourcesView,
+        meta: { icon: 'mdi-plex', lucide: 'database', titleKey: 'settings.sources.title', subKey: 'sourcesHub.kinds.plex' } },
+      { path: 'settings/sources/:srcId', component: SourceDetailView,
         meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
       { path: 'settings/players', component: PlaceholderView, props: { k: 'players' },
         meta: { icon: 'mdi-tune', lucide: 'tv-minimal', titleKey: 'settings.players.title' } },
