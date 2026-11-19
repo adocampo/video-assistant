@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { players, refreshPlayers, playOn } from '../lib/players'
+import { players, refreshPlayers, playOn, playerIcon } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
 
@@ -297,7 +297,7 @@ const subTracks = () => {
                 </template>
                 <v-list density="compact" min-width="200" class="py-1">
                   <v-list-item v-for="p in players" :key="p.id"
-                               prepend-icon="mdi-television-play"
+                               :prepend-icon="playerIcon(p)"
                                @click="playOnPlayer(p)">
                     <v-list-item-title>{{ p.name }}</v-list-item-title>
                     <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>

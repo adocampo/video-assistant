@@ -21,8 +21,12 @@ onMounted(load)
 const dialog = ref(false)
 const editing = ref(null)          // null = alta; player = edición avanzada
 const blank = () => ({ name: '', kind: 'generic', play_service: '',
-                       stop_service: '', darr_norm: { vh: '', vb: '', vmr: '', ab: '' } })
+                       stop_service: '', members: [],
+                       darr_norm: { vh: '', vb: '', vmr: '', ab: '' } })
 const form = ref(blank())
+// candidatos a miembro: cualquier reproductor que no sea grupo
+const memberCandidates = () => players.value.filter((p) => p.kind !== 'group')
+const nameOf = (id) => players.value.find((p) => p.id === id)?.name ?? `#${id}`
 function openAdd() {
   editing.value = null
   form.value = blank()
@@ -32,15 +36,25 @@ function openEdit(p) {
   editing.value = p
   const n = p.darr_norm || {}
   form.value = { name: p.name, kind: p.kind, play_service: '', stop_service: '',
+                 members: [...(p.members || [])],
                  darr_norm: { vh: n.vh ?? '', vb: n.vb || '', vmr: n.vmr || '',
                               ab: n.ab || '' } }
   dialog.value = true
 }
+function toggleMember(id, on) {
+  const s = new Set(form.value.members)
+  if (on) s.add(id); else s.delete(id)
+  form.value.members = [...s]
+}
 async function save() {
   try {
     if (editing.value) {
-      // en edición solo viaja el darr_norm (el nombre/perfil no se tocan)
-      await api.put(`/api/players/${editing.value.id}`, { darr_norm: form.value.darr_norm })
+      if (editing.value.kind === 'group') {
+        await api.put(`/api/players/${editing.value.id}`, { members: form.value.members })
+      } else {
+        // en edición solo viaja el darr_norm (el nombre/perfil no se tocan)
+        await api.put(`/api/players/${editing.value.id}`, { darr_norm: form.value.darr_norm })
+      }
     } else {
       await api.post('/api/players', form.value)
     }
@@ -89,15 +103,20 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
     </div>
     <div v-for="p in players" :key="p.id" class="pl-row">
       <v-icon size="26" :color="stateOf(p).playing ? 'primary' : 'grey'">
-        mdi-television-play
+        {{ p.kind === 'group' ? 'mdi-television-classic' : 'mdi-television-play' }}
       </v-icon>
       <div style="min-width: 0; flex: 1">
         <div class="d-flex align-center" style="gap: 8px">
           <span class="text-body-1">{{ p.name }}</span>
           <v-chip v-if="p.builtin" size="x-small" variant="outlined">builtin</v-chip>
+          <v-chip v-if="p.kind === 'group'" size="x-small" variant="outlined" color="primary">
+            {{ t('players.kindGroup') }}
+          </v-chip>
         </div>
         <div class="text-caption text-medium-emphasis text-truncate">
-          {{ p.profile }}
+          {{ p.kind === 'group'
+               ? (p.members || []).map(nameOf).join(' · ')
+               : p.profile }}
           <template v-if="stateOf(p).title">
             · <span :class="{ 'text-primary': stateOf(p).playing }">
                 {{ stateOf(p).title }}
@@ -153,16 +172,38 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
                           variant="outlined" density="compact" class="mb-2" />
             <v-select v-model="form.kind" :label="t('players.kind')"
                       :items="[{ title: 'TECHO5 Show', value: 'techo5' },
-                               { title: t('players.kindGeneric'), value: 'generic' }]"
+                               { title: t('players.kindGeneric'), value: 'generic' },
+                               { title: t('players.kindGroup'), value: 'group' }]"
                       variant="outlined" density="compact" class="mb-2" />
-            <v-text-field v-model="form.play_service" :label="t('players.playService')"
-                          hint="esphome.salon_play_video" persistent-hint
-                          variant="outlined" density="compact" class="mb-2" />
-            <v-text-field v-model="form.stop_service" :label="t('players.stopService')"
-                          hint="esphome.salon_stop_video" persistent-hint
-                          variant="outlined" density="compact" />
+            <template v-if="form.kind === 'group'">
+              <div class="text-caption text-medium-emphasis mb-1">{{ t('players.members') }}</div>
+              <label v-for="m in memberCandidates()" :key="m.id" class="mem-row">
+                <v-checkbox-btn :model-value="form.members.includes(m.id)" color="primary"
+                                density="compact" hide-details
+                                @update:model-value="(v) => toggleMember(m.id, v)" />
+                <span>{{ m.name }}</span>
+              </label>
+            </template>
+            <template v-else>
+              <v-text-field v-model="form.play_service" :label="t('players.playService')"
+                            hint="esphome.salon_play_video" persistent-hint
+                            variant="outlined" density="compact" class="mb-2" />
+              <v-text-field v-model="form.stop_service" :label="t('players.stopService')"
+                            hint="esphome.salon_stop_video" persistent-hint
+                            variant="outlined" density="compact" />
+            </template>
           </template>
-          <v-expansion-panels variant="accordion" class="mt-2">
+          <template v-else-if="editing.kind === 'group'">
+            <div class="text-caption text-medium-emphasis mb-1">{{ t('players.members') }}</div>
+            <label v-for="m in memberCandidates()" :key="m.id" class="mem-row">
+              <v-checkbox-btn :model-value="form.members.includes(m.id)" color="primary"
+                              density="compact" hide-details
+                              @update:model-value="(v) => toggleMember(m.id, v)" />
+              <span>{{ m.name }}</span>
+            </label>
+          </template>
+          <v-expansion-panels v-if="!editing || editing.kind !== 'group'"
+                              variant="accordion" class="mt-2">
             <v-expansion-panel>
               <v-expansion-panel-title class="text-body-2">
                 {{ t('players.advanced') }}
@@ -210,4 +251,8 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
   font-size: 13px;
 }
 .hist-dim { color: #a0a0a0; font-size: 12px; white-space: nowrap; }
+.mem-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 14px; min-height: 34px; cursor: pointer;
+}
 </style>

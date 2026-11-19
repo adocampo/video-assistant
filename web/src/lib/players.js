@@ -22,6 +22,32 @@ export async function refreshPlayers() {
   try { players.value = await api.get('/api/players') } catch { players.value = [] }
 }
 
+export async function createPlayer(payload) {
+  const p = await api.post('/api/players', payload)
+  players.value = [...players.value, p]
+  return p
+}
+
+export async function updatePlayer(id, patch) {
+  const p = await api.put(`/api/players/${id}`, patch)
+  const i = players.value.findIndex((x) => x.id === id)
+  if (i >= 0) players.value[i] = p
+  return p
+}
+
+export async function removePlayer(id) {
+  await api.delete(`/api/players/${id}`)
+  players.value = players.value.filter((x) => x.id !== id)
+}
+
+// icono según tipo: pantalla suelta, grupo de pantallas, o esta pestaña
+export function playerIcon(p) {
+  if (!p) return 'mdi-television'
+  return p.kind === 'browser' ? 'mdi-web'
+    : p.kind === 'group' ? 'mdi-television-classic'
+    : 'mdi-television'
+}
+
 export async function refreshNow() {
   try {
     const list = await api.get('/api/play/now')
@@ -64,6 +90,12 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
     // los subs pedidos se están extrayendo: esta vez irán sin ellos
     window.dispatchEvent(new CustomEvent('va:toast', {
       detail: i18n.global.t('play.subsPending'),
+    }))
+  }
+  // en grupos, si algún miembro no respondió el resto sí lo hicieron: avisar
+  if (r.errors?.length) {
+    window.dispatchEvent(new CustomEvent('va:toast', {
+      detail: i18n.global.t('play.groupPartial', { errors: r.errors.join('; ') }),
     }))
   }
   return r

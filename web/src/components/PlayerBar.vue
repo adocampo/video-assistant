@@ -7,7 +7,7 @@
 // pausa/reanudar y volumen si su config los declara (el Show, vía HA).
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn } from '../lib/players'
+import { players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn, playerIcon } from '../lib/players'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import {
@@ -408,7 +408,7 @@ onUnmounted(() => {
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.playersTitle')">
-                <v-icon size="21">{{ activePlayer?.kind === 'browser' ? 'mdi-web' : 'mdi-television' }}</v-icon>
+                <v-icon size="21">{{ playerIcon(activePlayer || { kind: 'browser' }) }}</v-icon>
                 <span class="wp-side-label text-truncate">{{ activePlayer?.name }}</span>
               </button>
             </template>
@@ -538,7 +538,7 @@ onUnmounted(() => {
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-devchip" v-bind="mp">
-                <v-icon size="15">mdi-television</v-icon> {{ activePlayer?.name }}
+                <v-icon size="15">{{ playerIcon(activePlayer) }}</v-icon> {{ activePlayer?.name }}
               </button>
             </template>
             <PlayersPopup @close="extPlayD = false" />

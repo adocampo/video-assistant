@@ -43,6 +43,7 @@ class PlayerIn(BaseModel):
     play_service: str = ""   # p. ej. "esphome.salon_play_video"
     stop_service: str = ""
     darr_norm: dict = {}     # normalización TV; vacío = default del perfil
+    members: list[int] = []  # solo kind=group: ids de reproductores miembros
 
 
 @api.post("/players")
@@ -54,11 +55,17 @@ def add_player(payload: PlayerIn, user: User = Depends(require_user),
         norm = players_mod.clean_darr_norm(payload.darr_norm)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    cfg: dict = {"play_service": payload.play_service,
+                 "stop_service": payload.stop_service,
+                 "darr_norm": norm}
+    if payload.kind == "group":
+        try:
+            cfg["members"] = players_mod.clean_members(db, payload.members)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     p = Player(name=payload.name, kind=payload.kind,
                profile_json=json.dumps(players_mod.PROFILES[payload.kind]),
-               config_json=json.dumps({"play_service": payload.play_service,
-                                       "stop_service": payload.stop_service,
-                                       "darr_norm": norm}))
+               config_json=json.dumps(cfg))
     db.add(p)
     db.commit()
     db.refresh(p)
@@ -66,25 +73,33 @@ def add_player(payload: PlayerIn, user: User = Depends(require_user),
 
 
 class PlayerPatch(BaseModel):
-    darr_norm: dict
+    darr_norm: dict | None = None
+    members: list[int] | None = None
 
 
 @api.put("/players/{player_id}")
 def patch_player(player_id: int, payload: PlayerPatch,
                  user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    """Ajustes avanzados por reproductor (de momento darr_norm). Vale también
-    para los builtin: el override vive en config_json, que seed_builtin no
-    toca."""
+    """Ajustes avanzados por reproductor (darr_norm; members en grupos).
+    Vale también para los builtin: el override vive en config_json, que
+    seed_builtin no toca."""
     p = db.get(Player, player_id)
     if not p:
         raise HTTPException(404, "reproductor no encontrado")
-    try:
-        norm = players_mod.clean_darr_norm(payload.darr_norm)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
     cfg = players_mod.config_of(p)
-    cfg["darr_norm"] = norm
+    if payload.darr_norm is not None:
+        try:
+            cfg["darr_norm"] = players_mod.clean_darr_norm(payload.darr_norm)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    if payload.members is not None:
+        if p.kind != "group":
+            raise HTTPException(400, "solo los grupos tienen miembros")
+        try:
+            cfg["members"] = players_mod.clean_members(db, payload.members)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     p.config_json = json.dumps(cfg)
     db.add(p)
     db.commit()

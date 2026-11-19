@@ -47,6 +47,16 @@ PROFILES: dict[str, dict] = {
         "maxh": 1080,
         "darr_norm": {"vh": 0, "ab": "160k"},
     },
+    # grupo de pantallas: no reproduce por sí mismo, hace de abanico hacia
+    # sus miembros (cada uno resuelve con SU perfil)
+    "group": {
+        "label": "Grupo",
+        "direct_video": [],
+        "direct_audio": [],
+        "max_width": 0,
+        "maxh": 720,
+        "darr_norm": {"vh": 540, "ab": "160k"},
+    },
 }
 
 # El Show del despacho: acciones ESPHome + sensores de estado (docs/ha-integration.md)
@@ -155,8 +165,29 @@ def can_direct_play(p: Player, media: dict) -> bool:
 
 def player_json(p: Player) -> dict:
     cfg = config_of(p)
-    return {"id": p.id, "name": p.name, "kind": p.kind,
-            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
-            "darr_norm": darr_norm_of(p),
-            "supports_pause": bool(cfg.get("pause_service")),
-            "supports_volume": bool(cfg.get("volume_entity"))}
+    out = {"id": p.id, "name": p.name, "kind": p.kind,
+           "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
+           "darr_norm": darr_norm_of(p),
+           "supports_pause": bool(cfg.get("pause_service")),
+           "supports_volume": bool(cfg.get("volume_entity"))}
+    if p.kind == "group":
+        out["members"] = cfg.get("members", [])
+    return out
+
+
+def clean_members(db: Session, ids) -> list[int]:
+    """Valida la lista de miembros de un grupo. Lanza ValueError."""
+    out = []
+    for i in ids:
+        try:
+            p = db.get(Player, int(i))
+        except (TypeError, ValueError):
+            raise ValueError("miembro inválido")
+        if not p:
+            raise ValueError(f"el reproductor {i} no existe")
+        if p.kind == "group":
+            raise ValueError("un grupo no puede contener otro grupo")
+        out.append(int(i))
+    if not out:
+        raise ValueError("el grupo necesita al menos un miembro")
+    return out

@@ -5,6 +5,7 @@ direct-play (URL cruda de Plex/fichero/Dispatcharr) o si toca proxy
 (/transcode o relay propio) → call_service al action ESPHome del reproductor
 con {url, title} → queda una PlaybackSession.
 """
+import asyncio
 import json
 import subprocess
 import time
@@ -100,8 +101,8 @@ async def _resolve_plex(db: Session, request, target: dict,
     # navegador sin subs quemadas: evitar el transcode siempre que podamos
     if player.kind == "browser" and not subs:
         prof = players.profile_of(player)
-        safe_v = set((caps or {}).get("video")) or set(prof.get("direct_video", []))
-        safe_a = set((caps or {}).get("audio")) or set(prof.get("direct_audio", []))
+        safe_v = set((caps or {}).get("video") or []) or set(prof.get("direct_video", []))
+        safe_a = set((caps or {}).get("audio") or []) or set(prof.get("direct_audio", []))
         vcodec = media.get("videoCodec")
         streams = part.get("audio_streams") or []
         chosen = None
@@ -188,8 +189,8 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             av = {}
         dur = av.get("duration", 0.0)
         if av:
-            safe_v = set((caps or {}).get("video")) or BROWSER_SAFE_VIDEO
-            safe_a = set((caps or {}).get("audio")) or BROWSER_SAFE_AUDIO
+            safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
+            safe_a = set((caps or {}).get("audio") or []) or BROWSER_SAFE_AUDIO
             v_bad = bool(av.get("video")) and av["video"] not in safe_v
             a_bad = any(a not in safe_a for a in av.get("audio", []))
             mode = "va" if v_bad else ("aa" if a_bad else "")
@@ -260,12 +261,91 @@ def _split_service(dotted: str) -> tuple[str, str]:
     return domain, service
 
 
+def group_members(db: Session, player: Player) -> list[Player]:
+    """Miembros efectivos de un reproductor: uno mismo, o la lista si es grupo."""
+    if player.kind != "group":
+        return [player]
+    cfg = players.config_of(player)
+    return [p for p in (db.get(Player, i) for i in cfg.get("members", [])) if p]
+
+
+async def _play_group(db: Session, request, user_id: int, group: Player,
+                      target: dict, audio: str, subs: str,
+                      caps: dict | None) -> dict:
+    """Play a un grupo: resolvemos PARA CADA MIEMBRO (cada perfil traga una
+    URL distinta: copia para el navegador, 540p para el Show) y lanzamos en
+    paralelo — sin clock sync (TECHO5 no acepta offset), el desfase real es
+    el de las llamadas, ~1 s. El miembro Web lo reproduce la propia SPA si
+    el play salió de esa pestaña; desde fuera queda muda (como en MA)."""
+    members = group_members(db, group)
+    if not members:
+        raise HTTPException(400, "el grupo no tiene miembros")
+    resolved = [(m, await resolve(db, request, target, m, audio, subs, caps))
+                for m in members]
+
+    async def launch(m: Player, r: dict):
+        cfg = players.config_of(m)
+        domain, service = _split_service(cfg.get("play_service", ""))
+        await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
+                              {"url": r["url"], "title": r["title"]})
+
+    externals = [(m, r) for m, r in resolved if m.kind != "browser"]
+    if externals and not (config.HA_URL and config.HA_TOKEN):
+        raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    errs = []
+    failed: set[int] = set()
+    if externals:
+        outs = await asyncio.gather(*(launch(m, r) for m, r in externals),
+                                     return_exceptions=True)
+        for (m, _), o in zip(externals, outs):
+            if isinstance(o, Exception):
+                errs.append(f"{m.name}: {o}")
+                failed.add(m.id)
+        if len(errs) == len(externals):
+            raise HTTPException(502, "ningún miembro del grupo respondió: " + "; ".join(errs))
+    # sesiones: una por miembro lanzado con éxito (las viejas se dan por paradas)
+    ok_members = [m for (m, _) in resolved
+                  if m.kind == "browser" or m.id not in failed]
+    first = resolved[0][1]
+    for m in ok_members:
+        for old in db.exec(select(PlaybackSession).where(
+                PlaybackSession.player_id == m.id,
+                PlaybackSession.state == "playing")).all():
+            old.state = "stopped"
+            db.add(old)
+        r = dict(next(rr for mm, rr in resolved if mm.id == m.id))
+        db.add(PlaybackSession(user_id=user_id, player_id=m.id,
+                               item_ref=f"{target.get('kind')}:{target}",
+                               title=r["title"], via_proxy=r["via"] == "proxy",
+                               stream_url=r["url"],
+                               duration_s=int(r.get("duration") or 0)))
+    db.commit()
+    out = {"ok": True, "title": first["title"], "via": first["via"],
+           "player": group.name, "group": True,
+           "members": [m.name for m in ok_members],
+           "duration": first.get("duration", 0)}
+    br = next((r for m, r in resolved if m.kind == "browser"), None)
+    if br:
+        # esta pestaña es miembro: recibe SU resolución (copia directa, sin
+        # pasar por el relé de 540p que traga el Show)
+        out.update(browser=True, url=br["url"], via=br["via"], title=br["title"],
+                   duration=br.get("duration", 0))
+        if br.get("cacheKey"):
+            out["cacheKey"] = br["cacheKey"]
+    if errs:
+        out["errors"] = errs
+    return out
+
+
 async def play(db: Session, request, user_id: int, player_id: int,
                target: dict, audio: str = "", subs: str = "",
                caps: dict | None = None) -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
+    if player.kind == "group":
+        return await _play_group(db, request, user_id, player, target,
+                                 audio, subs, caps)
     r = await resolve(db, request, target, player, audio, subs, caps)
     if player.kind == "browser":
         # el reproductor es la propia SPA: no hay a quién llamar, devolvemos
@@ -309,16 +389,21 @@ async def stop(db: Session, player_id: int) -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    cfg = players.config_of(player)
-    if cfg.get("stop_service") and config.HA_URL and config.HA_TOKEN:
-        domain, service = _split_service(cfg["stop_service"])
-        try:
-            await ha.call_service(config.HA_URL, config.HA_TOKEN,
-                                  domain, service, {})
-        except ha.HAError as e:
-            raise HTTPException(502, f"HA no pudo parar: {e}")
+    members = group_members(db, player)
+    if config.HA_URL and config.HA_TOKEN:
+        async def one(m: Player):
+            cfg = players.config_of(m)
+            if not cfg.get("stop_service"):
+                return
+            domain, service = _split_service(cfg["stop_service"])
+            await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+        outs = await asyncio.gather(*(one(m) for m in members), return_exceptions=True)
+        bad = [o for o in outs if isinstance(o, ha.HAError)]
+        if bad and len(bad) == len([m for m in members
+                                    if players.config_of(m).get("stop_service")]):
+            raise HTTPException(502, f"HA no pudo parar: {bad[0]}")
     for s in db.exec(select(PlaybackSession).where(
-            PlaybackSession.player_id == player_id,
+            PlaybackSession.player_id.in_([m.id for m in members]),
             PlaybackSession.state == "playing")).all():
         s.state = "stopped"
         db.add(s)
@@ -328,21 +413,30 @@ async def stop(db: Session, player_id: int) -> dict:
 
 async def _transport(db: Session, player_id: int, key: str, verb: str) -> dict:
     """Pausa/reanudar: una action de HA sin datos más (el Show las expone
-    así). Reproductores sin la action devuelven 400, no un fallo raro."""
+    así). En grupos se propaga a los miembros que la soportan; si ninguna
+    respuesta falla, 502, y los fallos parciales viajan en "errors"."""
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    cfg = players.config_of(player)
-    if not cfg.get(key):
+    targets = [m for m in group_members(db, player)
+               if players.config_of(m).get(key)]
+    if not targets:
         raise HTTPException(400, f"{player.name} no soporta {verb}")
     if not (config.HA_URL and config.HA_TOKEN):
         raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
-    domain, service = _split_service(cfg[key])
-    try:
+
+    async def one(m: Player):
+        domain, service = _split_service(players.config_of(m)[key])
         await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
-    except ha.HAError as e:
-        raise HTTPException(502, f"HA no pudo {verb}: {e}")
-    return {"ok": True, "player": player.name}
+
+    outs = await asyncio.gather(*(one(m) for m in targets), return_exceptions=True)
+    errs = [f"{m.name}: {o}" for m, o in zip(targets, outs) if isinstance(o, Exception)]
+    if len(errs) == len(targets):
+        raise HTTPException(502, f"HA no pudo {verb}: " + "; ".join(errs))
+    out = {"ok": True, "player": player.name}
+    if errs:
+        out["errors"] = errs
+    return out
 
 
 async def pause(db: Session, player_id: int) -> dict:
@@ -355,22 +449,32 @@ async def resume(db: Session, player_id: int) -> dict:
 
 async def set_volume(db: Session, player_id: int, level: float) -> dict:
     """Volumen de un reproductor externo: su config dice a qué entity de HA
-    mandarle el volume_set (en el Show, el master media_player del TECHO5)."""
+    mandarle el volume_set (en el Show, el master media_player del TECHO5).
+    En grupos se propaga el mismo nivel a los miembros que lo soportan."""
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    ent = players.config_of(player).get("volume_entity")
-    if not ent:
+    targets = [(m, players.config_of(m)["volume_entity"])
+               for m in group_members(db, player)
+               if players.config_of(m).get("volume_entity")]
+    if not targets:
         raise HTTPException(400, f"{player.name} no tiene entity de volumen")
     if not (config.HA_URL and config.HA_TOKEN):
         raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
     level = min(max(float(level), 0.0), 1.0)
-    try:
+
+    async def one(ent: str):
         await ha.call_service(config.HA_URL, config.HA_TOKEN, "media_player",
                               "volume_set", {"entity_id": ent, "volume_level": level})
-    except ha.HAError as e:
-        raise HTTPException(502, f"HA no pudo ajustar el volumen: {e}")
-    return {"ok": True, "player": player.name, "volume": level}
+
+    outs = await asyncio.gather(*(one(e) for _, e in targets), return_exceptions=True)
+    errs = [f"{m.name}: {o}" for (m, _), o in zip(targets, outs) if isinstance(o, Exception)]
+    if len(errs) == len(targets):
+        raise HTTPException(502, "HA no pudo ajustar el volumen: " + "; ".join(errs))
+    out = {"ok": True, "player": player.name, "volume": level}
+    if errs:
+        out["errors"] = errs
+    return out
 
 
 # posición estimada de reproductores tontos: no reportan por dónde van, así
@@ -409,7 +513,8 @@ async def now_playing(db: Session) -> list[dict]:
                     vols[eid] = vl
         except ha.HAError:
             pass
-    for p in db.exec(select(Player)).all():
+    entries: dict[int, dict] = {}
+    for p in db.exec(select(Player).order_by(Player.id)).all():
         cfg = players.config_of(p)
         state = states.get(cfg.get("state_sensor", ""), "")
         title = states.get(cfg.get("title_sensor", ""), "")
@@ -426,11 +531,34 @@ async def now_playing(db: Session) -> list[dict]:
                 PlaybackSession.state == "playing").order_by(
                 PlaybackSession.id.desc())).first()
             dur = s.duration_s if s else 0
-        out.append({**players.player_json(p),
-                    "ha_connected": bool(states),
-                    "state": state, "title": title, "error": error,
-                    "volume": vols.get(vol_ent) if vol_ent else None,
-                    "position": pos, "duration": dur or None,
-                    "playing": state in ("playing", "buffering"),
-                    "paused": state == "paused"})
+        e = {**players.player_json(p),
+             "ha_connected": bool(states),
+             "state": state, "title": title, "error": error,
+             "volume": vols.get(vol_ent) if vol_ent else None,
+             "position": pos, "duration": dur or None,
+             "playing": state in ("playing", "buffering"),
+             "paused": state == "paused"}
+        entries[p.id] = e
+        out.append(e)
+    # los grupos no tienen sensor propio: su estado es el de sus miembros
+    # (jugando si alguno juega, en pausa si todos los activos están en pausa)
+    for p in db.exec(select(Player).where(Player.kind == "group")).all():
+        e = entries.get(p.id)
+        if not e:
+            continue
+        mem = [entries[i] for i in (players.config_of(p).get("members") or [])
+               if i in entries]
+        sts = [m["state"] for m in mem]
+        e["state"] = ("playing" if any(s in ("playing", "buffering") for s in sts)
+                      else "paused" if "paused" in sts else "")
+        e["playing"] = e["state"] in ("playing", "buffering")
+        e["paused"] = e["state"] == "paused"
+        e["title"] = next((m["title"] for m in mem if m["title"]), "")
+        e["position"] = next((m["position"] for m in mem
+                              if m.get("position") is not None), None)
+        e["duration"] = next((m["duration"] for m in mem if m.get("duration")), None)
+        e["supports_pause"] = any(m["supports_pause"] for m in mem)
+        e["supports_volume"] = any(m["supports_volume"] for m in mem)
+        e["volume"] = next((m["volume"] for m in mem if m.get("volume") is not None), None)
+        e["members"] = [m["name"] for m in mem]
     return out
