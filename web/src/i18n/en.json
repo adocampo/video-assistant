@@ -232,12 +232,12 @@
   "discover": {
     "title": "Discover",
     "welcome": "Welcome to Video Assistant",
-    "welcomeText": "The F0 skeleton is up: auth, API and the transcode engine. The catalog will show up here as the phases land.",
+    "welcomeText": "Your catalog from Plex, local folders, NFS/CIFS and Dispatcharr, with an in-browser player: subtitles, audio selection and seeking. Pick a library on the left and press play.",
     "roadmap": "Roadmap",
     "f0": "F0 — skeleton: auth (local + HA PAT), API, transcode-proxy",
-    "f1": "F1 — Sources: Sign in with Plex, libraries → VA",
-    "f2": "F2 — Stream + playback on TECHO5",
-    "f3": "F3 — browser player + resume points / scrobbling",
+    "f1": "F1 — Sources: Plex pin sign-in, local / NFS / CIFS / Dispatcharr",
+    "f2": "F2 — Stream + playback on TECHO5 and in the browser",
+    "f3": "F3 — resume points / scrobbling (browser player is already up)",
     "f4": "F4 — player management, HA OAuth2, HA custom component"
   },
   "transcode": {

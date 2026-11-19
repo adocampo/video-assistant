@@ -1,6 +1,6 @@
 [project]
 name = "video-assistant"
-version = "0.2.0.dev0"
+version = "0.2.0.dev1"
 description = "Video Assistant: agregador de vídeo con perfiles de reproductor (Plex → DLNA/ESPHome/navegador)"
 requires-python = ">=3.12"
 dependencies = [

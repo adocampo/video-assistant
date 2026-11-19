@@ -22,9 +22,13 @@ const { t } = useI18n()
         <v-list-item>
           <v-list-item-title class="text-success">✅ {{ t('discover.f0') }}</v-list-item-title>
         </v-list-item>
-        <v-list-item><v-list-item-title>🔜 {{ t('discover.f1') }}</v-list-item-title></v-list-item>
-        <v-list-item><v-list-item-title>· {{ t('discover.f2') }}</v-list-item-title></v-list-item>
-        <v-list-item><v-list-item-title>· {{ t('discover.f3') }}</v-list-item-title></v-list-item>
+        <v-list-item>
+          <v-list-item-title class="text-success">✅ {{ t('discover.f1') }}</v-list-item-title>
+        </v-list-item>
+        <v-list-item>
+          <v-list-item-title class="text-success">✅ {{ t('discover.f2') }}</v-list-item-title>
+        </v-list-item>
+        <v-list-item><v-list-item-title>🔜 {{ t('discover.f3') }}</v-list-item-title></v-list-item>
         <v-list-item><v-list-item-title>· {{ t('discover.f4') }}</v-list-item-title></v-list-item>
       </v-list>
     </v-card>
