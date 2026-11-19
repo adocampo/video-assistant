@@ -310,8 +310,29 @@ const volIcon = computed(() => {
   return !v ? 'mdi-volume-off' : 'mdi-volume-high'
 })
 
-// --- pantalla completa (in-app: los popups anclados deben seguir viéndose) ---
-function toggleFs() { expanded.value = !expanded.value }
+// --- pantalla completa: a pantalla en el viewport (in-app: los popups
+// anclados deben seguir viéndose) y, si el navegador lo permite, Fullscreen
+// API de verdad sobre <html>. iOS no deja fullscreen de documentos: queda el
+// modo in-app a 100vh, que es lo máximo que ofrece Safari ---
+async function enterFs() {
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }) }
+  catch { /* iOS y compañía: seguimos in-app */ }
+}
+function exitFs() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+}
+function toggleFs() {
+  expanded.value = !expanded.value
+  if (expanded.value) enterFs()
+  else exitFs()
+}
+// si el usuario sale del fullscreen a su manera (ESC, gesto del navegador),
+// recogemos el modo expandido para que no quede desincronizado
+function onFsChange() {
+  if (!document.fullscreenElement && expanded.value && isWeb.value) {
+    expanded.value = false
+  }
+}
 function onVideoClick() {
   if (!isWeb.value) return
   if (expanded.value) togglePlay()   // en grande, clic en el vídeo = play/pausa
@@ -319,12 +340,15 @@ function onVideoClick() {
 }
 
 // en pantalla completa los controles se ocultan solos tras unos segundos
+// (en dispositivos de tacto se quedan siempre visibles: no hay hover con el
+// que «despertarlos» sin acabar pausando el vídeo)
+const touchDev = window.matchMedia('(hover: none)').matches
 const idle = ref(false)
 let idleT = null
 function poke() {
   idle.value = false
   clearTimeout(idleT)
-  if (expanded.value && webPlayer.playing)
+  if (!touchDev && expanded.value && webPlayer.playing)
     idleT = setTimeout(() => { idle.value = true }, 3000)
 }
 watch([expanded, () => webPlayer.playing], poke)
@@ -364,7 +388,14 @@ function onKey(e) {
     poke()
   }
 }
-onMounted(() => window.addEventListener('keydown', onKey))
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  document.addEventListener('fullscreenchange', onFsChange)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKey)
+  document.removeEventListener('fullscreenchange', onFsChange)
+})
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   clearTimeout(idleT)
@@ -1041,6 +1072,7 @@ onUnmounted(() => {
 @media (max-width: 959px) {
   .wp-bar { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
   .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
+  .wp-stage.stage-fs { bottom: 0; }
   .wp-fanart { display: none; }
   .wp-meta { max-width: 40vw; gap: 8px; }
   .wp-side-label { display: none; }

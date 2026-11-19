@@ -209,7 +209,7 @@ onUnmounted(() => {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 46vw), 1fr));
   gap: 20px 16px;
 }
 .tile { cursor: pointer; min-width: 0; }

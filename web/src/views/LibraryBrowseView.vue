@@ -179,7 +179,7 @@ function openItem(it) {
 <style scoped>
 .poster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
   gap: 18px 14px;
 }
 .poster-card { cursor: pointer; min-width: 0; }
