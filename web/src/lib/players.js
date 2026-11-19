@@ -71,15 +71,32 @@ export function switchTo(playerId) {
 export async function stopOn(playerId) {
   const p = players.value.find((x) => x.id === playerId)
   if (p?.kind === 'browser') stopWeb()
-  return api.post('/api/play/stop', { player_id: playerId })
+  markState(playerId, 'idle')
+  try { return await api.post('/api/play/stop', { player_id: playerId }) }
+  finally { refreshNow() }
+}
+
+// La acción de HA es casi instantánea, pero el icono salía del polling de
+// now_playing (5 s): parece que va lenta. Cambiamos el estado local al pulsar
+// (optimista) y el sondeo de fondo solo corrige la verdad.
+function markState(playerId, state) {
+  const n = nowPlaying.value.find((x) => x.id === playerId)
+  if (!n) return
+  n.state = state
+  n.playing = state === 'playing'
+  n.paused = state === 'paused'
 }
 
 export async function pauseOn(playerId) {
-  return api.post('/api/play/pause', { player_id: playerId })
+  markState(playerId, 'paused')
+  try { return await api.post('/api/play/pause', { player_id: playerId }) }
+  finally { refreshNow() }
 }
 
 export async function resumeOn(playerId) {
-  return api.post('/api/play/resume', { player_id: playerId })
+  markState(playerId, 'playing')
+  try { return await api.post('/api/play/resume', { player_id: playerId }) }
+  finally { refreshNow() }
 }
 
 export async function setVolOn(playerId, level) {
