@@ -1,5 +1,5 @@
 // Reproductor web integrado (el «Web» de la lista de reproductores, estilo MA).
-// Estado reactivo + un <video> que monta WebPlayerBar. El TS del proxy y de
+// Estado reactivo + un <video> que monta PlayerBar. El TS del proxy y de
 // Dispatcharr va por mpegts.js (MSE, modo directo); lo demás, <video> nativo.
 import { reactive } from 'vue'
 import mpegts from 'mpegts.js'
@@ -22,6 +22,15 @@ let video = null
 let tsPlayer = null    // instancia mpegts.js cuando vamos en modo TS
 let cacheTimer = null  // polling del remux en background
 let startAt = 0        // segundos del metraje donde arranca el stream en vivo
+
+// mpegts llama a media.play() sin capturar: si un seek/stop llega antes de que
+// resuelva, el navegador lanza AbortError («play interrupted by pause»). Es
+// benigno (la siguiente reproducción manda), lo tragamos aquí de forma global.
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (e) => {
+    if (e.reason?.name === 'AbortError') e.preventDefault()
+  })
+}
 
 export function attachVideo(el) {
   video = el
@@ -81,13 +90,36 @@ function watchCache(key) {
   }, 5000)
 }
 
+let tsUrl = ''
+let tsRetried = false
+
 function createTs(url, autoplay = true) {
+  tsUrl = url
   // sin liveBufferLatencyChasing: con streams a ráfagas (Dispatcharr)
   // perseguir el borde del directo provoca microcortes y saltos
   tsPlayer = mpegts.createPlayer(
     { type: 'mpegts', isLive: true, url },
     { enableWorker: true, lazyLoadMaxDuration: 60 })
-  tsPlayer.on(mpegts.Events.ERROR, () => { webPlayer.error = 'ts' })
+  const me = tsPlayer
+  tsPlayer.on(mpegts.Events.ERROR, () => {
+    // un player abortado por un seek nuevo también lanza NetworkError al
+    // morir su fetch: si ya no es el actual, ignorarlo (si no, la barra
+    // muestra «playback error» en cuanto saltas durante una carga)
+    if (me !== tsPlayer) return
+    if (!tsRetried) {
+      // el primer intento puede caer por una carrera con la sesión anterior
+      // (ffmpeg recién matado en el server o probe lento): uno de reintento
+      // casi siempre entra sin molestar al usuario
+      tsRetried = true
+      setTimeout(() => {
+        if (me !== tsPlayer) return   // mientras tanto llegó otro seek/stop
+        destroyTs()
+        createTs(tsUrl, true)
+      }, 1200)
+      return
+    }
+    webPlayer.error = 'ts'
+  })
   tsPlayer.attachMediaElement(video)
   tsPlayer.load()
   if (autoplay) tsPlayer.play()
@@ -102,6 +134,7 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
   webPlayer.error = ''
   webPlayer.currentTime = 0
   webPlayer.duration = duration || 0
+  tsRetried = false
   // el TS del proxy es "directo" para el navegador, pero sabemos la duración
   // por metadatos: seek = reiniciar la sesión en el punto pedido (como Plex)
   webPlayer.seekable = via === 'proxy' && duration > 0
@@ -118,6 +151,7 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
 }
 
 export function stopWeb() {
+  clearTimeout(seekT)
   destroyTs()
   stopCacheWatch()
   if (video) { video.removeAttribute('src'); video.load() }
@@ -136,17 +170,27 @@ export function togglePlay() {
   else video.pause()
 }
 
+let seekT = null
 export function seekTo(sec) {
   if (!video || !webPlayer.seekable) return
-  if (webPlayer.via === 'proxy' && tsPlayer) {
+  if (webPlayer.via === 'proxy') {
     // stream en vivo: no se puede scrapear, se reinicia la sesión en el
     // punto pedido (-ss en la entrada de ffmpeg). Un pelín de corte, igual
     // que hace Plex con sus transcodificaciones
-    const wasPlaying = !video.paused
-    destroyTs()
-    startAt = sec
     webPlayer.currentTime = sec
-    createTs(`${webPlayer.url}&start=${sec.toFixed(1)}`, wasPlaying)
+    webPlayer.error = ''   // un salto nuevo borra el error del intento viejo
+    tsRetried = false      // y concede un reintento nuevo a esta sesión
+    // coalescer: si llegan varios seeks seguidos (flechas, slider nervioso)
+    // solo relanzamos una vez, y damos tiempo al destroy() anterior a
+    // desmontar del todo el MSE antes de re-adjuntar el reproductor nuevo
+    clearTimeout(seekT)
+    const target = sec
+    seekT = setTimeout(() => {
+      const wasPlaying = !video.paused
+      destroyTs()
+      startAt = target
+      setTimeout(() => createTs(`${webPlayer.url}&start=${target.toFixed(1)}`, wasPlaying), 80)
+    }, 100)
     return
   }
   video.currentTime = sec

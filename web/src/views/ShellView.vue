@@ -8,9 +8,8 @@ import {
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
-import { nowPlaying, startNowPolling, stopOn } from '../lib/players'
-import { webPlayer } from '../lib/webplayer'
-import WebPlayerBar from '../components/WebPlayerBar.vue'
+import { startNowPolling } from '../lib/players'
+import PlayerBar from '../components/PlayerBar.vue'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -287,7 +286,7 @@ function applyRename() {
       </template>
     </v-navigation-drawer>
 
-    <v-main>
+    <v-main class="va-main">
       <!-- Toolbar de MA: 55px sticky, icono 20 + título 1rem/500 + subtítulo.
            Vive dentro de v-main para heredar el offset del drawer -->
       <div class="va-toolbar">
@@ -329,26 +328,8 @@ function applyRename() {
         <router-view />
       </v-container>
 
-      <!-- «Reproduciendo ahora» (MA-style), fija abajo; sube si hay reproductor web -->
-      <div v-if="nowPlaying.some((n) => n.playing || n.title)" class="np-bar"
-           :style="webPlayer.active ? 'bottom: 64px' : ''">
-        <template v-for="n in nowPlaying.filter((x) => x.playing || x.title)" :key="n.id">
-          <v-icon size="20" :color="n.playing ? 'primary' : 'grey'">
-            {{ n.playing ? 'mdi-play-circle' : 'mdi-stop-circle-outline' }}
-          </v-icon>
-          <div class="np-text">
-            <div class="np-title text-truncate">{{ n.title || n.name }}</div>
-            <div class="np-sub">{{ n.name }}<span v-if="n.error"> · {{ n.error }}</span></div>
-          </div>
-          <v-btn v-if="n.playing" icon variant="text" size="small"
-                 :title="t('play.stop')" @click="stopOn(n.id)">
-            <v-icon size="20">mdi-stop</v-icon>
-          </v-btn>
-        </template>
-      </div>
-
-      <!-- reproductor web integrado -->
-      <WebPlayerBar />
+      <!-- barra de reproducción única (web + externos), fija abajo -->
+      <PlayerBar />
     </v-main>
 
     <!-- Diálogo: renombrar sección -->
@@ -378,9 +359,28 @@ function applyRename() {
 
 <style scoped>
 /* Valores box-model idénticos al CSS real de MA (docs/ma-style-spec.md) */
+/* Vuetify pone a v-layout overflow:hidden inline: eso lo convierte en
+   contenedor de scroll de los descendientes y rompe el sticky del toolbar
+   (la barra se iba con el scroll). Con el drawer ya fixed no lo necesitamos */
+.v-layout {
+  overflow: visible !important;
+}
 .va-drawer {
   background: #232323 !important;
   border-right: 1px solid rgba(255, 255, 255, 0.12);
+  /* Vuetify deja el drawer en absolute cuando el v-layout está anidado
+     dentro de v-app (rootZIndex != raíz): con la página larga el drawer
+     vivía en el documento y se iba con el scroll. Fixed = siempre fijo */
+  position: fixed !important;
+  top: 0 !important;
+  /* la barra del minireproductor cruza todo el ancho: el drawer termina
+     justo por encima de ella (como en MA), así el menú de usuario se ve */
+  height: calc(100vh - 80px) !important;
+  max-height: calc(100vh - 80px) !important;
+}
+/* el contenido de la página idem: nada queda oculto tras la barra */
+.va-main {
+  padding-bottom: 80px !important;
 }
 
 .sidebar-header {
@@ -498,26 +498,10 @@ function applyRename() {
   font-size: 0.7rem;
   color: #a0a0a0;
 }
-.np-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1590;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 20px;
-  background: #181818;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-.np-text { min-width: 0; max-width: 40vw; }
-.np-title { font-size: 13.5px; }
-.np-sub { font-size: 11.5px; color: #a0a0a0; }
 .va-toast {
   position: fixed;
   left: 50%;
-  bottom: 80px;
+  bottom: 96px;
   transform: translateX(-50%);
   z-index: 3000;
   background: #e4f6e8;

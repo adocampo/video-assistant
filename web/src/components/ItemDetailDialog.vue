@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { players, refreshPlayers, playOn } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
+import { langName, streamLang } from '../lib/langs'
 
 const props = defineProps({
   open: Boolean,
@@ -97,9 +98,19 @@ async function playOnPlayer(p) {
   try {
     let subsWarn = false
     if (subLang.value && !(await prepareSubs())) subsWarn = true
+    // metadatos para la barra: título, línea secundaria, póster y fanart
+    const it = head()
+    const meta = {
+      title: it.title,
+      subtitle: it.grandparentTitle
+        ? `${it.grandparentTitle} · ${t('detail.season')} ${it.parentIndex} · E${it.index}`
+        : [it.year, (it.genre || []).slice(0, 2).join(', ')].filter(Boolean).join(' · '),
+      thumb: imgUrl(frame().libId, it.thumb),
+      art: imgUrl(frame().libId, it.art),
+    }
     const r = await playOn(p.id,
       { kind: 'plex', lib_id: frame().libId, rating_key: head().ratingKey },
-      audioLang.value, subLang.value)
+      audioLang.value, subLang.value, meta)
     // como en MA: al reproducir el diálogo se cierra y queda la barra
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
@@ -192,18 +203,21 @@ const isPgs = (s) => PGS_SUBS.has(s?.codec)
 const subUsable = (s) => TEXT_SUBS.has(s.codec)
   || (gsettings.value.pgsSubs && PGS_SUBS.has(s.codec))
 const selIsPgs = () => isPgs(subs().find((x) => String(x.id) === String(subLang.value)))
+// muchas ripificaciones no marcan el flag forced en el contenedor y lo dejan
+// solo en el título de la pista ("Spanish Forced", "Forzados"...): vale igual
+const subForced = (s) => s.forced || /forc|forz/i.test(s.title || '')
 const subTracks = () => {
   const list = subs().filter((s) => subUsable(s) && s.languageTag)
   const perLang = {}
   for (const s of list) perLang[s.languageTag] = (perLang[s.languageTag] || 0) + 1
   const seen = {}
   return list.map((s) => {
-    let label = s.languageTag.toUpperCase()
+    let label = langName(s.languageTag)
     if (perLang[s.languageTag] > 1) {
       seen[s.languageTag] = (seen[s.languageTag] || 0) + 1
       label += ` ${seen[s.languageTag]}`
     }
-    if (s.forced) label += ` ${t('play.subForced')}`
+    if (subForced(s)) label += ` ${t('play.subForced')}`
     if (isPgs(s)) label += ` ${t('play.subPgs')}`
     if (cachedSubs.value.has(String(s.id))) label += ' ✓'
     else if (partialSubs.value.has(String(s.id))) label += ' ⚠'
@@ -264,7 +278,7 @@ const subTracks = () => {
                         :label="t('play.audioTrack')" density="compact" variant="outlined"
                         hide-details class="play-select"
                         :items="[{ title: t('play.default'), value: '' },
-                                 ...audioLangs().map((l) => ({ title: l.toUpperCase(), value: l }))]" />
+                                 ...audioLangs().map((l) => ({ title: langName(l), value: l }))]" />
               <v-select v-if="subTracks().length" v-model="subLang"
                         :label="t('play.subTrack')" density="compact" variant="outlined"
                         hide-details class="play-select"
@@ -311,7 +325,7 @@ const subTracks = () => {
             <template v-if="audios().length">
               <div class="stream-head">{{ t('detail.audio') }}</div>
               <div v-for="(a, i) in audios()" :key="'a' + i" class="stream-row">
-                <span class="stream-lang">{{ (a.languageTag || a.language || '?').toUpperCase() }}</span>
+                <span class="stream-lang">{{ streamLang(a) }}</span>
                 <span class="stream-codec">{{ (a.codec || '').toUpperCase() }}</span>
                 <span v-if="a.channels" class="stream-ch">
                   {{ a.channels - (a.channels >= 6 ? 1 : 0) }}.{{ a.channels >= 6 ? 1 : 0 }}
@@ -344,7 +358,7 @@ const subTracks = () => {
                 </v-btn>
               </div>
               <div v-for="(s, i) in subs()" :key="'s' + i" class="stream-row">
-                <span class="stream-lang">{{ (s.languageTag || s.language || '?').toUpperCase() }}</span>
+                <span class="stream-lang">{{ streamLang(s) }}</span>
                 <span class="stream-codec">{{ (s.codec || '').toUpperCase() }}</span>
                 <span class="stream-title text-truncate">{{ s.title }}</span>
                 <v-icon v-if="cachedSubs.has(String(s.id))" size="15"
@@ -359,7 +373,7 @@ const subTracks = () => {
                         color="info" variant="tonal" :title="t('detail.subPgsBurn')">
                   {{ t('play.subPgs') }}
                 </v-chip>
-                <v-chip v-if="s.forced" size="x-small" variant="outlined">
+                <v-chip v-if="subForced(s)" size="x-small" variant="outlined">
                   {{ t('detail.forced') }}
                 </v-chip>
                 <v-chip v-if="s.selected" size="x-small" color="primary" variant="tonal">
@@ -460,7 +474,8 @@ const subTracks = () => {
   font-size: 13px;
 }
 .stream-row:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
-.stream-lang { font-weight: 600; width: 34px; flex: none; }
+.stream-lang { font-weight: 600; width: 84px; min-width: 84px; flex: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stream-codec { color: #a0a0a0; width: 52px; flex: none; }
 .stream-ch { color: #a0a0a0; width: 34px; flex: none; }
 .stream-title { color: #c9c9c9; flex: 1; min-width: 0; }

@@ -146,7 +146,16 @@
     "noSeek": "sin avance rápido",
     "expand": "Pantalla completa",
     "collapse": "Salir de pantalla completa",
-    "playError": "error de reproducción"
+    "playError": "error de reproducción",
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "volume": "Volumen",
+    "playersTitle": "Reproductores",
+    "thisDevice": "Este dispositivo",
+    "selectedPlayer": "Reproductor seleccionado",
+    "volOnDevice": "El volumen se ajusta en el propio dispositivo",
+    "soon": "Próximamente",
+    "nothingPlaying": "Nada en reproducción"
   },
   "players": {
     "title": "Reproductores",

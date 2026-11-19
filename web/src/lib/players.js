@@ -1,5 +1,5 @@
 // Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { api } from './api'
 import { playWeb, stopWeb } from './webplayer'
 import { browserCaps } from './caps'
@@ -8,6 +8,15 @@ import { i18n } from '../i18n'
 export const players = ref([])
 export const nowPlaying = ref([])
 let timer = null
+
+// Contexto de la última reproducción lanzada desde este navegador: el target
+// (para poder cambiarla de reproductor) + metadatos para la barra (título,
+// línea secundaria, póster). Persistido: sobrevive a recargas de página.
+export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
+  || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null })
+function saveCtx() {
+  try { localStorage.setItem('va-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
+}
 
 export async function refreshPlayers() {
   try { players.value = await api.get('/api/players') } catch { players.value = [] }
@@ -29,10 +38,20 @@ export function defaultPlayer() {
   return players.value.find((p) => p.kind === 'browser') || players.value[0] || null
 }
 
-export async function playOn(playerId, target, audio = '', subs = '') {
+export async function playOn(playerId, target, audio = '', subs = '', meta = {}) {
   const r = await api.post('/api/play',
     { player_id: playerId, target, audio, subs, caps: browserCaps() })
   if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '')
+  else stopWeb()   // cambiar a un reproductor externo para el vídeo de esta pestaña
+  playCtx.target = target
+  playCtx.audio = audio
+  playCtx.subs = subs
+  playCtx.playerId = playerId
+  playCtx.title = meta.title || r.title || ''
+  playCtx.subtitle = meta.subtitle || ''
+  playCtx.thumb = meta.thumb || ''
+  playCtx.art = meta.art || ''
+  saveCtx()
   if (r.subsPending) {
     // los subs pedidos se están extrayendo: esta vez irán sin ellos
     window.dispatchEvent(new CustomEvent('va:toast', {
@@ -40,6 +59,13 @@ export async function playOn(playerId, target, audio = '', subs = '') {
     }))
   }
   return r
+}
+
+// reproducir el último target en otro reproductor (la hoja «Reproductores»)
+export function switchTo(playerId) {
+  if (!playCtx.target) return Promise.reject(new Error('nada que reproducir'))
+  return playOn(playerId, playCtx.target, playCtx.audio, playCtx.subs,
+    { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb })
 }
 
 export async function stopOn(playerId) {

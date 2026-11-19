@@ -35,6 +35,19 @@
   backdrop-filter: blur(6px);
 }
 
+/* popups anclados de la barra (volumen, reproductores): son v-menus con scrim
+   propio desenfocado; el contenido se deja transparente (el card pone su fondo) */
+.v-overlay:has(.va-blur-content) > .v-overlay__scrim {
+  opacity: 1 !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: blur(6px);
+}
+.va-blur-content {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 16px !important;
+}
+
 /* Textboxes estilo MA (valores extraídos de su CSS real):
    fondo blanco al 5%, foco teñido de primario, radio 10px, borde #3d3d3d,
    altura ~40px */
