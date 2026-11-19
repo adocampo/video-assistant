@@ -3,11 +3,11 @@
 // izquierda (el fondo de la barra es el propio fanart difuminado), controles
 // centrales con play grande + stop y progreso debajo, y a la derecha volumen y
 // reproductor con popups anclados justo encima de sus iconos. Sirve tanto al
-// reproductor Web como a los externos (sensores HA); estos últimos solo
-// admiten parar (los TECHO5 no tienen pausa ni volumen).
+// reproductor Web como a los externos (sensores HA): estos últimos admiten
+// pausa/reanudar y volumen si su config los declara (el Show, vía HA).
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { players, nowPlaying, stopOn, playCtx } from '../lib/players'
+import { players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn } from '../lib/players'
 import {
   webPlayer, attachVideo, togglePlay, seekTo, setVolume, toggleMute, stopWeb,
 } from '../lib/webplayer'
@@ -31,7 +31,7 @@ onUnmounted(() => attachVideo(null))
 const browserPlayer = computed(() =>
   players.value.find((p) => p.kind === 'browser') || { name: 'Web', kind: 'browser' })
 const extNow = computed(() =>
-  nowPlaying.value.find((n) => n.playing && n.kind !== 'browser') || null)
+  nowPlaying.value.find((n) => (n.playing || n.paused) && n.kind !== 'browser') || null)
 const isWeb = computed(() => webPlayer.active)
 const active = computed(() => isWeb.value || !!extNow.value)
 // con la barra vacía el destino por defecto es el navegador (como en MA)
@@ -80,6 +80,29 @@ function stopAll() {
   } else if (extNow.value) stopOn(extNow.value.id)
 }
 
+// botón grande: play/pausa en Web; pausa/reanudar en externos que la
+// soportan (el Show); stop donde el aparato no tiene pausa (genéricos)
+function bigBtn() {
+  if (isWeb.value) togglePlay()
+  else if (extNow.value?.supports_pause) {
+    if (extNow.value.paused) resumeOn(extNow.value.id)
+    else pauseOn(extNow.value.id)
+  } else stopAll()
+}
+const bigIcon = computed(() => {
+  if (isWeb.value) return webPlayer.playing ? 'mdi-pause' : 'mdi-play'
+  if (!active.value) return 'mdi-play'
+  return extNow.value?.supports_pause
+    ? (extNow.value.paused ? 'mdi-play' : 'mdi-pause')
+    : 'mdi-stop'
+})
+const bigTitle = computed(() => {
+  if (isWeb.value) return webPlayer.playing ? t('play.pause') : t('play.play')
+  if (!active.value) return t('play.play')
+  if (extNow.value?.supports_pause) return extNow.value.paused ? t('play.resume') : t('play.pause')
+  return t('play.stop')
+})
+
 const fmt = (s) => {
   s = Math.max(0, Math.floor(s || 0))
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
@@ -108,11 +131,15 @@ watch(() => [webPlayer.active, webPlayer.currentTime], ([a, t2]) => {
 })
 
 // --- volumen ---
-const volPct = computed(() =>
-  Math.round((webPlayer.muted ? 0 : webPlayer.volume) * 100))
-const volIcon = computed(() =>
-  !isWeb.value || webPlayer.muted || webPlayer.volume === 0
-    ? 'mdi-volume-off' : 'mdi-volume-high')
+const volPct = computed(() => {
+  if (isWeb.value) return Math.round((webPlayer.muted ? 0 : webPlayer.volume) * 100)
+  const v = extNow.value?.volume
+  return v == null ? null : Math.round(v * 100)
+})
+const volIcon = computed(() => {
+  const v = isWeb.value ? (webPlayer.muted ? 0 : webPlayer.volume) : extNow.value?.volume
+  return !v ? 'mdi-volume-off' : 'mdi-volume-high'
+})
 
 // --- pantalla completa (in-app: los popups anclados deben seguir viéndose) ---
 function toggleFs() { expanded.value = !expanded.value }
@@ -226,9 +253,8 @@ onUnmounted(() => {
               <v-icon size="22">mdi-skip-previous</v-icon>
             </button>
             <button class="wp-big" :disabled="!active"
-                    :title="isWeb ? (webPlayer.playing ? t('play.pause') : t('play.play')) : (active ? t('play.stop') : t('play.play'))"
-                    @click="isWeb ? togglePlay() : stopAll()">
-              <v-icon size="26">{{ isWeb ? (webPlayer.playing ? 'mdi-pause' : 'mdi-play') : (active ? 'mdi-stop' : 'mdi-play') }}</v-icon>
+                    :title="bigTitle" @click="bigBtn">
+              <v-icon size="26">{{ bigIcon }}</v-icon>
             </button>
             <button class="wp-stop" :disabled="!active" :title="t('play.stop')" @click="stopAll()">
               <v-icon size="15">mdi-stop</v-icon>
@@ -271,10 +297,10 @@ onUnmounted(() => {
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.volume')">
                 <v-icon size="21">{{ volIcon }}</v-icon>
-                <span class="wp-side-label">{{ isWeb ? volPct + '%' : '—' }}</span>
+                <span class="wp-side-label">{{ volPct === null ? '—' : volPct + '%' }}</span>
               </button>
             </template>
-            <VolumePopup :web="isWeb" :player-name="activePlayer?.name" />
+            <VolumePopup :web="isWeb" :player-name="activePlayer?.name" :now="extNow" />
           </v-menu>
           <v-menu v-model="playD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
@@ -358,8 +384,8 @@ onUnmounted(() => {
       </div>
       <div class="wp-fs-ctrls">
         <div class="wp-fs-row wp-fs-center">
-          <button class="wp-big" :title="t('play.stop')" @click="stopAll()">
-            <v-icon size="30">mdi-stop</v-icon>
+          <button class="wp-big" :title="bigTitle" @click="bigBtn">
+            <v-icon size="30">{{ bigIcon }}</v-icon>
           </button>
         </div>
         <div class="wp-fs-row wp-fs-center">

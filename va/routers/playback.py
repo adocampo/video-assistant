@@ -145,6 +145,17 @@ async def resume(payload: StopIn, user: User = Depends(require_user),
     return await playback.resume(db, payload.player_id)
 
 
+class VolumeIn(BaseModel):
+    player_id: int
+    level: float
+
+
+@api.post("/play/volume")
+async def volume(payload: VolumeIn, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    return await playback.set_volume(db, payload.player_id, payload.level)
+
+
 @api.get("/play/now")
 async def now(user: User = Depends(require_user),
               db: Session = Depends(get_session)):

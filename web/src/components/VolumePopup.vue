@@ -1,17 +1,41 @@
 <script setup>
 // Popup de volumen de la barra: se usa dentro de v-menus anclados al icono
-// (barra colapsada y controles de pantalla completa).
-import { computed } from 'vue'
+// (barra colapsada y controles de pantalla completa). Con el reproductor Web
+// manda al <video>; con externos que tienen volume_entity (el Show) envía
+// media_player.volume_set a HA al soltar el slider (no en cada píxel).
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { webPlayer, setVolume, toggleMute } from '../lib/webplayer'
+import { setVolOn } from '../lib/players'
 
-const props = defineProps({ web: Boolean, playerName: String })
+const props = defineProps({ web: Boolean, playerName: String, now: Object })
 const { t } = useI18n()
 const pct = computed(() => Math.round((webPlayer.muted ? 0 : webPlayer.volume) * 100))
-const icon = computed(() =>
-  !props.web || webPlayer.muted || webPlayer.volume === 0
-    ? 'mdi-volume-off' : 'mdi-volume-high')
-function onVol(v) { setVolume(Array.isArray(v) ? v[0] : v) }
+const extVol = computed(() => props.now?.volume ?? null)
+const hasVol = computed(() =>
+  props.web || (!!props.now?.supports_volume && extVol.value !== null))
+const shownPct = computed(() =>
+  props.web ? pct.value : (extVol.value === null ? null : Math.round(extVol.value * 100)))
+const icon = computed(() => {
+  const v = props.web ? (webPlayer.muted ? 0 : webPlayer.volume) : extVol.value
+  return !v ? 'mdi-volume-off' : 'mdi-volume-high'
+})
+// slider local: mientras se arrastra, el polling de now_playing no debe
+// pisarlo; al soltar viaja a HA (externos) o al <video> (web, en vivo)
+const slide = ref(0)
+const dragging = ref(false)
+watch(() => props.web ? webPlayer.volume : (extVol.value ?? 0), (v) => {
+  if (!dragging.value) slide.value = v || 0
+}, { immediate: true })
+function onSlide(v) {
+  const x = Array.isArray(v) ? v[0] : v
+  slide.value = x
+  if (props.web) setVolume(x)   // el <video> aguanta cada píxel
+}
+function onSlideEnd() {
+  dragging.value = false
+  if (!props.web && props.now?.supports_volume) setVolOn(props.now.id, slide.value)
+}
 </script>
 
 <template>
@@ -26,11 +50,11 @@ function onVol(v) { setVolume(Array.isArray(v) ? v[0] : v) }
           <v-icon size="22">{{ icon }}</v-icon>
         </v-btn>
         <v-slider hide-details class="flex-grow-1" :min="0" :max="1" :step="0.05"
-                  :model-value="webPlayer.muted ? 0 : webPlayer.volume"
-                  :disabled="!web" @update:model-value="onVol" />
-        <span class="vol-pct">{{ web ? pct : '—' }}</span>
+                  v-model="slide" :disabled="!hasVol"
+                  @start="dragging = true" @update:model-value="onSlide" @end="onSlideEnd" />
+        <span class="vol-pct">{{ shownPct === null ? '—' : shownPct }}</span>
       </div>
-      <div v-if="!web" class="vol-sub mt-2">{{ t('play.volOnDevice') }}</div>
+      <div v-if="!hasVol" class="vol-sub mt-2">{{ t('play.volOnDevice') }}</div>
     </div>
   </v-card>
 </template>

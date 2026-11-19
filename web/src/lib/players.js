@@ -81,3 +81,7 @@ export async function pauseOn(playerId) {
 export async function resumeOn(playerId) {
   return api.post('/api/play/resume', { player_id: playerId })
 }
+
+export async function setVolOn(playerId, level) {
+  return api.post('/api/play/volume', { player_id: playerId, level })
+}

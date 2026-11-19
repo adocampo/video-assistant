@@ -351,14 +351,39 @@ async def resume(db: Session, player_id: int) -> dict:
     return await _transport(db, player_id, "resume_service", "reanudar")
 
 
+async def set_volume(db: Session, player_id: int, level: float) -> dict:
+    """Volumen de un reproductor externo: su config dice a qué entity de HA
+    mandarle el volume_set (en el Show, el master media_player del TECHO5)."""
+    player = db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "reproductor no encontrado")
+    ent = players.config_of(player).get("volume_entity")
+    if not ent:
+        raise HTTPException(400, f"{player.name} no tiene entity de volumen")
+    if not (config.HA_URL and config.HA_TOKEN):
+        raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    level = min(max(float(level), 0.0), 1.0)
+    try:
+        await ha.call_service(config.HA_URL, config.HA_TOKEN, "media_player",
+                              "volume_set", {"entity_id": ent, "volume_level": level})
+    except ha.HAError as e:
+        raise HTTPException(502, f"HA no pudo ajustar el volumen: {e}")
+    return {"ok": True, "player": player.name, "volume": level}
+
+
 async def now_playing(db: Session) -> list[dict]:
     """Estado vivo por reproductor leyendo los sensores de HA (barato: un get_states)."""
     out = []
     states: dict[str, str] = {}
+    vols: dict[str, float] = {}
     if config.HA_URL and config.HA_TOKEN:
         try:
             for ent in await ha.get_states(config.HA_URL, config.HA_TOKEN):
-                states[ent.get("entity_id", "")] = ent.get("state", "")
+                eid = ent.get("entity_id", "")
+                states[eid] = ent.get("state", "")
+                vl = (ent.get("attributes") or {}).get("volume_level")
+                if vl is not None:
+                    vols[eid] = vl
         except ha.HAError:
             pass
     for p in db.exec(select(Player)).all():
@@ -366,9 +391,11 @@ async def now_playing(db: Session) -> list[dict]:
         state = states.get(cfg.get("state_sensor", ""), "")
         title = states.get(cfg.get("title_sensor", ""), "")
         error = states.get(cfg.get("error_sensor", ""), "")
+        vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
         out.append({**players.player_json(p),
                     "ha_connected": bool(states),
                     "state": state, "title": title, "error": error,
+                    "volume": vols.get(vol_ent) if vol_ent else None,
                     "playing": state in ("playing", "buffering"),
                     "paused": state == "paused"})
     return out

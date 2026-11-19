@@ -59,6 +59,11 @@ BUILTIN_PLAYERS = [
             "stop_service": "esphome.despacho_stop_video",
             "pause_service": "esphome.despacho_pause_video",
             "resume_service": "esphome.despacho_resume_video",
+            # el master media_player del Show acepta volume_set (afecta al
+            # altavoz), pero no reporta su propio nivel: para pintar el % en
+            # la UI leemos del entity del speaker
+            "volume_entity": "media_player.despacho_despacho",
+            "volume_state": "media_player.despacho_despacho_speaker",
             "state_sensor": "sensor.despacho_despacho_video_state",
             "title_sensor": "sensor.despacho_despacho_video_title",
             "error_sensor": "sensor.despacho_despacho_video_error",
@@ -149,6 +154,9 @@ def can_direct_play(p: Player, media: dict) -> bool:
 
 
 def player_json(p: Player) -> dict:
+    cfg = config_of(p)
     return {"id": p.id, "name": p.name, "kind": p.kind,
             "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
-            "darr_norm": darr_norm_of(p)}
+            "darr_norm": darr_norm_of(p),
+            "supports_pause": bool(cfg.get("pause_service")),
+            "supports_volume": bool(cfg.get("volume_entity"))}
