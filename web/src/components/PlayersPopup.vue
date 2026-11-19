@@ -71,17 +71,21 @@ function groupOf(p) {
   return players.value.find((g) => g.kind === 'group'
     && g.name === t('play.groupOf', { name: p.name })) || null
 }
+// miembros efectivos: un líder no-grupo siempre está en su propio grupo
+function memberIds(p) {
+  const g = groupOf(p)
+  if (!g) return [p.id]
+  const ids = g.members || []
+  return p.kind === 'group' ? ids : [...new Set([p.id, ...ids])]
+}
 async function toggleGroupEdit(p) {
   if (groupEdit.value === p.id) { groupEdit.value = null; return }
   groupEdit.value = p.id
 }
-// lista de miembros efectivos del editor: para un no-grupo, él + lo marcado
-function memberIds(p) {
-  const g = groupOf(p)
-  return g ? g.members || [] : [p.id]
-}
 async function toggleMember(leader, m, on) {
   if (busy.value) return
+  if (!on && leader.kind !== 'group' && m.id === leader.id) return  // el líder no se va de su grupo
+  if (on && m.kind === 'group') return   // un grupo no entra en otro grupo
   busy.value = true
   try {
     let g = groupOf(leader)
@@ -111,8 +115,9 @@ async function toggleMember(leader, m, on) {
   } finally { busy.value = false }
 }
 const isMember = (p, m) => memberIds(p).includes(m.id)
-const memberList = (p) => players.value.filter((m) => isMember(p, m))
-const otherList = (p) => players.value.filter((m) => !isMember(p, m))
+// los grupos nunca son candidatos: solo pantallas y la pestaña Web
+const memberList = (p) => players.value.filter((m) => m.kind !== 'group' && isMember(p, m))
+const otherList = (p) => players.value.filter((m) => m.kind !== 'group' && !isMember(p, m))
 </script>
 
 <template>
@@ -174,7 +179,7 @@ const otherList = (p) => players.value.filter((m) => !isMember(p, m))
           <v-divider />
           <div class="pl-ghead">
             <v-icon size="18">mdi-account-group-plus</v-icon>
-            <span>{{ t('play.groupMembers') }}</span>
+            <span>{{ t('play.groupMembers') }} · {{ p.name }}</span>
           </div>
           <div class="pl-gsec">
             <v-icon size="16">mdi-television-classic</v-icon>
@@ -182,7 +187,8 @@ const otherList = (p) => players.value.filter((m) => !isMember(p, m))
           </div>
           <label v-for="m in memberList(p)" :key="m.id" class="pl-grow">
             <v-checkbox-btn :model-value="true" color="primary" density="compact" hide-details
-                            :disabled="busy" @update:model-value="toggleMember(p, m, false)" />
+                            :disabled="busy || m.id === p.id"
+                            @update:model-value="toggleMember(p, m, false)" />
             <v-icon size="16">{{ playerIcon(m) }}</v-icon>
             <span class="text-truncate">{{ m.name }}</span>
           </label>
@@ -192,7 +198,8 @@ const otherList = (p) => players.value.filter((m) => !isMember(p, m))
           </div>
           <label v-for="m in otherList(p)" :key="m.id" class="pl-grow">
             <v-checkbox-btn :model-value="false" color="primary" density="compact" hide-details
-                            :disabled="busy" @update:model-value="toggleMember(p, m, true)" />
+                            :disabled="busy"
+                            @update:model-value="toggleMember(p, m, true)" />
             <v-icon size="16">{{ playerIcon(m) }}</v-icon>
             <span class="text-truncate">{{ m.name }}</span>
           </label>
@@ -252,4 +259,7 @@ const otherList = (p) => players.value.filter((m) => !isMember(p, m))
   min-height: 30px;
 }
 .pl-grow .v-icon { flex: none; }
+/* el checkbox de Vuetify viene con ancho elástico: sin esto deja el nombre
+   pegado a la derecha en vez de pegado a la casilla */
+.pl-grow :deep(.v-checkbox-btn) { width: auto; flex: none; margin: 0; }
 </style>

@@ -255,4 +255,5 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
   display: flex; align-items: center; gap: 8px;
   font-size: 14px; min-height: 34px; cursor: pointer;
 }
+.mem-row :deep(.v-checkbox-btn) { width: auto; flex: none; margin: 0; }
 </style>
