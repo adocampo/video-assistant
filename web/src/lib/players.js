@@ -108,6 +108,12 @@ export function switchTo(playerId) {
     { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb })
 }
 
+// cambiar el destino por defecto sin reproducir nada (agrupar desde la barra)
+export function setActivePlayer(id) {
+  playCtx.playerId = id
+  saveCtx()
+}
+
 export async function stopOn(playerId) {
   const p = players.value.find((x) => x.id === playerId)
   if (p?.kind === 'browser') stopWeb()

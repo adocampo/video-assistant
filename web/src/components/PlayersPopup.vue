@@ -4,11 +4,12 @@
 // Cada tarjeta lleva además el editor de agrupación estilo Music Assistant:
 // marcar casillas convierte al reproductor en líder de un grupo (se crea si
 // no existía) y propagar play/pausa/volumen a varios a la vez.
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   players, nowPlaying, stopOn, switchTo, playCtx, pauseOn, resumeOn,
   playerIcon, createPlayer, updatePlayer, removePlayer, refreshNow,
+  setActivePlayer,
 } from '../lib/players'
 import { webPlayer, togglePlay } from '../lib/webplayer'
 
@@ -51,9 +52,17 @@ function toast(text) {
 }
 
 // --- agrupación (estilo MA) ---
-// id del reproductor cuyo editor de miembros está abierto
+// id del reproductor cuyo editor de miembros está abierto; al abrir la hoja
+// arranca en el reproductor activo (en MA el chip abre directo «Miembros»)
 const groupEdit = ref(null)
 const busy = ref(false)
+onMounted(() => {
+  const act = players.value.find((p) => isActiveOn(p))
+    || players.value.find((p) => p.id === playCtx.playerId)
+    || players.value.find((p) => p.kind === 'browser')
+    || players.value[0]
+  if (act) groupEdit.value = act.id
+})
 
 // el grupo "de" un reproductor: él mismo si ya es grupo, o el grupo builtin
 // por nombre que creemos para él (así el líder queda siempre dentro, como MA)
@@ -83,8 +92,13 @@ async function toggleMember(leader, m, on) {
       // el primer marcado crea el grupo; el líder siempre entra primero
       g = await createPlayer({ name: t('play.groupOf', { name: leader.name }),
                                kind: 'group', members: ids })
+      // la barra pasa a mandar sobre el grupo recién nacido (como en MA):
+      // si sonaba algo en el líder, se relanza en todos los miembros
+      if (playCtx.target && isActiveOn(leader)) await switchTo(g.id)
+      else setActivePlayer(g.id)
     } else if (!ids.length) {
       await removePlayer(g.id)   // sin miembros el grupo se disuelve (como MA)
+      if (playCtx.playerId === g.id) setActivePlayer(leader.id)
     } else {
       g = await updatePlayer(g.id, { members: ids })
     }
