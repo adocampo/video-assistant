@@ -290,7 +290,8 @@ async def play(db: Session, request, user_id: int, player_id: int,
     sess = PlaybackSession(user_id=user_id, player_id=player_id,
                            item_ref=f"{target.get('kind')}:{target}",
                            title=r["title"], via_proxy=r["via"] == "proxy",
-                           stream_url=r["url"])
+                           stream_url=r["url"],
+                           duration_s=int(r.get("duration") or 0))
     db.add(sess)
     db.commit()
     out = {"ok": True, "title": r["title"], "via": r["via"],
@@ -415,11 +416,21 @@ async def now_playing(db: Session) -> list[dict]:
         error = states.get(cfg.get("error_sensor", ""), "")
         vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
         pos = _estimate_pos(p.id, state, title) if cfg.get("state_sensor") else None
+        # duración del ítem en reproducción: la sabe la sesión viva (la dejó
+        # play()); así la barra funciona aunque quien reproduce esté en otro
+        # sitio (voz, otro navegador, un curl…)
+        dur = 0
+        if state in ("playing", "paused", "buffering", "loading"):
+            s = db.exec(select(PlaybackSession).where(
+                PlaybackSession.player_id == p.id,
+                PlaybackSession.state == "playing").order_by(
+                PlaybackSession.id.desc())).first()
+            dur = s.duration_s if s else 0
         out.append({**players.player_json(p),
                     "ha_connected": bool(states),
                     "state": state, "title": title, "error": error,
                     "volume": vols.get(vol_ent) if vol_ent else None,
-                    "position": pos,
+                    "position": pos, "duration": dur or None,
                     "playing": state in ("playing", "buffering"),
                     "paused": state == "paused"})
     return out

@@ -161,8 +161,28 @@ const fichaLinks = computed(() => {
   })
   return out
 })
-const castThumb = (path) =>
-  imgUrl(fullDetail.value?.library_id ?? playCtx.target?.lib_id, path)
+// las miniaturas del reparto vienen o como ruta Plex (/library/threads/…,
+// que pasa por nuestro proxy con token) o ya como URL pública del CDN de
+// Plex metadata: esta última va directa al navegador
+const castThumb = (path) => {
+  if (!path) return ''
+  if (path.startsWith('http')) return path
+  return imgUrl(fullDetail.value?.library_id ?? playCtx.target?.lib_id, path)
+}
+// duración: mejor la que sabe la sesión viva (servidor); playCtx solo de red
+const extDur = computed(() => extNow.value?.duration || playCtx.duration || 0)
+// chips de audio/subs elegidos; si los subs se pidieron por id de pista
+// (número) no hay idioma que mostrar: solo la etiqueta
+const trackChips = computed(() => {
+  const out = []
+  if (playCtx.audio) out.push(`${t('play.audioTrack')} · ${playCtx.audio.toUpperCase()}`)
+  if (playCtx.subs) {
+    out.push(/^\d+$/.test(playCtx.subs)
+      ? t('play.subTrack')
+      : `${t('play.subTrack')} · ${playCtx.subs.toUpperCase()}`)
+  }
+  return out
+})
 
 const fmt = (s) => {
   s = Math.max(0, Math.floor(s || 0))
@@ -344,11 +364,11 @@ onUnmounted(() => {
             <template v-else-if="isWeb">
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
-            <template v-else-if="extNow && playCtx.duration && extNow.position != null">
+            <template v-else-if="extNow && extDur && extNow.position != null">
               <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
               <v-slider hide-details class="wp-seek" :model-value="extNow.position"
-                        :max="playCtx.duration" disabled color="grey" />
-              <span class="wp-time">{{ fmt(playCtx.duration) }}</span>
+                        :max="extDur" disabled color="grey" />
+              <span class="wp-time">{{ fmt(extDur) }}</span>
             </template>
             <template v-else>
               <span class="wp-time">0:00</span>
@@ -458,9 +478,8 @@ onUnmounted(() => {
             <div v-if="fullDetail.tagline" class="wp-ficha-tagline">{{ fullDetail.tagline }}</div>
             <p v-if="fullDetail.summary" class="wp-ficha-summary">{{ fullDetail.summary }}</p>
             <div v-if="playCtx.subtitle && !fullDetail.summary" class="wp-ficha-sub">{{ playCtx.subtitle }}</div>
-            <div v-if="playCtx.audio || playCtx.subs" class="wp-ficha-tracks">
-              <span v-if="playCtx.audio" class="wp-ficha-chip">{{ t('play.audioTrack') }} · {{ playCtx.audio.toUpperCase() }}</span>
-              <span v-if="playCtx.subs" class="wp-ficha-chip">{{ t('play.subTrack') }} · {{ playCtx.subs.toUpperCase() }}</span>
+            <div v-if="trackChips.length" class="wp-ficha-tracks">
+              <span v-for="c in trackChips" :key="c" class="wp-ficha-chip">{{ c }}</span>
             </div>
             <div v-if="fichaLinks.length" class="wp-ficha-links">
               <a v-for="l in fichaLinks" :key="l.href" :href="l.href"
@@ -485,11 +504,11 @@ onUnmounted(() => {
         </template>
       </div>
       <div class="wp-fs-ctrls">
-        <div v-if="extNow && playCtx.duration && extNow.position != null" class="wp-fs-row">
+        <div v-if="extNow && extDur && extNow.position != null" class="wp-fs-row">
           <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
           <v-slider hide-details class="wp-seek" :model-value="extNow.position"
-                    :max="playCtx.duration" disabled color="grey" />
-          <span class="wp-time">{{ fmt(playCtx.duration) }}</span>
+                    :max="extDur" disabled color="grey" />
+          <span class="wp-time">{{ fmt(extDur) }}</span>
         </div>
         <div class="wp-fs-row wp-fs-center">
           <button class="wp-big" :title="bigTitle" @click="bigBtn">

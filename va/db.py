@@ -29,6 +29,7 @@ def _migrate() -> None:
         "ALTER TABLE users ADD COLUMN display_name TEXT",
         "ALTER TABLE auth_sessions ADD COLUMN client TEXT",
         "ALTER TABLE libraries ADD COLUMN config_json TEXT DEFAULT '{}'",
+        "ALTER TABLE playback_sessions ADD COLUMN duration_s INTEGER DEFAULT 0",
     ]
     for s in stmts:
         try:
@@ -172,3 +173,5 @@ class PlaybackSession(SQLModel, table=True):
     via_proxy: bool = False
     stream_url: str = ""
     position_s: int = 0
+    duration_s: int = 0   # duración del ítem: now_playing la devuelve tal cual
+                          # y la barra la pinta sin depender del navegador

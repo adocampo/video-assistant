@@ -220,7 +220,7 @@ def _detail(m: dict) -> dict:
     # reparto (los primeros, con su miniatura para la ficha) y GUIDs externos
     # (imdb://, tmdb://…): la SPA los traduce a enlaces
     d["cast"] = [{"name": r.get("tag"), "role": r.get("role"),
-                  "thumb": r.get("thumbnail")}
+                  "thumb": r.get("thumb") or r.get("thumbnail")}
                  for r in (m.get("Role") or []) if r.get("tag")][:12]
     d["guids"] = [g.get("id") for g in (m.get("Guid") or []) if g.get("id")]
     medias = []
