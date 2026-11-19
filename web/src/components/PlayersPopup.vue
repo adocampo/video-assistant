@@ -2,16 +2,19 @@
 // Hoja «Reproductores» de la barra: lista con el estado de cada uno y cambio
 // de destino. Vive dentro de los v-menus anclados al icono del reproductor.
 import { useI18n } from 'vue-i18n'
-import { players, nowPlaying, stopOn, switchTo, playCtx } from '../lib/players'
+import { players, nowPlaying, stopOn, switchTo, playCtx, pauseOn, resumeOn } from '../lib/players'
 import { webPlayer, togglePlay } from '../lib/webplayer'
 
 const emit = defineEmits(['close'])
 const { t } = useI18n()
 
+function isPausedOn(p) {
+  return !!nowPlaying.value.find((x) => x.id === p.id && x.paused)
+}
 function isActiveOn(p) {
   return p.kind === 'browser'
     ? webPlayer.active
-    : !!nowPlaying.value.find((x) => x.id === p.id && x.playing)
+    : !!nowPlaying.value.find((x) => x.id === p.id && (x.playing || x.paused))
 }
 function playerNow(p) {
   if (p.kind === 'browser') {
@@ -26,7 +29,8 @@ async function cardPlay(p) {
   try {
     if (isActiveOn(p)) {
       if (p.kind === 'browser') togglePlay()
-      else await stopOn(p.id)
+      else if (isPausedOn(p)) await resumeOn(p.id)
+      else await pauseOn(p.id)
     } else {
       await switchTo(p.id)
       emit('close')
@@ -66,7 +70,8 @@ async function cardPlay(p) {
                @click="cardPlay(p)">
           <v-icon size="22">
             {{ isActiveOn(p)
-                 ? (p.kind === 'browser' ? (webPlayer.playing ? 'mdi-pause' : 'mdi-play') : 'mdi-stop')
+                 ? (p.kind === 'browser' ? (webPlayer.playing ? 'mdi-pause' : 'mdi-play')
+                                         : (isPausedOn(p) ? 'mdi-play' : 'mdi-pause'))
                  : 'mdi-play' }}
           </v-icon>
         </v-btn>

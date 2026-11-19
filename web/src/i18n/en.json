@@ -149,6 +149,7 @@
     "playError": "playback error",
     "play": "Play",
     "pause": "Pause",
+    "resume": "Resume",
     "volume": "Volume",
     "playersTitle": "Players",
     "thisDevice": "This device",

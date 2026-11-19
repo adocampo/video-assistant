@@ -73,3 +73,11 @@ export async function stopOn(playerId) {
   if (p?.kind === 'browser') stopWeb()
   return api.post('/api/play/stop', { player_id: playerId })
 }
+
+export async function pauseOn(playerId) {
+  return api.post('/api/play/pause', { player_id: playerId })
+}
+
+export async function resumeOn(playerId) {
+  return api.post('/api/play/resume', { player_id: playerId })
+}

@@ -2,7 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import { players, refreshPlayers, nowPlaying, stopOn } from '../lib/players'
+import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn } from '../lib/players'
 
 const { t } = useI18n()
 const ha = ref(null)
@@ -105,10 +105,20 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
           </template>
         </div>
       </div>
-      <v-btn v-if="stateOf(p).playing" variant="text" size="small"
-             prepend-icon="mdi-stop" @click="stopOn(p.id)">
-        {{ t('play.stop') }}
-      </v-btn>
+      <template v-if="stateOf(p).playing || stateOf(p).paused">
+        <v-btn v-if="stateOf(p).playing" icon variant="text" size="small"
+               :title="t('play.pause')" @click="pauseOn(p.id)">
+          <v-icon size="18">mdi-pause</v-icon>
+        </v-btn>
+        <v-btn v-if="stateOf(p).paused" icon variant="text" size="small"
+               :title="t('play.resume')" @click="resumeOn(p.id)">
+          <v-icon size="18">mdi-play</v-icon>
+        </v-btn>
+        <v-btn icon variant="text" size="small"
+               :title="t('play.stop')" @click="stopOn(p.id)">
+          <v-icon size="18">mdi-stop</v-icon>
+        </v-btn>
+      </template>
       <v-btn icon variant="text" size="small"
              :title="t('players.edit')" @click="openEdit(p)">
         <v-icon size="18">mdi-cog-outline</v-icon>

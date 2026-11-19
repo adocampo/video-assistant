@@ -57,6 +57,8 @@ BUILTIN_PLAYERS = [
         "config": {
             "play_service": "esphome.despacho_play_video",
             "stop_service": "esphome.despacho_stop_video",
+            "pause_service": "esphome.despacho_pause_video",
+            "resume_service": "esphome.despacho_resume_video",
             "state_sensor": "sensor.despacho_despacho_video_state",
             "title_sensor": "sensor.despacho_despacho_video_title",
             "error_sensor": "sensor.despacho_despacho_video_error",
@@ -69,7 +71,9 @@ BUILTIN_PLAYERS = [
 
 def seed_builtin(db: Session) -> None:
     """Crear los reproductores builtin si no existen (y refrescar su perfil
-    si lo tenemos desincronizado de PROFILES por si acaso)."""
+    si lo tenemos desincronizado de PROFILES por si acaso). En existentes
+    solo se añaden claves de config que falten: los overrides del usuario
+    (p. ej. darr_norm) nunca se pisan."""
     import json
     for spec in BUILTIN_PLAYERS:
         prof = json.dumps(PROFILES[spec["kind"]])
@@ -80,9 +84,18 @@ def seed_builtin(db: Session) -> None:
                           profile_json=prof,
                           config_json=json.dumps(spec["config"]),
                           builtin=True))
-        elif exists.profile_json != prof:
-            exists.profile_json = prof
-            db.add(exists)
+        else:
+            changed = exists.profile_json != prof
+            if changed:
+                exists.profile_json = prof
+            cfg = json.loads(exists.config_json or "{}")
+            for k, v in spec["config"].items():
+                if k not in cfg:
+                    cfg[k] = v
+                    changed = True
+            if changed:
+                exists.config_json = json.dumps(cfg)
+                db.add(exists)
     db.commit()
 
 

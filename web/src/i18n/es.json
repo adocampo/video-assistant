@@ -149,6 +149,7 @@
     "playError": "error de reproducción",
     "play": "Reproducir",
     "pause": "Pausar",
+    "resume": "Reanudar",
     "volume": "Volumen",
     "playersTitle": "Reproductores",
     "thisDevice": "Este dispositivo",

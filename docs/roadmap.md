@@ -70,6 +70,22 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
 - **Corazón → popup de valoración 1–5 estrellas** enviada a Plex (pendiente).
 - **Grupos / streaming multi-destino** (pendiente).
 
+### Show (TECHO5) — pausa/seek
+- ✅ **Pausa/reanudar desde la web** (2026-11-19): el firmware ya exponía
+  `esphome.despacho_pause_video|resume_video` y el sensor de estado reporta
+  `paused`. Endpoints `/api/play/pause|resume` (actions sin args vía
+  `call_service`), botones en PlayersView y en la hoja de Reproductores de la
+  barra. Ojo: un vídeo en pausa >30 min se detiene solo (comportamiento TECHO5).
+- **Seek en el Show**: TECHO5 no lo soporta todavía (`docs/video.md`: *«Seeking
+  doesn't, yet»*) y el reproductor no reporta posición. Plan cuando toque:
+  - Parámetro `start=` en el proxy (ffmpeg con `-ss` **antes** de `-i`: seek
+    rápido por índice) — cunde doble: es lo que pide F3 para el «seguir viendo».
+  - Seek en VA = stop + relanzar con offset; **posición estimada** en la web
+    (reloj de tiempo en estado `playing`, descontando `paused` — polling del
+    sensor), botones ±30 s y barra de progreso aproximada.
+  - Solo viable por proxy: si el ítem iba en direct-play, el primer seek lo
+    cambia a proxy (avisando de la pérdida de calidad).
+
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
 - Vista «Cine» pensada para la pantalla del Show (botones por librería, estado,

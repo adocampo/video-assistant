@@ -133,6 +133,18 @@ async def stop(payload: StopIn, user: User = Depends(require_user),
     return await playback.stop(db, payload.player_id)
 
 
+@api.post("/play/pause")
+async def pause(payload: StopIn, user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    return await playback.pause(db, payload.player_id)
+
+
+@api.post("/play/resume")
+async def resume(payload: StopIn, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    return await playback.resume(db, payload.player_id)
+
+
 @api.get("/play/now")
 async def now(user: User = Depends(require_user),
               db: Session = Depends(get_session)):

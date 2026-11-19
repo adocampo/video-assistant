@@ -324,6 +324,33 @@ async def stop(db: Session, player_id: int) -> dict:
     return {"ok": True, "player": player.name}
 
 
+async def _transport(db: Session, player_id: int, key: str, verb: str) -> dict:
+    """Pausa/reanudar: una action de HA sin datos más (el Show las expone
+    así). Reproductores sin la action devuelven 400, no un fallo raro."""
+    player = db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "reproductor no encontrado")
+    cfg = players.config_of(player)
+    if not cfg.get(key):
+        raise HTTPException(400, f"{player.name} no soporta {verb}")
+    if not (config.HA_URL and config.HA_TOKEN):
+        raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    domain, service = _split_service(cfg[key])
+    try:
+        await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+    except ha.HAError as e:
+        raise HTTPException(502, f"HA no pudo {verb}: {e}")
+    return {"ok": True, "player": player.name}
+
+
+async def pause(db: Session, player_id: int) -> dict:
+    return await _transport(db, player_id, "pause_service", "pausar")
+
+
+async def resume(db: Session, player_id: int) -> dict:
+    return await _transport(db, player_id, "resume_service", "reanudar")
+
+
 async def now_playing(db: Session) -> list[dict]:
     """Estado vivo por reproductor leyendo los sensores de HA (barato: un get_states)."""
     out = []
@@ -342,5 +369,6 @@ async def now_playing(db: Session) -> list[dict]:
         out.append({**players.player_json(p),
                     "ha_connected": bool(states),
                     "state": state, "title": title, "error": error,
-                    "playing": state in ("playing", "buffering")})
+                    "playing": state in ("playing", "buffering"),
+                    "paused": state == "paused"})
     return out
