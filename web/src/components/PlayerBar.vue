@@ -8,6 +8,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn } from '../lib/players'
+import { api } from '../lib/api'
+import { imgUrl, fmtDuration } from '../lib/plex'
 import {
   webPlayer, attachVideo, togglePlay, seekTo, setVolume, toggleMute, stopWeb,
 } from '../lib/webplayer'
@@ -101,6 +103,43 @@ const bigTitle = computed(() => {
   if (!active.value) return t('play.play')
   if (extNow.value?.supports_pause) return extNow.value.paused ? t('play.resume') : t('play.pause')
   return t('play.stop')
+})
+
+// --- ficha del «now playing» externo: póster + detalle Plex al ampliar ---
+const fullDetail = ref(null)
+let fullKey = ''
+watch([expanded, active], async ([ex, ac]) => {
+  if (!(ex && ac && !isWeb.value)) return
+  const tg = playCtx.target
+  if (tg?.kind !== 'plex') { fullDetail.value = null; fullKey = ''; return }
+  const key = `${tg.lib_id}:${tg.rating_key}`
+  if (fullKey === key) return
+  fullKey = key
+  try { fullDetail.value = await api.get(`/api/libraries/${tg.lib_id}/item/${tg.rating_key}`) }
+  catch { fullDetail.value = null }
+}, { immediate: true })
+const fichaPoster = computed(() => {
+  const d = fullDetail.value
+  if (!d) return ''
+  return imgUrl(d.library_id ?? playCtx.target?.lib_id, d.thumb)
+})
+const fichaTitle = computed(() =>
+  fullDetail.value?.grandparentTitle || fullDetail.value?.title || '')
+const fichaEp = computed(() => {
+  const d = fullDetail.value
+  if (!d || d.kind !== 'episode') return ''
+  const te = `T${String(d.parentIndex ?? 0).padStart(2, '0')} · E${String(d.index ?? 0).padStart(2, '0')}`
+  return [d.parentTitle, te].filter(Boolean).join(' · ')
+})
+const fichaMeta = computed(() => {
+  const d = fullDetail.value
+  if (!d) return []
+  return [
+    d.year,
+    (d.genre || []).slice(0, 3).join(', '),
+    d.contentRating,
+    fmtDuration(d.duration),
+  ].filter(Boolean)
 })
 
 const fmt = (s) => {
@@ -378,9 +417,27 @@ onUnmounted(() => {
         </v-btn>
       </div>
       <div class="wp-full-body">
-        <img v-if="playCtx.thumb" class="wp-full-art" :src="playCtx.thumb" :alt="shownTitle">
-        <div class="wp-full-title text-truncate">{{ shownTitle }}</div>
-        <div class="wp-full-sub text-truncate">{{ [playCtx.subtitle, shownSub].filter(Boolean).join(' · ') }}</div>
+        <!-- Plex: ficha completa (póster grande + sinopsis) al estilo MA -->
+        <div v-if="fullDetail" class="wp-ficha">
+          <img v-if="fichaPoster" class="wp-ficha-poster" :src="fichaPoster" :alt="fichaTitle">
+          <div class="wp-ficha-info">
+            <div class="wp-ficha-title">{{ fichaTitle }}</div>
+            <div v-if="fichaEp" class="wp-ficha-ep">{{ fichaEp }}</div>
+            <div v-if="fichaMeta.length" class="wp-ficha-meta">
+              <span v-for="(m, i) in fichaMeta" :key="i">{{ m }}</span>
+              <span v-if="fullDetail.rating" class="wp-ficha-star">★ {{ Number(fullDetail.rating).toFixed(1) }}</span>
+            </div>
+            <div v-if="fullDetail.tagline" class="wp-ficha-tagline">{{ fullDetail.tagline }}</div>
+            <p v-if="fullDetail.summary" class="wp-ficha-summary">{{ fullDetail.summary }}</p>
+            <div v-if="playCtx.subtitle && !fullDetail.summary" class="wp-ficha-sub">{{ playCtx.subtitle }}</div>
+          </div>
+        </div>
+        <!-- ficheros/TV: sin ficha, póster centrado algo mayor -->
+        <template v-else>
+          <img v-if="playCtx.thumb" class="wp-full-art" :src="playCtx.thumb" :alt="shownTitle">
+          <div class="wp-full-title text-truncate">{{ shownTitle }}</div>
+          <div class="wp-full-sub text-truncate">{{ [playCtx.subtitle, shownSub].filter(Boolean).join(' · ') }}</div>
+        </template>
       </div>
       <div class="wp-fs-ctrls">
         <div class="wp-fs-row wp-fs-center">
@@ -684,7 +741,7 @@ onUnmounted(() => {
   min-width: 0;
 }
 .wp-full-art {
-  width: min(300px, 40vw);
+  width: min(420px, 55vw);
   aspect-ratio: 1;
   object-fit: cover;
   border-radius: 12px;
@@ -692,4 +749,45 @@ onUnmounted(() => {
 }
 .wp-full-title { font-size: 24px; font-weight: 600; max-width: 80vw; }
 .wp-full-sub { font-size: 15px; color: #b8b8b8; max-width: 80vw; }
+
+/* ficha «now playing» externo: póster alto + info a la izquierda (MA-style) */
+.wp-ficha {
+  display: flex;
+  align-items: center;
+  gap: 44px;
+  max-width: 1080px;
+  padding: 0 40px;
+}
+.wp-ficha-poster {
+  height: min(68vh, 560px);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 18px 64px rgba(0, 0, 0, 0.7);
+  flex: none;
+}
+.wp-ficha-info {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 560px;
+  text-align: left;
+}
+.wp-ficha-title { font-size: 30px; font-weight: 700; line-height: 1.15; }
+.wp-ficha-ep { font-size: 16px; color: #cfcfcf; }
+.wp-ficha-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 14px; color: #b0b0b0; }
+.wp-ficha-meta > span + span::before { content: '·'; margin-right: 10px; color: #6a6a6a; }
+.wp-ficha-star { color: #ffd54f; }
+.wp-ficha-tagline { font-style: italic; color: #cfcfcf; font-size: 14.5px; }
+.wp-ficha-summary {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #c4c4c4;
+  max-height: 34vh;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+.wp-ficha-sub { font-size: 13px; color: #8a8a8a; }
 </style>
