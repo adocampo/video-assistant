@@ -47,7 +47,7 @@ async function toggle(m, on) {
 </script>
 
 <template>
-  <v-card v-if="primary" variant="flat" color="#262626" width="380" class="pa-3">
+  <v-card v-if="primary" variant="flat" color="#262626" width="380" class="pa-3 va-popup">
     <div class="text-h6">{{ t('play.groupMembers') }}</div>
     <div class="text-caption text-medium-emphasis pb-1">
       {{ primary.name }}<template v-if="checkedIds.length > 1">

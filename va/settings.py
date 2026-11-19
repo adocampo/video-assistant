@@ -4,6 +4,10 @@
 el .sup tal cual (stream copy, sin OCR) y el transcodificador lo quema con
 el filtro subtitles de ffmpeg (pgssub → bitmaps de libass). Va escondido en
 Ajustes → Sistema porque el quemado PGS encarece la reproducción.
+
+`groupSync` (por defecto activo): al reproducir en un grupo, el miembro Web
+no arranca hasta que las pantallas externas reportan playing/loading en HA.
+El Show tarda más en bufferizar y sin esto la tele va un paso por detrás.
 """
 import json
 
@@ -13,7 +17,7 @@ from .db import KV
 from .transcode import core as tcore
 
 KEY = "setti…obal"
-DEFAULTS = {"pgsSubs": False}
+DEFAULTS = {"pgsSubs": False, "groupSync": True}
 
 _cur = dict(DEFAULTS)
 

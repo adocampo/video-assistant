@@ -73,7 +73,7 @@ const anyWeb = computed(() => props.members.some((m) => m.web))
 </script>
 
 <template>
-  <v-card variant="flat" color="#262626" width="380">
+  <v-card variant="flat" color="#262626" width="380" class="va-popup">
     <div class="vol-handle" />
     <div class="px-5 pb-5 pt-1">
       <div class="text-h6">{{ t('play.volume') }}</div>

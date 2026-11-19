@@ -128,24 +128,42 @@ function stopAll() {
     if (p) stopOn(p.id)   // stopOn también llama stopWeb para el browser
     else stopWeb()
   } else if (extNow.value) stopOn(extNow.value.id)
+  // red de seguridad: si el mando por primario no llegó a algún miembro
+  // (p. ej. el Web seguía sonando), se para aquí
+  if (playCtx.group?.length) {
+    for (const id of [playCtx.playerId, ...playCtx.group]) {
+      const n = nowPlaying.value.find((x) => x.id === id)
+      if (n?.playing || n?.paused) stopOn(id)
+    }
+  }
+  if (webPlayer.active) stopWeb()
 }
 
 // botón grande: play/pausa en Web; pausa/reanudar en externos que la
-// soportan (el Show); stop donde el aparato no tiene pausa (genéricos)
+// soportan (el Show); stop donde el aparato no tiene pausa (genéricos).
+// Con grupo manda sobre el estado COMBINADO: pausa todo o reanuda todo —
+// si cada aparato mirara su propio estado, uno pausado y otro sonando
+// invertirían el sentido del botón con cada pulsación.
+function groupPlaying() {
+  return !!extNow.value?.playing || (isWeb.value && webPlayer.playing)
+}
 function bigBtn() {
-  if (isWeb.value) {
-    togglePlay()
-    // con miembros externos agrupados, el mando se propaga a ellos
-    if (playCtx.group?.length && extNow.value) {
-      if (extNow.value.paused) resumeOn(extNow.value.id)
-      else pauseOn(extNow.value.id)
-    }
-  } else if (extNow.value?.supports_pause) {
+  if (groupCount.value > 1) {
+    const pause = groupPlaying()
+    if (isWeb.value && webPlayer.playing === pause) togglePlay()
+    if (!extNow.value) return
+    if (pause) { if (!extNow.value.paused) pauseOn(extNow.value.id) }
+    else { if (!extNow.value.playing) resumeOn(extNow.value.id) }
+    return
+  }
+  if (isWeb.value) togglePlay()
+  else if (extNow.value?.supports_pause) {
     if (extNow.value.paused) resumeOn(extNow.value.id)
     else pauseOn(extNow.value.id)
   } else stopAll()
 }
 const bigIcon = computed(() => {
+  if (groupCount.value > 1) return groupPlaying() ? 'mdi-pause' : 'mdi-play'
   if (isWeb.value) return webPlayer.playing ? 'mdi-pause' : 'mdi-play'
   if (!active.value) return 'mdi-play'
   return extNow.value?.supports_pause
@@ -153,6 +171,7 @@ const bigIcon = computed(() => {
     : 'mdi-stop'
 })
 const bigTitle = computed(() => {
+  if (groupCount.value > 1) return groupPlaying() ? t('play.pause') : t('play.resume')
   if (isWeb.value) return webPlayer.playing ? t('play.pause') : t('play.play')
   if (!active.value) return t('play.play')
   if (extNow.value?.supports_pause) return extNow.value.paused ? t('play.resume') : t('play.pause')
@@ -505,8 +524,8 @@ onUnmounted(() => {
           </div>
           <div class="wp-fs-row wp-fs-center">
             <button class="wp-ctl" disabled><v-icon size="26">mdi-skip-previous</v-icon></button>
-            <button class="wp-big" @click="togglePlay">
-              <v-icon size="30">{{ webPlayer.playing ? 'mdi-pause' : 'mdi-play' }}</v-icon>
+            <button class="wp-big" :title="bigTitle" @click="bigBtn">
+              <v-icon size="30">{{ bigIcon }}</v-icon>
             </button>
             <button class="wp-stop" :title="t('play.stop')" @click="stopAll()">
               <v-icon size="16">mdi-stop</v-icon>
@@ -1015,5 +1034,21 @@ onUnmounted(() => {
   line-height: 1.2;
   max-height: 24px;
   overflow: hidden;
+}
+
+/* ── móvil: minireproductor compacto — sin fanart ni etiquetas laterales,
+   la barra de progreso manda y los controles se reducen a iconos ── */
+@media (max-width: 959px) {
+  .wp-bar { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
+  .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
+  .wp-fanart { display: none; }
+  .wp-meta { max-width: 40vw; gap: 8px; }
+  .wp-side-label { display: none; }
+  .wp-side { width: 40px; }
+  .wp-ctl { display: none; }          /* sin cola: los skips sobran */
+  .wp-center { flex: 1; min-width: 0; }
+  .wp-progress { max-width: none; }
+  .wp-time { min-width: 34px; font-size: 10.5px; }
+  .wp-full-art { max-width: 82vw; }
 }
 </style>

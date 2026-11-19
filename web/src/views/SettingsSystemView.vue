@@ -9,18 +9,27 @@ const sys = ref(null)
 const health = ref(null)
 const pgs = ref(false)
 const pgsBusy = ref(false)
+const gsync = ref(true)
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
   health.value = await api.get('/api/health').catch(() => null)
   await loadSettings()
   pgs.value = !!gsettings.value.pgsSubs
+  gsync.value = gsettings.value.groupSync !== false
 })
 
 async function togglePgs() {
   pgsBusy.value = true
   try { await saveSettings({ pgsSubs: pgs.value }) }
   catch { pgs.value = !pgs.value }          // no se guardó: revertir
+  finally { pgsBusy.value = false }
+}
+
+async function toggleGsync() {
+  pgsBusy.value = true
+  try { await saveSettings({ groupSync: gsync.value }) }
+  catch { gsync.value = !gsync.value }
   finally { pgsBusy.value = false }
 }
 </script>
@@ -43,13 +52,19 @@ async function togglePgs() {
       </v-list>
     </v-card>
 
-    <!-- ajustes avanzados: quemado de subtítulos de imagen (PGS) -->
+    <!-- ajustes avanzados: quemado PGS y sincronía de grupos -->
     <v-card variant="outlined" class="mt-4">
       <v-list lines="two">
         <v-list-item :title="t('system.pgs')" :subtitle="t('system.pgsDesc')">
           <template #append>
             <v-switch v-model="pgs" color="primary" hide-details density="compact"
                       :loading="pgsBusy" @update:model-value="togglePgs" />
+          </template>
+        </v-list-item>
+        <v-list-item :title="t('system.groupSync')" :subtitle="t('system.groupSyncDesc')">
+          <template #append>
+            <v-switch v-model="gsync" color="primary" hide-details density="compact"
+                      :loading="pgsBusy" @update:model-value="toggleGsync" />
           </template>
         </v-list-item>
       </v-list>

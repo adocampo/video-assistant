@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useDisplay } from 'vuetify'
 import {
   Clapperboard, Compass, Cpu, Database, EllipsisVertical, Eye, EyeOff, Folder,
   House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
@@ -15,11 +16,15 @@ import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
 
 const { t } = useI18n()
+const { smAndDown } = useDisplay()
 const route = useRoute()
 const router = useRouter()
 const me = ref(null)
 const menu = ref(false)
 const rail = ref(false)
+// en móvil el drawer pasa a overlay (temporal) y aparece la barra inferior
+const drawer = ref(false)
+watch(smAndDown, (m) => { if (!m) drawer.value = false })
 
 // toast global: cualquier vista puede lanzarlo con window.dispatchEvent(
 // new CustomEvent('va:toast', { detail: 'texto' }))
@@ -98,6 +103,14 @@ const sections = [
 ]
 
 const toolbarIcon = computed(() => icons[route.meta.lucide])
+
+// barra inferior de móvil: los destinos principales (como MA en móvil)
+const mobileNav = computed(() => [
+  { to: '/', icon: 'compass', title: t('nav.discover') },
+  { to: '/search', icon: 'search', title: t('nav.search') },
+  { to: '/browse', icon: 'folder', title: t('nav.browse') },
+  { to: '/library/movies', icon: 'clapperboard', title: t('nav.movies') },
+])
 
 // "Subir un nivel": padre de la ruta actual, solo si ese padre existe como
 // página (los items del sidebar no tienen padre, sus subpáginas sí)
@@ -178,21 +191,22 @@ function applyRename() {
 
 <template>
   <v-layout>
-    <v-navigation-drawer permanent :rail="rail" :rail-width="48" :scrim="false"
+    <v-navigation-drawer v-model="drawer" :temporary="smAndDown" :permanent="!smAndDown"
+                         :rail="rail" :rail-width="48" :scrim="true"
                          width="256" class="va-drawer">
       <!-- .sidebar-header de MA: logo 30 + título 1.2rem/700 -->
-      <div class="sidebar-header" :class="{ 'is-rail': rail }"
-           @click="router.push('/')">
+      <div class="sidebar-header" :class="{ 'is-rail': rail && !smAndDown }"
+           @click="router.push('/'); drawer = false">
         <VaLogo :size="30" />
-        <div v-if="!rail" class="sidebar-header-title">{{ t('app.name') }}</div>
+        <div v-if="!rail || smAndDown" class="sidebar-header-title">{{ t('app.name') }}</div>
       </div>
 
       <!-- SidebarGroup p-2 · label h-8 12px/500/70% · menu gap-4px ·
            button 36px p-2 gap-8 text-14 radius-6 icono 16 -->
       <div class="sidebar-groups">
         <div v-for="section in visibleSections()" :key="section.label" class="group"
-             :class="{ 'is-rail': rail }">
-          <div v-if="!rail" class="group-label">
+             :class="{ 'is-rail': rail && !smAndDown }">
+          <div v-if="!rail || smAndDown" class="group-label">
             <span :class="{ 'edit-hidden': editMode && sectionCfg(section.label).hidden }">
               {{ sectionLabel(section.label) }}
             </span>
@@ -207,19 +221,19 @@ function applyRename() {
               </span>
             </template>
           </div>
-          <div class="menu" :class="{ 'is-rail': rail }">
+          <div class="menu" :class="{ 'is-rail': rail && !smAndDown }">
             <router-link v-for="item in section.items" :key="item.to" :to="item.to"
                          custom v-slot="{ navigate }">
-              <v-tooltip :text="itemLabel(item)" :disabled="!rail || editMode"
+              <v-tooltip :text="itemLabel(item)" :disabled="!(rail && !smAndDown) || editMode"
                          location="right">
                 <template #activator="{ props: tip }">
                   <div v-bind="tip" class="menu-btn"
                        :class="{ active: isActive(item.to) && !editMode,
                                  'edit-hidden': editMode && itemCfg(item.to).hidden }"
-                       @click="editMode || navigate()">
+                       @click="editMode || (navigate(), drawer = false)">
                     <component :is="icons[item.icon]" :size="16" />
-                    <span v-if="!rail" class="menu-label">{{ itemLabel(item) }}</span>
-                    <span v-if="item.badge && !rail && !editMode" class="menu-shortcut">
+                    <span v-if="!rail || smAndDown" class="menu-label">{{ itemLabel(item) }}</span>
+                    <span v-if="item.badge && (!rail || smAndDown) && !editMode" class="menu-shortcut">
                       {{ item.badge }}
                     </span>
                     <span v-if="editMode && !rail" class="edit-act"
@@ -246,14 +260,14 @@ function applyRename() {
               {{ t('common.save') }}
             </v-btn>
           </div>
-          <div class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">
+          <div v-if="!smAndDown" class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">
             <v-btn icon variant="text" size="x-small" @click="rail = !rail">
               <v-icon size="20">mdi-dock-left</v-icon>
             </v-btn>
           </div>
-          <div class="d-flex align-center" :class="rail ? 'justify-center' : 'pl-4 pr-2'">
+          <div class="d-flex align-center" :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'">
             <!-- rail: el avatar se centra y abre el menú él solo -->
-            <v-menu v-if="rail" v-model="menu" location="top" offset="8">
+            <v-menu v-if="rail && !smAndDown" v-model="menu" location="top" offset="8">
               <template #activator="{ props }">
                 <UserAvatar v-bind="props" :user="me" :size="32"
                             style="cursor: pointer" />
@@ -290,7 +304,9 @@ function applyRename() {
       <!-- Toolbar de MA: 55px sticky, icono 20 + título 1rem/500 + subtítulo.
            Vive dentro de v-main para heredar el offset del drawer -->
       <div class="va-toolbar">
-        <component :is="toolbarIcon" v-if="toolbarIcon" :size="20" />
+        <v-btn v-if="smAndDown" icon="mdi-menu" variant="text"
+               :title="t('nav.menu')" @click="drawer = true" />
+        <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
         <div class="va-toolbar-heading">
           <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
           <span v-if="$route.meta.subKey || toolbarCrumb" class="va-toolbar-sub">
@@ -330,6 +346,21 @@ function applyRename() {
 
       <!-- barra de reproducción única (web + externos), fija abajo -->
       <PlayerBar />
+
+      <!-- navegación inferior de móvil; la barra de reproducción sube por
+           encima de ella (ver PlayerBar) -->
+      <nav v-if="smAndDown" class="va-bottomnav">
+        <router-link v-for="it in mobileNav" :key="it.to" :to="it.to"
+                     class="bn-item" :class="{ active: isActive(it.to) }">
+          <component :is="icons[it.icon]" :size="20" />
+          <span>{{ it.title }}</span>
+        </router-link>
+        <div class="bn-item" :class="{ active: isActive('/settings') }"
+             @click="drawer = true">
+          <EllipsisVertical :size="20" />
+          <span>{{ t('nav.more') }}</span>
+        </div>
+      </nav>
     </v-main>
 
     <!-- Diálogo: renombrar sección -->
@@ -382,6 +413,46 @@ function applyRename() {
 .va-main {
   padding-bottom: 80px !important;
 }
+/* en móvil: drawer sin offset permanente (overlay) y hueco extra por la
+   barra inferior de navegación */
+@media (max-width: 959px) {
+  .va-main {
+    padding-left: 0 !important;
+    padding-bottom: 140px !important;   /* minirepro (64) + bottomnav (56) */
+  }
+  .va-drawer {
+    height: calc(100vh - 64px) !important;
+    max-height: calc(100vh - 64px) !important;
+  }
+}
+
+.va-bottomnav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  display: flex;
+  align-items: stretch;
+  background: #141414;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 1550;   /* bajo el minireproductor, sobre el contenido */
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+.bn-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: #a0a0a0;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bn-item.active { color: #03a9f4; }
 
 .sidebar-header {
   display: flex;

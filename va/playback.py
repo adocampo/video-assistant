@@ -16,7 +16,7 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
-from . import config, dispatcharr, ha, players, plex, remuxcache
+from . import config, dispatcharr, ha, players, plex, remuxcache, settings
 from .db import Library, PlaybackSession, Player, Source, utcnow
 
 # códecs que el navegador digiere nativamente (Chrome/Chromium de escritorio)
@@ -319,6 +319,24 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
     # sesiones: una por miembro lanzado con éxito (las viejas se dan por paradas)
     ok_members = [m for (m, _) in resolved
                   if m.kind == "browser" or m.id not in failed]
+    # sincronizar arranque (ajuste groupSync): el navegador no arranca hasta
+    # que las pantallas externas reporten movimiento — el Show bufferiza más
+    # y sin esto la tele va un paso por detrás del portátil
+    if (br_any := any(m.kind == "browser" for m, _ in resolved)) and externals \
+            and settings.current().get("groupSync"):
+        sensors = {m.id: players.config_of(m).get("state_sensor")
+                   for m, _ in externals}
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                st = {e["entity_id"]: e.get("state")
+                      for e in await ha.get_states(config.HA_URL, config.HA_TOKEN)}
+            except Exception:
+                break
+            if all(st.get(s) in ("playing", "buffering", "loading")
+                   for s in sensors.values() if s):
+                break
+            await asyncio.sleep(0.4)
     first = resolved[0][1]
     for m in ok_members:
         for old in db.exec(select(PlaybackSession).where(

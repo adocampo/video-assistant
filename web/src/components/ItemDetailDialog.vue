@@ -239,7 +239,7 @@ const subTracks = () => {
 </script>
 
 <template>
-  <v-dialog :model-value="open" max-width="860" @update:model-value="close">
+  <v-dialog :model-value="open" max-width="860" class="va-dialog-fluid" @update:model-value="close">
     <v-card variant="flat" color="grey-darken-4" class="detail-card">
       <div class="detail-head">
         <v-btn v-if="stack.length > 1" icon variant="text" size="small"
@@ -301,17 +301,19 @@ const subTracks = () => {
                 <span>{{ t('play.subPgsNote') }}</span>
               </div>
               <template v-if="players.length">
-                <!-- con grupo activo: play directo al primario (+N), como MA -->
+                <!-- botón partido estilo MA: play + chevron pegados, un solo
+                     bloque, misma altura que los selects de audio/subs -->
                 <div v-if="groupTarget" class="split-btn">
                   <v-btn color="primary" variant="flat" :loading="playing"
-                         prepend-icon="mdi-play" class="split-main"
+                         height="40" class="split-main"
                          @click="playOnPlayer(groupTarget.primary)">
+                    <v-icon size="18" class="mr-1">mdi-play</v-icon>
                     {{ groupTarget.label }}
                   </v-btn>
                   <v-menu :offset="4" location="bottom end">
                     <template #activator="{ props: cprops }">
                       <v-btn v-bind="cprops" color="primary" variant="flat"
-                             class="split-chev" :loading="playing"
+                             height="40" class="split-chev" :loading="playing"
                              icon="mdi-chevron-down" />
                     </template>
                     <v-list density="compact" min-width="200" class="py-1">
@@ -481,14 +483,17 @@ const subTracks = () => {
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .play-select { max-width: 130px; }
+/* compact + label flotante: el hueco de la etiqueta estira el campo; sin
+   ella (como aquí) el bloque mide menos que el botón de al lado */
+.play-select :deep(.v-field) { min-height: 40px; }
 /* botón partido estilo MA: play + chevron pegados, un solo bloque */
-.split-btn { display: inline-flex; align-items: stretch; }
-.split-btn .v-btn { border-radius: 0; }
+.split-btn { display: inline-flex; align-items: center; height: 40px; }
+.split-btn .v-btn { border-radius: 0; min-width: 0; }
 .split-btn .split-main { border-radius: 8px 0 0 8px; }
 .split-btn .split-chev {
   border-radius: 0 8px 8px 0;
   border-left: 1px solid rgba(0, 0, 0, 0.28);
-  min-width: 40px;
+  width: 40px;
 }
 .pgs-note {
   display: flex;

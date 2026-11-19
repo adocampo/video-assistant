@@ -24,6 +24,11 @@
   box-shadow: none !important;
 }
 
+/* popups de la barra: en pantallas estrechas el ancho fijo no cabe */
+.va-popup { max-width: calc(100vw - 16px) !important; }
+/* los diálogos también: 860px no cabe en un móvil */
+.v-dialog .va-dialog-fluid > .v-card { max-width: calc(100vw - 16px); margin: 8px; }
+
 /* Diálogos estilo MA: fondo de la página desenfocado detrás.
    Ojo: el scrim de Vuetify trae opacity < 1 y Firefox entonces ignora
    backdrop-filter; hay que forzarlo a 1 con fondo translúcido propio.
