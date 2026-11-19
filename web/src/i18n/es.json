@@ -144,6 +144,7 @@
     "viaRemux": "audio remux",
     "live": "EN DIRECTO",
     "noSeek": "sin avance rápido",
+    "estimated": "Posición estimada: el aparato no reporta su punto de lectura (la web cuenta el tiempo que suena)",
     "expand": "Pantalla completa",
     "collapse": "Salir de pantalla completa",
     "playError": "error de reproducción",

@@ -7,6 +7,7 @@ con {url, title} → queda una PlaybackSession.
 """
 import json
 import subprocess
+import time
 from urllib.parse import quote
 
 import httpx
@@ -371,6 +372,27 @@ async def set_volume(db: Session, player_id: int, level: float) -> dict:
     return {"ok": True, "player": player.name, "volume": level}
 
 
+# posición estimada de reproductores tontos: no reportan por dónde van, así
+# que acumulamos tiempo de reloj mientras su sensor dice "playing" entre
+# sondeo y sondeo de now_playing. Vive en memoria: un reinicio de VA la
+# devuelve a cero (cosmético: la barra del aparato real no se entera).
+_pos: dict[int, dict] = {}
+
+
+def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
+    now = time.time()
+    e = _pos.get(player_id)
+    if state in ("idle", "asking", "loading", "") or not e or e.get("title") != title:
+        e = {"title": title, "accum": 0.0}          # ítem nuevo o parado: a cero
+    else:
+        if e.get("state") in ("playing", "buffering"):
+            e["accum"] += max(0.0, now - e.get("ts", now))
+    e["state"] = state
+    e["ts"] = now
+    _pos[player_id] = e
+    return round(e["accum"]) if state in ("playing", "buffering", "paused") else None
+
+
 async def now_playing(db: Session) -> list[dict]:
     """Estado vivo por reproductor leyendo los sensores de HA (barato: un get_states)."""
     out = []
@@ -392,10 +414,12 @@ async def now_playing(db: Session) -> list[dict]:
         title = states.get(cfg.get("title_sensor", ""), "")
         error = states.get(cfg.get("error_sensor", ""), "")
         vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
+        pos = _estimate_pos(p.id, state, title) if cfg.get("state_sensor") else None
         out.append({**players.player_json(p),
                     "ha_connected": bool(states),
                     "state": state, "title": title, "error": error,
                     "volume": vols.get(vol_ent) if vol_ent else None,
+                    "position": pos,
                     "playing": state in ("playing", "buffering"),
                     "paused": state == "paused"})
     return out

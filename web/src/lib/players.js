@@ -13,7 +13,7 @@ let timer = null
 // (para poder cambiarla de reproductor) + metadatos para la barra (título,
 // línea secundaria, póster). Persistido: sobrevive a recargas de página.
 export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
-  || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null })
+  || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0 })
 function saveCtx() {
   try { localStorage.setItem('va-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
 }
@@ -46,6 +46,7 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
   playCtx.target = target
   playCtx.audio = audio
   playCtx.subs = subs
+  playCtx.duration = r.duration || 0
   playCtx.playerId = playerId
   playCtx.title = meta.title || r.title || ''
   playCtx.subtitle = meta.subtitle || ''

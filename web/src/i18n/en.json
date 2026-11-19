@@ -144,6 +144,7 @@
     "viaRemux": "audio remux",
     "live": "LIVE",
     "noSeek": "no seeking",
+    "estimated": "Estimated position: the device doesn't report playback time (the web counts the time it's been playing)",
     "expand": "Fullscreen",
     "collapse": "Exit fullscreen",
     "playError": "playback error",

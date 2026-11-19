@@ -141,6 +141,28 @@ const fichaMeta = computed(() => {
     fmtDuration(d.duration),
   ].filter(Boolean)
 })
+// enlaces desde los GUIDs de Plex (imdb://, tmdb://); Rotten Tomatoes no
+// tiene id en Plex → enlace de búsqueda con título y año
+const fichaLinks = computed(() => {
+  const d = fullDetail.value
+  if (!d) return []
+  const g = d.guids || []
+  const out = []
+  const imdb = g.find((x) => x.startsWith('imdb://'))
+  if (imdb) out.push({ href: `https://www.imdb.com/title/${imdb.slice(7)}/`, label: 'IMDb', icon: 'mdi-imdb' })
+  const tmdb = g.find((x) => x.startsWith('tmdb://'))
+  if (tmdb) out.push({
+    href: `https://www.themoviedb.org/${d.kind === 'episode' ? 'tv' : 'movie'}/${tmdb.slice(7)}`,
+    label: 'TMDB', icon: 'mdi-theater',
+  })
+  out.push({
+    href: `https://www.rottentomatoes.com/search?search=${encodeURIComponent(`${d.title} ${d.year || ''}`.trim())}`,
+    label: 'Rotten T.', icon: 'mdi-popcorn',
+  })
+  return out
+})
+const castThumb = (path) =>
+  imgUrl(fullDetail.value?.library_id ?? playCtx.target?.lib_id, path)
 
 const fmt = (s) => {
   s = Math.max(0, Math.floor(s || 0))
@@ -322,6 +344,12 @@ onUnmounted(() => {
             <template v-else-if="isWeb">
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
+            <template v-else-if="extNow && playCtx.duration && extNow.position != null">
+              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
+              <v-slider hide-details class="wp-seek" :model-value="extNow.position"
+                        :max="playCtx.duration" disabled color="grey" />
+              <span class="wp-time">{{ fmt(playCtx.duration) }}</span>
+            </template>
             <template v-else>
               <span class="wp-time">0:00</span>
               <v-slider hide-details class="wp-seek" :model-value="0" :max="100" disabled />
@@ -430,6 +458,23 @@ onUnmounted(() => {
             <div v-if="fullDetail.tagline" class="wp-ficha-tagline">{{ fullDetail.tagline }}</div>
             <p v-if="fullDetail.summary" class="wp-ficha-summary">{{ fullDetail.summary }}</p>
             <div v-if="playCtx.subtitle && !fullDetail.summary" class="wp-ficha-sub">{{ playCtx.subtitle }}</div>
+            <div v-if="playCtx.audio || playCtx.subs" class="wp-ficha-tracks">
+              <span v-if="playCtx.audio" class="wp-ficha-chip">{{ t('play.audioTrack') }} · {{ playCtx.audio.toUpperCase() }}</span>
+              <span v-if="playCtx.subs" class="wp-ficha-chip">{{ t('play.subTrack') }} · {{ playCtx.subs.toUpperCase() }}</span>
+            </div>
+            <div v-if="fichaLinks.length" class="wp-ficha-links">
+              <a v-for="l in fichaLinks" :key="l.href" :href="l.href"
+                 target="_blank" rel="noopener" class="wp-ficha-link">
+                <v-icon size="15">{{ l.icon }}</v-icon> {{ l.label }}
+              </a>
+            </div>
+            <div v-if="(fullDetail.cast || []).length" class="wp-ficha-cast">
+              <div v-for="c in fullDetail.cast.slice(0, 8)" :key="c.name" class="wp-cast">
+                <img v-if="c.thumb" :src="castThumb(c.thumb)" :alt="c.name">
+                <div v-else class="wp-cast wp-cast-empty"><v-icon size="16">mdi-account</v-icon></div>
+                <span class="wp-cast-name">{{ c.name }}</span>
+              </div>
+            </div>
           </div>
         </div>
         <!-- ficheros/TV: sin ficha, póster centrado algo mayor -->
@@ -440,9 +485,18 @@ onUnmounted(() => {
         </template>
       </div>
       <div class="wp-fs-ctrls">
+        <div v-if="extNow && playCtx.duration && extNow.position != null" class="wp-fs-row">
+          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
+          <v-slider hide-details class="wp-seek" :model-value="extNow.position"
+                    :max="playCtx.duration" disabled color="grey" />
+          <span class="wp-time">{{ fmt(playCtx.duration) }}</span>
+        </div>
         <div class="wp-fs-row wp-fs-center">
           <button class="wp-big" :title="bigTitle" @click="bigBtn">
             <v-icon size="30">{{ bigIcon }}</v-icon>
+          </button>
+          <button class="wp-stop" :title="t('play.stop')" @click="stopAll()">
+            <v-icon size="16">mdi-stop</v-icon>
           </button>
         </div>
         <div class="wp-fs-row wp-fs-center">
@@ -772,7 +826,10 @@ onUnmounted(() => {
   gap: 12px;
   min-width: 0;
   max-width: 560px;
+  max-height: 82vh;
+  overflow-y: auto;
   text-align: left;
+  padding-right: 6px;
 }
 .wp-ficha-title { font-size: 30px; font-weight: 700; line-height: 1.15; }
 .wp-ficha-ep { font-size: 16px; color: #cfcfcf; }
@@ -790,4 +847,54 @@ onUnmounted(() => {
   padding-right: 6px;
 }
 .wp-ficha-sub { font-size: 13px; color: #8a8a8a; }
+.wp-ficha-tracks { display: flex; gap: 8px; flex-wrap: wrap; }
+.wp-ficha-chip {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #9ecbff;
+  border: 1px solid rgba(158, 203, 255, 0.35);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+.wp-ficha-links { display: flex; gap: 12px; flex-wrap: wrap; }
+.wp-ficha-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #cfcfcf;
+  font-size: 13px;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+.wp-ficha-link:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.wp-ficha-cast { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 2px; }
+.wp-cast {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 58px;
+}
+.wp-cast img, .wp-cast-empty {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+}
+.wp-cast-name {
+  font-size: 10px;
+  color: #9a9a9a;
+  text-align: center;
+  line-height: 1.2;
+  max-height: 24px;
+  overflow: hidden;
+}
 </style>
