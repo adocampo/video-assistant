@@ -158,8 +158,10 @@
     "groupMembers": "Group members",
     "groupMembersOf": "Group players",
     "groupOthers": "Players",
-    "groupOf": "{name}'s group",
     "groupPartial": "Some members didn't respond: {errors}",
+    "nPlayers": "{n} Player | {n} Players",
+    "groupVolume": "Group volume",
+    "groupPrimary": "primary",
     "volOnDevice": "Volume is adjusted on the device itself",
     "soon": "Coming soon",
     "nothingPlaying": "Nothing playing"

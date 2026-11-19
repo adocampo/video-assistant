@@ -1,7 +1,7 @@
 // Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
 import { reactive, ref } from 'vue'
 import { api } from './api'
-import { playWeb, stopWeb } from './webplayer'
+import { playWeb, stopWeb, webPlayer } from './webplayer'
 import { browserCaps } from './caps'
 import { i18n } from '../i18n'
 
@@ -14,8 +14,54 @@ let timer = null
 // línea secundaria, póster). Persistido: sobrevive a recargas de página.
 export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
   || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0 })
+// agrupación efímera de la barra (como MA): reproductores extra que mandamos
+// juntos con el primario. No es una entidad: no ensucia la lista de reproductores.
+if (!Array.isArray(playCtx.group)) playCtx.group = []
 function saveCtx() {
   try { localStorage.setItem('va-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
+}
+
+export function setGroup(ids) {
+  playCtx.group = [...new Set(ids)]
+  saveCtx()
+}
+
+// a quién mandamos junto con este reproductor: si el mando sale del primario
+// o de cualquier efímero, viajan todos (el servidor filtra quién soporta)
+function withMembers(playerId) {
+  const g = playCtx.group || []
+  if (playerId === playCtx.playerId || g.includes(playerId))
+    return [playCtx.playerId, ...g].filter((x) => x != null && x !== playerId)
+  return []
+}
+
+// miembros efectivos del reproductor controlado: si es un grupo entidad,
+// los suyos; si no, él más los efímeros marcados en la barra
+export function groupInfo() {
+  const p = players.value.find((x) => x.id === playCtx.playerId) || null
+  if (p?.kind === 'group') return { primary: p, ids: [...(p.members || [])] }
+  const ids = [playCtx.playerId, ...(playCtx.group || [])].filter((x) => x != null)
+  return { primary: p, ids: [...new Set(ids)] }
+}
+
+// estado combinado de varios reproductores (lo que pinta la barra cuando hay
+// grupo): jugando si alguno juega, en pausa si no juega ninguno y alguno está
+// en pausa; metadatos del miembro activo
+export function aggNow(ids) {
+  const es = nowPlaying.value.filter((n) => ids.includes(n.id))
+  if (!es.length) return null
+  if (es.length === 1) return es[0]
+  const playing = es.some((e) => e.playing)
+  const paused = !playing && es.some((e) => e.paused)
+  const first = es.find((e) => e.playing || e.paused) || es[0]
+  const vols = es.map((e) => e.volume).filter((v) => v != null)
+  return { ...first,
+    state: playing ? 'playing' : paused ? 'paused' : '',
+    playing, paused,
+    supports_pause: es.some((e) => e.supports_pause),
+    supports_volume: es.some((e) => e.supports_volume),
+    volume: vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : null,
+    members: es.map((e) => e.name) }
 }
 
 export async function refreshPlayers() {
@@ -48,6 +94,14 @@ export function playerIcon(p) {
     : 'mdi-television'
 }
 
+// ¿está este reproductor activo (sonando o en pausa)? El Web se mira en el
+// propio <video>; los externos, en el sondeo de now_playing.
+export function isActiveOn(p) {
+  return p.kind === 'browser'
+    ? webPlayer.active
+    : !!nowPlaying.value.find((x) => x.id === p.id && (x.playing || x.paused))
+}
+
 export async function refreshNow() {
   try {
     const list = await api.get('/api/play/now')
@@ -73,7 +127,9 @@ export function defaultPlayer() {
 
 export async function playOn(playerId, target, audio = '', subs = '', meta = {}) {
   const r = await api.post('/api/play',
-    { player_id: playerId, target, audio, subs, caps: browserCaps() })
+    { player_id: playerId, target, audio, subs, caps: browserCaps(),
+      members: withMembers(playerId) })
+  if (playerId !== playCtx.playerId) playCtx.group = []   // cambiar de destino desagrupa
   if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '')
   else stopWeb()   // cambiar a un reproductor externo para el vídeo de esta pestaña
   playCtx.target = target
@@ -117,15 +173,17 @@ export function setActivePlayer(id) {
 export async function stopOn(playerId) {
   const p = players.value.find((x) => x.id === playerId)
   if (p?.kind === 'browser') stopWeb()
-  markState(playerId, 'idle')
-  try { return await api.post('/api/play/stop', { player_id: playerId }) }
-  finally { refreshNow() }
+  markControlled(playerId, 'idle')
+  try {
+    return await api.post('/api/play/stop',
+      { player_id: playerId, members: withMembers(playerId) })
+  } finally { refreshNow() }
 }
 
 // La acción de HA es casi instantánea, pero el icono salía del polling de
 // now_playing (5 s): parece que va lenta. Cambiamos el estado local al pulsar
 // (optimista) y el sondeo de fondo solo corrige la verdad.
-function markState(playerId, state) {
+function markOne(playerId, state) {
   const n = nowPlaying.value.find((x) => x.id === playerId)
   if (!n) return
   // al congelar (pausa/stop), la posición queda en el punto interpolado
@@ -138,19 +196,32 @@ function markState(playerId, state) {
   n.playing = state === 'playing'
   n.paused = state === 'paused'
 }
+// el mando llega al primario y a todos los controlados (grupo entidad o efímero)
+function markControlled(playerId, state) {
+  const ids = new Set([playerId, ...withMembers(playerId)])
+  if (playerId === playCtx.playerId) for (const i of groupInfo().ids) ids.add(i)
+  for (const id of ids) markOne(id, state)
+}
 
 export async function pauseOn(playerId) {
-  markState(playerId, 'paused')
-  try { return await api.post('/api/play/pause', { player_id: playerId }) }
-  finally { refreshNow() }
+  markControlled(playerId, 'paused')
+  try {
+    return await api.post('/api/play/pause',
+      { player_id: playerId, members: withMembers(playerId) })
+  } finally { refreshNow() }
 }
 
 export async function resumeOn(playerId) {
-  markState(playerId, 'playing')
-  try { return await api.post('/api/play/resume', { player_id: playerId }) }
-  finally { refreshNow() }
+  markControlled(playerId, 'playing')
+  try {
+    return await api.post('/api/play/resume',
+      { player_id: playerId, members: withMembers(playerId) })
+  } finally { refreshNow() }
 }
 
-export async function setVolOn(playerId, level) {
-  return api.post('/api/play/volume', { player_id: playerId, level })
+// volumen: con grupo manda el nivel a primario y miembros; solo=true es el
+// slider individual de la hoja de volumen (no arrastra a los demás)
+export async function setVolOn(playerId, level, solo = false) {
+  return api.post('/api/play/volume',
+    { player_id: playerId, level, members: solo ? [] : withMembers(playerId) })
 }

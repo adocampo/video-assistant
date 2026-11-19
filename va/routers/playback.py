@@ -127,6 +127,8 @@ class PlayIn(BaseModel):
     audio: str = ""
     subs: str = ""
     caps: dict = {}         # códecs que digiere el navegador (player Web)
+    members: list[int] = []  # agrupación efímera de la barra: reproductores
+                            # extra que deben reproducir a la vez
 
 
 @api.post("/play")
@@ -135,40 +137,43 @@ async def play(payload: PlayIn, request: Request,
                db: Session = Depends(get_session)):
     return await playback.play(db, request, user.id, payload.player_id,
                                payload.target, payload.audio, payload.subs,
-                               payload.caps or None)
+                               payload.caps or None, payload.members)
 
 
 class StopIn(BaseModel):
     player_id: int
+    members: list[int] = []   # idem: mando conjunto a varios a la vez
 
 
 @api.post("/play/stop")
 async def stop(payload: StopIn, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
-    return await playback.stop(db, payload.player_id)
+    return await playback.stop(db, payload.player_id, payload.members)
 
 
 @api.post("/play/pause")
 async def pause(payload: StopIn, user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    return await playback.pause(db, payload.player_id)
+    return await playback.pause(db, payload.player_id, payload.members)
 
 
 @api.post("/play/resume")
 async def resume(payload: StopIn, user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    return await playback.resume(db, payload.player_id)
+    return await playback.resume(db, payload.player_id, payload.members)
 
 
 class VolumeIn(BaseModel):
     player_id: int
     level: float
+    members: list[int] = []   # idem
 
 
 @api.post("/play/volume")
 async def volume(payload: VolumeIn, user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    return await playback.set_volume(db, payload.player_id, payload.level)
+    return await playback.set_volume(db, payload.player_id, payload.level,
+                                     payload.members)
 
 
 @api.get("/play/now")

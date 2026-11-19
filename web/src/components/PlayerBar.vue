@@ -7,7 +7,10 @@
 // pausa/reanudar y volumen si su config los declara (el Show, vía HA).
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn, playerIcon } from '../lib/players'
+import {
+  players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn, playerIcon,
+  groupInfo, aggNow,
+} from '../lib/players'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import {
@@ -28,6 +31,7 @@ const fsVolD = ref(false)
 const fsPlayD = ref(false)
 const extPlayD = ref(false)
 const extGroupD = ref(false)
+const extVolD = ref(false)
 
 onMounted(() => attachVideo(videoEl.value))
 onUnmounted(() => attachVideo(null))
@@ -36,17 +40,54 @@ onUnmounted(() => attachVideo(null))
 const browserPlayer = computed(() =>
   players.value.find((p) => p.kind === 'browser') || { name: 'Web', kind: 'browser' })
 const extNow = computed(() => {
-  const act = nowPlaying.value.filter((n) =>
+  const es = nowPlaying.value.filter((n) =>
     (n.playing || n.paused) && n.kind !== 'browser')
-  // si lo lanzamos a un grupo, la barra muestra el grupo (con sus controles
-  // agregados), no el primer miembro que aparezca
-  return act.find((n) => n.id === playCtx.playerId) || act[0] || null
+  if (!es.length) return null
+  // si controlamos un grupo (entidad o efímero), la barra muestra el estado
+  // combinado de los nuestros, no el primer miembro que aparezca
+  const ids = groupInfo().ids
+  const mine = es.filter((n) => ids.includes(n.id))
+  const pick = mine.length ? mine : es
+  return pick.length > 1 ? aggNow(pick.map((n) => n.id)) : pick[0]
 })
 const isWeb = computed(() => webPlayer.active)
 const active = computed(() => isWeb.value || !!extNow.value)
-// con la barra vacía el destino por defecto es el navegador (como en MA)
-const activePlayer = computed(() =>
-  isWeb.value ? browserPlayer.value : (extNow.value || browserPlayer.value))
+// reproductor que la barra controla: el seleccionado si algo le corresponde
+// (suyo o de su grupo), si no el que suena en otro sitio, si no el navegador
+const activePlayer = computed(() => {
+  const sel = players.value.find((p) => p.id === playCtx.playerId) || null
+  if (sel?.kind === 'group') return sel
+  if (isWeb.value && sel?.kind === 'browser') return sel
+  if (extNow.value) {
+    if (sel && groupInfo().ids.includes(extNow.value.id)) return sel
+    return extNow.value
+  }
+  return sel || browserPlayer.value
+})
+// cuántos aparatos obedece al mando: 1 suelto, N agrupados
+const groupCount = computed(() => {
+  const ap = activePlayer.value
+  if (!ap) return 1
+  const ent = players.value.find((p) => p.id === ap.id)
+  if (ent?.kind === 'group') return (ent.members || []).length || 1
+  if (ap.id === playCtx.playerId) return 1 + (playCtx.group || []).length
+  return 1
+})
+// entradas para la hoja de volumen: un slider por miembro controlado
+const volMembers = computed(() => {
+  const ap = activePlayer.value
+  let ids
+  const ent = players.value.find((p) => p.id === ap?.id)
+  if (ent?.kind === 'group') ids = ent.members || []
+  else if (ap && ap.id === playCtx.playerId) ids = groupInfo().ids
+  else ids = ap ? [ap.id] : []
+  return ids.map((id) => {
+    const p = players.value.find((x) => x.id === id)
+    const entry = nowPlaying.value.find((n) => n.id === id)
+    return { id, name: p?.name || entry?.name || `#${id}`,
+             web: p?.kind === 'browser', entry }
+  })
+})
 const shownTitle = computed(() =>
   isWeb.value ? webPlayer.title : (extNow.value?.title || playCtx.title))
 const shownSub = computed(() => isWeb.value ? '' : (extNow.value?.name || ''))
@@ -93,8 +134,14 @@ function stopAll() {
 // botón grande: play/pausa en Web; pausa/reanudar en externos que la
 // soportan (el Show); stop donde el aparato no tiene pausa (genéricos)
 function bigBtn() {
-  if (isWeb.value) togglePlay()
-  else if (extNow.value?.supports_pause) {
+  if (isWeb.value) {
+    togglePlay()
+    // con miembros externos agrupados, el mando se propaga a ellos
+    if (playCtx.group?.length && extNow.value) {
+      if (extNow.value.paused) resumeOn(extNow.value.id)
+      else pauseOn(extNow.value.id)
+    }
+  } else if (extNow.value?.supports_pause) {
     if (extNow.value.paused) resumeOn(extNow.value.id)
     else pauseOn(extNow.value.id)
   } else stopAll()
@@ -410,21 +457,25 @@ onUnmounted(() => {
                 <span class="wp-side-label">{{ volPct === null ? '—' : volPct + '%' }}</span>
               </button>
             </template>
-            <VolumePopup :web="isWeb" :player-name="activePlayer?.name" :now="extNow" />
+            <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
           </v-menu>
-          <!-- agrupación: como en MA, un icono propio junto al reproductor -->
+          <!-- agrupación: como en MA, icono con contador entre volumen y reproductor -->
           <v-menu v-model="groupD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.groupMembers')">
-                <v-badge v-if="activePlayer?.kind === 'group'" dot color="primary"
-                         offset-top="-2" offset-end="-2">
-                  <v-icon size="21" color="primary">mdi-account-group-outline</v-icon>
+                <v-badge :content="groupCount" color="#4a4a4a" :model-value="true"
+                         offset-top="-3" offset-end="-4">
+                  <v-icon size="21" :color="groupCount > 1 ? 'primary' : undefined">
+                    mdi-account-group-outline
+                  </v-icon>
                 </v-badge>
-                <v-icon v-else size="21">mdi-account-group-outline</v-icon>
+                <span class="wp-side-label" :class="{ 'text-primary': groupCount > 1 }">
+                  {{ t('play.nPlayers', groupCount) }}
+                </span>
               </button>
             </template>
-            <GroupPopup :leader="activePlayer" @close="groupD = false" />
+            <GroupPopup :primary="activePlayer" @close="groupD = false" />
           </v-menu>
           <v-menu v-model="playD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
@@ -471,7 +522,7 @@ onUnmounted(() => {
                   <v-icon size="21">{{ volIcon }}</v-icon>
                 </v-btn>
               </template>
-              <VolumePopup web :player-name="activePlayer?.name" />
+              <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
             </v-menu>
             <v-slider hide-details class="wp-fs-vol" :min="0" :max="1" :step="0.05"
                       :model-value="webPlayer.muted ? 0 : webPlayer.volume"
@@ -556,16 +607,27 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="wp-fs-row wp-fs-center">
+          <v-menu v-model="extVolD" location="top" offset="16" scrim
+                  content-class="va-blur-content" :close-on-content-click="false">
+            <template #activator="{ props: mp }">
+              <button class="wp-devchip" v-bind="mp" :title="t('play.volume')">
+                <v-icon size="15">{{ volIcon }}</v-icon>
+                <span v-if="volPct !== null">{{ volPct }}</span>
+              </button>
+            </template>
+            <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
+          </v-menu>
           <v-menu v-model="extGroupD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-devchip" v-bind="mp" :title="t('play.groupMembers')">
-                <v-icon size="15" :color="activePlayer?.kind === 'group' ? 'primary' : undefined">
+                <v-icon size="15" :color="groupCount > 1 ? 'primary' : undefined">
                   mdi-account-group-outline
                 </v-icon>
+                <span>{{ groupCount }}</span>
               </button>
             </template>
-            <GroupPopup :leader="activePlayer" @close="extGroupD = false" />
+            <GroupPopup :primary="activePlayer" @close="extGroupD = false" />
           </v-menu>
           <v-menu v-model="extPlayD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">

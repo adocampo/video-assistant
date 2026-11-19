@@ -68,13 +68,20 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
     después (decodeo hasta el punto, lento).
 - **Navegación prev/next episodio** en la barra (pendiente marcado a mano).
 - **Corazón → popup de valoración 1–5 estrellas** enviada a Plex (pendiente).
-- **Grupos / streaming multi-destino** (hecho, v0.2): reproductor `kind="group"` que
-  abanica play/pausa/stop/volumen a sus miembros (cada uno resuelve con su perfil,
-  lanzados en paralelo). Se crean desde la hoja «Reproductores» (icono de grupo,
-  estilo Music Assistant) o desde Ajustes → Reproductores. Limitación conocida: sin
-  clock sync — el TECHO5 no acepta offset de arranque, así que entre aparatos puede
-  haber ~1 s de desfase (el de las llamadas HTTP). El seek futuro con `start=` del
-  proxy permitirá realinear tras pausas largas.
+- **Grupos / streaming multi-destino** (hecho, v0.2): dos formas de agrupar, como
+  Music Assistant:
+  - *Efímero*: el icono de grupo de la barra marca casillas (primario = el
+    reproductor seleccionado); vive en el navegador (playCtx.group), no crea
+    entidades. El play/pausa/stop/volumen viajan con `members:[ids]` en cada
+    mando y el servidor los abanica (cada perfil resuelve su URL, en paralelo).
+  - *Entidad*: grupos con nombre creados en Ajustes → Reproductores
+    (`kind="group"`, config members[]), editables desde su tarjeta de la hoja
+    de reproductores.
+  La hoja de volumen muestra un slider por miembro + uno global cuando hay
+  grupo, y el icono de grupo lleva contador. Limitación conocida: sin clock
+  sync — el TECHO5 no acepta offset de arranque, así que entre aparatos puede
+  haber ~1 s de desfase (el de las llamadas HTTP). El seek futuro con `start=`
+  del proxy permitirá realinear tras pausas largas.
 
 ### Show (TECHO5) — pausa/seek
 - ✅ **Pausa/reanudar desde la web** (2026-11-19): el firmware ya exponía

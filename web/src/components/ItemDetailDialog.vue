@@ -1,9 +1,9 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { players, refreshPlayers, playOn, playerIcon } from '../lib/players'
+import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
 
@@ -91,6 +91,18 @@ async function prepareSubs() {
     if (s.state === 'error') return false
   }
 }
+
+// con grupo en la barra, el botón principal reproduce directo al primario (+N)
+const groupTarget = computed(() => {
+  const { primary } = groupInfo()
+  if (!primary) return null
+  if (primary.kind === 'group') {
+    const n = (primary.members || []).length
+    return { primary, label: n > 1 ? `${primary.name} +${n - 1}` : primary.name }
+  }
+  const extra = (playCtx.group || []).length
+  return extra ? { primary, label: `${primary.name} +${extra}` } : null
+})
 
 async function playOnPlayer(p) {
   playing.value = true
@@ -288,22 +300,47 @@ const subTracks = () => {
                 <v-icon size="14">mdi-information-outline</v-icon>
                 <span>{{ t('play.subPgsNote') }}</span>
               </div>
-              <v-menu v-if="players.length" :offset="8" location="bottom start">
-                <template #activator="{ props: mprops }">
-                  <v-btn v-bind="mprops" color="primary" variant="flat"
-                         prepend-icon="mdi-play" :loading="playing">
-                    {{ t('play.playOn') }}
+              <template v-if="players.length">
+                <!-- con grupo activo: play directo al primario (+N), como MA -->
+                <div v-if="groupTarget" class="d-flex align-center" style="gap: 2px">
+                  <v-btn color="primary" variant="flat" :loading="playing"
+                         prepend-icon="mdi-play"
+                         @click="playOnPlayer(groupTarget.primary)">
+                    {{ groupTarget.label }}
                   </v-btn>
-                </template>
-                <v-list density="compact" min-width="200" class="py-1">
-                  <v-list-item v-for="p in players" :key="p.id"
-                               :prepend-icon="playerIcon(p)"
-                               @click="playOnPlayer(p)">
-                    <v-list-item-title>{{ p.name }}</v-list-item-title>
-                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
+                  <v-menu :offset="8" location="bottom end">
+                    <template #activator="{ props: cprops }">
+                      <v-btn v-bind="cprops" color="primary" variant="flat"
+                             icon="mdi-chevron-down" :loading="playing" />
+                    </template>
+                    <v-list density="compact" min-width="200" class="py-1">
+                      <v-list-item v-for="p in players" :key="p.id"
+                                   :prepend-icon="playerIcon(p)"
+                                   @click="playOnPlayer(p)">
+                        <v-list-item-title>{{ p.name }}</v-list-item-title>
+                        <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                      </v-list-item>
+                    </v-list>
+                  </v-menu>
+                </div>
+                <!-- sin grupo: elegir pantalla al reproducir (como MA) -->
+                <v-menu v-else :offset="8" location="bottom start">
+                  <template #activator="{ props: mprops }">
+                    <v-btn v-bind="mprops" color="primary" variant="flat"
+                           prepend-icon="mdi-play" :loading="playing">
+                      {{ t('play.playOn') }}
+                    </v-btn>
+                  </template>
+                  <v-list density="compact" min-width="200" class="py-1">
+                    <v-list-item v-for="p in players" :key="p.id"
+                                 :prepend-icon="playerIcon(p)"
+                                 @click="playOnPlayer(p)">
+                      <v-list-item-title>{{ p.name }}</v-list-item-title>
+                      <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                    </v-list-item>
+                  </v-list>
+                </v-menu>
+              </template>
               <span v-else class="text-caption text-medium-emphasis">
                 {{ t('play.noPlayers') }}
               </span>

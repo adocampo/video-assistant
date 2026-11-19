@@ -269,15 +269,27 @@ def group_members(db: Session, player: Player) -> list[Player]:
     return [p for p in (db.get(Player, i) for i in cfg.get("members", [])) if p]
 
 
+def targets_of(db: Session, player: Player, extra=None) -> list[Player]:
+    """A quién llega un mando: el reproductor, los miembros si es grupo, más
+    los miembros efímeros que la barra lleva marcados (agrupación al vuelo
+    estilo MA, que no crea ninguna entidad)."""
+    base = group_members(db, player)
+    if not extra:
+        return base
+    have = {b.id for b in base}
+    extra = [p for p in (db.get(Player, i) for i in extra)
+             if p and p.kind != "group" and p.id not in have]
+    return base + extra
+
+
 async def _play_group(db: Session, request, user_id: int, group: Player,
-                      target: dict, audio: str, subs: str,
-                      caps: dict | None) -> dict:
-    """Play a un grupo: resolvemos PARA CADA MIEMBRO (cada perfil traga una
-    URL distinta: copia para el navegador, 540p para el Show) y lanzamos en
-    paralelo — sin clock sync (TECHO5 no acepta offset), el desfase real es
-    el de las llamadas, ~1 s. El miembro Web lo reproduce la propia SPA si
-    el play salió de esa pestaña; desde fuera queda muda (como en MA)."""
-    members = group_members(db, group)
+                      members: list[Player], target: dict, audio: str,
+                      subs: str, caps: dict | None) -> dict:
+    """Play a un grupo (entidad o efímero): resolvemos PARA CADA MIEMBRO (cada
+    perfil traga una URL distinta: copia para el navegador, 540p para el Show)
+    y lanzamos en paralelo — sin clock sync (TECHO5 no acepta offset), el
+    desfase real es el de las llamadas, ~1 s. El miembro Web lo reproduce la
+    propia SPA si el play salió de esa pestaña; desde fuera queda muda."""
     if not members:
         raise HTTPException(400, "el grupo no tiene miembros")
     resolved = [(m, await resolve(db, request, target, m, audio, subs, caps))
@@ -339,13 +351,14 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
 
 async def play(db: Session, request, user_id: int, player_id: int,
                target: dict, audio: str = "", subs: str = "",
-               caps: dict | None = None) -> dict:
+               caps: dict | None = None, members: list[int] | None = None) -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    if player.kind == "group":
-        return await _play_group(db, request, user_id, player, target,
-                                 audio, subs, caps)
+    targets = targets_of(db, player, members)
+    if len(targets) > 1:
+        return await _play_group(db, request, user_id, player, targets,
+                                 target, audio, subs, caps)
     r = await resolve(db, request, target, player, audio, subs, caps)
     if player.kind == "browser":
         # el reproductor es la propia SPA: no hay a quién llamar, devolvemos
@@ -385,11 +398,11 @@ async def play(db: Session, request, user_id: int, player_id: int,
     return out
 
 
-async def stop(db: Session, player_id: int) -> dict:
+async def stop(db: Session, player_id: int, members: list[int] | None = None) -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    members = group_members(db, player)
+    members = targets_of(db, player, members)
     if config.HA_URL and config.HA_TOKEN:
         async def one(m: Player):
             cfg = players.config_of(m)
@@ -411,14 +424,15 @@ async def stop(db: Session, player_id: int) -> dict:
     return {"ok": True, "player": player.name}
 
 
-async def _transport(db: Session, player_id: int, key: str, verb: str) -> dict:
+async def _transport(db: Session, player_id: int, key: str, verb: str,
+                     members: list[int] | None = None) -> dict:
     """Pausa/reanudar: una action de HA sin datos más (el Show las expone
     así). En grupos se propaga a los miembros que la soportan; si ninguna
     respuesta falla, 502, y los fallos parciales viajan en "errors"."""
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
-    targets = [m for m in group_members(db, player)
+    targets = [m for m in targets_of(db, player, members)
                if players.config_of(m).get(key)]
     if not targets:
         raise HTTPException(400, f"{player.name} no soporta {verb}")
@@ -439,15 +453,16 @@ async def _transport(db: Session, player_id: int, key: str, verb: str) -> dict:
     return out
 
 
-async def pause(db: Session, player_id: int) -> dict:
-    return await _transport(db, player_id, "pause_service", "pausar")
+async def pause(db: Session, player_id: int, members: list[int] | None = None) -> dict:
+    return await _transport(db, player_id, "pause_service", "pausar", members)
 
 
-async def resume(db: Session, player_id: int) -> dict:
-    return await _transport(db, player_id, "resume_service", "reanudar")
+async def resume(db: Session, player_id: int, members: list[int] | None = None) -> dict:
+    return await _transport(db, player_id, "resume_service", "reanudar", members)
 
 
-async def set_volume(db: Session, player_id: int, level: float) -> dict:
+async def set_volume(db: Session, player_id: int, level: float,
+                     members: list[int] | None = None) -> dict:
     """Volumen de un reproductor externo: su config dice a qué entity de HA
     mandarle el volume_set (en el Show, el master media_player del TECHO5).
     En grupos se propaga el mismo nivel a los miembros que lo soportan."""
@@ -455,7 +470,7 @@ async def set_volume(db: Session, player_id: int, level: float) -> dict:
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
     targets = [(m, players.config_of(m)["volume_entity"])
-               for m in group_members(db, player)
+               for m in targets_of(db, player, members)
                if players.config_of(m).get("volume_entity")]
     if not targets:
         raise HTTPException(400, f"{player.name} no tiene entity de volumen")
