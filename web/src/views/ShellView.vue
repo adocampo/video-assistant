@@ -191,7 +191,13 @@ function applyRename() {
 
 <template>
   <v-layout>
-    <v-navigation-drawer v-model="drawer" :temporary="smAndDown" :permanent="!smAndDown"
+    <!-- en escritorio el modelo va forzado a true: el drawer es permanente y
+         el click de las entradas pone drawer=false para cerrar el overlay en
+         móvil; si eso mandara aquí, el sidebar desaparecería sin forma de
+         reabrirlo -->
+    <v-navigation-drawer :model-value="smAndDown ? drawer : true"
+                         @update:model-value="drawer = $event"
+                         :temporary="smAndDown" :permanent="!smAndDown"
                          :rail="rail" :rail-width="48" :scrim="true"
                          width="256" class="va-drawer">
       <!-- .sidebar-header de MA: logo 30 + título 1.2rem/700 -->
