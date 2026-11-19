@@ -370,10 +370,13 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
 
 @router.get("/play/darr/{source_id}/{channel_uuid}")
 async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
-                     db: Session = Depends(get_session)):
+                     vh: str = "", db: Session = Depends(get_session)):
     """Relay del TS de Dispatcharr (exige Bearer; el reproductor no tiene).
     ?aa=1 normaliza el audio a AAC (vídeo copiado): muchos canales emiten
-    MP2/AC-3 que el navegador no decodifica y se oiría mudo."""
+    MP2/AC-3 que el navegador no decodifica y se oiría mudo.
+    ?vh=N añade además re-codificar el vídeo a N px de alto con tope de
+    bitrate: el TS crudo de un canal 1080p (~5 Mbps) desangra al Show por
+    WiFi y el audio renquea; con 540p capado va limpio."""
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
         raise HTTPException(404, "fuente no encontrada")
@@ -406,11 +409,19 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 return
 
     if aa:
-        proc = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
-             "-map", "0:v:0", "-map", "0:a?", "-sn",
-             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-             "-f", "mpegts", "pipe:1"],
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+               "-map", "0:v:0", "-map", "0:a?", "-sn"]
+        if vh.isdigit():
+            cmd += ["-vf", f"scale=-2:'min({int(vh)},ih)'",
+                    "-c:v", "libx264", "-preset", "veryfast",
+                    "-b:v", "2200k", "-maxrate", "2600k", "-bufsize", "5200k",
+                    "-g", "50"]
+        else:
+            cmd += ["-c:v", "copy"]
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                "-af", "aresample=async=1:first_pts=0",
+                "-f", "mpegts", "pipe:1"]
+        proc = subprocess.Popen(cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
         async def pump():
