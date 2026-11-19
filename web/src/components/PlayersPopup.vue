@@ -48,7 +48,7 @@ async function cardPlay(p) {
       <div v-for="p in players" :key="p.id" class="pl-card"
            :class="{ 'pl-active': isActiveOn(p) }">
         <div class="pl-icon">
-          <v-icon size="22">{{ p.kind === 'browser' ? 'mdi-web' : 'mdi-speaker' }}</v-icon>
+          <v-icon size="22">{{ p.kind === 'browser' ? 'mdi-web' : 'mdi-television' }}</v-icon>
         </div>
         <div class="pl-info">
           <div class="d-flex align-center flex-wrap" style="gap: 8px">

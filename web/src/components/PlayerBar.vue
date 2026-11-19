@@ -408,7 +408,7 @@ onUnmounted(() => {
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.playersTitle')">
-                <v-icon size="21">{{ activePlayer?.kind === 'browser' ? 'mdi-web' : 'mdi-speaker' }}</v-icon>
+                <v-icon size="21">{{ activePlayer?.kind === 'browser' ? 'mdi-web' : 'mdi-television' }}</v-icon>
                 <span class="wp-side-label text-truncate">{{ activePlayer?.name }}</span>
               </button>
             </template>
@@ -538,7 +538,7 @@ onUnmounted(() => {
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-devchip" v-bind="mp">
-                <v-icon size="15">mdi-speaker</v-icon> {{ activePlayer?.name }}
+                <v-icon size="15">mdi-television</v-icon> {{ activePlayer?.name }}
               </button>
             </template>
             <PlayersPopup @close="extPlayD = false" />
