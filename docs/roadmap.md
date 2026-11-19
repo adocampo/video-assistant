@@ -45,6 +45,31 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   TMDB / TVDB / IMDB (con API key del usuario). Página de ajustes para
   activar/desactivar proveedores, y enriquecer el detalle de ítems con ellos.
 
+### Browse y buscador — TODO
+- **Filtros en Browse**: además de filtrar por fuentes, poder filtrar por
+  **géneros** y por **clasificación por edad** (content rating).
+- **Buscador global por todas las fuentes**: hoy `/api/search` solo consulta
+  Plex; debe buscar en todas las fuentes registradas (local, NFS, CIFS,
+  Dispatcharr… y las que vengan).
+- **Atajo de teclado para el buscador**: `Ctrl+K` (en macOS, `Cmd+K`) invoca el
+  buscador desde cualquier vista.
+
+### Reproductor web — TODO
+- ⏳ **Optimizar la latencia del seek (~7 s por salto)**: cada seek relanza el
+  ffmpeg con `-ss` y vuelve a probeear la entrada, y eso es lo que tarda.
+  Ideas a evaluar:
+  - Bajar `-analyzeduration`/`-probesize` (ahora 20 000 000) para contenedores
+    bien indexados (mkv/mp4): el probe es gran parte del coste.
+  - Cacheear el resultado del probe por (fichero, parte) para no repetir
+    análisis en seeks sucesivos de la misma película.
+  - Pre-arrancar la sesión destino durante el arrastre del slider (warm-up
+    optimista, matarla si el usuario suelta en otro punto).
+  - Verificar que `-ss` va **antes** de `-i` (seek por índice, rápido) y no
+    después (decodeo hasta el punto, lento).
+- **Navegación prev/next episodio** en la barra (pendiente marcado a mano).
+- **Corazón → popup de valoración 1–5 estrellas** enviada a Plex (pendiente).
+- **Grupos / streaming multi-destino** (pendiente).
+
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
 - Vista «Cine» pensada para la pantalla del Show (botones por librería, estado,
