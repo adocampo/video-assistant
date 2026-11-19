@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import urllib.request
+import uuid
 
 from .. import config
 
@@ -33,6 +34,11 @@ def sub_codec_ok(codec: str) -> bool:
     return codec in TEXT_SUBS or (PGS["enabled"] and codec in PGS_CODECS)
 
 sessions: dict[str, subprocess.Popen] = {}
+# sid → clave de stream (src+item+audio+subs+fmt+maxh): un seek relanza la
+# misma clave con otro start; la sesión vieja se mata al nacer la nueva sin
+# esperar a que el router note la desconexión (los generators sync de
+# Starlette no siempre llegan a cerrar y dejaban ffmpegs huérfanos)
+session_keys: dict[str, str] = {}
 sessions_lock = threading.Lock()
 GPU = {"nvenc": False, "note": "sin test"}
 sub_locks: dict = {}
@@ -77,8 +83,15 @@ def get_json(url, timeout=15):
         return json.load(r)
 
 
+def sub_ext(codec: str) -> str:
+    """Extensión de caché según codec: los ASS/SSA se guardan como .ass (con
+    sus estilos); convertirlos a SRT degrada el tamaño de fuente (quedan
+    etiquetas <font size=..> que libass interpreta enormes)."""
+    return ".ass" if codec in ("ass", "ssa") else ".srt"
+
+
 def extract_sub(path, index, dest, job=None, total_s=0, mode="srt"):
-    """Extrae un subtítulo embebido a SRT (lectura completa del fichero).
+    """Extrae un subtítulo embebido a SRT/ASS (lectura completa del fichero).
     mode="sup" vuelca PGS tal cual (stream copy, sin decodificar).
 
     Con `job` + `total_s` reporta progreso (out_time de ffmpeg / duración)
@@ -86,6 +99,7 @@ def extract_sub(path, index, dest, job=None, total_s=0, mode="srt"):
     """
     tmp = dest + ".tmp"
     codec_args = (["-c:s", "copy", "-f", "sup"] if mode == "sup"
+                  else ["-c:s", "copy", "-f", "ass"] if mode == "ass"
                   else ["-c:s", "srt", "-f", "srt"])
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1",
            "-i", path, "-map", f"0:{index}", *codec_args, "-y", tmp]
@@ -107,20 +121,30 @@ def extract_sub(path, index, dest, job=None, total_s=0, mode="srt"):
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise RuntimeError(f"fallo extrayendo subs (rc={proc.returncode})")
+    if dest.endswith(".ass"):
+        # el extradata ASS de los MKV suele traer un NUL que ffmpeg vuelca tal
+        # cual; libass deja de parsear eventos a partir de ahí y no se ve
+        # NINGÚN subtítulo (silenciosamente). Fuera.
+        with open(tmp, "rb") as f:
+            raw = f.read()
+        if b"\x00" in raw:
+            with open(tmp, "wb") as f:
+                f.write(raw.replace(b"\x00", b""))
     os.replace(tmp, dest)
     if job is not None:
         job["pct"] = 100
 
 
 def sub_cached(sub):
-    """Fichero en caché de esa pista de texto (.srt).
+    """Fichero en caché de esa pista de texto (.srt, o .ass para ASS/SSA).
 
     Las PGS ya NO se cachean: el sup muxer reescribe los PTS desde las
     cabeceras internas de los segmentos en vez de copiar los del contenedor,
     y los subs quemados desde un .sup salen desincronizados ("empiezan antes
     que el metraje"). Se queman in-stream con sub_pgs_pad sobre el propio
     fichero, que es lo que hacen mpv/Plex."""
-    cache = os.path.join(config.CACHE_DIR, f"{sub['id']}.srt")
+    cache = os.path.join(config.CACHE_DIR,
+                         f"{sub['id']}{sub_ext(sub.get('codec') or '')}")
     return cache if (os.path.exists(cache) and os.path.getsize(cache) > 0) \
         else None
 
@@ -143,9 +167,9 @@ def sub_pgs_pad(streams, sub):
 def sub_cue_count(path):
     """Nº de cues de un subtítulo en caché.
 
-    SRT: líneas '-->'. PGS (.sup): nº de paquetes; sobrecontamos (cada cue
-    son varios segmentos + EOF) pero para el umbral de "pista completa" da
-    igual: una pista de créditos sigue teniendo muy pocos."""
+    SRT: líneas '-->'. ASS: eventos 'Dialogue:'. PGS (.sup): nº de paquetes;
+    sobrecontamos (cada cue son varios segmentos + EOF) pero para el umbral de
+    "pista completa" da igual: una pista de créditos sigue teniendo muy pocos."""
     if path.endswith(".sup"):
         try:
             r = subprocess.run(
@@ -156,9 +180,10 @@ def sub_cue_count(path):
             return int((r.stdout or "0").strip() or 0)
         except Exception:
             return 0
+    needle = "Dialogue:" if path.endswith(".ass") else "-->"
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
-            return sum(1 for ln in f if "-->" in ln)
+            return sum(1 for ln in f if needle in ln)
     except OSError:
         return 0
 
@@ -172,11 +197,13 @@ def extract_bg(sub, src, job=None, total_s=0):
     if (sub.get("codec") or "") in PGS_CODECS:
         return 0
     try:
-        cache = os.path.join(config.CACHE_DIR, f"{sub['id']}.srt")
+        ext = sub_ext(sub.get("codec") or "")
+        cache = os.path.join(config.CACHE_DIR, f"{sub['id']}{ext}")
         lock = sub_locks.setdefault(sub["id"], threading.Lock())
         with lock:
             if not (os.path.exists(cache) and os.path.getsize(cache) > 0):
-                extract_sub(src, sub["index"], cache, job, total_s)
+                extract_sub(src, sub["index"], cache, job, total_s,
+                            mode=ext[1:])
         return sub_cue_count(cache)
     except Exception as e:
         sys.stderr.write(f"extract_bg {sub['id']} falló: {e}\n")
@@ -247,6 +274,14 @@ def lang_ok(stream, want):
             or stream.get("languageTag") in codes)
 
 
+def sub_forced(sub):
+    """Pista forzada: por el flag del contenedor o por el título ("Forced",
+    "Forzados"...). Muchas reediciones solo la marcan en el título, y las
+    forzadas (cartelas) nunca deben elegirse como subtítulo normal."""
+    return bool(sub.get("forced")) or bool(
+        re.search(r"forc|forz", sub.get("title") or "", re.I))
+
+
 def pick_audio(streams, want):
     auds = [s for s in streams if s.get("streamType") == AUD]
     if not auds:
@@ -273,7 +308,7 @@ def pick_sub(streams, want):
     subs = [s for s in streams if s.get("streamType") == SUB
             and sub_codec_ok(s.get("codec") or "") and lang_ok(s, want)]
     # preferir subtítulo completo: el "forzado" solo trae textos en pantalla
-    subs = [s for s in subs if not s.get("forced")] or subs
+    subs = [s for s in subs if not sub_forced(s)] or subs
     # si ya tenemos alguna extraída, quedarse con la más poblada: entre pistas
     # del mismo idioma la primera a veces es solo de señales. Las de texto
     # pisan a las PGS aunque tengan menos cues (baratas y editables)
@@ -397,7 +432,7 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
                 cands = [s for s in streams if s.get("streamType") == SUB
                          and s.get("codec") in TEXT_SUBS
                          and lang_ok(s, subs_want)
-                         and not s.get("forced")] or [sub]
+                         and not sub_forced(s)] or [sub]
             job = register_sub_job(sub_job_key(item or "", subs_want))
             threading.Thread(target=subs_prepare_bg,
                              args=(cands, src_file, min_cues, job,
@@ -405,14 +440,27 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
                              daemon=True).start()
             sub_pending = True
     with sessions_lock:
+        # misma clave = mismo stream (típico: seek reencolando). La sesión
+        # vieja ya nadie la consume: fuera ya
+        key = f"{src}|{item}|{audio_want}|{subs_want}|{fmt}|{maxh}"
+        stale = [(s, pr) for s, pr in sessions.items() if session_keys.get(s) == key]
+        for s, _ in stale:
+            sessions.pop(s, None)
+            session_keys.pop(s, None)
         if len(sessions) >= config.MAX_SESSIONS:
             raise RuntimeError(f"proxy saturado ({config.MAX_SESSIONS} sesiones)")
         proc = subprocess.Popen(
             build_cmd(input_src, streams, video, audio, sub_file, maxh, fmt,
                       pgs_pad=pgs_pad, start=max(0.0, start)),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        sid = str(id(proc))
+        # uuid y no id(proc): al recolectarse un Popen muerto Python reutiliza
+        # su dirección y el nuevo heredaba el sid del viejo → el finally del
+        # stream anterior borraba del registro a la sesión nueva (huérfanos)
+        sid = uuid.uuid4().hex
         sessions[sid] = proc
+        session_keys[sid] = key
+    for s, p in stale:
+        threading.Thread(target=stop_session, args=(s, p), daemon=True).start()
     threading.Thread(target=drain_stderr, args=(proc, sid), daemon=True).start()
     headers = {
         "X-Audio-Lang": audio.get("languageTag") or audio.get("languageCode") or "",
@@ -430,6 +478,7 @@ def stop_session(sid: str, proc):
         pass
     with sessions_lock:
         sessions.pop(sid, None)
+        session_keys.pop(sid, None)
 
 
 def session_count() -> int:

@@ -252,7 +252,7 @@ def _subs_for(streams, lang: str) -> list:
     cands = [s for s in streams
              if s.get("codec") in tcore.TEXT_SUBS
              and tcore.lang_ok(s, lang)]
-    return [s for s in cands if not s.get("forced")] or cands
+    return [s for s in cands if not tcore.sub_forced(s)] or cands
 
 
 def _has_pgs(streams, lang: str) -> bool:
@@ -260,7 +260,7 @@ def _has_pgs(streams, lang: str) -> bool:
     de subtítulos sin extracción alguna."""
     return bool(tcore.PGS["enabled"]) and any(
         (s.get("codec") or "") in tcore.PGS_CODECS and tcore.lang_ok(s, lang)
-        and not s.get("forced") for s in streams)
+        and not tcore.sub_forced(s) for s in streams)
 
 
 def _extract_cands(cands, src, min_cues, total_s):

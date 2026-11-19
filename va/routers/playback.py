@@ -140,7 +140,7 @@ async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user
         cands = [s for s in subs_list
                  if (s.get("languageTag") or "").startswith(want)
                  and s.get("codec") in tcore.TEXT_SUBS]
-        cands = [s for s in cands if not s.get("forced")] or cands
+        cands = [s for s in cands if not tcore.sub_forced(s)] or cands
     # las PGS no se preparan ni se cachean: se queman in-stream al reproducir
     cands = [s for s in cands if (s.get("codec") or "") not in tcore.PGS_CODECS]
     if not cands:
