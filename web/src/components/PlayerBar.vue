@@ -15,6 +15,7 @@ import {
 } from '../lib/webplayer'
 import VolumePopup from './VolumePopup.vue'
 import PlayersPopup from './PlayersPopup.vue'
+import GroupPopup from './GroupPopup.vue'
 
 const { t } = useI18n()
 const videoEl = ref(null)
@@ -22,9 +23,11 @@ const expanded = ref(false)
 // popups: uno por contexto (barra colapsada / fullscreen web / fullscreen ext)
 const volD = ref(false)
 const playD = ref(false)
+const groupD = ref(false)
 const fsVolD = ref(false)
 const fsPlayD = ref(false)
 const extPlayD = ref(false)
+const extGroupD = ref(false)
 
 onMounted(() => attachVideo(videoEl.value))
 onUnmounted(() => attachVideo(null))
@@ -32,8 +35,13 @@ onUnmounted(() => attachVideo(null))
 // --- ¿dónde suena esto? ---
 const browserPlayer = computed(() =>
   players.value.find((p) => p.kind === 'browser') || { name: 'Web', kind: 'browser' })
-const extNow = computed(() =>
-  nowPlaying.value.find((n) => (n.playing || n.paused) && n.kind !== 'browser') || null)
+const extNow = computed(() => {
+  const act = nowPlaying.value.filter((n) =>
+    (n.playing || n.paused) && n.kind !== 'browser')
+  // si lo lanzamos a un grupo, la barra muestra el grupo (con sus controles
+  // agregados), no el primer miembro que aparezca
+  return act.find((n) => n.id === playCtx.playerId) || act[0] || null
+})
 const isWeb = computed(() => webPlayer.active)
 const active = computed(() => isWeb.value || !!extNow.value)
 // con la barra vacía el destino por defecto es el navegador (como en MA)
@@ -404,6 +412,20 @@ onUnmounted(() => {
             </template>
             <VolumePopup :web="isWeb" :player-name="activePlayer?.name" :now="extNow" />
           </v-menu>
+          <!-- agrupación: como en MA, un icono propio junto al reproductor -->
+          <v-menu v-model="groupD" location="top" offset="16" scrim
+                  content-class="va-blur-content" :close-on-content-click="false">
+            <template #activator="{ props: mp }">
+              <button class="wp-side" v-bind="mp" :title="t('play.groupMembers')">
+                <v-badge v-if="activePlayer?.kind === 'group'" dot color="primary"
+                         offset-top="-2" offset-end="-2">
+                  <v-icon size="21" color="primary">mdi-account-group-outline</v-icon>
+                </v-badge>
+                <v-icon v-else size="21">mdi-account-group-outline</v-icon>
+              </button>
+            </template>
+            <GroupPopup :leader="activePlayer" @close="groupD = false" />
+          </v-menu>
           <v-menu v-model="playD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -534,6 +556,17 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="wp-fs-row wp-fs-center">
+          <v-menu v-model="extGroupD" location="top" offset="16" scrim
+                  content-class="va-blur-content" :close-on-content-click="false">
+            <template #activator="{ props: mp }">
+              <button class="wp-devchip" v-bind="mp" :title="t('play.groupMembers')">
+                <v-icon size="15" :color="activePlayer?.kind === 'group' ? 'primary' : undefined">
+                  mdi-account-group-outline
+                </v-icon>
+              </button>
+            </template>
+            <GroupPopup :leader="activePlayer" @close="extGroupD = false" />
+          </v-menu>
           <v-menu v-model="extPlayD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">

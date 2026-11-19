@@ -1,28 +1,23 @@
 <script setup>
 // Hoja «Reproductores» de la barra: lista con el estado de cada uno y cambio
 // de destino. Vive dentro de los v-menus anclados al icono del reproductor.
-// Cada tarjeta lleva además el editor de agrupación estilo Music Assistant:
-// marcar casillas convierte al reproductor en líder de un grupo (se crea si
-// no existía) y propagar play/pausa/volumen a varios a la vez.
+// Cada tarjeta lleva además el editor de agrupación estilo Music Assistant
+// (lógica en lib/grouping.js): marcar casillas convierte al reproductor en
+// líder de un grupo (se crea si no existía).
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  players, nowPlaying, stopOn, switchTo, playCtx, pauseOn, resumeOn,
-  playerIcon, createPlayer, updatePlayer, removePlayer, refreshNow,
-  setActivePlayer,
+  players, nowPlaying, stopOn, switchTo, playCtx, pauseOn, resumeOn, playerIcon,
 } from '../lib/players'
+import { isActiveOn, useGrouping } from '../lib/grouping'
 import { webPlayer, togglePlay } from '../lib/webplayer'
 
 const emit = defineEmits(['close'])
 const { t } = useI18n()
+const { busy, toggleMember, memberList, otherList } = useGrouping()
 
 function isPausedOn(p) {
   return !!nowPlaying.value.find((x) => x.id === p.id && x.paused)
-}
-function isActiveOn(p) {
-  return p.kind === 'browser'
-    ? webPlayer.active
-    : !!nowPlaying.value.find((x) => x.id === p.id && (x.playing || x.paused))
 }
 function playerNow(p) {
   if (p.kind === 'browser') {
@@ -44,18 +39,13 @@ async function cardPlay(p) {
       emit('close')
     }
   } catch (e) {
-    toast(String(e.message || e))
+    window.dispatchEvent(new CustomEvent('va:toast', { detail: String(e.message || e) }))
   }
 }
-function toast(text) {
-  window.dispatchEvent(new CustomEvent('va:toast', { detail: text }))
-}
 
-// --- agrupación (estilo MA) ---
-// id del reproductor cuyo editor de miembros está abierto; al abrir la hoja
-// arranca en el reproductor activo (en MA el chip abre directo «Miembros»)
+// el editor arranca abierto en el reproductor activo (en MA el chip del
+// minireproductor abre directo la hoja «Miembros del grupo»)
 const groupEdit = ref(null)
-const busy = ref(false)
 onMounted(() => {
   const act = players.value.find((p) => isActiveOn(p))
     || players.value.find((p) => p.id === playCtx.playerId)
@@ -63,62 +53,12 @@ onMounted(() => {
     || players.value[0]
   if (act) groupEdit.value = act.id
 })
-
-// el grupo "de" un reproductor: él mismo si ya es grupo, o el grupo builtin
-// por nombre que creemos para él (así el líder queda siempre dentro, como MA)
-function groupOf(p) {
-  if (p.kind === 'group') return p
-  return players.value.find((g) => g.kind === 'group'
-    && g.name === t('play.groupOf', { name: p.name })) || null
-}
-// miembros efectivos: un líder no-grupo siempre está en su propio grupo
-function memberIds(p) {
-  const g = groupOf(p)
-  if (!g) return [p.id]
-  const ids = g.members || []
-  return p.kind === 'group' ? ids : [...new Set([p.id, ...ids])]
-}
 async function toggleGroupEdit(p) {
   if (groupEdit.value === p.id) { groupEdit.value = null; return }
   groupEdit.value = p.id
 }
-async function toggleMember(leader, m, on) {
-  if (busy.value) return
-  if (!on && leader.kind !== 'group' && m.id === leader.id) return  // el líder no se va de su grupo
-  if (on && m.kind === 'group') return   // un grupo no entra en otro grupo
-  busy.value = true
-  try {
-    let g = groupOf(leader)
-    let ids = memberIds(leader).slice()
-    if (on && !ids.includes(m.id)) ids.push(m.id)
-    if (!on) ids = ids.filter((i) => i !== m.id)
-    if (!g) {
-      // el primer marcado crea el grupo; el líder siempre entra primero
-      g = await createPlayer({ name: t('play.groupOf', { name: leader.name }),
-                               kind: 'group', members: ids })
-      // la barra pasa a mandar sobre el grupo recién nacido (como en MA):
-      // si sonaba algo en el líder, se relanza en todos los miembros
-      if (playCtx.target && isActiveOn(leader)) await switchTo(g.id)
-      else setActivePlayer(g.id)
-    } else if (!ids.length) {
-      await removePlayer(g.id)   // sin miembros el grupo se disuelve (como MA)
-      if (playCtx.playerId === g.id) setActivePlayer(leader.id)
-    } else {
-      g = await updatePlayer(g.id, { members: ids })
-    }
-    // reflejar en la entrada viva para que la barra no espere al sondeo
-    const live = nowPlaying.value.find((x) => x.id === (g?.id))
-    if (live) live.members = ids
-    refreshNow()
-  } catch (e) {
-    toast(String(e.message || e))
-  } finally { busy.value = false }
-}
-const isMember = (p, m) => memberIds(p).includes(m.id)
-// los grupos nunca son candidatos: solo pantallas y la pestaña Web
-const memberList = (p) => players.value.filter((m) => m.kind !== 'group' && isMember(p, m))
-const otherList = (p) => players.value.filter((m) => m.kind !== 'group' && !isMember(p, m))
 </script>
+
 
 <template>
   <v-card variant="flat" color="#262626" width="460" class="pa-3">
