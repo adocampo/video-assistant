@@ -99,17 +99,29 @@ function setLib(id) {
 
 // scroll infinito
 let io = null
-onMounted(async () => {
+async function init() {
   libs.value = (await api.get('/api/libraries'))
     .filter((l) => !props.kind || l.kind === props.kind)
   const qLib = Number(route.query.lib)
   if (qLib && libs.value.some((l) => l.id === qLib)) activeLib.value = qLib
   await load()
+}
+onMounted(async () => {
+  await init()
   await nextTick()
   io = new IntersectionObserver((entries) => {
     if (entries[0].isIntersecting) loadMore()
   })
   if (sentinel.value) io.observe(sentinel.value)
+})
+// movies ↔ shows reutilizan el componente (misma ruta con otro prop): sin
+// esto el onMounted no se repite y la vista se queda con la librería vieja
+watch(() => props.kind, async () => {
+  const { lib, ...rest } = route.query
+  router.replace({ query: rest })
+  activeLib.value = null
+  q.value = ''
+  await init()
 })
 onUnmounted(() => { io?.disconnect(); clearTimeout(deb) })
 
