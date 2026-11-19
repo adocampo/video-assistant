@@ -380,6 +380,31 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
 
+    async def open_ts(c: httpx.AsyncClient):
+        """Yielda el TS del canal. El JWT de Dispatcharr caduca a los 30 min:
+        si da 401 lo refrescamos (persistiéndolo) y reabrimos una vez.
+        Compartida por las dos ramas: sin esto, el navegador (aa=1) se quedaba
+        mudo en cuanto el token caducaba desde el último refresco."""
+        tok = cfg["token"]
+        for attempt in (1, 2):
+            async with c.stream("GET", url,
+                                headers={"Authorization": f"Bearer {tok}"}) as r:
+                if r.status_code == 200:
+                    async for chunk in r.aiter_bytes(1 << 16):
+                        yield chunk
+                    return
+                if r.status_code != 401 or attempt == 2:
+                    return
+            try:
+                with Session(engine) as d:
+                    src2 = d.get(Source, source_id)
+                    new_cfg = json.loads(src2.config_json)
+                    tok, new_cfg = await dispatcharr.refresh_token(new_cfg)
+                    src2.config_json = json.dumps(new_cfg)
+                    d.commit()
+            except Exception:
+                return
+
     if aa:
         proc = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
@@ -391,12 +416,8 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         async def pump():
             try:
                 async with httpx.AsyncClient(timeout=None) as c:
-                    async with c.stream("GET", url, headers={
-                            "Authorization": f"Bearer {cfg['token']}"}) as r:
-                        if r.status_code != 200:
-                            return
-                        async for chunk in r.aiter_bytes(1 << 16):
-                            await asyncio.to_thread(proc.stdin.write, chunk)
+                    async for chunk in open_ts(c):
+                        await asyncio.to_thread(proc.stdin.write, chunk)
             except (BrokenPipeError, OSError, httpx.HTTPError):
                 pass
 
@@ -419,28 +440,10 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         return StreamingResponse(gen_aa(), media_type="video/mp2t")
 
     async def pipe():
-        # el JWT puede haber caducado con el reproductor mirando: si 401,
-        # refrescamos (con sesión propia: la de la petición ya no aplica)
-        # y reabrimos el stream una vez.
+        # el JWT puede haber caducado con el reproductor mirando: open_ts
+        # refresca y reabre una vez si eso pasa
         async with httpx.AsyncClient(timeout=None) as c:
-            tok = cfg["token"]
-            for attempt in (1, 2):
-                async with c.stream("GET", url,
-                                    headers={"Authorization": f"Bearer {tok}"}) as r:
-                    if r.status_code == 200:
-                        async for chunk in r.aiter_bytes(65536):
-                            yield chunk
-                        return
-                    if r.status_code != 401 or attempt == 2:
-                        return
-                try:
-                    with Session(engine) as d:
-                        src2 = d.get(Source, source_id)
-                        new_cfg = json.loads(src2.config_json)
-                        tok, new_cfg = await dispatcharr.refresh_token(new_cfg)
-                        src2.config_json = json.dumps(new_cfg)
-                        d.commit()
-                except Exception:
-                    return
+            async for chunk in open_ts(c):
+                yield chunk
 
     return StreamingResponse(pipe(), media_type="video/mp2t")

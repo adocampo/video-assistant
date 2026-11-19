@@ -55,6 +55,17 @@ def va_base(request=None) -> str:
     return "http://127.0.0.1:8098"
 
 
+def stream_base(player, request) -> str:
+    """Base para las URLs de stream. El navegador SIEMPRE usa el origen con el
+    que cargó la página: si le damos otra (PUBLIC_URL con otro host) el fetch
+    del stream es cross-origin y el navegador lo bloquea (mpegts.js muere con
+    «Failed to fetch»). Los reproductores externos no tienen origen: para
+    ellos sí hace falta PUBLIC_URL."""
+    if player.kind == "browser" and request is not None:
+        return str(request.base_url).rstrip("/")
+    return va_base(request)
+
+
 # --- resolución de targets ---
 
 async def _resolve_plex(db: Session, request, target: dict,
@@ -109,7 +120,7 @@ async def _resolve_plex(db: Session, request, target: dict,
         if vcodec in safe_v:
             # el vídeo vale pero el navegador no digiere el audio: remux
             # (vídeo copiado + audio AAC), barato y sin saltos
-            url = (f"{va_base(request)}/play/plex/{lib.id}/{d.get('ratingKey')}"
+            url = (f"{stream_base(player, request)}/play/plex/{lib.id}/{d.get('ratingKey')}"
                    f"?audio={audio}")
             return {"url": url, "title": title, "via": "remux", "duration": dur,
                     "cacheKey": remuxcache.key_for(f"plex:{lib.id}:{d.get('ratingKey')}:{audio}")}
@@ -120,7 +131,7 @@ async def _resolve_plex(db: Session, request, target: dict,
         from .transcode import core as tcore
         if not tcore.GPU.get("nvenc"):
             maxh = min(maxh, 720)
-        url = (f"{va_base(request)}/transcode?src={quote(src, safe='')}"
+        url = (f"{stream_base(player, request)}/transcode?src={quote(src, safe='')}"
                f"&item={d.get('ratingKey')}&audio={audio}&subs={subs}"
                f"&maxh={maxh}")
         via = "proxy"
@@ -161,7 +172,7 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
     if not path:
         raise HTTPException(400, "ruta vacía")
     title = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    url = f"{va_base(request)}/files/{src.id}/{quote(path)}"
+    url = f"{stream_base(player, request)}/files/{src.id}/{quote(path)}"
     dur = 0.0
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
     # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
@@ -212,7 +223,7 @@ async def _resolve_darr(db: Session, request, target: dict,
     # relay por VA: el TS de Dispatcharr exige Bearer y el JWT caduca; el
     # reproductor solo ve nuestra URL de LAN. Para el navegador normalizamos
     # el audio (muchos canales emiten MP2/AC-3 que Chrome no decodifica).
-    url = f"{va_base(request)}/play/darr/{src.id}/{ch['uuid']}"
+    url = f"{stream_base(player, request)}/play/darr/{src.id}/{ch['uuid']}"
     if player.kind == "browser":
         url += "?aa=1"
     return {"url": url, "title": ch["name"], "via": "darr"}
