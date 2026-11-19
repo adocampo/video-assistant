@@ -171,6 +171,21 @@ const castThumb = (path) => {
 }
 // duración: mejor la que sabe la sesión viva (servidor); playCtx solo de red
 const extDur = computed(() => extNow.value?.duration || playCtx.duration || 0)
+// posición en vivo: la del último sondeo + lo que ha pasado desde entonces
+// (solo si está sonando; en pausa se queda congelada). El sondeo de 5 s
+// sigue siendo la verdad: esto es pintura, no contabilidad
+const nowTick = ref(Date.now())
+let tickT = null
+onMounted(() => { tickT = setInterval(() => { nowTick.value = Date.now() }, 1000) })
+onUnmounted(() => clearInterval(tickT))
+const extPos = computed(() => {
+  const n = extNow.value
+  if (!n || n.position == null) return null
+  if (n.paused) return n.position
+  const extra = Math.max(0, (nowTick.value - (n._posTs || nowTick.value)) / 1000)
+  const p = n.position + extra
+  return extDur.value ? Math.min(p, extDur.value) : p
+})
 // chips de audio/subs elegidos; si los subs se pidieron por id de pista
 // (número) no hay idioma que mostrar: solo la etiqueta
 const trackChips = computed(() => {
@@ -364,9 +379,9 @@ onUnmounted(() => {
             <template v-else-if="isWeb">
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
-            <template v-else-if="extNow && extDur && extNow.position != null">
-              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
-              <v-slider hide-details class="wp-seek" :model-value="extNow.position"
+            <template v-else-if="extNow && extDur && extPos != null">
+              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
+              <v-slider hide-details class="wp-seek" :model-value="extPos"
                         :max="extDur" disabled color="grey" />
               <span class="wp-time">{{ fmt(extDur) }}</span>
             </template>
@@ -504,9 +519,9 @@ onUnmounted(() => {
         </template>
       </div>
       <div class="wp-fs-ctrls">
-        <div v-if="extNow && extDur && extNow.position != null" class="wp-fs-row">
-          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extNow.position) }}</span>
-          <v-slider hide-details class="wp-seek" :model-value="extNow.position"
+        <div v-if="extNow && extDur && extPos != null" class="wp-fs-row">
+          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
+          <v-slider hide-details class="wp-seek" :model-value="extPos"
                     :max="extDur" disabled color="grey" />
           <span class="wp-time">{{ fmt(extDur) }}</span>
         </div>

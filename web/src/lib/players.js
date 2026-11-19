@@ -23,7 +23,14 @@ export async function refreshPlayers() {
 }
 
 export async function refreshNow() {
-  try { nowPlaying.value = await api.get('/api/play/now') } catch { nowPlaying.value = [] }
+  try {
+    const list = await api.get('/api/play/now')
+    // sellamos cuándo llegó: la barra interpola la posición desde ahí (el
+    // servidor solo puede contar entre sondeos; el navegador, en vivo)
+    const ts = Date.now()
+    for (const n of list) n._posTs = ts
+    nowPlaying.value = list
+  } catch { nowPlaying.value = [] }
 }
 
 export function startNowPolling() {
@@ -83,6 +90,12 @@ export async function stopOn(playerId) {
 function markState(playerId, state) {
   const n = nowPlaying.value.find((x) => x.id === playerId)
   if (!n) return
+  // al congelar (pausa/stop), la posición queda en el punto interpolado
+  // actual, no en el del último sondeo: si no, la barra saltaría hacia atrás
+  if (n.position != null && n.playing) {
+    n.position = Math.round(n.position + (Date.now() - (n._posTs || Date.now())) / 1000)
+  }
+  n._posTs = Date.now()
   n.state = state
   n.playing = state === 'playing'
   n.paused = state === 'paused'
