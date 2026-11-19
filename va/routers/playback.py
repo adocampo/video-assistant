@@ -42,6 +42,7 @@ class PlayerIn(BaseModel):
     kind: str = "generic"
     play_service: str = ""   # p. ej. "esphome.salon_play_video"
     stop_service: str = ""
+    darr_norm: dict = {}     # normalización TV; vacío = default del perfil
 
 
 @api.post("/players")
@@ -49,13 +50,44 @@ def add_player(payload: PlayerIn, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     if payload.kind not in players_mod.PROFILES:
         raise HTTPException(400, "perfil desconocido")
+    try:
+        norm = players_mod.clean_darr_norm(payload.darr_norm)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     p = Player(name=payload.name, kind=payload.kind,
                profile_json=json.dumps(players_mod.PROFILES[payload.kind]),
                config_json=json.dumps({"play_service": payload.play_service,
-                                       "stop_service": payload.stop_service}))
+                                       "stop_service": payload.stop_service,
+                                       "darr_norm": norm}))
     db.add(p)
     db.commit()
     db.refresh(p)
+    return players_mod.player_json(p)
+
+
+class PlayerPatch(BaseModel):
+    darr_norm: dict
+
+
+@api.put("/players/{player_id}")
+def patch_player(player_id: int, payload: PlayerPatch,
+                 user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    """Ajustes avanzados por reproductor (de momento darr_norm). Vale también
+    para los builtin: el override vive en config_json, que seed_builtin no
+    toca."""
+    p = db.get(Player, player_id)
+    if not p:
+        raise HTTPException(404, "reproductor no encontrado")
+    try:
+        norm = players_mod.clean_darr_norm(payload.darr_norm)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    cfg = players_mod.config_of(p)
+    cfg["darr_norm"] = norm
+    p.config_json = json.dumps(cfg)
+    db.add(p)
+    db.commit()
     return players_mod.player_json(p)
 
 
@@ -370,13 +402,15 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
 
 @router.get("/play/darr/{source_id}/{channel_uuid}")
 async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
-                     vh: str = "", db: Session = Depends(get_session)):
+                     vh: str = "", vb: str = "", vmr: str = "", ab: str = "",
+                     db: Session = Depends(get_session)):
     """Relay del TS de Dispatcharr (exige Bearer; el reproductor no tiene).
-    ?aa=1 normaliza el audio a AAC (vídeo copiado): muchos canales emiten
+    ?aa=1 normaliza el audio a AAC (?ab= bitrate): muchos canales emiten
     MP2/AC-3 que el navegador no decodifica y se oiría mudo.
     ?vh=N añade además re-codificar el vídeo a N px de alto con tope de
-    bitrate: el TS crudo de un canal 1080p (~5 Mbps) desangra al Show por
-    WiFi y el audio renquea; con 540p capado va limpio."""
+    bitrate (?vb nominal, ?vmr máximo): el TS crudo de un canal 1080p
+    (~5 Mbps) desangra al Show por WiFi y el audio renquea; con 540p
+    capado va limpio. Los valores vienen del darr_norm del reproductor."""
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
         raise HTTPException(404, "fuente no encontrada")
@@ -409,16 +443,22 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 return
 
     if aa:
+        try:
+            norm = players_mod.clean_darr_norm({"vh": vh, "vb": vb,
+                                                "vmr": vmr, "ab": ab})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
                "-map", "0:v:0", "-map", "0:a?", "-sn"]
-        if vh.isdigit():
-            cmd += ["-vf", f"scale=-2:'min({int(vh)},ih)'",
+        if norm.get("vh"):
+            vmr_v = norm.get("vmr", "2600k")
+            cmd += ["-vf", f"scale=-2:'min({norm['vh']},ih)'",
                     "-c:v", "libx264", "-preset", "veryfast",
-                    "-b:v", "2200k", "-maxrate", "2600k", "-bufsize", "5200k",
-                    "-g", "50"]
+                    "-b:v", norm.get("vb", "2200k"), "-maxrate", vmr_v,
+                    "-bufsize", f"{int(vmr_v.rstrip('k')) * 2}k", "-g", "50"]
         else:
             cmd += ["-c:v", "copy"]
-        cmd += ["-c:a", "aac", "-b:a", "160k", "-ac", "2",
+        cmd += ["-c:a", "aac", "-b:a", norm.get("ab", "160k"), "-ac", "2",
                 "-af", "aresample=async=1:first_pts=0",
                 "-f", "mpegts", "pipe:1"]
         proc = subprocess.Popen(cmd,

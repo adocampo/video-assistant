@@ -4,12 +4,21 @@ El perfil describe qué puede reproducir el trasto **sin pasar por el proxy**:
 codecs directos, ancho máximo… Si algo no encaja (o se piden audio/subs
 concretos), la URL que se le manda ya viene de /transcode.
 """
+import re
+
 from sqlmodel import Session, select
 
 from .db import Player
 
 # codecs que el Show (ESPHome/TECHO5) digiere directamente — mismas listas
 # que el Jinja de script.plex_a_despacho
+#
+# darr_norm: cómo se normaliza el TS de un canal de TV (Dispatcharr) para
+# este reproductor. vh=0 copia el vídeo tal cual; vh=N re-codifica a N px de
+# alto con tope de bitrate (vb nominal, vmr máximo) — el Show por WiFi no
+# traga los ~5 Mbps de un 1080p TDT y el audio renquea. ab: bitrate de
+# audio AAC. Cada reproductor puede sobreescribir esto (config_json) desde
+# la UI; los valores del perfil son solo el default del kind.
 PROFILES: dict[str, dict] = {
     "techo5": {
         "label": "TECHO5 Show",
@@ -17,6 +26,7 @@ PROFILES: dict[str, dict] = {
         "direct_audio": ["aac", "mp3", "ac3", "eac3"],
         "max_width": 1920,
         "maxh": 720,          # el proxy escala a esta altura si hace falta
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
     },
     "generic": {
         "label": "Genérico",
@@ -24,6 +34,7 @@ PROFILES: dict[str, dict] = {
         "direct_audio": [],
         "max_width": 0,
         "maxh": 720,
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
     },
     # la propia SPA: <video> nativo si encaja; si no, TS del proxy vía mpegts.js
     "browser": {
@@ -34,6 +45,7 @@ PROFILES: dict[str, dict] = {
                          "ac3", "eac3"],
         "max_width": 3840,
         "maxh": 1080,
+        "darr_norm": {"vh": 0, "ab": "160k"},
     },
 }
 
@@ -84,6 +96,37 @@ def config_of(p: Player) -> dict:
     return json.loads(p.config_json or "{}")
 
 
+def darr_norm_of(p: Player) -> dict:
+    """Normalización de TV para este reproductor: el default del perfil
+    sobreescrito por lo que el usuario haya puesto (config_json sobrevive a
+    los seed_builtin, que solo refrescan profile_json)."""
+    norm = dict(profile_of(p).get("darr_norm") or {"vh": 540, "ab": "160k"})
+    norm.update(config_of(p).get("darr_norm") or {})
+    return norm
+
+
+def clean_darr_norm(raw: dict) -> dict:
+    """Valida/sanifica un darr_norm venido de la UI. Lanza ValueError."""
+    out = {}
+    vh = raw.get("vh")
+    if vh not in (None, ""):
+        try:
+            vh = int(vh)
+        except (TypeError, ValueError):
+            raise ValueError("vh debe ser un número (0 = copiar vídeo)")
+        if not 0 <= vh <= 2160:
+            raise ValueError("vh fuera de rango (0–2160)")
+        out["vh"] = vh
+    for key in ("vb", "vmr", "ab"):
+        val = raw.get(key)
+        if val not in (None, ""):
+            val = str(val).strip().lower()
+            if not re.fullmatch(r"\d{1,6}k?", val):
+                raise ValueError(f"{key} ha de ser tipo 2200k")
+            out[key] = val
+    return out
+
+
 def can_direct_play(p: Player, media: dict) -> bool:
     """¿El reproductor traga este Media tal cual? (decisión a lo script HA)"""
     prof = profile_of(p)
@@ -94,4 +137,5 @@ def can_direct_play(p: Player, media: dict) -> bool:
 
 def player_json(p: Player) -> dict:
     return {"id": p.id, "name": p.name, "kind": p.kind,
-            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind)}
+            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
+            "darr_norm": darr_norm_of(p)}

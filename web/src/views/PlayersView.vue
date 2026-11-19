@@ -17,14 +17,34 @@ async function load() {
 }
 onMounted(load)
 
-// --- alta de reproductor ---
+// --- alta / edición de reproductor ---
 const dialog = ref(false)
-const form = ref({ name: '', kind: 'generic', play_service: '', stop_service: '' })
-async function add() {
+const editing = ref(null)          // null = alta; player = edición avanzada
+const blank = () => ({ name: '', kind: 'generic', play_service: '',
+                       stop_service: '', darr_norm: { vh: '', vb: '', vmr: '', ab: '' } })
+const form = ref(blank())
+function openAdd() {
+  editing.value = null
+  form.value = blank()
+  dialog.value = true
+}
+function openEdit(p) {
+  editing.value = p
+  const n = p.darr_norm || {}
+  form.value = { name: p.name, kind: p.kind, play_service: '', stop_service: '',
+                 darr_norm: { vh: n.vh ?? '', vb: n.vb || '', vmr: n.vmr || '',
+                              ab: n.ab || '' } }
+  dialog.value = true
+}
+async function save() {
   try {
-    await api.post('/api/players', form.value)
+    if (editing.value) {
+      // en edición solo viaja el darr_norm (el nombre/perfil no se tocan)
+      await api.put(`/api/players/${editing.value.id}`, { darr_norm: form.value.darr_norm })
+    } else {
+      await api.post('/api/players', form.value)
+    }
     dialog.value = false
-    form.value = { name: '', kind: 'generic', play_service: '', stop_service: '' }
     await refreshPlayers()
   } catch (e) { toast(e.message || String(e)) }
 }
@@ -63,7 +83,7 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
     <!-- reproductores -->
     <div class="d-flex align-center mb-2">
       <span class="text-subtitle-1" style="flex: 1">{{ t('players.title') }}</span>
-      <v-btn variant="text" prepend-icon="mdi-plus" @click="dialog = true">
+      <v-btn variant="text" prepend-icon="mdi-plus" @click="openAdd">
         {{ t('players.add') }}
       </v-btn>
     </div>
@@ -89,6 +109,10 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
              prepend-icon="mdi-stop" @click="stopOn(p.id)">
         {{ t('play.stop') }}
       </v-btn>
+      <v-btn icon variant="text" size="small"
+             :title="t('players.edit')" @click="openEdit(p)">
+        <v-icon size="18">mdi-cog-outline</v-icon>
+      </v-btn>
       <v-btn v-if="!p.builtin" icon variant="text" size="small"
              :title="t('common.delete')" @click="del(p)">
         <v-icon size="18">mdi-delete-outline</v-icon>
@@ -107,27 +131,50 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
       <span class="hist-dim">{{ fmtTime(h.started_at) }}</span>
     </div>
 
-    <!-- alta -->
+    <!-- alta / ajustes -->
     <v-dialog v-model="dialog" max-width="460">
       <v-card variant="flat" color="grey-darken-4" class="pa-2">
-        <v-card-title class="text-h6">{{ t('players.add') }}</v-card-title>
+        <v-card-title class="text-h6">
+          {{ editing ? `${t('players.edit')} · ${editing.name}` : t('players.add') }}
+        </v-card-title>
         <v-card-text>
-          <v-text-field v-model="form.name" :label="t('players.name')"
-                        variant="outlined" density="compact" class="mb-2" />
-          <v-select v-model="form.kind" :label="t('players.kind')"
-                    :items="[{ title: 'TECHO5 Show', value: 'techo5' },
-                             { title: t('players.kindGeneric'), value: 'generic' }]"
-                    variant="outlined" density="compact" class="mb-2" />
-          <v-text-field v-model="form.play_service" :label="t('players.playService')"
-                        hint="esphome.salon_play_video" persistent-hint
-                        variant="outlined" density="compact" class="mb-2" />
-          <v-text-field v-model="form.stop_service" :label="t('players.stopService')"
-                        hint="esphome.salon_stop_video" persistent-hint
-                        variant="outlined" density="compact" />
+          <template v-if="!editing">
+            <v-text-field v-model="form.name" :label="t('players.name')"
+                          variant="outlined" density="compact" class="mb-2" />
+            <v-select v-model="form.kind" :label="t('players.kind')"
+                      :items="[{ title: 'TECHO5 Show', value: 'techo5' },
+                               { title: t('players.kindGeneric'), value: 'generic' }]"
+                      variant="outlined" density="compact" class="mb-2" />
+            <v-text-field v-model="form.play_service" :label="t('players.playService')"
+                          hint="esphome.salon_play_video" persistent-hint
+                          variant="outlined" density="compact" class="mb-2" />
+            <v-text-field v-model="form.stop_service" :label="t('players.stopService')"
+                          hint="esphome.salon_stop_video" persistent-hint
+                          variant="outlined" density="compact" />
+          </template>
+          <v-expansion-panels variant="accordion" class="mt-2">
+            <v-expansion-panel>
+              <v-expansion-panel-title class="text-body-2">
+                {{ t('players.advanced') }}
+              </v-expansion-panel-title>
+              <v-expansion-panel-text>
+                <v-text-field v-model="form.darr_norm.vh" :label="t('players.darrVh')"
+                              type="number" variant="outlined" density="compact" class="mb-2" />
+                <div class="d-flex" style="gap: 8px">
+                  <v-text-field v-model="form.darr_norm.vb" :label="t('players.darrVb')"
+                                variant="outlined" density="compact" />
+                  <v-text-field v-model="form.darr_norm.vmr" :label="t('players.darrVmr')"
+                                variant="outlined" density="compact" />
+                  <v-text-field v-model="form.darr_norm.ab" :label="t('players.darrAb')"
+                                variant="outlined" density="compact" />
+                </div>
+              </v-expansion-panel-text>
+            </v-expansion-panel>
+          </v-expansion-panels>
         </v-card-text>
         <v-card-actions class="justify-end">
           <v-btn variant="text" @click="dialog = false">{{ t('common.cancel') }}</v-btn>
-          <v-btn color="primary" :disabled="!form.name" @click="add">
+          <v-btn color="primary" :disabled="!editing && !form.name" @click="save">
             {{ t('common.save') }}
           </v-btn>
         </v-card-actions>

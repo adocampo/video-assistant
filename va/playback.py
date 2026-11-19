@@ -221,16 +221,19 @@ async def _resolve_darr(db: Session, request, target: dict,
     if not ch or not ch.get("uuid"):
         raise HTTPException(404, "canal no encontrado")
     # relay por VA: el TS de Dispatcharr exige Bearer y el JWT caduca; el
-    # reproductor solo ve nuestra URL de LAN. Audio siempre a AAC: muchos
-    # canales emiten MP2/AC-3 que Chrome no decodifica y que al Show le
-    # renquea en TS (probado con La 1 AC-3: audio entrecortado).
-    url = f"{stream_base(player, request)}/play/darr/{src.id}/{ch['uuid']}?aa=1"
-    if player.kind != "browser":
-        # reproductores flojos (el Show, 960x480): el TS crudo de La 1 son
-        # ~5 Mbps y por WiFi le desangra el buffer → audio a saltos. Con
-        # vídeo a 540p y tope de bitrate va limpio (probado: La 2 a 2 Mbps
-        # va perfecta con el vídeo copiado).
-        url += "&vh=540"
+    # reproductor solo ve nuestra URL de LAN. El audio siempre pasa a AAC
+    # (muchos canales emiten MP2/AC-3 que Chrome no decodifica y que al Show
+    # le renquea en TS), y el vídeo se normaliza según el darr_norm del
+    # reproductor: el Show no traga los ~5 Mbps de un 1080p TDT por WiFi
+    # (audio a saltos), el navegador sí copia tal cual.
+    norm = players.darr_norm_of(player)
+    url = (f"{stream_base(player, request)}/play/darr/{src.id}/{ch['uuid']}"
+           f"?aa=1&ab={norm.get('ab', '160k')}")
+    if norm.get("vh"):
+        url += f"&vh={norm['vh']}"
+        for k in ("vb", "vmr"):
+            if norm.get(k):
+                url += f"&{k}={norm[k]}"
     return {"url": url, "title": ch["name"], "via": "darr"}
 
 
