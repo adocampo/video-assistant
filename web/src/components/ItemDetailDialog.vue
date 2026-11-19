@@ -302,16 +302,17 @@ const subTracks = () => {
               </div>
               <template v-if="players.length">
                 <!-- con grupo activo: play directo al primario (+N), como MA -->
-                <div v-if="groupTarget" class="d-flex align-center" style="gap: 2px">
+                <div v-if="groupTarget" class="split-btn">
                   <v-btn color="primary" variant="flat" :loading="playing"
-                         prepend-icon="mdi-play"
+                         prepend-icon="mdi-play" class="split-main"
                          @click="playOnPlayer(groupTarget.primary)">
                     {{ groupTarget.label }}
                   </v-btn>
-                  <v-menu :offset="8" location="bottom end">
+                  <v-menu :offset="4" location="bottom end">
                     <template #activator="{ props: cprops }">
                       <v-btn v-bind="cprops" color="primary" variant="flat"
-                             icon="mdi-chevron-down" :loading="playing" />
+                             class="split-chev" :loading="playing"
+                             icon="mdi-chevron-down" />
                     </template>
                     <v-list density="compact" min-width="200" class="py-1">
                       <v-list-item v-for="p in players" :key="p.id"
@@ -480,6 +481,15 @@ const subTracks = () => {
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .play-select { max-width: 130px; }
+/* botón partido estilo MA: play + chevron pegados, un solo bloque */
+.split-btn { display: inline-flex; align-items: stretch; }
+.split-btn .v-btn { border-radius: 0; }
+.split-btn .split-main { border-radius: 8px 0 0 8px; }
+.split-btn .split-chev {
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.28);
+  min-width: 40px;
+}
 .pgs-note {
   display: flex;
   align-items: flex-start;

@@ -9,6 +9,7 @@ import asyncio
 import json
 import subprocess
 import time
+import uuid
 from urllib.parse import quote
 
 import httpx
@@ -135,7 +136,7 @@ async def _resolve_plex(db: Session, request, target: dict,
             maxh = min(maxh, 720)
         url = (f"{stream_base(player, request)}/transcode?src={quote(src, safe='')}"
                f"&item={d.get('ratingKey')}&audio={audio}&subs={subs}"
-               f"&maxh={maxh}")
+               f"&maxh={maxh}&s={uuid.uuid4().hex[:8]}")
         via = "proxy"
         # avisar si los subs pedidos aún no están extraídos: esta reproducción
         # irá sin ellos (se están extrayendo en background para la próxima)
@@ -338,8 +339,10 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
            "duration": first.get("duration", 0)}
     br = next((r for m, r in resolved if m.kind == "browser"), None)
     if br:
-        # esta pestaña es miembro: recibe SU resolución (copia directa, sin
-        # pasar por el relé de 540p que traga el Show)
+        # esta pestaña es miembro: recibe SU resolución (copia directa si
+        # puede; el relé de 540p es solo para el Show). Cada URL de proxy
+        # lleva su token &s=, así que el navegador y el Show tienen sesiones
+        # ffmpeg distintas y no se pisan al deduplicar
         out.update(browser=True, url=br["url"], via=br["via"], title=br["title"],
                    duration=br.get("duration", 0))
         if br.get("cacheKey"):

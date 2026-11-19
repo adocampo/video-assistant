@@ -22,7 +22,10 @@ def health():
 
 @router.get("/transcode")
 def transcode(src: str = "", item: str = "", audio: str = "", subs: str = "",
-              fmt: str = "ts", maxh: int | None = None, start: float = 0):
+              fmt: str = "ts", maxh: int | None = None, start: float = 0,
+              s: str = ""):
+    # s: etiqueta de sesión del reproductor (cada miembro de un grupo pide el
+    # mismo stream; sin etiqueta el segundo mataría al primero al deduplicar)
     if not src:
         return JSONResponse({"error": "falta src"}, status_code=400)
     if fmt not in ("ts", "mp4"):
@@ -30,7 +33,7 @@ def transcode(src: str = "", item: str = "", audio: str = "", subs: str = "",
     try:
         proc, sid, headers = core.start_session(
             src, item or None, audio, subs, fmt, maxh or config.DEF_MAXH,
-            max(0.0, start))
+            max(0.0, start), stag=s[:16])
     except Exception as e:
         # sin log no hay forma de saber por qué un seek devuelve 502
         print(f"[transcode] 502: {e}", flush=True)

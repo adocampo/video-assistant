@@ -31,7 +31,6 @@ const fsVolD = ref(false)
 const fsPlayD = ref(false)
 const extPlayD = ref(false)
 const extGroupD = ref(false)
-const extVolD = ref(false)
 
 onMounted(() => attachVideo(videoEl.value))
 onUnmounted(() => attachVideo(null))
@@ -514,22 +513,18 @@ onUnmounted(() => {
             </button>
             <button class="wp-ctl" disabled><v-icon size="26">mdi-skip-next</v-icon></button>
           </div>
-          <div class="wp-fs-row">
+          <div class="wp-fs-row wp-fs-center">
             <v-menu v-model="fsVolD" location="top" offset="16" scrim
                     content-class="va-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
-                <v-btn v-bind="mp" icon variant="text">
+                <v-btn v-bind="mp" icon variant="text" :title="t('play.volume')">
                   <v-icon size="21">{{ volIcon }}</v-icon>
                 </v-btn>
               </template>
               <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
             </v-menu>
-            <v-slider hide-details class="wp-fs-vol" :min="0" :max="1" :step="0.05"
-                      :model-value="webPlayer.muted ? 0 : webPlayer.volume"
-                      @update:model-value="(v) => setVolume(Array.isArray(v) ? v[0] : v)" />
-            <span class="wp-time">{{ volPct }}</span>
-          </div>
-          <div class="wp-fs-row wp-fs-center">
+            <!-- con grupo el chip abre el volumen (dispositivos + grupo);
+                 sin grupo, el selector para mover el vídeo a otra pantalla -->
             <v-menu v-model="fsPlayD" location="top" offset="16" scrim
                     content-class="va-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
@@ -537,7 +532,9 @@ onUnmounted(() => {
                   <v-icon size="15">mdi-web</v-icon> {{ activePlayer?.name }}
                 </button>
               </template>
-              <PlayersPopup @close="fsPlayD = false" />
+              <VolumePopup v-if="groupCount > 1" :members="volMembers"
+                           :player-name="activePlayer?.name" />
+              <PlayersPopup v-else @close="fsPlayD = false" />
             </v-menu>
           </div>
         </div>
@@ -607,16 +604,6 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="wp-fs-row wp-fs-center">
-          <v-menu v-model="extVolD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
-            <template #activator="{ props: mp }">
-              <button class="wp-devchip" v-bind="mp" :title="t('play.volume')">
-                <v-icon size="15">{{ volIcon }}</v-icon>
-                <span v-if="volPct !== null">{{ volPct }}</span>
-              </button>
-            </template>
-            <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
-          </v-menu>
           <v-menu v-model="extGroupD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -629,6 +616,8 @@ onUnmounted(() => {
             </template>
             <GroupPopup :primary="activePlayer" @close="extGroupD = false" />
           </v-menu>
+          <!-- con grupo el chip abre el volumen (dispositivos + grupo);
+               sin grupo, el selector para mover el vídeo a otra pantalla -->
           <v-menu v-model="extPlayD" location="top" offset="16" scrim
                   content-class="va-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -636,7 +625,9 @@ onUnmounted(() => {
                 <v-icon size="15">{{ playerIcon(activePlayer) }}</v-icon> {{ activePlayer?.name }}
               </button>
             </template>
-            <PlayersPopup @close="extPlayD = false" />
+            <VolumePopup v-if="groupCount > 1" :members="volMembers"
+                         :player-name="activePlayer?.name" />
+            <PlayersPopup v-else @close="extPlayD = false" />
           </v-menu>
         </div>
       </div>
@@ -880,7 +871,6 @@ onUnmounted(() => {
 .fs-hidden { opacity: 0; pointer-events: none; }
 .wp-fs-row { display: flex; align-items: center; gap: 16px; }
 .wp-fs-center { justify-content: center; gap: 34px; }
-.wp-fs-vol { max-width: 420px; }
 .wp-devchip {
   background: rgba(255, 255, 255, 0.12);
   border: none;

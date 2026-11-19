@@ -388,7 +388,7 @@ def drain_stderr(proc, sid):
 
 
 def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
-                  fmt: str, maxh: int, start: float = 0.0):
+                  fmt: str, maxh: int, start: float = 0.0, stag: str = ""):
     """Prepara todo (metadatos Plex, subs, ffmpeg) antes de mandar cabeceras.
 
     `start` = segundos de seek: el frontend reencola la sesión ahí cuando el
@@ -442,7 +442,7 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
     with sessions_lock:
         # misma clave = mismo stream (típico: seek reencolando). La sesión
         # vieja ya nadie la consume: fuera ya
-        key = f"{src}|{item}|{audio_want}|{subs_want}|{fmt}|{maxh}"
+        key = f"{src}|{item}|{audio_want}|{subs_want}|{fmt}|{maxh}|{stag}"
         stale = [(s, pr) for s, pr in sessions.items() if session_keys.get(s) == key]
         for s, _ in stale:
             sessions.pop(s, None)
