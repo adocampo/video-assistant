@@ -19,10 +19,23 @@ const { t } = useI18n()
 const loading = ref(false)
 const meta = ref(null) // { match, parsed, configured }
 const subs = ref([])   // pistas de subtítulo del fichero
+const auds = ref([])   // pistas de audio
 const subLang = ref('')
+const audioLang = ref('')
 const playing = ref(false)
 const playMsg = ref('')
 const brokenPoster = ref(false)
+
+const fmtCh = (n) => n ? `${n - (n >= 6 ? 1 : 0)}.${n >= 6 ? 1 : 0}` : ''
+const audioItems = computed(() => [
+  { title: t('play.default'), value: '' },
+  ...auds.value.map((a) => ({
+    title: [langName(a.languageTag) || a.languageTag || t('play.default'),
+            (a.codec || '').toUpperCase(), fmtCh(a.channels)]
+      .filter(Boolean).join(' · ') + (a.default ? ' ✓' : ''),
+    value: String(a.aindex),
+  })),
+])
 
 // solo texto se puede quemar (el filtro subtitles no compone PGS): las de
 // imagen salen listadas pero apagadas, para que se sepa que están ahí
@@ -70,18 +83,21 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   loading.value = true
   meta.value = null
   subs.value = []
+  auds.value = []
   subLang.value = ''
+  audioLang.value = ''
   playMsg.value = ''
   brokenPoster.value = false
   try {
     const [m, s] = await Promise.all([
       api.get(`/api/meta/lookup?src=${f.srcId}`
         + `&path=${encodeURIComponent(f.path)}`),
-      api.get(`/api/fs/${f.srcId}/subs?path=${encodeURIComponent(f.path)}`)
-        .catch(() => ({ subs: [] })),
+      api.get(`/api/fs/${f.srcId}/tracks?path=${encodeURIComponent(f.path)}`)
+        .catch(() => ({ audio: [], subs: [] })),
     ])
     meta.value = m
     subs.value = s.subs || []
+    auds.value = s.audio || []
   } catch { meta.value = null }
   finally { loading.value = false }
 }, { immediate: true })
@@ -116,7 +132,7 @@ async function playOnPlayer(p) {
     }
     const r = await playOn(p.id,
       { kind: 'file', src_id: props.file.srcId, path: props.file.path },
-      '', subLang.value, metaArg)
+      audioLang.value, subLang.value, metaArg)
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
       detail: t('play.started', { title: r.title, player: r.player }),
@@ -172,6 +188,9 @@ refreshPlayers()
           <div class="filename text-caption">{{ file.path }}</div>
 
           <div class="play-bar mt-4">
+            <v-select v-if="auds.length > 1" v-model="audioLang"
+                      :label="t('play.audioTrack')" density="compact" variant="outlined"
+                      hide-details class="play-select" :items="audioItems" />
             <v-select v-if="subs.length" v-model="subLang"
                       :label="t('play.subTrack')" density="compact" variant="outlined"
                       hide-details class="play-select" :items="subItems" />

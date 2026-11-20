@@ -325,7 +325,9 @@ function extNudge(delta) {
 // (número) no hay idioma que mostrar: solo la etiqueta
 const trackChips = computed(() => {
   const out = []
-  if (playCtx.audio) out.push(`${t('play.audioTrack')} · ${playCtx.audio.toUpperCase()}`)
+  if (playCtx.audio) out.push(/^\d+$/.test(playCtx.audio)
+    ? t('play.audioTrack')
+    : `${t('play.audioTrack')} · ${playCtx.audio.toUpperCase()}`)
   if (playCtx.subs) {
     out.push(/^\d+$/.test(playCtx.subs)
       ? t('play.subTrack')

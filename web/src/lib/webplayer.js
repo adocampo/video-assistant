@@ -22,6 +22,7 @@ let video = null
 let tsPlayer = null    // instancia mpegts.js cuando vamos en modo TS
 let cacheTimer = null  // polling del remux en background
 let startAt = 0        // segundos del metraje donde arranca el stream en vivo
+let liveStream = false // stream vivo (proxy o fichero normalizado): seek = re-lanzar
 
 // mpegts llama a media.play() sin capturar: si un seek/stop llega antes de que
 // resuelva, el navegador lanza AbortError («play interrupted by pause»). Es
@@ -38,9 +39,10 @@ export function attachVideo(el) {
   video.volume = webPlayer.volume
   video.muted = webPlayer.muted
   const sync = () => {
-    // en proxy el TS arranca siempre en ~0: la posición real es startAt + t
+    // en streams vivos (proxy, fichero normalizado) el elemento arranca
+    // siempre en ~0: la posición real es startAt + t
     const t = video.currentTime || 0
-    webPlayer.currentTime = webPlayer.via === 'proxy' ? startAt + t : t
+    webPlayer.currentTime = liveStream ? startAt + t : t
     const d = Number.isFinite(video.duration) ? video.duration : 0
     if (d > 0) {
       webPlayer.duration = d
@@ -135,9 +137,11 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
   webPlayer.currentTime = 0
   webPlayer.duration = duration || 0
   tsRetried = false
-  // el TS del proxy es "directo" para el navegador, pero sabemos la duración
-  // por metadatos: seek = reiniciar la sesión en el punto pedido (como Plex)
-  webPlayer.seekable = via === 'proxy' && duration > 0
+  // el TS del proxy y el fMP4 normalizado de /files/ son "directos" para el
+  // navegador pero viven en vivo: seek = reiniciar el stream en el punto
+  // pedido (start= en el servidor). Los ficheros crudos se seekan nativos
+  liveStream = via === 'proxy' || (via === 'file' && url.includes('stream='))
+  webPlayer.seekable = liveStream && duration > 0
   if (cacheKey) watchCache(cacheKey)
   if (!video) return
   const isTs = via === 'proxy' || via === 'darr'
@@ -156,6 +160,7 @@ export function stopWeb() {
   stopCacheWatch()
   if (video) { video.removeAttribute('src'); video.load() }
   startAt = 0
+  liveStream = false
   webPlayer.active = false
   webPlayer.playing = false
   webPlayer.title = ''
@@ -173,10 +178,10 @@ export function togglePlay() {
 let seekT = null
 export function seekTo(sec) {
   if (!video || !webPlayer.seekable) return
-  if (webPlayer.via === 'proxy') {
-    // stream en vivo: no se puede scrapear, se reinicia la sesión en el
-    // punto pedido (-ss en la entrada de ffmpeg). Un pelín de corte, igual
-    // que hace Plex con sus transcodificaciones
+  if (liveStream) {
+    // stream en vivo: no se puede scrapear, se relanza en el punto pedido
+    // (-ss en la entrada de ffmpeg). Un pelín de corte, igual que hace Plex
+    // con sus transcodificaciones
     webPlayer.currentTime = sec
     webPlayer.error = ''   // un salto nuevo borra el error del intento viejo
     tsRetried = false      // y concede un reintento nuevo a esta sesión
@@ -187,9 +192,17 @@ export function seekTo(sec) {
     const target = sec
     seekT = setTimeout(() => {
       const wasPlaying = !video.paused
-      destroyTs()
       startAt = target
-      setTimeout(() => createTs(`${webPlayer.url}&start=${target.toFixed(1)}`, wasPlaying), 80)
+      if (webPlayer.via === 'proxy') {
+        destroyTs()
+        setTimeout(() => createTs(`${webPlayer.url}&start=${target.toFixed(1)}`, wasPlaying), 80)
+      } else {
+        // fichero normalizado: el endpoint corta con -ss donde le digas
+        const base = webPlayer.url.replace(/[&?]start=[^&]*/, '')
+        video.src = `${base}&start=${target.toFixed(1)}`
+        video.load()
+        if (wasPlaying) video.play().catch(() => {})
+      }
     }, 100)
     return
   }

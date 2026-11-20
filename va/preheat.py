@@ -322,19 +322,46 @@ async def process_lib(it: PreheatItem, cfg: dict) -> tuple[str, str]:
     return "error", "extracción fallida"
 
 
-def _probe_subs(path: str) -> dict:
-    """ffprobe → duración + pistas de subtítulo de texto con id sintético.
-
-    El id sintético ("f"+sha1 de ruta:índice) es lo que usa la caché de subs
-    para ficheros que no tienen id de Plex; es estable mientras la ruta lo sea."""
+def _probe_streams(path: str) -> dict:
+    """ffprobe en crudo → {duration, streams} parseado en JSON."""
     r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json",
                         "-show_streams", "-show_format", path],
                        capture_output=True, text=True, timeout=180)
     if r.returncode != 0:
         raise RuntimeError("ffprobe falló")
     d = json.loads(r.stdout or "{}")
+    return {"duration": float((d.get("format") or {}).get("duration") or 0),
+            "streams": d.get("streams") or []}
+
+
+def _probe_auds(path: str) -> list:
+    """Pistas de audio de un fichero: `aindex` es el índice RELATIVO entre las
+    de audio (el que entiende `-map 0:a:N`), `index` el absoluto de ffprobe."""
+    out = []
+    rel = 0
+    for s in _probe_streams(path)["streams"]:
+        if s.get("codec_type") != "audio":
+            continue
+        tag = ((s.get("tags") or {}).get("language") or "")[:3]
+        out.append({"aindex": rel, "index": int(s.get("index", -1)),
+                    "codec": s.get("codec_name"),
+                    "languageTag": tag, "languageCode": tag,
+                    "channels": s.get("channels") or 0,
+                    "title": ((s.get("tags") or {}).get("title")
+                              or (s.get("tags") or {}).get("handler_name") or ""),
+                    "default": (s.get("disposition") or {}).get("default", 0)})
+        rel += 1
+    return out
+
+
+def _probe_subs(path: str) -> dict:
+    """ffprobe → duración + pistas de subtítulo de texto con id sintético.
+
+    El id sintético ("f"+sha1 de ruta:índice) es lo que usa la caché de subs
+    para ficheros que no tienen id de Plex; es estable mientras la ruta lo sea."""
+    d = _probe_streams(path)
     subs = []
-    for s in d.get("streams", []):
+    for s in d["streams"]:
         if s.get("codec_type") != "subtitle":
             continue
         if not tcore.sub_codec_ok(s.get("codec_name") or ""):
@@ -347,8 +374,7 @@ def _probe_subs(path: str) -> dict:
                      "languageCode": tag,
                      "codec": s.get("codec_name"),
                      "forced": (s.get("disposition") or {}).get("forced", 0)})
-    return {"duration": float((d.get("format") or {}).get("duration") or 0),
-            "subs": subs}
+    return {"duration": d["duration"], "subs": subs}
 
 
 def _src_root(s: Source) -> str | None:

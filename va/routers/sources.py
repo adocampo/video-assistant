@@ -322,12 +322,13 @@ def fs_ls(source_id: int, path: str = "",
     return {"path": path.strip("/"), "parent": parent, "entries": entries}
 
 
-@router.get("/fs/{source_id}/subs")
-def fs_subs(source_id: int, path: str,
-            user: User = Depends(require_user),
-            db: Session = Depends(get_session)):
-    """Pistas de subtítulo de un fichero (texto, y PGS si el quemado global
-    está activo) con su id sintético y si ya están extraídas en caché."""
+@router.get("/fs/{source_id}/tracks")
+def fs_tracks(source_id: int, path: str,
+              user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    """Pistas de audio y subtítulo de un fichero. Los subs llevan id
+    sintético y si están extraídos en caché; el audio lleva el índice
+    relativo (`aindex`) con el que /files/ lo selecciona."""
     s = _get_source(db, source_id)
     if s.kind not in FS_KINDS:
         raise HTTPException(400, "no es una fuente de ficheros")
@@ -337,18 +338,22 @@ def fs_subs(source_id: int, path: str,
         raise HTTPException(400, "ruta inválida")
     if not p.is_file():
         raise HTTPException(404, "fichero no encontrado")
-    from ..preheat import _probe_subs
+    from ..preheat import _probe_auds, _probe_subs
     from ..transcode import core as tcore
     try:
         info = _probe_subs(str(p))
     except Exception:
-        return {"subs": []}
-    out = []
+        return {"audio": [], "subs": []}
+    subs = []
     for t in info["subs"]:
         d = dict(t)
         d["cached"] = bool(tcore.sub_cached(t))
-        out.append(d)
-    return {"subs": out}
+        subs.append(d)
+    try:
+        auds = _probe_auds(str(p))
+    except Exception:
+        auds = []
+    return {"audio": auds, "subs": subs}
 
 
 @router.get("/meta/lookup")

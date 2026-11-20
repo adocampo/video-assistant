@@ -327,13 +327,15 @@ def _range_or_full(p: Path, request: Request):
 
 
 def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
-                   sub_file: str | None = None) -> list[str]:
+                   sub_file: str | None = None,
+                   aud: int | None = None) -> list[str]:
     """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
     audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.).
     `start` = segundos de seek: -ss antes de -i, corte por índice (mp4/mkv
     van instantáneos; contenedores sin índice decodifican hasta el punto).
     `sub_file` quema subtítulos de texto desde caché: obliga a va (el filtro
-    subtitles compone: no cabe stream copy)."""
+    subtitles compone: no cabe stream copy). `aud` = índice relativo de la
+    pista de audio a elegir (por defecto se copian todas)."""
     from ..transcode import core as tcore
     gpu = tcore.GPU.get("nvenc")
     maxh = 1080 if gpu else 720
@@ -342,7 +344,8 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
         cmd += ["-ss", f"{start:.3f}"]
     if mode == "va" and gpu:
         cmd += ["-hwaccel", "cuda"]
-    cmd += ["-i", str(p), "-map", "0:v:0", "-map", "0:a?", "-sn"]
+    cmd += ["-i", str(p), "-map", "0:v:0", "-map",
+            f"0:a:{aud}" if aud is not None else "0:a?", "-sn"]
     if mode == "va":
         vf = [f"scale=-2:'min({maxh},ih)'"]
         if sub_file:
@@ -441,7 +444,7 @@ def _file_sub_burn(sub_id: str, p: Path):
 @router.get("/files/{source_id}/{path:path}")
 def serve_file(source_id: int, path: str, request: Request, stream: str = "",
                start: float = 0, fmt: str = "mp4", sub: str = "",
-               db: Session = Depends(get_session)):
+               aud: int = -1, db: Session = Depends(get_session)):
     """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
     o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
     ?start=N (solo con stream) corta el fichero en N segundos: así el seek de
@@ -450,7 +453,8 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
     ?fmt=ts saca MPEG-TS en vez de fMP4: es lo que traga el Show (los
     fragmentados con moov vacío no los digiere todo reproductor tonto).
     ?sub=id quema el subtítulo de texto cacheado de esa pista (obliga a
-    re-codificar vídeo: es un transcodificado vivo, sin caché de remux)."""
+    re-codificar vídeo: es un transcodificado vivo, sin caché de remux).
+    ?aud=N elige la pista de audio (índice relativo) y la pasa a AAC."""
     s = db.get(Source, source_id)
     if not s or s.kind not in ("local", "nfs", "cifs"):
         raise HTTPException(404, "fuente no encontrada")
@@ -466,23 +470,26 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
         raise HTTPException(404, "fichero no encontrado")
     if sub and stream in ("aa", "va"):
         sub_file = _file_sub_burn(sub, p)
-        cmd = _norm_cmd_file(p, "va", start, sub_file=sub_file)
+        cmd = _norm_cmd_file(p, "va", start, sub_file=sub_file,
+                             aud=aud if aud >= 0 else None)
         headers = {} if sub_file else {"X-Subs": "pending"}
         if fmt == "ts":
             return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"],
                                   "video/mp2t", headers)
         return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4", headers)
     if stream in ("aa", "va"):
-        key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}")
+        # elegir audio cambia el remux: cada combinación su caché
+        key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}:{aud}")
         hit = remuxcache.cached(key)
+        a = aud if aud >= 0 else None
         if hit and not start and fmt != "ts":
             return _range_or_full(hit, request)   # remux listo: con seek
         # seek o primer arranque: ffmpeg corta con -ss; si el remux ya está
         # hecho se sirve desde él (mp4 limpio, corte instantáneo). El cacheo
         # en background siempre parte de cero, ignoremos start ahí
-        remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream)))
+        remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream, aud=a)))
         src = hit if hit else p
-        cmd = _norm_cmd_file(src, stream, start)
+        cmd = _norm_cmd_file(src, stream, start, aud=a)
         if fmt == "ts":
             return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"], "video/mp2t")
         return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")

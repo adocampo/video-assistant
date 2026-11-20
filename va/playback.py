@@ -195,30 +195,58 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
     except (ValueError, OSError):
         real, av = None, {}
     dur = av.get("duration", 0.0)
-    # subtítulo pedido (id sintético "f…" o tag de idioma): quemado en vivo.
-    # Solo pistas de TEXTO: las PGS de ficheros necesitarían el sub2video del
-    # proxy y aquí no hemos venido a eso (con el precalentado activado, la
-    # extracción de texto ya corre sola en segundo plano)
-    if subs and real:
-        from .preheat import _probe_subs
-        from .transcode import core as tcore
+    # --- pistas pedidas (audio por índice/tag, subtítulo por id/tag) ---
+    # El audio y los subs exigen pasar por ffmpeg: el audio se re-codifica a
+    # AAC y el subtítulo se quema (el filtro compone: no cabe stream copy).
+    from .preheat import _probe_auds, _probe_subs
+    from .transcode import core as tcore
+    sub_id = ""
+    aud_idx = None
+    if real and (subs or audio):
         try:
             tracks = _probe_subs(str(real))["subs"]
         except Exception:
             tracks = []
-        tr = next((t for t in tracks if t["id"] == subs), None) or next(
-            (t for t in tracks
-             if (t.get("languageTag") or "").startswith(subs)
-             and t.get("codec") in tcore.TEXT_SUBS), None)
-        if tr and tr.get("codec") in tcore.TEXT_SUBS:
-            url += f"?stream=va&sub={tr['id']}"
-            if player.kind != "browser":
-                url += "&fmt=ts"     # el Show no digiere el fMP4 fragmentado
-            r = {"url": url, "title": title, "via": "file", "duration": dur}
-            if not any(os.path.getsize(x) > 0 for x in glob.glob(
-                    os.path.join(config.CACHE_DIR, f"{tr['id']}.*"))):
-                r["subsPending"] = True   # aún sin extraer: esta vez irán sin
-            return r
+        if subs:
+            # solo pistas de TEXTO: las PGS necesitan el sub2video del proxy
+            text = [t for t in tracks if t.get("codec") in tcore.TEXT_SUBS]
+            sub_id = next((t["id"] for t in text if t["id"] == subs), "")
+            if not sub_id:
+                # por idioma: las no forzadas primero (las forzadas suelen ser
+                # solo tarjetas de texto: elegirlas parece "subs que no van")
+                lang = [t for t in text
+                        if (t.get("languageTag") or "").startswith(subs)]
+                lang.sort(key=lambda t: bool(t.get("forced")))
+                sub_id = lang[0]["id"] if lang else ""
+        if audio:
+            try:
+                auds = _probe_auds(str(real))
+            except Exception:
+                auds = []
+            a = next((t for t in auds if str(t["aindex"]) == audio), None)
+            if not a:
+                lang = [t for t in auds
+                        if (t.get("languageTag") or "").startswith(audio)]
+                lang.sort(key=lambda t: -bool(t.get("default")))
+                a = lang[0] if lang else None
+            if a:
+                aud_idx = a["aindex"]
+    if sub_id or aud_idx is not None:
+        mode = "va" if sub_id else "aa"
+        if player.kind == "browser" and mode == "aa" and av:
+            safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
+            if av.get("video") and av["video"] not in safe_v:
+                mode = "va"          # vídeo que el navegador no digiere
+        url += f"?stream={mode}&aud={-1 if aud_idx is None else aud_idx}"
+        if sub_id:
+            url += f"&sub={sub_id}"
+        if player.kind != "browser":
+            url += "&fmt=ts"         # el Show no digiere el fMP4 fragmentado
+        r = {"url": url, "title": title, "via": "file", "duration": dur}
+        if sub_id and not any(os.path.getsize(x) > 0 for x in glob.glob(
+                os.path.join(config.CACHE_DIR, f"{sub_id}.*"))):
+            r["subsPending"] = True  # aún sin extraer: esta vez irán sin
+        return r
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
     # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
     if player.kind == "browser" and av:
@@ -230,7 +258,7 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         if mode:
             url += f"?stream={mode}"
             return {"url": url, "title": title, "via": "file", "duration": dur,
-                    "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}")}
+                    "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}:-1")}
     return {"url": url, "title": title, "via": "file", "duration": dur}
 
 
