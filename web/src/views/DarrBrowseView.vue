@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
-import { refreshPlayers, defaultPlayer, playOn } from '../lib/players'
+import { refreshPlayers, defaultPlayer, playOn, players, playCtx } from '../lib/players'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -43,7 +43,9 @@ async function load() {
 }
 
 async function play(c) {
-  const p = defaultPlayer()
+  // la tele va al reproductor seleccionado en la barra (con su grupo, si
+  // lleva); solo si nadie ha elegido todavía cae al Web
+  const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
   if (!p) { toast(t('play.noPlayers')); return }
   try {
     const r = await playOn(p.id, { kind: 'darr', src_id: srcId.value, channel_id: c.id })

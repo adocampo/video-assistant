@@ -74,7 +74,7 @@ const otherList = (g) => players.value.filter((m) => m.kind !== 'group'
     <div class="text-h6 px-2 pb-3">{{ t('play.playersTitle') }}</div>
     <div class="d-flex flex-column" style="gap: 10px">
       <div v-for="p in players" :key="p.id" class="pl-card"
-           :class="{ 'pl-active': isActiveOn(p) || isSelected(p) }"
+           :class="{ 'pl-active': isSelected(p) }"
            @click="cardSelect(p)">
         <div class="pl-main">
           <div class="pl-icon">
