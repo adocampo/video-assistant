@@ -94,6 +94,10 @@
     "subsReprocess": "Reprocess subtitles",
     "noStreams": "No media information available."
   },
+  "file": {
+    "noKey": "No TMDB key set (Settings → System): playing with the file name instead",
+    "notFound": "No TMDB entry found for this file"
+  },
   "preheat": {
     "title": "Subtitle pre-processing",
     "desc": "VA extracts subtitles in the background (new items and, optionally, the backlog) so playback starts with them right away",
@@ -316,7 +320,12 @@
     "defaultMaxh": "Default max height",
     "bitrate": "Video bitrate",
     "pgs": "Burn PGS (image) subtitles",
-    "pgsDesc": "Uses image-based subtitle tracks (PGS): burned in directly from the file during transcoding (same sync as mpv/Plex, no extraction). Playback is heavier, and preheating counts them as ready"
+    "pgsDesc": "Uses image-based subtitle tracks (PGS): burned in directly from the file during transcoding (same sync as mpv/Plex, no extraction). Playback is heavier, and preheating counts them as ready",
+    "groupSync": "Sync groups",
+    "groupSyncDesc": "When playing to a group, the Web player waits until external screens are buffering: without this the TV lags a step behind",
+    "tmdb": "TMDB API key",
+    "tmdbDesc": "Enables metadata for loose files (poster, synopsis). Free at themoviedb.org → Account settings → API. Empty = no metadata",
+    "tmdbSaved": "Saved"
   },
   "about": {
     "title": "About",

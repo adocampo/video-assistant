@@ -322,6 +322,17 @@ def fs_ls(source_id: int, path: str = "",
     return {"path": path.strip("/"), "parent": parent, "entries": entries}
 
 
+@router.get("/meta/lookup")
+def meta_lookup(src: int, path: str,
+                user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    """Ficha de un fichero suelto (TMDB por nombre). cacheado; sin API key
+    devuelve match:null y la UI se apaña con el nombre del fichero."""
+    _get_source(db, src)
+    from .. import metadata
+    return metadata.lookup(db, path, key=f"src{src}:{path}")
+
+
 # --- Dispatcharr ---
 
 async def _darr(s: Source) -> tuple[str, str]:

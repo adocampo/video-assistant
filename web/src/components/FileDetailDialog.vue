@@ -1,0 +1,252 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api } from '../lib/api'
+import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
+
+// Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
+// reproducción con elección de reproductor. Con la clave de TMDB sin configurar
+// o sin coincidencia, la ficha se apaña con el nombre del fichero: el diálogo
+// existe para poder elegir pantalla, no solo para lucir póster.
+const props = defineProps({
+  open: Boolean,
+  file: Object, // { srcId, path, name, size }
+})
+const emit = defineEmits(['update:open'])
+
+const { t } = useI18n()
+const loading = ref(false)
+const meta = ref(null) // { match, parsed, configured }
+const playing = ref(false)
+const playMsg = ref('')
+const brokenPoster = ref(false)
+
+const match = computed(() => meta.value?.match || null)
+const parsed = computed(() => meta.value?.parsed || null)
+
+const fileName = computed(() =>
+  (props.file?.name || '').replace(/\.[a-z0-9]{2,5}$/i, ''))
+
+const title = computed(() => {
+  const m = match.value
+  if (!m) return fileName.value
+  if (m.type === 'episode') return m.episode_title || m.title
+  return m.title
+})
+const showTitle = computed(() =>
+  match.value?.type === 'episode' ? match.value.title : '')
+const year = computed(() => match.value?.year || parsed.value?.year || '')
+const metaLine = computed(() => {
+  const m = match.value
+  if (!m) return ''
+  const bits = [m.year, (m.genres || []).slice(0, 3).join(', ')]
+  if (m.type === 'episode') {
+    bits.unshift(`T${String(m.season ?? 0).padStart(2, '0')} · `
+      + `E${String(m.episode ?? 0).padStart(2, '0')}`)
+  }
+  return bits.filter(Boolean).join(' · ')
+})
+const summary = computed(() => match.value?.overview || '')
+const poster = computed(() => (brokenPoster.value ? '' : match.value?.poster || ''))
+
+watch(() => [props.open, props.file], async ([on, f]) => {
+  if (!on || !f) return
+  loading.value = true
+  meta.value = null
+  playMsg.value = ''
+  brokenPoster.value = false
+  try {
+    meta.value = await api.get(`/api/meta/lookup?src=${f.srcId}`
+      + `&path=${encodeURIComponent(f.path)}`)
+  } catch { meta.value = null }
+  finally { loading.value = false }
+}, { immediate: true })
+
+// con grupo en la barra, el botón principal reproduce directo al primario (+N)
+const groupTarget = computed(() => {
+  const { primary } = groupInfo()
+  if (!primary) return null
+  if (primary.kind === 'group') {
+    const n = (primary.members || []).length
+    return { primary, label: n > 1 ? `${primary.name} +${n - 1}` : primary.name }
+  }
+  const extra = (playCtx.group || []).length
+  return extra ? { primary, label: `${primary.name} +${extra}` } : null
+})
+
+async function playOnPlayer(p) {
+  playing.value = true
+  playMsg.value = ''
+  try {
+    const m = match.value
+    const metaArg = {
+      title: title.value,
+      subtitle: m
+        ? (showTitle.value
+            ? `${showTitle.value} · ${metaLine.value}`
+            : metaLine.value)
+        : (props.file?.path || ''),
+      thumb: m?.poster || '',
+      art: m?.backdrop || '',
+      ficha: m || null, // la barra ampliada pinta la ficha con esto
+    }
+    const r = await playOn(p.id,
+      { kind: 'file', src_id: props.file.srcId, path: props.file.path },
+      '', '', metaArg)
+    emit('update:open', false)
+    window.dispatchEvent(new CustomEvent('va:toast', {
+      detail: t('play.started', { title: r.title, player: r.player }),
+    }))
+  } catch (e) {
+    playMsg.value = e.message || String(e)
+  } finally {
+    playing.value = false
+  }
+}
+
+function close() { emit('update:open', false) }
+refreshPlayers()
+</script>
+
+<template>
+  <v-dialog :model-value="open" max-width="720" class="va-dialog-fluid"
+            @update:model-value="close">
+    <v-card variant="flat" color="grey-darken-4" class="detail-card">
+      <div class="detail-head">
+        <v-spacer />
+        <v-btn icon variant="text" size="small" :title="t('detail.close')"
+               @click="close">
+          <v-icon>mdi-close</v-icon>
+        </v-btn>
+      </div>
+
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
+
+      <div v-if="file" class="detail-body">
+        <div class="detail-poster">
+          <img v-if="poster" :src="poster" loading="lazy" :alt="title"
+               @error="brokenPoster = true" />
+          <div v-else class="poster-fallback"><v-icon size="40">mdi-filmstrip</v-icon></div>
+        </div>
+
+        <div class="detail-info">
+          <div v-if="showTitle" class="text-subtitle-2 show-line">{{ showTitle }}</div>
+          <div class="text-h5 detail-title">{{ title }}</div>
+          <div class="text-body-2 text-medium-emphasis detail-meta">
+            <span v-if="metaLine">{{ metaLine }}</span>
+            <span v-if="match?.rating" class="star">★ {{ Number(match.rating).toFixed(1) }}</span>
+          </div>
+          <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
+          <div v-else-if="meta && !meta.configured" class="hint">
+            <v-icon size="14">mdi-information-outline</v-icon>
+            <span>{{ t('file.noKey') }}</span>
+          </div>
+          <div v-else-if="meta && !match" class="hint">
+            <v-icon size="14">mdi-information-outline</v-icon>
+            <span>{{ t('file.notFound') }}</span>
+          </div>
+          <div class="filename text-caption">{{ file.path }}</div>
+
+          <div class="play-bar mt-4">
+            <template v-if="players.length">
+              <div v-if="groupTarget" class="split-btn">
+                <v-btn color="primary" variant="flat" :loading="playing"
+                       height="40" class="split-main"
+                       @click="playOnPlayer(groupTarget.primary)">
+                  <v-icon size="18" class="mr-1">mdi-play</v-icon>
+                  {{ groupTarget.label }}
+                </v-btn>
+                <v-menu :offset="4" location="bottom end">
+                  <template #activator="{ props: cprops }">
+                    <v-btn v-bind="cprops" color="primary" variant="flat"
+                           height="40" class="split-chev" :loading="playing"
+                           icon="mdi-chevron-down" />
+                  </template>
+                  <v-list density="compact" min-width="200" class="py-1">
+                    <v-list-item v-for="p in players" :key="p.id"
+                                 :prepend-icon="playerIcon(p)"
+                                 @click="playOnPlayer(p)">
+                      <v-list-item-title>{{ p.name }}</v-list-item-title>
+                      <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                    </v-list-item>
+                  </v-list>
+                </v-menu>
+              </div>
+              <!-- sin grupo: elegir pantalla al reproducir (como MA) -->
+              <v-menu v-else :offset="8" location="bottom start">
+                <template #activator="{ props: mprops }">
+                  <v-btn v-bind="mprops" color="primary" variant="flat"
+                         prepend-icon="mdi-play" :loading="playing">
+                    {{ t('play.playOn') }}
+                  </v-btn>
+                </template>
+                <v-list density="compact" min-width="200" class="py-1">
+                  <v-list-item v-for="p in players" :key="p.id"
+                               :prepend-icon="playerIcon(p)"
+                               @click="playOnPlayer(p)">
+                    <v-list-item-title>{{ p.name }}</v-list-item-title>
+                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+            </template>
+            <span v-else class="text-caption text-medium-emphasis">
+              {{ t('play.noPlayers') }}
+            </span>
+          </div>
+          <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
+        </div>
+      </div>
+    </v-card>
+  </v-dialog>
+</template>
+
+<style scoped>
+.detail-card { border-radius: 12px !important; overflow: hidden; }
+.detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
+.detail-body { display: flex; gap: 24px; padding: 8px 24px 24px; }
+.detail-poster {
+  flex: none;
+  width: 180px;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #181818;
+}
+.detail-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  color: #4d4d4d;
+}
+.detail-info { min-width: 0; flex: 1; }
+.show-line { color: #a0a0a0; }
+.detail-title { font-weight: 600; line-height: 1.2; }
+.detail-meta { margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+.star { color: #e6b545; }
+.detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
+.hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #e0b34c;
+}
+.filename {
+  margin-top: 10px;
+  color: #6d6d6d;
+  word-break: break-all;
+}
+.play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* botón partido estilo MA: play + chevron pegados, un solo bloque */
+.split-btn { display: inline-flex; align-items: center; height: 40px; }
+.split-btn .v-btn { border-radius: 0; min-width: 0; }
+.split-btn .split-main { border-radius: 8px 0 0 8px; }
+.split-btn .split-chev {
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.28);
+  width: 40px;
+}
+.play-msg { color: #8fd19e; }
+</style>

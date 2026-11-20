@@ -181,9 +181,36 @@ const bigTitle = computed(() => {
 // --- ficha del «now playing» externo: póster + detalle Plex al ampliar ---
 const fullDetail = ref(null)
 let fullKey = ''
+// la ficha TMDB de un fichero suelto (playCtx.meta) se disfraza de detalle
+// Plex: la barra ampliada no necesita saber de dónde salió cada campo
+function fichaFromFile(m) {
+  if (!m) return null
+  const ep = m.type === 'episode'
+  return {
+    kind: ep ? 'episode' : 'movie',
+    title: ep ? (m.episode_title || m.title) : m.title,
+    grandparentTitle: ep ? m.title : '',
+    parentTitle: ep ? m.title : '',
+    parentIndex: m.season,
+    index: m.episode,
+    year: m.year,
+    genre: m.genres || [],
+    summary: m.overview,
+    rating: m.rating,
+    thumb: m.poster, // URL absoluta del CDN: fichaPoster la pasa directa
+    duration: 0,
+    guids: m.tmdb_id ? [`tmdb://${m.tmdb_id}`] : [],
+    library_id: null,
+  }
+}
 watch([expanded, active], async ([ex, ac]) => {
   if (!(ex && ac && !isWeb.value)) return
   const tg = playCtx.target
+  if (tg?.kind === 'file') {
+    fullKey = ''
+    fullDetail.value = fichaFromFile(playCtx.meta)
+    return
+  }
   if (tg?.kind !== 'plex') { fullDetail.value = null; fullKey = ''; return }
   const key = `${tg.lib_id}:${tg.rating_key}`
   if (fullKey === key) return
@@ -194,6 +221,7 @@ watch([expanded, active], async ([ex, ac]) => {
 const fichaPoster = computed(() => {
   const d = fullDetail.value
   if (!d) return ''
+  if ((d.thumb || '').startsWith('http')) return d.thumb // CDN de TMDB, sin proxy
   return imgUrl(d.library_id ?? playCtx.target?.lib_id, d.thumb)
 })
 const fichaTitle = computed(() =>

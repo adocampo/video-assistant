@@ -21,6 +21,7 @@ def get_settings(user: User = Depends(require_user),
 class SettingsIn(BaseModel):
     pgsSubs: bool | None = None
     groupSync: bool | None = None
+    tmdbApiKey: str | None = None
 
 
 @router.put("/settings")

@@ -94,6 +94,10 @@
     "subsReprocess": "Reprocesar subtítulos",
     "noStreams": "Sin información de medios disponible."
   },
+  "file": {
+    "noKey": "Sin clave de TMDB (Ajustes → Sistema): se reproduce con el nombre del fichero",
+    "notFound": "No se encontró ficha en TMDB para este fichero"
+  },
   "preheat": {
     "title": "Preprocesado de subtítulos",
     "desc": "VA extrae los subtítulos en segundo plano (novedades y, si quieres, el backlog) para que la reproducción arranque ya con ellos",
@@ -316,7 +320,12 @@
     "defaultMaxh": "Altura máx. por defecto",
     "bitrate": "Bitrate de vídeo",
     "pgs": "Quemar subtítulos PGS (imagen)",
-    "pgsDesc": "Permite usar pistas de subtítulo de imagen (PGS): se queman directamente desde el fichero al transcodificar (misma sincronización que mpv/Plex, sin extraerlas). La reproducción es más pesada, y el precalentado las da por listas"
+    "pgsDesc": "Permite usar pistas de subtítulo de imagen (PGS): se queman directamente desde el fichero al transcodificar (misma sincronización que mpv/Plex, sin extraerlas). La reproducción es más pesada, y el precalentado las da por listas",
+    "groupSync": "Sincronizar grupos",
+    "groupSyncDesc": "Al reproducir en un grupo, el reproductor Web no arranca hasta que las pantallas externas estén bufferizando: sin esto la tele va un paso por detrás",
+    "tmdb": "Clave de TMDB",
+    "tmdbDesc": "Para las fichas de los ficheros sueltos (póster, sinopsis). Gratis en themoviedb.org → Ajustes de la cuenta → API. Vacía = sin ficha",
+    "tmdbSaved": "Guardada"
   },
   "about": {
     "title": "Acerca de",

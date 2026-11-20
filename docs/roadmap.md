@@ -39,11 +39,12 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   Montajes NFS/CIFS dentro del contenedor (SYS_ADMIN) o vía `sudo -n` en
   bare-metal; se re-montan al arrancar. Navegables desde Browse.
   Pendiente: reproducción de ficheros y canales (F2), EPG de Dispatcharr.
-- **Proveedores de metadatos** (al estilo «Metadata Providers» de MA): Plex ya
-  trae metadatos base (sinopsis, géneros, pistas), pero para trailers, fanart,
-  colecciones enriquecidas etc. hará falta un scraper externo — candidatos
-  TMDB / TVDB / IMDB (con API key del usuario). Página de ajustes para
-  activar/desactivar proveedores, y enriquecer el detalle de ítems con ellos.
+- **Proveedores de metadatos** (al estilo «Metadata Providers» de MA): TMDB en
+  marcha para ficheros sueltos (`va/metadata.py`): parseo de nombre → búsqueda
+  → ficha con póster/sinopsis en el diálogo de fichero y en la barra ampliada,
+  cacheado en KV por ruta, clave en Ajustes → Sistema. Pendiente: trailers,
+  fanart y enriquecimiento de ítems Plex (Plex ya trae sinopsis y géneros), y
+  otros proveedores (TVDB) si algún día hacen falta.
 
 ### Browse y buscador — TODO
 - **Filtros en Browse**: además de filtrar por fuentes, poder filtrar por

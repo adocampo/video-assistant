@@ -8,6 +8,10 @@ Ajustes → Sistema porque el quemado PGS encarece la reproducción.
 `groupSync` (por defecto activo): al reproducir en un grupo, el miembro Web
 no arranca hasta que las pantallas externas reportan playing/loading en HA.
 El Show tarda más en bufferizar y sin esto la tele va un paso por detrás.
+
+`tmdbApiKey`: clave de TMDB para la ficha de los ficheros sueltos (va en
+Ajustes → Sistema; gratis en themoviedb.org). Vacía = sin ficha, la UI se
+apaña con el nombre del fichero.
 """
 import json
 
@@ -17,7 +21,7 @@ from .db import KV
 from .transcode import core as tcore
 
 KEY = "setti…obal"
-DEFAULTS = {"pgsSubs": False, "groupSync": True}
+DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": ""}
 
 _cur = dict(DEFAULTS)
 
@@ -50,7 +54,10 @@ def save(db: Session, patch: dict) -> dict:
     cfg = load(db)
     for k in DEFAULTS:
         if k in patch:
-            cfg[k] = bool(patch[k])
+            # cada ajuste se guarda con el tipo de su default (bool, str…)
+            default = DEFAULTS[k]
+            val = patch[k]
+            cfg[k] = bool(val) if isinstance(default, bool) else str(val or "")
     v = json.dumps(cfg)
     r = db.get(KV, KEY)
     if r:

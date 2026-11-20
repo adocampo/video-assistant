@@ -13,7 +13,8 @@ let timer = null
 // (para poder cambiarla de reproductor) + metadatos para la barra (título,
 // línea secundaria, póster). Persistido: sobrevive a recargas de página.
 export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
-  || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0 })
+  || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0, meta: null })
+if (playCtx.meta === undefined) playCtx.meta = null
 // agrupación efímera de la barra (como MA): reproductores extra que mandamos
 // juntos con el primario. No es una entidad: no ensucia la lista de reproductores.
 if (!Array.isArray(playCtx.group)) playCtx.group = []
@@ -142,6 +143,9 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
   playCtx.subtitle = meta.subtitle || ''
   playCtx.thumb = meta.thumb || ''
   playCtx.art = meta.art || ''
+  // ficha TMDB de ficheros sueltos: la barra ampliada la pinta igual que la
+  // de Plex (que esta vez viene de la API, no del servidor de medios)
+  playCtx.meta = meta.ficha || null
   saveCtx()
   if (r.subsPending) {
     // los subs pedidos se están extrayendo: esta vez irán sin ellos
@@ -162,7 +166,8 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
 export function switchTo(playerId) {
   if (!playCtx.target) return Promise.reject(new Error('nada que reproducir'))
   return playOn(playerId, playCtx.target, playCtx.audio, playCtx.subs,
-    { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb })
+    { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb,
+      art: playCtx.art, ficha: playCtx.meta })
 }
 
 // cambiar el destino por defecto sin reproducir nada (agrupar desde la barra)

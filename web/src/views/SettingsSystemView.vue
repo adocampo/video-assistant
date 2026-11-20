@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { gsettings, loadSettings, saveSettings } from '../lib/settings'
@@ -10,6 +10,13 @@ const health = ref(null)
 const pgs = ref(false)
 const pgsBusy = ref(false)
 const gsync = ref(true)
+const tmdb = ref('')
+const tmdbOrig = ref('')
+const tmdbBusy = ref(false)
+const tmdbSaved = ref(false)
+const tmdbShow = ref(false)
+const tmdbDirty = computed(() => tmdb.value.trim() !== tmdbOrig.value)
+watch(tmdb, () => { tmdbSaved.value = false })
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
@@ -17,6 +24,7 @@ onMounted(async () => {
   await loadSettings()
   pgs.value = !!gsettings.value.pgsSubs
   gsync.value = gsettings.value.groupSync !== false
+  tmdb.value = tmdbOrig.value = gsettings.value.tmdbApiKey || ''
 })
 
 async function togglePgs() {
@@ -31,6 +39,16 @@ async function toggleGsync() {
   try { await saveSettings({ groupSync: gsync.value }) }
   catch { gsync.value = !gsync.value }
   finally { pgsBusy.value = false }
+}
+
+async function saveTmdb() {
+  tmdbBusy.value = true
+  try {
+    await saveSettings({ tmdbApiKey: tmdb.value.trim() })
+    tmdbOrig.value = tmdb.value.trim()
+    tmdbSaved.value = true
+  } catch { /* gsettings no cambiada: el botón sigue activo */ }
+  finally { tmdbBusy.value = false }
 }
 </script>
 
@@ -67,7 +85,25 @@ async function toggleGsync() {
                       :loading="pgsBusy" @update:model-value="toggleGsync" />
           </template>
         </v-list-item>
+        <v-list-item :title="t('system.tmdb')" :subtitle="t('system.tmdbDesc')">
+          <template #append>
+            <div class="tmdb-row">
+              <v-text-field v-model="tmdb" density="compact" variant="outlined"
+                            hide-details :type="tmdbShow ? 'text' : 'password'"
+                            :append-icon="tmdbShow ? 'mdi-eye-off' : 'mdi-eye'"
+                            @click:append="tmdbShow = !tmdbShow" />
+              <v-btn v-if="tmdbDirty" color="primary" variant="flat" size="small"
+                     :loading="tmdbBusy" @click="saveTmdb">{{ t('common.save') }}</v-btn>
+              <v-icon v-else-if="tmdbSaved && tmdbOrig" size="18" color="success">mdi-check-circle</v-icon>
+            </div>
+          </template>
+        </v-list-item>
       </v-list>
     </v-card>
   </div>
 </template>
+
+<style scoped>
+.tmdb-row { display: flex; align-items: center; gap: 8px; max-width: 340px; }
+.tmdb-row .v-field { min-height: 36px; }
+</style>

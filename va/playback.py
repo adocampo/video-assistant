@@ -599,9 +599,13 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
     elif "/files/" in url:
         # fichero (local/NFS/CIFS): el corte lo pone el endpoint con -ss al
         # normalizar. Si iba crudo se pasa a stream=aa — vídeo COPIADO, cero
-        # pérdida de imagen; solo el audio se re-codifica a AAC
+        # pérdida de imagen; solo el audio se re-codifica a AAC. En TS: el
+        # Show no digiere el fMP4 fragmentado (moov vacío), y el TS es lo que
+        # ya traga del proxy de toda la vida
         if "stream=" not in url:
             url += ("&" if "?" in url else "?") + "stream=aa"
+        if "fmt=" not in url:
+            url += "&fmt=ts"
         new_url = _with_start(url, position)
     else:
         # iba en directo: el aparato no sabe saltar en el fichero crudo, así

@@ -395,12 +395,15 @@ def serve_cached(key: str, request: Request):
 
 @router.get("/files/{source_id}/{path:path}")
 def serve_file(source_id: int, path: str, request: Request, stream: str = "",
-               start: float = 0, db: Session = Depends(get_session)):
+               start: float = 0, fmt: str = "mp4",
+               db: Session = Depends(get_session)):
     """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
     o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
     ?start=N (solo con stream) corta el fichero en N segundos: así el seek de
     aparatos tontos (Show) re-lanza el stream ya avanzado, igual que /transcode
-    con Plex. Sin stream no hay corte: el Range lo maneja el propio <video>."""
+    con Plex. Sin stream no hay corte: el Range lo maneja el propio <video>.
+    ?fmt=ts saca MPEG-TS en vez de fMP4: es lo que traga el Show (los
+    fragmentados con moov vacío no los digiere todo reproductor tonto)."""
     s = db.get(Source, source_id)
     if not s or s.kind not in ("local", "nfs", "cifs"):
         raise HTTPException(404, "fuente no encontrada")
@@ -417,15 +420,17 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
     if stream in ("aa", "va"):
         key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}")
         hit = remuxcache.cached(key)
-        if hit and not start:
+        if hit and not start and fmt != "ts":
             return _range_or_full(hit, request)   # remux listo: con seek
         # seek o primer arranque: ffmpeg corta con -ss; si el remux ya está
         # hecho se sirve desde él (mp4 limpio, corte instantáneo). El cacheo
         # en background siempre parte de cero, ignoremos start ahí
         remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream)))
         src = hit if hit else p
-        return _stream_ffmpeg(_frag_cmd(_norm_cmd_file(src, stream, start)),
-                              "video/mp4")
+        cmd = _norm_cmd_file(src, stream, start)
+        if fmt == "ts":
+            return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"], "video/mp2t")
+        return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
     return _range_or_full(p, request)
 
 

@@ -4,7 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
-import { refreshPlayers, defaultPlayer, playOn } from '../lib/players'
+import { refreshPlayers } from '../lib/players'
+import FileDetailDialog from '../components/FileDetailDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -47,18 +48,15 @@ async function load() {
 function childPath(name) {
   return path.value ? `${path.value}/${name}` : name
 }
+const detail = ref(null) // fichero cuya ficha se muestra
 async function goEntry(e) {
   if (e.dir) {
     router.push(`/browse/fs/${srcId.value}/${childPath(e.name)
       .split('/').map(encodeURIComponent).join('/')}`)
   } else if (e.video) {
-    const p = defaultPlayer()
-    if (!p) { toast(t('play.noPlayers')); return }
-    try {
-      const r = await playOn(p.id,
-        { kind: 'file', src_id: srcId.value, path: childPath(e.name) })
-      toast(t('play.started', { title: r.title, player: r.player }))
-    } catch (err) { toast(err.message || String(err)) }
+    // la ficha deja elegir pantalla: antes esto disparaba contra el reproductor
+    // por defecto (la pestaña) y te secuestraba la reproducción
+    detail.value = { srcId: srcId.value, path: childPath(e.name), name: e.name }
   }
 }
 function goParent() {
@@ -177,6 +175,9 @@ onUnmounted(() => {
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.empty') }}
     </div>
+
+    <FileDetailDialog :open="!!detail" :file="detail"
+                      @update:open="detail = null" />
   </div>
 </template>
 
