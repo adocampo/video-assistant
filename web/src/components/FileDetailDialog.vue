@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
+import { langName } from '../lib/langs'
 
 // Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
 // reproducción con elección de reproductor. Con la clave de TMDB sin configurar
@@ -17,9 +18,24 @@ const emit = defineEmits(['update:open'])
 const { t } = useI18n()
 const loading = ref(false)
 const meta = ref(null) // { match, parsed, configured }
+const subs = ref([])   // pistas de subtítulo del fichero
+const subLang = ref('')
 const playing = ref(false)
 const playMsg = ref('')
 const brokenPoster = ref(false)
+
+// solo texto se puede quemar (el filtro subtitles no compone PGS): las de
+// imagen salen listadas pero apagadas, para que se sepa que están ahí
+const TEXT_CODECS = ['subrip', 'ass', 'ssa', 'srt', 'webvtt', 'mov_text']
+const subItems = computed(() => [
+  { title: t('play.subOff'), value: '' },
+  ...subs.value.map((s) => ({
+    title: `${langName(s.languageTag) || s.languageTag} · ${(s.codec || '').toUpperCase()}`
+      + (s.cached ? ' ✓' : '') + (s.forced ? ` ${t('play.subForced')}` : ''),
+    value: s.id,
+    disabled: !TEXT_CODECS.includes(s.codec),
+  })),
+])
 
 const match = computed(() => meta.value?.match || null)
 const parsed = computed(() => meta.value?.parsed || null)
@@ -53,11 +69,19 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   if (!on || !f) return
   loading.value = true
   meta.value = null
+  subs.value = []
+  subLang.value = ''
   playMsg.value = ''
   brokenPoster.value = false
   try {
-    meta.value = await api.get(`/api/meta/lookup?src=${f.srcId}`
-      + `&path=${encodeURIComponent(f.path)}`)
+    const [m, s] = await Promise.all([
+      api.get(`/api/meta/lookup?src=${f.srcId}`
+        + `&path=${encodeURIComponent(f.path)}`),
+      api.get(`/api/fs/${f.srcId}/subs?path=${encodeURIComponent(f.path)}`)
+        .catch(() => ({ subs: [] })),
+    ])
+    meta.value = m
+    subs.value = s.subs || []
   } catch { meta.value = null }
   finally { loading.value = false }
 }, { immediate: true })
@@ -92,7 +116,7 @@ async function playOnPlayer(p) {
     }
     const r = await playOn(p.id,
       { kind: 'file', src_id: props.file.srcId, path: props.file.path },
-      '', '', metaArg)
+      '', subLang.value, metaArg)
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
       detail: t('play.started', { title: r.title, player: r.player }),
@@ -148,6 +172,9 @@ refreshPlayers()
           <div class="filename text-caption">{{ file.path }}</div>
 
           <div class="play-bar mt-4">
+            <v-select v-if="subs.length" v-model="subLang"
+                      :label="t('play.subTrack')" density="compact" variant="outlined"
+                      hide-details class="play-select" :items="subItems" />
             <template v-if="players.length">
               <div v-if="groupTarget" class="split-btn">
                 <v-btn color="primary" variant="flat" :loading="playing"
@@ -239,6 +266,8 @@ refreshPlayers()
   word-break: break-all;
 }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.play-select { max-width: 190px; }
+.play-select :deep(.v-field) { min-height: 40px; }
 /* botón partido estilo MA: play + chevron pegados, un solo bloque */
 .split-btn { display: inline-flex; align-items: center; height: 40px; }
 .split-btn .v-btn { border-radius: 0; min-width: 0; }

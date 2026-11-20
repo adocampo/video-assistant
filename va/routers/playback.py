@@ -326,11 +326,14 @@ def _range_or_full(p: Path, request: Request):
                                       "Content-Length": str(length)})
 
 
-def _norm_cmd_file(p: Path, mode: str, start: float = 0.0) -> list[str]:
+def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
+                   sub_file: str | None = None) -> list[str]:
     """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
     audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.).
     `start` = segundos de seek: -ss antes de -i, corte por índice (mp4/mkv
-    van instantáneos; contenedores sin índice decodifican hasta el punto)."""
+    van instantáneos; contenedores sin índice decodifican hasta el punto).
+    `sub_file` quema subtítulos de texto desde caché: obliga a va (el filtro
+    subtitles compone: no cabe stream copy)."""
     from ..transcode import core as tcore
     gpu = tcore.GPU.get("nvenc")
     maxh = 1080 if gpu else 720
@@ -341,18 +344,27 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0) -> list[str]:
         cmd += ["-hwaccel", "cuda"]
     cmd += ["-i", str(p), "-map", "0:v:0", "-map", "0:a?", "-sn"]
     if mode == "va":
-        vf = f"scale=-2:'min({maxh},ih)'"
+        vf = [f"scale=-2:'min({maxh},ih)'"]
+        if sub_file:
+            # tras -ss en la entrada los PTS salen rebasados a ~0 pero el SRT
+            # conserva sus tiempos absolutos: desplazamos la línea de tiempo
+            # para el filtro y la devolvemos justo después (como el proxy Plex)
+            if start > 0:
+                vf.append(f"setpts=PTS+{start:.3f}/TB")
+            vf += ["format=yuv420p", f"subtitles=filename={sub_file}"]
+            if start > 0:
+                vf.append(f"setpts=PTS-{start:.3f}/TB")
         if gpu:
-            cmd += ["-vf", vf, "-c:v", "h264_nvenc", "-preset", "p4",
+            cmd += ["-vf", ",".join(vf), "-c:v", "h264_nvenc", "-preset", "p4",
                     "-rc", "vbr", "-b:v", config.VB]
         else:
-            cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+            cmd += ["-vf", ",".join(vf), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
     else:
         cmd += ["-c:v", "copy"]
     return cmd + ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
 
 
-def _stream_ffmpeg(cmd: list[str], mime: str):
+def _stream_ffmpeg(cmd: list[str], mime: str, headers: dict | None = None):
     """Ejecuta ffmpeg y saca su stdout por el response (cmd debe acabar en pipe:1)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
@@ -369,7 +381,7 @@ def _stream_ffmpeg(cmd: list[str], mime: str):
             except Exception:
                 pass
 
-    return StreamingResponse(gen(), media_type=mime)
+    return StreamingResponse(gen(), media_type=mime, headers=headers or {})
 
 
 def _frag_cmd(cmd: list[str]) -> list[str]:
@@ -393,9 +405,42 @@ def serve_cached(key: str, request: Request):
     return _range_or_full(p, request)
 
 
+def _file_sub_cached(sub_id: str) -> str | None:
+    """Fichero de subtítulo en caché para un id sintético ("" si no está).
+    El id ya lleva la extensión decidida al extraer (.srt/.ass): basta mirar
+    qué hay en la caché con ese nombre."""
+    import glob
+    for x in glob.glob(os.path.join(config.CACHE_DIR, f"{sub_id}.*")):
+        if os.path.getsize(x) > 0:
+            return x
+    return None
+
+
+def _file_sub_burn(sub_id: str, p: Path):
+    """Prepara el quemado de una pista de fichero: devuelve el .srt/.ass de
+    caché o None si aún no está extraída (lanza la extracción en background
+    para que la próxima reproducción sí la tenga — nunca hacer esperar al
+    reproductor, misma política que el proxy de Plex)."""
+    hit = _file_sub_cached(sub_id)
+    if hit:
+        return hit
+    from ..preheat import _probe_subs
+    from ..transcode import core as tcore
+    try:
+        info = _probe_subs(str(p))
+    except Exception:
+        return None
+    track = next((t for t in info["subs"] if t["id"] == sub_id), None)
+    if track:
+        threading.Thread(target=tcore.extract_bg,
+                         args=(track, str(p), None, info["duration"]),
+                         daemon=True).start()
+    return None
+
+
 @router.get("/files/{source_id}/{path:path}")
 def serve_file(source_id: int, path: str, request: Request, stream: str = "",
-               start: float = 0, fmt: str = "mp4",
+               start: float = 0, fmt: str = "mp4", sub: str = "",
                db: Session = Depends(get_session)):
     """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
     o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
@@ -403,7 +448,9 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
     aparatos tontos (Show) re-lanza el stream ya avanzado, igual que /transcode
     con Plex. Sin stream no hay corte: el Range lo maneja el propio <video>.
     ?fmt=ts saca MPEG-TS en vez de fMP4: es lo que traga el Show (los
-    fragmentados con moov vacío no los digiere todo reproductor tonto)."""
+    fragmentados con moov vacío no los digiere todo reproductor tonto).
+    ?sub=id quema el subtítulo de texto cacheado de esa pista (obliga a
+    re-codificar vídeo: es un transcodificado vivo, sin caché de remux)."""
     s = db.get(Source, source_id)
     if not s or s.kind not in ("local", "nfs", "cifs"):
         raise HTTPException(404, "fuente no encontrada")
@@ -417,6 +464,14 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
         raise HTTPException(400, "ruta inválida")
     if not p.is_file():
         raise HTTPException(404, "fichero no encontrado")
+    if sub and stream in ("aa", "va"):
+        sub_file = _file_sub_burn(sub, p)
+        cmd = _norm_cmd_file(p, "va", start, sub_file=sub_file)
+        headers = {} if sub_file else {"X-Subs": "pending"}
+        if fmt == "ts":
+            return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"],
+                                  "video/mp2t", headers)
+        return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4", headers)
     if stream in ("aa", "va"):
         key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}")
         hit = remuxcache.cached(key)

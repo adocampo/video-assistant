@@ -6,7 +6,9 @@ direct-play (URL cruda de Plex/fichero/Dispatcharr) o si toca proxy
 con {url, title} → queda una PlaybackSession.
 """
 import asyncio
+import glob
 import json
+import os
 import re
 import subprocess
 import time
@@ -171,6 +173,7 @@ async def _resolve_plex(db: Session, request, target: dict,
 
 
 async def _resolve_file(db: Session, request, target: dict, player: Player,
+                        audio: str = "", subs: str = "",
                         caps: dict | None = None) -> dict:
     src = db.get(Source, int(target["src_id"]))
     if not src or src.kind not in ("local", "nfs", "cifs"):
@@ -180,17 +183,42 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         raise HTTPException(400, "ruta vacía")
     title = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     url = f"{stream_base(player, request)}/files/{src.id}/{quote(path)}"
-    # ffprobe siempre que podamos: da la duración (la barra de progreso del
-    # Show la necesita para existir) y los códecs para decidir normalización
+    # ffprobe siempre que podamos: da la duración (la barra del Show la
+    # necesita para existir) y los códecs para decidir normalización
     from pathlib import Path
     from . import fsutil
     cfg = json.loads(src.config_json or "{}")
     try:
         root = Path(cfg["path"]) if src.kind == "local" else fsutil.mount_point(src.id)
-        av = probe_av(fsutil.safe_join(root, path))
+        real = fsutil.safe_join(root, path)
+        av = probe_av(real)
     except (ValueError, OSError):
-        av = {}
+        real, av = None, {}
     dur = av.get("duration", 0.0)
+    # subtítulo pedido (id sintético "f…" o tag de idioma): quemado en vivo.
+    # Solo pistas de TEXTO: las PGS de ficheros necesitarían el sub2video del
+    # proxy y aquí no hemos venido a eso (con el precalentado activado, la
+    # extracción de texto ya corre sola en segundo plano)
+    if subs and real:
+        from .preheat import _probe_subs
+        from .transcode import core as tcore
+        try:
+            tracks = _probe_subs(str(real))["subs"]
+        except Exception:
+            tracks = []
+        tr = next((t for t in tracks if t["id"] == subs), None) or next(
+            (t for t in tracks
+             if (t.get("languageTag") or "").startswith(subs)
+             and t.get("codec") in tcore.TEXT_SUBS), None)
+        if tr and tr.get("codec") in tcore.TEXT_SUBS:
+            url += f"?stream=va&sub={tr['id']}"
+            if player.kind != "browser":
+                url += "&fmt=ts"     # el Show no digiere el fMP4 fragmentado
+            r = {"url": url, "title": title, "via": "file", "duration": dur}
+            if not any(os.path.getsize(x) > 0 for x in glob.glob(
+                    os.path.join(config.CACHE_DIR, f"{tr['id']}.*"))):
+                r["subsPending"] = True   # aún sin extraer: esta vez irán sin
+            return r
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
     # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
     if player.kind == "browser" and av:
@@ -252,7 +280,8 @@ async def resolve(db: Session, request, target: dict, player: Player,
         return await _resolve_plex(db, request, target, player, audio, subs,
                                    caps, force_proxy)
     if kind == "file":
-        return await _resolve_file(db, request, target, player, caps)
+        return await _resolve_file(db, request, target, player, audio, subs,
+                                   caps)
     if kind == "darr":
         return await _resolve_darr(db, request, target, player)
     raise HTTPException(400, f"target desconocido: {kind}")

@@ -322,6 +322,35 @@ def fs_ls(source_id: int, path: str = "",
     return {"path": path.strip("/"), "parent": parent, "entries": entries}
 
 
+@router.get("/fs/{source_id}/subs")
+def fs_subs(source_id: int, path: str,
+            user: User = Depends(require_user),
+            db: Session = Depends(get_session)):
+    """Pistas de subtítulo de un fichero (texto, y PGS si el quemado global
+    está activo) con su id sintético y si ya están extraídas en caché."""
+    s = _get_source(db, source_id)
+    if s.kind not in FS_KINDS:
+        raise HTTPException(400, "no es una fuente de ficheros")
+    try:
+        p = fsutil.safe_join(_fs_root(s), path)
+    except ValueError:
+        raise HTTPException(400, "ruta inválida")
+    if not p.is_file():
+        raise HTTPException(404, "fichero no encontrado")
+    from ..preheat import _probe_subs
+    from ..transcode import core as tcore
+    try:
+        info = _probe_subs(str(p))
+    except Exception:
+        return {"subs": []}
+    out = []
+    for t in info["subs"]:
+        d = dict(t)
+        d["cached"] = bool(tcore.sub_cached(t))
+        out.append(d)
+    return {"subs": out}
+
+
 @router.get("/meta/lookup")
 def meta_lookup(src: int, path: str,
                 user: User = Depends(require_user),
