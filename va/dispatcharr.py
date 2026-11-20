@@ -95,14 +95,23 @@ async def channel_streams(base: str, token: str, channel_id: int) -> list[dict]:
 async def get_logo(base: str, token: str, logo_id: int) -> httpx.Response:
     """Imagen del logo: el registro trae `cache_url` (caché local de
     Dispatcharr) o `url` (remota, p. ej. picons en GitHub). Se hace de proxy
-    para que el navegador no dependa del origen externo ni de su CORS."""
+    para que el navegador no dependa del origen externo ni de su CORS.
+
+    La cache_url de Dispatcharr se llena bajo demanda y responde 404
+    («Remote image temporarily unavailable») cuando el origen falla o está
+    saturado: si falla, se intenta la URL remota directa antes de rendirse.
+    El token solo viaja a Dispatcharr, nunca a terceros (GitHub…)."""
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
         meta = await _get(base, token, f"/api/channels/logos/{logo_id}/")
-        src = meta.get("cache_url") or meta.get("url")
-        if not src:
-            raise httpx.HTTPError(f"logo {logo_id} sin imagen")
-        # el token solo viaja a Dispatcharr, nunca a terceros (GitHub…)
-        hdrs = {"Authorization": f"Bearer {token}"} if src.startswith(base) else {}
-        r = await c.get(src, headers=hdrs)
-        r.raise_for_status()
-        return r
+        last: Exception | None = None
+        for src in (meta.get("cache_url"), meta.get("url")):
+            if not src:
+                continue
+            try:
+                hdrs = {"Authorization": f"Bearer {token}"} if src.startswith(base) else {}
+                r = await c.get(src, headers=hdrs)
+                r.raise_for_status()
+                return r
+            except httpx.HTTPError as e:
+                last = e
+        raise last or httpx.HTTPError(f"logo {logo_id} sin imagen")

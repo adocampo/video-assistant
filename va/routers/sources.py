@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 
 from .. import dispatcharr, fsutil
 from ..auth import require_user
+from ..config import DATA_DIR
 from ..db import Library, Source, User, get_session
 
 router = APIRouter(prefix="/api", tags=["sources"])
@@ -372,6 +373,26 @@ def meta_lookup(src: int, path: str, lang: str = "en",
 
 # --- Dispatcharr ---
 
+_LOGO_DIR = DATA_DIR / "logocache"
+
+
+def _sniff_img(b: bytes) -> str:
+    """Tipo de imagen por firma mágica: la caché en disco no guarda cabeceras."""
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:4] == b"\x00\x00\x01\x00":
+        return "image/x-icon"
+    if b[:1] == b"<":
+        return "image/svg+xml"
+    return "application/octet-stream"
+
+
 async def _darr(s: Source) -> tuple[str, str]:
     cfg = _cfg(s)
     return cfg["url"], cfg["token"]
@@ -414,6 +435,13 @@ async def darr_logo(source_id: int, logo_id: int,
                     user: User = Depends(require_user),
                     db: Session = Depends(get_session)):
     s = _get_source(db, source_id, "dispatcharr")
+    # cache permanente en VA: los picons de GitHub son lentos y Dispatcharr
+    # solo cachea bajo demanda; un 404 transitorio quedaría grabado a fuego
+    # en el navegador (lo marca como roto y no vuelve a intentarlo)
+    f = _LOGO_DIR / f"{source_id}_{logo_id}.img"
+    if f.is_file() and (b := f.read_bytes()):
+        return Response(content=b, media_type=_sniff_img(b),
+                        headers={"Cache-Control": "public, max-age=86400"})
     base, tok = await _darr(s)
     try:
         r = await dispatcharr.get_logo(base, tok, logo_id)
@@ -427,6 +455,9 @@ async def darr_logo(source_id: int, logo_id: int,
             raise HTTPException(404, "logo no disponible")
     except httpx.HTTPError:
         raise HTTPException(404, "logo no disponible")
+    if r.content:
+        _LOGO_DIR.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(r.content)
     return Response(content=r.content,
                     media_type=r.headers.get("content-type", "image/png"),
                     headers={"Cache-Control": "public, max-age=86400"})

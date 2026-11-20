@@ -78,7 +78,8 @@ async function playOnPlayer(p) {
   try {
     const r = await playOn(p.id,
       { kind: 'darr', src_id: props.srcId, channel_id: props.channel.id },
-      '', '', { title: props.channel.name, subtitle: cur.value?.title || '' })
+      '', '', { title: props.channel.name, subtitle: cur.value?.title || '',
+                thumb: logoUrl.value })
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
       detail: t('play.started', { title: r.title, player: r.player }),
