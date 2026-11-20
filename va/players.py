@@ -169,7 +169,10 @@ def player_json(p: Player) -> dict:
            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
            "darr_norm": darr_norm_of(p),
            "supports_pause": bool(cfg.get("pause_service")),
-           "supports_volume": bool(cfg.get("volume_entity"))}
+           "supports_volume": bool(cfg.get("volume_entity")),
+           # seek en externos = stop + relanzar con start= vía play_service;
+           # el navegador se maneja solo en la SPA
+           "supports_seek": p.kind != "browser" and bool(cfg.get("play_service"))}
     if p.kind == "group":
         out["members"] = cfg.get("members", [])
     return out

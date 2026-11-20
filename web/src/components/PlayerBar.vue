@@ -8,8 +8,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn, playerIcon,
-  groupInfo, aggNow,
+  players, nowPlaying, stopOn, playCtx, pauseOn, resumeOn, seekOn, playerIcon,
+  groupInfo, aggNow, refreshNow,
 } from '../lib/players'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
@@ -259,6 +259,38 @@ const extPos = computed(() => {
   const p = n.position + extra
   return extDur.value ? Math.min(p, extDur.value) : p
 })
+// --- seek externo (Show): el aparato no sabe saltar, el servidor para y
+// relanza con offset. La barra local se adelanta al destino (optimista) y el
+// servidor corrige de fondo; durante el arrastre el pulgar manda ===
+const toast = (msg) => window.dispatchEvent(new CustomEvent('va:toast', { detail: msg }))
+const extSeekPos = ref(0)
+const extDragging = ref(false)
+watch(extPos, (p) => {
+  if (!extDragging.value && p != null) extSeekPos.value = Math.round(p)
+})
+async function extSeekTo(pos) {
+  const n = extNow.value
+  if (!n || !n.supports_seek) return
+  pos = Math.max(0, Math.round(pos))
+  if (extDur.value) pos = Math.min(pos, extDur.value)
+  extSeekPos.value = pos
+  if (isWeb.value) seekTo(pos)   // con grupo: la pestaña web viaja también
+  try {
+    const r = await seekOn(n.id, pos)
+    if (r?.downgraded) toast(t('play.seekDowngrade'))
+    if (r?.errors?.length) toast(t('play.groupPartial', { errors: r.errors.join('; ') }))
+  } catch (e) {
+    toast(t('play.seekFailed', { error: e.message }))
+    refreshNow()   // el optimismo era mentira: volver a la verdad
+  }
+}
+function onExtSeekEnd(v) {
+  extDragging.value = false
+  extSeekTo(Array.isArray(v) ? v[0] : v)
+}
+function extNudge(delta) {
+  extSeekTo((extPos.value ?? 0) + delta)
+}
 // chips de audio/subs elegidos; si los subs se pidieron por id de pista
 // (número) no hay idioma que mostrar: solo la etiqueta
 const trackChips = computed(() => {
@@ -483,6 +515,19 @@ onUnmounted(() => {
             <template v-else-if="isWeb">
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
+            <template v-else-if="extNow && extDur && extPos != null && extNow.supports_seek">
+              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extSeekPos) }}</span>
+              <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
+                <v-icon size="17">mdi-rewind</v-icon>
+              </button>
+              <!-- como en Web: solo al soltar; cada seek relanza el aparato -->
+              <v-slider hide-details class="wp-seek" :min="0" :max="extDur" :step="1"
+                        v-model="extSeekPos" @start="extDragging = true" @end="onExtSeekEnd" />
+              <button class="wp-nudge" :title="t('play.seekFwd')" @click="extNudge(30)">
+                <v-icon size="17">mdi-fast-forward</v-icon>
+              </button>
+              <span class="wp-time">{{ fmt(extDur) }}</span>
+            </template>
             <template v-else-if="extNow && extDur && extPos != null">
               <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
               <v-slider hide-details class="wp-seek" :model-value="extPos"
@@ -639,7 +684,19 @@ onUnmounted(() => {
         </template>
       </div>
       <div class="wp-fs-ctrls">
-        <div v-if="extNow && extDur && extPos != null" class="wp-fs-row">
+        <div v-if="extNow && extDur && extPos != null && extNow.supports_seek" class="wp-fs-row">
+          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extSeekPos) }}</span>
+          <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
+            <v-icon size="20">mdi-rewind</v-icon>
+          </button>
+          <v-slider hide-details class="wp-seek" :min="0" :max="extDur" :step="1"
+                    v-model="extSeekPos" @start="extDragging = true" @end="onExtSeekEnd" />
+          <button class="wp-nudge" :title="t('play.seekFwd')" @click="extNudge(30)">
+            <v-icon size="20">mdi-fast-forward</v-icon>
+          </button>
+          <span class="wp-time">{{ fmt(extDur) }}</span>
+        </div>
+        <div v-else-if="extNow && extDur && extPos != null" class="wp-fs-row">
           <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
           <v-slider hide-details class="wp-seek" :model-value="extPos"
                     :max="extDur" disabled color="grey" />
@@ -873,6 +930,18 @@ onUnmounted(() => {
   padding: 6px;
   border-radius: 50%;
 }
+/* ±30 s junto a la barra de seek externa: más discreto que los skips */
+.wp-nudge {
+  background: none;
+  border: none;
+  color: #bdbdbd;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 50%;
+}
+.wp-nudge:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
 .wp-ctl:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 .wp-ctl:disabled { color: #5a5a5a; cursor: default; }
 

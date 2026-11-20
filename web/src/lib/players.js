@@ -59,6 +59,7 @@ export function aggNow(ids) {
     state: playing ? 'playing' : paused ? 'paused' : '',
     playing, paused,
     supports_pause: es.some((e) => e.supports_pause),
+    supports_seek: es.some((e) => e.supports_seek),
     supports_volume: es.some((e) => e.supports_volume),
     volume: vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : null,
     members: es.map((e) => e.name) }
@@ -216,6 +217,27 @@ export async function resumeOn(playerId) {
   try {
     return await api.post('/api/play/resume',
       { player_id: playerId, members: withMembers(playerId) })
+  } finally { refreshNow() }
+}
+
+// Seek en reproductores tontos (el Show): el servidor para y relanza con
+// offset. Optimista: la barra salta al destino mientras el proxy arranca;
+// la posición estimada de cada miembro viaja con ella o el sondeo la
+// devolvería al punto viejo.
+export async function seekOn(playerId, position) {
+  const ids = new Set([playerId, ...withMembers(playerId)])
+  if (playerId === playCtx.playerId) for (const i of groupInfo().ids) ids.add(i)
+  for (const id of ids) {
+    const n = nowPlaying.value.find((x) => x.id === id)
+    if (n && n.position != null) {
+      n.position = Math.round(position)
+      n._posTs = Date.now()
+    }
+  }
+  try {
+    return await api.post('/api/play/seek',
+      { player_id: playerId, position: Math.round(position),
+        members: withMembers(playerId) })
   } finally { refreshNow() }
 }
 

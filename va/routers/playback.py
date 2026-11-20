@@ -163,6 +163,20 @@ async def resume(payload: StopIn, user: User = Depends(require_user),
     return await playback.resume(db, payload.player_id, payload.members)
 
 
+class SeekIn(BaseModel):
+    player_id: int
+    position: int             # segundos desde el principio del ítem
+    members: list[int] = []   # idem
+
+
+@api.post("/play/seek")
+async def seek(payload: SeekIn, request: Request,
+               user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    return await playback.seek(db, request, payload.player_id,
+                               payload.position, payload.members)
+
+
 class VolumeIn(BaseModel):
     player_id: int
     level: float

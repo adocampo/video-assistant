@@ -94,15 +94,15 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   nivel real se lee del speaker (`volume_state`, el master no lo reporta).
   Mute nativo no lo expone → el botón de mute queda solo para el reproductor
   Web. Slider en el popup de volumen de la barra, enviado al soltar.
-- **Seek en el Show**: TECHO5 no lo soporta todavía (`docs/video.md`: *«Seeking
-  doesn't, yet»*) y el reproductor no reporta posición. Plan cuando toque:
-  - Parámetro `start=` en el proxy (ffmpeg con `-ss` **antes** de `-i`: seek
-    rápido por índice) — cunde doble: es lo que pide F3 para el «seguir viendo».
-  - Seek en VA = stop + relanzar con offset; **posición estimada** en la web
-    (reloj de tiempo en estado `playing`, descontando `paused` — polling del
-    sensor), botones ±30 s y barra de progreso aproximada.
-  - Solo viable por proxy: si el ítem iba en direct-play, el primer seek lo
-    cambia a proxy (avisando de la pérdida de calidad).
+- ✅ **Seek en el Show** (2026-11-20): `POST /api/play/seek` = stop + relanzar
+  la misma URL con `start=` del proxy (el aparato no sabe saltar dentro del
+  stream). La posición estimada gana ventana de gracia: el "loading" del
+  relanzamiento ya no la cuele a 0. Barra arrastrable + botones ±30 s en la
+  barra y en la pantalla completa externa; con grupo viaja a los miembros
+  externos (y a la pestaña web si la hay). Si el ítem iba en directo, el
+  primer seek re-resuelve forzando proxy y avisa del cambio de calidad.
+  Excluidos: TV en directo y ficheros en directo (el salto solo lo da el
+  proxy, y el proxy solo habla Plex).
 
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.

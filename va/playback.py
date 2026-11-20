@@ -7,6 +7,7 @@ con {url, title} → queda una PlaybackSession.
 """
 import asyncio
 import json
+import re
 import subprocess
 import time
 import uuid
@@ -73,7 +74,8 @@ def stream_base(player, request) -> str:
 
 async def _resolve_plex(db: Session, request, target: dict,
                         player: Player, audio: str, subs: str,
-                        caps: dict | None = None) -> dict:
+                        caps: dict | None = None,
+                        force_proxy: bool = False) -> dict:
     lib = db.get(Library, int(target["lib_id"]))
     if not lib:
         raise HTTPException(404, "librería no encontrada")
@@ -87,8 +89,10 @@ async def _resolve_plex(db: Session, request, target: dict,
     if not medias:
         raise HTTPException(404, "el ítem no tiene medios")
     # como el script HA: con audio/subs pedidos siempre proxy; si no, directo
-    # si el perfil lo admite, si no proxy con el primer media
-    want_proxy = bool(audio or subs) or not players.can_direct_play(player, medias[0])
+    # si el perfil lo admite, si no proxy con el primer media. force_proxy lo
+    # usa el seek sobre un ítem que estaba en directo (el aparato no sabe
+    # saltar dentro del fichero: el salto lo da el proxy con start=)
+    want_proxy = force_proxy or bool(audio or subs) or not players.can_direct_play(player, medias[0])
     media = medias[0]
     part = (media.get("parts") or [{}])[0]
     key = part.get("key") or f"/library/parts/{part.get('id')}/file.{part.get('container', 'mkv')}"
@@ -242,10 +246,11 @@ async def _resolve_darr(db: Session, request, target: dict,
 
 async def resolve(db: Session, request, target: dict, player: Player,
                   audio: str = "", subs: str = "",
-                  caps: dict | None = None) -> dict:
+                  caps: dict | None = None, force_proxy: bool = False) -> dict:
     kind = target.get("kind")
     if kind == "plex":
-        return await _resolve_plex(db, request, target, player, audio, subs, caps)
+        return await _resolve_plex(db, request, target, player, audio, subs,
+                                   caps, force_proxy)
     if kind == "file":
         return await _resolve_file(db, request, target, player, caps)
     if kind == "darr":
@@ -523,7 +528,12 @@ _pos: dict[int, dict] = {}
 def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
     now = time.time()
     e = _pos.get(player_id)
-    if state in ("idle", "asking", "loading", "") or not e or e.get("title") != title:
+    # un seek relanza el vídeo y el sensor pasa por "loading": si lo tratáramos
+    # como arranque nuevo la barra caería a 0 en cada salto. La ventana de
+    # gracia (prime_pos) dice "esto sigue siendo la misma reproducción"
+    seek_grace = bool(e) and (now - e.get("seek_ts", 0)) < 30
+    if (state in ("idle", "asking", "") or not e or e.get("title") != title
+            or (state == "loading" and not seek_grace)):
         e = {"title": title, "accum": 0.0}          # ítem nuevo o parado: a cero
     else:
         if e.get("state") in ("playing", "buffering"):
@@ -532,6 +542,105 @@ def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
     e["ts"] = now
     _pos[player_id] = e
     return round(e["accum"]) if state in ("playing", "buffering", "paused") else None
+
+
+def prime_pos(player_id: int, title: str, pos: float) -> None:
+    """Tras un seek el reloj estimado debe arrancar del punto nuevo, no de
+    cero: se planta aquí con la ventana de gracia del relanzamiento."""
+    now = time.time()
+    _pos[player_id] = {"title": title, "accum": float(pos),
+                       "state": "playing", "ts": now, "seek_ts": now}
+
+
+def _target_from_ref(item_ref: str) -> dict | None:
+    """Target guardado por play() en claro dentro de item_ref ("plex:{...}")."""
+    import ast
+    _, _, rest = item_ref.partition(":")
+    try:
+        t = ast.literal_eval(rest)
+    except (ValueError, SyntaxError):
+        return None
+    return t if isinstance(t, dict) else None
+
+
+def _with_start(url: str, position: int) -> str:
+    """URL de proxy con start= fijado (se quita el de un seek anterior)."""
+    return re.sub(r"[&?]start=[^&]*", "", url) + f"&start={position}"
+
+
+async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
+    """Seek en un reproductor externo; devuelve si hubo que cambiar de
+    directo a proxy. El aparato no puede saltar dentro del stream: se para y
+    se relanza la misma URL con start= (el proxy mata la sesión ffmpeg vieja
+    al nacer la nueva — misma clave, core.start_session)."""
+    s = db.exec(select(PlaybackSession).where(
+        PlaybackSession.player_id == m.id,
+        PlaybackSession.state == "playing").order_by(
+        PlaybackSession.id.desc())).first()
+    if not s:
+        raise HTTPException(400, "nada en reproducción")
+    url = s.stream_url or ""
+    if "/play/darr" in url:
+        raise HTTPException(400, "la TV en directo no se puede buscar")
+    downgraded = False
+    if "/transcode" in url:
+        new_url = _with_start(url, position)
+    else:
+        # iba en directo: el aparato no sabe saltar en el fichero crudo, así
+        # que el primer seek re-resuelve forzando proxy (baja algo la calidad)
+        target = _target_from_ref(s.item_ref)
+        if not target or target.get("kind") != "plex":
+            raise HTTPException(400, "esta fuente no admite seek en este aparato")
+        r = await resolve(db, request, target, m, "", "", None, force_proxy=True)
+        new_url = _with_start(r["url"], position)
+        downgraded = True
+    cfg = players.config_of(m)
+    if cfg.get("stop_service"):
+        domain, service = _split_service(cfg["stop_service"])
+        await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+    domain, service = _split_service(cfg.get("play_service", ""))
+    await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
+                          {"url": new_url, "title": s.title})
+    s.stream_url = new_url
+    s.position_s = position
+    db.add(s)
+    db.commit()
+    prime_pos(m.id, s.title, position)
+    return downgraded
+
+
+async def seek(db: Session, request, player_id: int, position: int,
+               members: list[int] | None = None) -> dict:
+    """Seek en reproductores tontos (el Show): stop + relanzar con offset.
+    En grupos se propaga a los miembros externos (cada uno con su URL); el
+    navegador se mueve solo desde la SPA. El {downgraded} avisa de los que
+    iban en directo y ahora van por proxy."""
+    player = db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "reproductor no encontrado")
+    targets = [m for m in targets_of(db, player, members) if m.kind != "browser"]
+    if not targets:
+        raise HTTPException(400, f"{player.name} no admite seek")
+    if not (config.HA_URL and config.HA_TOKEN):
+        raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    position = max(0, int(position))
+    errs: list[str] = []
+    downgraded = False
+    for m in targets:
+        try:
+            downgraded = await _seek_one(db, request, m, position) or downgraded
+        except HTTPException as e:
+            errs.append(f"{m.name}: {e.detail}")
+        except ha.HAError as e:
+            errs.append(f"{m.name}: {e}")
+    if len(errs) == len(targets):
+        raise HTTPException(502, "no se pudo buscar: " + "; ".join(errs))
+    out = {"ok": True, "player": player.name, "position": position}
+    if downgraded:
+        out["downgraded"] = True
+    if errs:
+        out["errors"] = errs
+    return out
 
 
 async def now_playing(db: Session) -> list[dict]:
@@ -594,6 +703,7 @@ async def now_playing(db: Session) -> list[dict]:
                               if m.get("position") is not None), None)
         e["duration"] = next((m["duration"] for m in mem if m.get("duration")), None)
         e["supports_pause"] = any(m["supports_pause"] for m in mem)
+        e["supports_seek"] = any(m.get("supports_seek") for m in mem)
         e["supports_volume"] = any(m["supports_volume"] for m in mem)
         e["volume"] = next((m["volume"] for m in mem if m.get("volume") is not None), None)
         e["members"] = [m["name"] for m in mem]
