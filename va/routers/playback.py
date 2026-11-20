@@ -485,6 +485,45 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             except Exception:
                 return
 
+    # Relleno nulo MPEG-TS (PID 0x1FFF): hay canales de Dispatcharr que tardan
+    # 20 s o más en producir el primer byte. Si el relay no responde con datos
+    # hasta que el upstream arranca, el Show (que hace play_video y espera la
+    # cabecera del HTTP) se rinde antes y nunca reproduce. Con nulos intercalados
+    # la respuesta y el TS empiezan al instante; el sintonizador del Show ignora
+    # el PID nulo y engancha el programa cuando llega.
+    NULL_TS = bytes.fromhex("471fff10") + b"\x10" * 184  # 7 packets = 1316 B
+
+    async def pad(inner, max_wait=180.0):
+        """Yielda `inner`; mientras no produzca, emite nulos cada ~150 ms.
+        Tras `max_wait` s sin datos deja de emitir (el Show da error en vez
+        de esperar eternamente)."""
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def feed():
+            try:
+                async for chunk in inner:
+                    queue.put_nowait(chunk)
+            finally:
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(feed())
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), 0.15)
+                except asyncio.TimeoutError:
+                    if loop.time() - t0 > max_wait:
+                        return
+                    yield NULL_TS
+                    continue
+                if item is None:
+                    return
+                yield item
+        finally:
+            task.cancel()
+
     if aa:
         try:
             norm = players_mod.clean_darr_norm({"vh": vh, "vb": vb,
@@ -517,10 +556,12 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
 
         task = asyncio.create_task(pump())
 
-        def gen_aa():
+        async def gen_aa():
             try:
                 while True:
-                    chunk = proc.stdout.read(1 << 16)
+                    # lectura en hilo: gen_aa la consume pad() con `async for`
+                    # dentro del event loop, y proc.stdout.read es bloqueante
+                    chunk = await asyncio.to_thread(proc.stdout.read, 1 << 16)
                     if not chunk:
                         break
                     yield chunk
@@ -531,7 +572,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 except Exception:
                     pass
 
-        return StreamingResponse(gen_aa(), media_type="video/mp2t")
+        return StreamingResponse(pad(gen_aa()), media_type="video/mp2t")
 
     async def pipe():
         # el JWT puede haber caducado con el reproductor mirando: open_ts
@@ -540,4 +581,4 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             async for chunk in open_ts(c):
                 yield chunk
 
-    return StreamingResponse(pipe(), media_type="video/mp2t")
+    return StreamingResponse(pad(pipe()), media_type="video/mp2t")
