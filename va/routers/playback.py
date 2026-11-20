@@ -326,13 +326,17 @@ def _range_or_full(p: Path, request: Request):
                                       "Content-Length": str(length)})
 
 
-def _norm_cmd_file(p: Path, mode: str) -> list[str]:
+def _norm_cmd_file(p: Path, mode: str, start: float = 0.0) -> list[str]:
     """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
-    audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.)."""
+    audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.).
+    `start` = segundos de seek: -ss antes de -i, corte por índice (mp4/mkv
+    van instantáneos; contenedores sin índice decodifican hasta el punto)."""
     from ..transcode import core as tcore
     gpu = tcore.GPU.get("nvenc")
     maxh = 1080 if gpu else 720
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
     if mode == "va" and gpu:
         cmd += ["-hwaccel", "cuda"]
     cmd += ["-i", str(p), "-map", "0:v:0", "-map", "0:a?", "-sn"]
@@ -391,9 +395,12 @@ def serve_cached(key: str, request: Request):
 
 @router.get("/files/{source_id}/{path:path}")
 def serve_file(source_id: int, path: str, request: Request, stream: str = "",
-               db: Session = Depends(get_session)):
+               start: float = 0, db: Session = Depends(get_session)):
     """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
-    o normalizado (?stream=aa|va) para navegadores sin el códec de turno."""
+    o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
+    ?start=N (solo con stream) corta el fichero en N segundos: así el seek de
+    aparatos tontos (Show) re-lanza el stream ya avanzado, igual que /transcode
+    con Plex. Sin stream no hay corte: el Range lo maneja el propio <video>."""
     s = db.get(Source, source_id)
     if not s or s.kind not in ("local", "nfs", "cifs"):
         raise HTTPException(404, "fuente no encontrada")
@@ -410,10 +417,15 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
     if stream in ("aa", "va"):
         key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}")
         hit = remuxcache.cached(key)
-        if hit:
+        if hit and not start:
             return _range_or_full(hit, request)   # remux listo: con seek
+        # seek o primer arranque: ffmpeg corta con -ss; si el remux ya está
+        # hecho se sirve desde él (mp4 limpio, corte instantáneo). El cacheo
+        # en background siempre parte de cero, ignoremos start ahí
         remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream)))
-        return _stream_ffmpeg(_frag_cmd(_norm_cmd_file(p, stream)), "video/mp4")
+        src = hit if hit else p
+        return _stream_ffmpeg(_frag_cmd(_norm_cmd_file(src, stream, start)),
+                              "video/mp4")
     return _range_or_full(p, request)
 
 

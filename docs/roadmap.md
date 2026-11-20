@@ -101,8 +101,12 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   barra y en la pantalla completa externa; con grupo viaja a los miembros
   externos (y a la pestaña web si la hay). Si el ítem iba en directo, el
   primer seek re-resuelve forzando proxy y avisa del cambio de calidad.
-  Excluidos: TV en directo y ficheros en directo (el salto solo lo da el
-  proxy, y el proxy solo habla Plex).
+  Ficheros locales/NFS/CIFS: seek vía `/files/?stream=aa&start=N` (el
+  endpoint corta con `-ss` antes de `-i`: vídeo copiado, audio a AAC; el
+  corte cae en el keyframe previo más cercano, como todo stream copy).
+  Excluida: TV en directo (nada que buscar en un stream vivo). El proxy
+  sigue hablando solo Plex/Jellyfin-por-venir porque necesita su metadata
+  para elegir pistas; los ficheros no la necesitan.
 
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.

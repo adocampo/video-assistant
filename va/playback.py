@@ -180,29 +180,29 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         raise HTTPException(400, "ruta vacía")
     title = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     url = f"{stream_base(player, request)}/files/{src.id}/{quote(path)}"
-    dur = 0.0
+    # ffprobe siempre que podamos: da la duración (la barra de progreso del
+    # Show la necesita para existir) y los códecs para decidir normalización
+    from pathlib import Path
+    from . import fsutil
+    cfg = json.loads(src.config_json or "{}")
+    try:
+        root = Path(cfg["path"]) if src.kind == "local" else fsutil.mount_point(src.id)
+        av = probe_av(fsutil.safe_join(root, path))
+    except (ValueError, OSError):
+        av = {}
+    dur = av.get("duration", 0.0)
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
     # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
-    if player.kind == "browser":
-        from pathlib import Path
-        from . import fsutil
-        cfg = json.loads(src.config_json or "{}")
-        try:
-            root = Path(cfg["path"]) if src.kind == "local" else fsutil.mount_point(src.id)
-            av = probe_av(fsutil.safe_join(root, path))
-        except (ValueError, OSError):
-            av = {}
-        dur = av.get("duration", 0.0)
-        if av:
-            safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
-            safe_a = set((caps or {}).get("audio") or []) or BROWSER_SAFE_AUDIO
-            v_bad = bool(av.get("video")) and av["video"] not in safe_v
-            a_bad = any(a not in safe_a for a in av.get("audio", []))
-            mode = "va" if v_bad else ("aa" if a_bad else "")
-            if mode:
-                url += f"?stream={mode}"
-                return {"url": url, "title": title, "via": "file", "duration": dur,
-                        "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}")}
+    if player.kind == "browser" and av:
+        safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
+        safe_a = set((caps or {}).get("audio") or []) or BROWSER_SAFE_AUDIO
+        v_bad = bool(av.get("video")) and av["video"] not in safe_v
+        a_bad = any(a not in safe_a for a in av.get("audio", []))
+        mode = "va" if v_bad else ("aa" if a_bad else "")
+        if mode:
+            url += f"?stream={mode}"
+            return {"url": url, "title": title, "via": "file", "duration": dur,
+                    "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}")}
     return {"url": url, "title": title, "via": "file", "duration": dur}
 
 
@@ -573,8 +573,10 @@ def _target_from_ref(item_ref: str) -> dict | None:
 
 
 def _with_start(url: str, position: int) -> str:
-    """URL de proxy con start= fijado (se quita el de un seek anterior)."""
-    return re.sub(r"[&?]start=[^&]*", "", url) + f"&start={position}"
+    """URL con start= fijado (se quita el de un seek anterior); vale también
+    para URLs que no traían query (los /files/ crudos)."""
+    url = re.sub(r"[&?]start=[^&]*", "", url)
+    return url + f"{'&' if '?' in url else '?'}start={position}"
 
 
 async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
@@ -593,6 +595,13 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
         raise HTTPException(400, "la TV en directo no se puede buscar")
     downgraded = False
     if "/transcode" in url:
+        new_url = _with_start(url, position)
+    elif "/files/" in url:
+        # fichero (local/NFS/CIFS): el corte lo pone el endpoint con -ss al
+        # normalizar. Si iba crudo se pasa a stream=aa — vídeo COPIADO, cero
+        # pérdida de imagen; solo el audio se re-codifica a AAC
+        if "stream=" not in url:
+            url += ("&" if "?" in url else "?") + "stream=aa"
         new_url = _with_start(url, position)
     else:
         # iba en directo: el aparato no sabe saltar en el fichero crudo, así
