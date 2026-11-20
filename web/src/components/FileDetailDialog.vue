@@ -87,6 +87,7 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   subLang.value = ''
   audioLang.value = ''
   playMsg.value = ''
+  subPrep.value = -1
   brokenPoster.value = false
   try {
     const [m, s] = await Promise.all([
@@ -114,10 +115,43 @@ const groupTarget = computed(() => {
   return extra ? { primary, label: `${primary.name} +${extra}` } : null
 })
 
+// Deja los subs en caché antes de reproducir: la extracción es una lectura
+// completa del fichero (minuto largo por red), así que mostramos progreso y
+// esperamos. true = listos; false = cancelado o falló (se reproduce sin ellos)
+const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
+let cancelPrep = false
+async function prepareSubs() {
+  const pr = await api.post('/api/subs/prepare', {
+    src: props.file.srcId, path: props.file.path, subs: subLang.value,
+  })
+  if (pr.ready) return true
+  subPrep.value = 0
+  cancelPrep = false
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000))
+    if (cancelPrep) return false
+    let s
+    try {
+      s = await api.get(`/api/subs/status/${pr.job}`)
+    } catch { return true }   // si VA reinició, adelante sin esperar más
+    subPrep.value = s.pct || 0
+    if (s.state === 'ready') return true
+    if (s.state === 'error') return false
+  }
+}
+
 async function playOnPlayer(p) {
   playing.value = true
   playMsg.value = ''
   try {
+    // pista pedida y aún sin extraer: mejor esperar con progreso que
+    // reproducir en seco (la extracción es una lectura completa del fichero)
+    let subsWarn = false
+    const tr = subs.value.find((s) => s.id === subLang.value)
+    if (subLang.value && tr && !tr.cached) {
+      if (!(await prepareSubs())) subsWarn = true
+      else tr.cached = true
+    }
     const m = match.value
     const metaArg = {
       title: title.value,
@@ -135,12 +169,14 @@ async function playOnPlayer(p) {
       audioLang.value, subLang.value, metaArg)
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
-      detail: t('play.started', { title: r.title, player: r.player }),
+      detail: subsWarn ? t('play.subsFailed')
+        : t('play.started', { title: r.title, player: r.player }),
     }))
   } catch (e) {
     playMsg.value = e.message || String(e)
   } finally {
     playing.value = false
+    subPrep.value = -1
   }
 }
 
@@ -239,6 +275,15 @@ refreshPlayers()
             <span v-else class="text-caption text-medium-emphasis">
               {{ t('play.noPlayers') }}
             </span>
+          </div>
+          <div v-if="subPrep >= 0" class="mt-2">
+            <div class="text-caption text-medium-emphasis">
+              {{ t('play.subsPreparing', { pct: subPrep }) }}
+            </div>
+            <v-progress-linear :model-value="subPrep" height="6" rounded
+                               color="primary" class="mt-1" />
+            <v-btn size="x-small" variant="text" class="mt-1"
+                   @click="cancelPrep = true">{{ t('play.subsSkip') }}</v-btn>
           </div>
           <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
         </div>

@@ -197,9 +197,56 @@ async def now(user: User = Depends(require_user),
 
 
 class SubsPrepareIn(BaseModel):
-    lib_id: int
-    rating_key: str
+    lib_id: int | None = None
+    rating_key: str | None = None
+    src: int | None = None
+    path: str | None = None
     subs: str
+
+
+def _prepare_file_subs(db: Session, payload) -> dict:
+    """Preparación de subtítulos de fichero suelto: la extracción es una
+    lectura completa (minuto largo por red), así que el diálogo muestra
+    progreso y espera en vez de reproducir en seco. Mismos {ready}/{job}."""
+    from .. import fsutil
+    from ..preheat import _probe_subs
+    from ..transcode import core as tcore
+    s = db.get(Source, payload.src)
+    if not s or s.kind not in ("local", "nfs", "cifs"):
+        raise HTTPException(404, "fuente no encontrada")
+    cfg = json.loads(s.config_json or "{}")
+    root = Path(cfg["path"]) if s.kind == "local" else fsutil.mount_point(s.id)
+    try:
+        p = fsutil.safe_join(root, payload.path)
+    except ValueError:
+        raise HTTPException(400, "ruta inválida")
+    if not p.is_file():
+        raise HTTPException(404, "fichero no encontrado")
+    try:
+        info = _probe_subs(str(p))
+    except Exception:
+        return {"ready": True}          # sin pistas de texto: a reproducir
+    want = payload.subs
+    text = [t for t in info["subs"] if t.get("codec") in tcore.TEXT_SUBS]
+    tr = next((t for t in text if t["id"] == want), None)
+    if not tr:
+        lang = [t for t in text if (t.get("languageTag") or "").startswith(want)]
+        lang.sort(key=lambda t: bool(t.get("forced")))
+        tr = lang[0] if lang else None
+    if not tr:
+        return {"ready": True}
+    min_cues = max(2, int(info["duration"]) // 120)
+    h = tcore.sub_cached(tr)
+    if h and tcore.sub_cue_count(h) >= min_cues:
+        return {"ready": True}
+    key = tcore.sub_job_key(f"file:{payload.src}:{payload.path}", want)
+    job = tcore.sub_jobs.get(key)
+    if not (job and job["state"] == "running"):
+        job = tcore.register_sub_job(key)
+        threading.Thread(target=tcore.subs_prepare_bg,
+                         args=([tr], str(p), min_cues, job, info["duration"]),
+                         daemon=True).start()
+    return {"ready": False, "job": key}
 
 
 @api.post("/subs/prepare")
@@ -208,8 +255,14 @@ async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user
     """Calienta la caché de subtítulos antes de reproducir: la extracción es
     una lectura completa del fichero (lento la primera vez), así que el
     frontend muestra progreso y espera con esto en vez de arrancar sin subs.
-    Devuelve {ready} o {ready: false, job} para consultar /subs/status/{job}."""
+    Devuelve {ready} o {ready: false, job} para consultar /subs/status/{job}.
+    Con {src, path} es un fichero suelto; con {lib_id, rating_key}, un ítem
+    de Plex."""
     from ..transcode import core as tcore
+    if payload.src is not None and payload.path:
+        return _prepare_file_subs(db, payload)
+    if not (payload.lib_id and payload.rating_key):
+        raise HTTPException(400, "lib_id+rating_key o src+path")
     lib = db.get(Library, payload.lib_id)
     if not lib:
         raise HTTPException(404, "librería no encontrada")
