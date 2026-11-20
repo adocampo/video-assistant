@@ -232,6 +232,11 @@ export async function seekOn(playerId, position) {
     if (n && n.position != null) {
       n.position = Math.round(position)
       n._posTs = Date.now()
+      // el aparato pasará por loading unos segundos: pintamos buffering ya
+      // para que la barra no colapse antes del primer sondeo
+      n.state = 'buffering'
+      n.playing = true
+      n.paused = false
     }
   }
   try {

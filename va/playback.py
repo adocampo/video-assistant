@@ -552,6 +552,13 @@ def prime_pos(player_id: int, title: str, pos: float) -> None:
                        "state": "playing", "ts": now, "seek_ts": now}
 
 
+def _seek_grace(player_id: int) -> bool:
+    """True los segundos siguientes a un seek: el aparato está re-bufferizando,
+    no parado — la web no debe colapsar a «nada en reproducción» mientras."""
+    e = _pos.get(player_id)
+    return bool(e) and (time.time() - e.get("seek_ts", 0)) < 20
+
+
 def _target_from_ref(item_ref: str) -> dict | None:
     """Target guardado por play() en claro dentro de item_ref ("plex:{...}")."""
     import ast
@@ -665,17 +672,27 @@ async def now_playing(db: Session) -> list[dict]:
         title = states.get(cfg.get("title_sensor", ""), "")
         error = states.get(cfg.get("error_sensor", ""), "")
         vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
+        # sesión viva del reproductor (la dejó play()): manda duración y da
+        # sentido a la gracia del seek
+        live = None
+        if cfg.get("state_sensor"):
+            live = db.exec(select(PlaybackSession).where(
+                PlaybackSession.player_id == p.id,
+                PlaybackSession.state == "playing").order_by(
+                PlaybackSession.id.desc())).first()
+        # tras un seek el aparato pasa por loading/asking/idle unos segundos:
+        # con sesión viva y dentro de la gracia se pinta como "buffering" —
+        # está reproduciendo, solo está re-bufferizando el relanzamiento
+        if (live and state not in ("playing", "paused", "buffering")
+                and _seek_grace(p.id)):
+            state = "buffering"
         pos = _estimate_pos(p.id, state, title) if cfg.get("state_sensor") else None
         # duración del ítem en reproducción: la sabe la sesión viva (la dejó
         # play()); así la barra funciona aunque quien reproduce esté en otro
         # sitio (voz, otro navegador, un curl…)
         dur = 0
         if state in ("playing", "paused", "buffering", "loading"):
-            s = db.exec(select(PlaybackSession).where(
-                PlaybackSession.player_id == p.id,
-                PlaybackSession.state == "playing").order_by(
-                PlaybackSession.id.desc())).first()
-            dur = s.duration_s if s else 0
+            dur = live.duration_s if live else 0
         e = {**players.player_json(p),
              "ha_connected": bool(states),
              "state": state, "title": title, "error": error,
