@@ -60,6 +60,7 @@ export function attachVideo(el) {
 }
 
 function destroyTs() {
+  stopStallWatch()
   if (!tsPlayer) return
   try { tsPlayer.pause(); tsPlayer.unload(); tsPlayer.detachMediaElement(); tsPlayer.destroy() } catch { /* ya muerto */ }
   tsPlayer = null
@@ -94,6 +95,44 @@ function watchCache(key) {
 
 let tsUrl = ''
 let tsRetried = false
+let stallTimer = null    // watchdog de congelación del directo
+let stallSeen = -1
+let stallStrikes = 0
+let stallRebuilds = 0
+
+function stopStallWatch() {
+  if (stallTimer) { clearInterval(stallTimer); stallTimer = null }
+}
+
+// mpegts.js a veces se atasca en TS directo y no avisa: el transmuxer (más
+// con worker) deja de volcar a MSE y la imagen se queda helada con la
+// conexión viva. Si habiendo datos y reproducción en marcha el reloj no
+// avanza ~6 s, se reconstruye el player: la nueva entrada cae en un
+// keyframe y engancha. Tras varias reconstrucciones se declara el error.
+function startStallWatch() {
+  stopStallWatch()
+  stallSeen = -1
+  stallStrikes = 0
+  stallTimer = setInterval(() => {
+    if (!video || !tsPlayer || video.paused || video.ended
+        || video.readyState < 2 || !video.buffered.length) {
+      stallSeen = -1
+      stallStrikes = 0
+      return
+    }
+    const t = video.currentTime || 0
+    if (stallSeen >= 0 && t < stallSeen + 0.5) {
+      if (++stallStrikes < 3) return
+      if (++stallRebuilds > 4) { webPlayer.error = 'ts'; return }
+      stallStrikes = 0
+      destroyTs()          // también apaga este timer
+      createTs(tsUrl, true)
+      return
+    }
+    stallStrikes = 0
+    stallSeen = t
+  }, 2000)
+}
 
 function createTs(url, autoplay = true) {
   tsUrl = url
@@ -101,7 +140,7 @@ function createTs(url, autoplay = true) {
   // perseguir el borde del directo provoca microcortes y saltos
   tsPlayer = mpegts.createPlayer(
     { type: 'mpegts', isLive: true, url },
-    { enableWorker: true, lazyLoadMaxDuration: 60 })
+    { enableWorker: true, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true })
   const me = tsPlayer
   tsPlayer.on(mpegts.Events.ERROR, () => {
     // un player abortado por un seek nuevo también lanza NetworkError al
@@ -125,6 +164,7 @@ function createTs(url, autoplay = true) {
   tsPlayer.attachMediaElement(video)
   tsPlayer.load()
   if (autoplay) tsPlayer.play()
+  startStallWatch()
 }
 
 export function playWeb(url, title, via, duration = 0, cacheKey = '') {
@@ -137,6 +177,7 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
   webPlayer.currentTime = 0
   webPlayer.duration = duration || 0
   tsRetried = false
+  stallRebuilds = 0
   // el TS del proxy y el fMP4 normalizado de /files/ son "directos" para el
   // navegador pero viven en vivo: seek = reiniciar el stream en el punto
   // pedido (start= en el servidor). Los ficheros crudos se seekan nativos
