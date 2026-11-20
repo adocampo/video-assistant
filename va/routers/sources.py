@@ -357,14 +357,15 @@ def fs_tracks(source_id: int, path: str,
 
 
 @router.get("/meta/lookup")
-def meta_lookup(src: int, path: str,
+def meta_lookup(src: int, path: str, lang: str = "en",
                 user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Ficha de un fichero suelto (TMDB por nombre). cacheado; sin API key
-    devuelve match:null y la UI se apaña con el nombre del fichero."""
+    """Ficha de un fichero suelto (TMDB por nombre), en el idioma de la
+    interfaz con inglés de fallback. Cacheado; sin API key devuelve match:null
+    y la UI se apaña con el nombre del fichero."""
     _get_source(db, src)
     from .. import metadata
-    return metadata.lookup(db, path, key=f"src{src}:{path}")
+    return metadata.lookup(db, path, key=f"src{src}:{path}", lang=lang)
 
 
 # --- Dispatcharr ---

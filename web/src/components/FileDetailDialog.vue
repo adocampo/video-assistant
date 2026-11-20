@@ -15,7 +15,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const loading = ref(false)
 const meta = ref(null) // { match, parsed, configured }
 const subs = ref([])   // pistas de subtítulo del fichero
@@ -91,7 +91,7 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   brokenPoster.value = false
   try {
     const [m, s] = await Promise.all([
-      api.get(`/api/meta/lookup?src=${f.srcId}`
+      api.get(`/api/meta/lookup?src=${f.srcId}&lang=${locale.value}`
         + `&path=${encodeURIComponent(f.path)}`),
       api.get(`/api/fs/${f.srcId}/tracks?path=${encodeURIComponent(f.path)}`)
         .catch(() => ({ audio: [], subs: [] })),
