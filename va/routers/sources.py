@@ -7,6 +7,8 @@ Fuente = Source(kind=local|nfs|cifs|dispatcharr) con config_json:
   dispatcharr  {url, username, password, token?}
 """
 import json
+import time
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -428,6 +430,107 @@ async def darr_logo(source_id: int, logo_id: int,
     return Response(content=r.content,
                     media_type=r.headers.get("content-type", "image/png"),
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+# --- EPG (guía de programación) ---
+# El grid de Dispatcharr es una sola petición (~300 KB) que cubre desde ahora
+# hasta +24 h para todos los canales; se cachea un minuto en memoria para no
+# martillear a Dispatcharr cada vez que alguien abre la lista de TV.
+# Ojo al emparejamiento: el `tvg_id` del grid es el uuid del canal (o su
+# tvg_id de texto en canales antiguos); los que no casan es que Dispatcharr
+# no les tiene guía asignada.
+
+_epg_cache: dict[int, tuple[float, list[dict], list[dict]]] = {}
+_EPG_TTL = 60.0
+
+
+def _epg_ts(s: str) -> float:
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def _epg_slim(p: dict) -> dict:
+    return {k: p.get(k) for k in ("title", "sub_title", "description",
+                                  "is_live", "is_new", "is_premiere",
+                                  "is_finale", "season", "episode")} | {
+        "start": p.get("start_time"), "end": p.get("end_time")}
+
+
+async def _epg_data(db: Session, s: Source) -> tuple[list[dict], list[dict]]:
+    """(canales, grid) con caché corto y refresco del JWT si caducó."""
+    hit = _epg_cache.get(s.id)
+    if hit and time.time() - hit[0] < _EPG_TTL:
+        return hit[1], hit[2]
+    base, tok = await _darr(s)
+
+    async def fetch(token: str):
+        return (await dispatcharr.list_channels(base, token),
+                await dispatcharr.get_grid(base, token))
+
+    try:
+        chans, grid = await fetch(tok)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 401:
+            raise HTTPException(502, f"Dispatcharr respondió {e.response.status_code}")
+        chans, grid = await fetch(await _darr_refresh(db, s))
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Dispatcharr no responde: {e}")
+    _epg_cache[s.id] = (time.time(), chans, grid)
+    return chans, grid
+
+
+def _progs_for(ch: dict, by_key: dict[str, list[dict]]) -> list[dict]:
+    progs = by_key.get(ch.get("uuid") or "") or by_key.get(ch.get("tvg") or "") or []
+    return sorted(progs, key=lambda p: p.get("start_time") or "")
+
+
+@router.get("/darr/{source_id}/epg")
+async def darr_epg_now(source_id: int, user: User = Depends(require_user),
+                       db: Session = Depends(get_session)):
+    """Programa en emisión y siguiente de cada canal, de una sola pasada."""
+    s = _get_source(db, source_id, "dispatcharr")
+    chans, grid = await _epg_data(db, s)
+    by_key: dict[str, list[dict]] = {}
+    for p in grid:
+        by_key.setdefault(p["tvg_id"], []).append(p)
+    now = time.time()
+    out: dict[str, dict] = {}
+    for c in chans:
+        cur = nxt = None
+        for p in _progs_for(c, by_key):
+            if _epg_ts(p["end_time"]) <= now:
+                continue
+            if _epg_ts(p["start_time"]) > now:
+                nxt = nxt or p
+            else:
+                cur = p
+                nxt = None   # el "siguiente" se recalcula tras el actual
+            if cur and nxt:
+                break
+        if cur or nxt:
+            out[str(c["id"])] = {"now": _epg_slim(cur) if cur else None,
+                                 "next": _epg_slim(nxt) if nxt else None}
+    return {"generated": now, "channels": out}
+
+
+@router.get("/darr/{source_id}/epg/{channel_id}")
+async def darr_epg_schedule(source_id: int, channel_id: int,
+                            user: User = Depends(require_user),
+                            db: Session = Depends(get_session)):
+    """Programación del canal: lo que se está emitiendo (aunque llevara
+    horas) + lo que viene por delante."""
+    s = _get_source(db, source_id, "dispatcharr")
+    chans, grid = await _epg_data(db, s)
+    ch = next((c for c in chans if c["id"] == channel_id), None)
+    if not ch:
+        raise HTTPException(404, "canal no encontrado")
+    by_key: dict[str, list[dict]] = {}
+    for p in grid:
+        by_key.setdefault(p["tvg_id"], []).append(p)
+    now = time.time()
+    progs = [p for p in _progs_for(ch, by_key)
+             if _epg_ts(p["end_time"]) > now - 3600]
+    return {"channel": {"id": ch["id"], "name": ch["name"]},
+            "programs": [_epg_slim(p) for p in progs]}
 
 
 # --- raíz unificada del explorador ---

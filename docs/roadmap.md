@@ -38,7 +38,10 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   Dispatcharr** (`va/fsutil.py`, `va/dispatcharr.py`, `va/routers/sources.py`).
   Montajes NFS/CIFS dentro del contenedor (SYS_ADMIN) o vía `sudo -n` en
   bare-metal; se re-montan al arrancar. Navegables desde Browse.
-  Pendiente: reproducción de ficheros y canales (F2), EPG de Dispatcharr.
+  Hecho: reproducción de ficheros y canales, y **EPG de Dispatcharr**
+  (grid en `GET /api/darr/{id}/epg`: programa actual + siguiente en la
+  lista de canales, y ficha de canal con programación en
+  `ChannelDetailDialog.vue`).
 - **Proveedores de metadatos** (al estilo «Metadata Providers» de MA): TMDB en
   marcha para ficheros sueltos (`va/metadata.py`): parseo de nombre → búsqueda
   → ficha con póster/sinopsis en el diálogo de fichero y en la barra ampliada,

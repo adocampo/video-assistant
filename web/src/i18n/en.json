@@ -94,6 +94,14 @@
     "subsReprocess": "Reprocess subtitles",
     "noStreams": "No media information available."
   },
+  "tv": {
+    "now": "Now",
+    "next": "Next",
+    "schedule": "Schedule",
+    "noEpg": "This channel has no programme guide in Dispatcharr.",
+    "live": "Live",
+    "endsAt": "ends at {time}"
+  },
   "file": {
     "noKey": "No TMDB key set (Settings → System): playing with the file name instead",
     "notFound": "No TMDB entry found for this file"

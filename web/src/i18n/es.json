@@ -94,6 +94,14 @@
     "subsReprocess": "Reprocesar subtítulos",
     "noStreams": "Sin información de medios disponible."
   },
+  "tv": {
+    "now": "Ahora",
+    "next": "Después",
+    "schedule": "Programación",
+    "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
+    "live": "En directo",
+    "endsAt": "termina a las {time}"
+  },
   "file": {
     "noKey": "Sin clave de TMDB (Ajustes → Sistema): se reproduce con el nombre del fichero",
     "notFound": "No se encontró ficha en TMDB para este fichero"

@@ -4,14 +4,16 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
-import { refreshPlayers, defaultPlayer, playOn, players, playCtx } from '../lib/players'
+import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const srcId = computed(() => route.params.srcId)
 
 const src = ref(null)
 const channels = ref([])
+const epg = ref({}) // canal_id → { now, next } (guía de Dispatcharr)
+const detail = ref(null) // canal cuya ficha se muestra
 const group = ref(null) // null = todos
 const loading = ref(false)
 const view = ref(localStorage.getItem('va-browse-view') || 'list')
@@ -25,9 +27,15 @@ const shown = computed(() =>
   group.value ? channels.value.filter((c) => c.group === group.value) : channels.value)
 
 const logoUrl = (c) => (c.logo_id ? `/api/darr/${srcId.value}/logo/${c.logo_id}` : '')
-const subFor = (c) =>
-  [c.number != null ? String(c.number) : null, c.group, c.epg_now]
-    .filter(Boolean).join(' · ')
+const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale.value,
+  { hour: '2-digit', minute: '2-digit' }) : '')
+function subFor(c) {
+  const e = epg.value[c.id]?.now
+  const bits = [c.number != null ? String(c.number) : null]
+  if (e) bits.push(`${e.title} · ${hm(e.start)}–${hm(e.end)}`)
+  else bits.push(c.group)
+  return bits.filter(Boolean).join(' · ')
+}
 
 async function load() {
   loading.value = true
@@ -39,19 +47,21 @@ async function load() {
   } finally {
     loading.value = false
   }
+  loadEpg()
   if (!disposed) { myCrumb = src.value?.name || ''; toolbarCrumb.value = myCrumb }
 }
 
-async function play(c) {
-  // la tele va al reproductor seleccionado en la barra (con su grupo, si
-  // lleva); solo si nadie ha elegido todavía cae al Web
-  const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
-  if (!p) { toast(t('play.noPlayers')); return }
+// la guía no bloquea la lista: llega cuando pueda y se refresca cada minuto
+let epgTimer = null
+async function loadEpg() {
   try {
-    const r = await playOn(p.id, { kind: 'darr', src_id: srcId.value, channel_id: c.id })
-    toast(t('play.started', { title: r.title, player: r.player }))
-  } catch (e) { toast(e.message || String(e)) }
+    const r = await api.get(`/api/darr/${srcId.value}/epg`)
+    if (!disposed) epg.value = r.channels || {}
+  } catch { /* sin guía se vive bien: la lista muestra grupo */ }
 }
+
+// el clic abre la ficha (logo + ahora + programación); reproducir se decide ahí
+function openFicha(c) { detail.value = c }
 
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
@@ -77,13 +87,14 @@ watchEffect(() => {
 })
 
 onMounted(async () => {
-  refreshPlayers()
   const all = await api.get('/api/sources').catch(() => [])
   src.value = all.find((s) => String(s.id) === String(srcId.value)) || null
   await load()
+  epgTimer = setInterval(loadEpg, 60000)
 })
 onUnmounted(() => {
   disposed = true
+  clearInterval(epgTimer)
   if (toolbarMenu.value === myMenu) toolbarMenu.value = null
   if (toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
@@ -112,7 +123,7 @@ onUnmounted(() => {
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
     <div v-if="view === 'list'" class="rows">
-      <div v-for="c in shown" :key="c.id" class="row" @click="play(c)">
+      <div v-for="c in shown" :key="c.id" class="row" @click="openFicha(c)">
         <div class="row-thumb">
           <img v-if="c.logo_id && !broken.has(c.id)" :src="logoUrl(c)" loading="lazy"
                :alt="c.name" @error="broken.add(c.id)" />
@@ -126,7 +137,7 @@ onUnmounted(() => {
     </div>
 
     <div v-else class="tiles">
-      <div v-for="c in shown" :key="c.id" class="tile" @click="play(c)">
+      <div v-for="c in shown" :key="c.id" class="tile" @click="openFicha(c)">
         <div class="tile-img">
           <img v-if="c.logo_id && !broken.has(c.id)" :src="logoUrl(c)" loading="lazy"
                :alt="c.name" @error="broken.add(c.id)" />
@@ -143,6 +154,9 @@ onUnmounted(() => {
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.empty') }}
     </div>
+
+    <ChannelDetailDialog :open="!!detail" :src-id="srcId" :channel="detail"
+                         @update:open="detail = null" />
   </div>
 </template>
 
