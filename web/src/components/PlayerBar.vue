@@ -254,7 +254,9 @@ onUnmounted(() => clearInterval(tickT))
 const extPos = computed(() => {
   const n = extNow.value
   if (!n || n.position == null) return null
-  if (n.paused) return n.position
+  // en pausa o buffering el aparato no avanza: congelar aquí en vez de
+  // interpolar (si no, los re-bufferizos del seek adelantan la barra)
+  if (n.paused || n.state === 'buffering') return n.position
   const extra = Math.max(0, (nowTick.value - (n._posTs || nowTick.value)) / 1000)
   const p = n.position + extra
   return extDur.value ? Math.min(p, extDur.value) : p
@@ -516,7 +518,7 @@ onUnmounted(() => {
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
             <template v-else-if="extNow && extDur && extPos != null && extNow.supports_seek">
-              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extSeekPos) }}</span>
+              <span class="wp-time" :title="t('play.estimated')">{{ fmt(extSeekPos) }}</span>
               <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
                 <v-icon size="17">mdi-rewind</v-icon>
               </button>
@@ -529,7 +531,7 @@ onUnmounted(() => {
               <span class="wp-time">{{ fmt(extDur) }}</span>
             </template>
             <template v-else-if="extNow && extDur && extPos != null">
-              <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
+              <span class="wp-time" :title="t('play.estimated')">{{ fmt(extPos) }}</span>
               <v-slider hide-details class="wp-seek" :model-value="extPos"
                         :max="extDur" disabled color="grey" />
               <span class="wp-time">{{ fmt(extDur) }}</span>
@@ -685,7 +687,7 @@ onUnmounted(() => {
       </div>
       <div class="wp-fs-ctrls">
         <div v-if="extNow && extDur && extPos != null && extNow.supports_seek" class="wp-fs-row">
-          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extSeekPos) }}</span>
+          <span class="wp-time" :title="t('play.estimated')">{{ fmt(extSeekPos) }}</span>
           <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
             <v-icon size="20">mdi-rewind</v-icon>
           </button>
@@ -697,7 +699,7 @@ onUnmounted(() => {
           <span class="wp-time">{{ fmt(extDur) }}</span>
         </div>
         <div v-else-if="extNow && extDur && extPos != null" class="wp-fs-row">
-          <span class="wp-time" :title="t('play.estimated')">≈{{ fmt(extPos) }}</span>
+          <span class="wp-time" :title="t('play.estimated')">{{ fmt(extPos) }}</span>
           <v-slider hide-details class="wp-seek" :model-value="extPos"
                     :max="extDur" disabled color="grey" />
           <span class="wp-time">{{ fmt(extDur) }}</span>

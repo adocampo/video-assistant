@@ -536,7 +536,9 @@ def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
             or (state == "loading" and not seek_grace)):
         e = {"title": title, "accum": 0.0}          # ítem nuevo o parado: a cero
     else:
-        if e.get("state") in ("playing", "buffering"):
+        # solo cuenta el reloj en "playing": en buffering el aparato no avanza
+        # (típico: los segundos de re-bufferize tras un seek)
+        if e.get("state") == "playing":
             e["accum"] += max(0.0, now - e.get("ts", now))
     e["state"] = state
     e["ts"] = now
@@ -549,7 +551,7 @@ def prime_pos(player_id: int, title: str, pos: float) -> None:
     cero: se planta aquí con la ventana de gracia del relanzamiento."""
     now = time.time()
     _pos[player_id] = {"title": title, "accum": float(pos),
-                       "state": "playing", "ts": now, "seek_ts": now}
+                       "state": "buffering", "ts": now, "seek_ts": now}
 
 
 def _seek_grace(player_id: int) -> bool:
