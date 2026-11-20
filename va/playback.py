@@ -30,25 +30,25 @@ BROWSER_SAFE_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac", "alac",
 
 def probe_av(path) -> dict:
     """Códecs + duración del fichero con ffprobe:
-    {video: str|None, audio: [str], duration: float}. Si ffprobe falla
-    devolvemos {} y asumimos directo (mejor que bloquear)."""
+    {video: str|None, audio: [str], width: int, duration: float}. Si ffprobe
+    falla devolvemos {} y asumimos directo (mejor que bloquear)."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name:format=duration", "-of", "json", str(path)],
+             "stream=codec_type,codec_name,width:format=duration", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=15)
         data = json.loads(r.stdout or "{}")
     except Exception:
         return {}
     streams = data.get("streams", [])
-    vid = next((s.get("codec_name") for s in streams
-                if s.get("codec_type") == "video"), None)
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), {})
     auds = [s.get("codec_name") for s in streams if s.get("codec_type") == "audio"]
     try:
         dur = float(data.get("format", {}).get("duration", 0) or 0)
     except ValueError:
         dur = 0.0
-    return {"video": vid, "audio": [a for a in auds if a], "duration": dur}
+    return {"video": vstream.get("codec_name"), "audio": [a for a in auds if a],
+            "width": vstream.get("width") or 0, "duration": dur}
 
 
 def va_base(request=None) -> str:
@@ -247,6 +247,21 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
                 os.path.join(config.CACHE_DIR, f"{sub_id}.*"))):
             r["subsPending"] = True  # aún sin extraer: esta vez irán sin
         return r
+    # externo (Show y compañía): si el perfil no digiere los códecs del
+    # fichero, normalizamos por /files/ — el mismo criterio que el proxy con
+    # Plex, pero sin proxy: va re-codifica vídeo a h264, aa solo el audio.
+    # En TS siempre: el fMP4 fragmentado no lo traga todo el hardware tonto
+    if player.kind != "browser" and av:
+        prof = players.profile_of(player)
+        v_bad = bool(av.get("video")) and \
+            av["video"] not in (prof.get("direct_video") or [])
+        a_bad = any(a not in (prof.get("direct_audio") or [])
+                    for a in av.get("audio", []))
+        wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
+        if v_bad or wide or a_bad:
+            mode = "va" if (v_bad or wide) else "aa"
+            url += f"?stream={mode}&fmt=ts"
+            return {"url": url, "title": title, "via": "file", "duration": dur}
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
     # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
     if player.kind == "browser" and av:
