@@ -177,7 +177,7 @@ refreshPlayers()
             <span v-if="match?.rating" class="star">★ {{ Number(match.rating).toFixed(1) }}</span>
           </div>
           <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
-          <div v-else-if="meta && !meta.configured" class="hint">
+          <div v-else-if="meta && meta.configured === false" class="hint">
             <v-icon size="14">mdi-information-outline</v-icon>
             <span>{{ t('file.noKey') }}</span>
           </div>
