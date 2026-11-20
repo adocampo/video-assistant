@@ -8,3 +8,5 @@ web/dist/
 va/static/
 data/
 *.db
+
+.env
