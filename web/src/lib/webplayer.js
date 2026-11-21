@@ -125,6 +125,8 @@ function startStallWatch() {
       if (++stallStrikes < 3) return
       if (++stallRebuilds > 4) { webPlayer.error = 'ts'; return }
       stallStrikes = 0
+      console.warn('[va] directo congelado: reconstruyendo player',
+                   { rebuild: stallRebuilds, t: t.toFixed(1) })
       destroyTs()          // también apaga este timer
       createTs(tsUrl, true)
       return
@@ -140,7 +142,12 @@ function createTs(url, autoplay = true) {
   // perseguir el borde del directo provoca microcortes y saltos
   tsPlayer = mpegts.createPlayer(
     { type: 'mpegts', isLive: true, url },
-    { enableWorker: true, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true })
+    // enableWorker:false: el transmuxer en worker se atasca en silencio en
+    // algún navegador (Safari sobre todo) y la imagen se hiela sin ERROR;
+    // a 2 Mbps la main thread va sobrada. liveBufferLatencyChasing OFF a
+    // propósito: con streams a ráfagas (Dispatcharr) perseguir el borde del
+    // directo provoca microcortes y saltos
+    { enableWorker: false, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true })
   const me = tsPlayer
   tsPlayer.on(mpegts.Events.ERROR, () => {
     // un player abortado por un seek nuevo también lanza NetworkError al
