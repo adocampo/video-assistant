@@ -443,12 +443,19 @@ def _stream_ffmpeg(cmd: list[str], mime: str, headers: dict | None = None):
                     break
                 yield chunk
         finally:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            _reap(proc)
 
     return StreamingResponse(gen(), media_type=mime, headers=headers or {})
+
+
+def _reap(proc) -> None:
+    """kill + wait: sin el wait el hijo se queda como zombi y, si eran ffmpeg
+    a plena CPU, el scheduler los sigue contando hasta el reaper."""
+    try:
+        proc.kill()
+        proc.wait(timeout=2)
+    except Exception:
+        pass
 
 
 def _frag_cmd(cmd: list[str]) -> list[str]:
@@ -766,10 +773,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             finally:
                 task.cancel()
                 flowtask.cancel()
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+                _reap(proc)
 
         return StreamingResponse(pad(gen_aa()), media_type="video/mp2t")
 
