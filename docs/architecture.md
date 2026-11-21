@@ -107,3 +107,25 @@ cese. Límite `MAX_SESSIONS=4` (devuelve 502 «proxy saturado» al excederse).
   `[A-Za-z0-9_-]`, seguro para parseo con `parse_qs`). Solo LAN, sin auth propia.
 - Si el cliente se desconecta durante la extracción en background, esta termina
   igual (y cachea) — es comportamiento deseado.
+
+## Multiplexado de canales de TV (Dispatcharr)
+
+Medido empíricamente (2026-11-21): **Dispatcharr ya multiplexa** — N clientes
+que piden el mismo canal comparten **una sola** conexión al proveedor IPTV
+(netstat dentro de gluetun-dispatcharr: 4 consumidores → 1 conexión
+ESTABLISHED al proveedor; 2 canales distintos → 2). Es su comportamiento de
+fábrica, no hace falta tee alguno en VA.
+
+Consecuencias prácticas con los 3 streams contratados:
+
+- Un canal de VA puede verse en N dispositivos (navegadores, Show): todos
+  los relays `/play/darr/{src}/{uuid}` de ese canal se alimentan de un único
+  stream del proveedor.
+- Cada navegador abre su propio relay + ffmpeg (`-c:v copy -af aresample`
+  para Web; transcode `vh=` para Show): CPU de malevolo ~1 hilo por
+  consumidor en modo copy, despreciable.
+- El estado del reproductor Web vive en el navegador (reactivo local de
+  `webplayer.js`): dos navegadores reproducen canales distintos de forma
+  independiente sin coordinación del servidor.
+- Ojo: otros consumidores directos del proveedor (Plex, apps) cuentan cada
+  uno lo suyo; lo que no suma es el abanico de VA sobre un mismo canal.
