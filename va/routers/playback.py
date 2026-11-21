@@ -617,9 +617,15 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
 
+    # lecturas en múltiplos de 188 (paquete TS): si un trozo acaba a mitad de
+    # paquete y el pad() mete nulos justo ahí, el desmontador del navegador
+    # (mpegts.js) pierde la alineación y muere con "sync_byte != 0x47" para
+    # siempre. Con lecturas alineadas los nulos siempre caen entre paquetes.
+    TS_CHUNK = 188 * 348  # 65424
+
     async def open_ts(c: httpx.AsyncClient):
         """Yielda el TS del canal. El JWT de Dispatcharr caduca a los 30 min:
-        si da 401 lo refrescamos (persistiéndolo) y reabrimos una vez.
+        si da 401 lo refresca (persistiéndolo) y reabre una vez.
         Compartida por las dos ramas: sin esto, el navegador (aa=1) se quedaba
         mudo en cuanto el token caducaba desde el último refresco."""
         tok = cfg["token"]
@@ -627,7 +633,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             async with c.stream("GET", url,
                                 headers={"Authorization": f"Bearer {tok}"}) as r:
                 if r.status_code == 200:
-                    async for chunk in r.aiter_bytes(1 << 16):
+                    async for chunk in r.aiter_bytes(TS_CHUNK):
                         yield chunk
                     return
                 if r.status_code != 401 or attempt == 2:
@@ -653,7 +659,9 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
     async def pad(inner, max_wait=180.0):
         """Yielda `inner`; mientras no produzca, emite nulos cada ~150 ms.
         Tras `max_wait` s sin datos deja de emitir (el Show da error en vez
-        de esperar eternamente)."""
+        de esperar eternamente). Los nulos solo se intercalan en frontera de
+        paquete TS (múltiplo de 188 del medio ya emitido): metidos a mitad
+        de paquete, mpegts.js pierde la sincronía y congela para siempre."""
         queue: asyncio.Queue = asyncio.Queue()
 
         async def feed():
@@ -666,6 +674,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         task = asyncio.create_task(feed())
         loop = asyncio.get_running_loop()
         t0 = loop.time()
+        mod = 0   # bytes de medio emitidos módulo 188
         try:
             while True:
                 try:
@@ -673,10 +682,12 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 except asyncio.TimeoutError:
                     if loop.time() - t0 > max_wait:
                         return
-                    yield NULL_TS
+                    if mod == 0:
+                        yield NULL_TS
                     continue
                 if item is None:
                     return
+                mod = (mod + len(item)) % 188
                 yield item
         finally:
             task.cancel()
