@@ -39,6 +39,9 @@ export function attachVideo(el) {
   if (!video) return
   video.volume = webPlayer.volume
   video.muted = webPlayer.muted
+  const evDbg = (e) => { if (webPlayer.via === 'darr') dbg(`vid:${e?.type ?? '?'}`, bufState()) }
+  for (const ev of ['waiting', 'stalled', 'playing', 'canplay', 'canplaythrough', 'suspend'])
+    video.addEventListener(ev, evDbg)
   const sync = () => {
     // en streams vivos (proxy, fichero normalizado) el elemento arranca
     // siempre en ~0: la posición real es startAt + t
@@ -100,6 +103,7 @@ let stallTimer = null    // watchdog de congelación del directo
 let stallSeen = -1
 let stallStrikes = 0
 let stallRebuilds = 0
+let hbTick = 0
 
 function stopStallWatch() {
   if (stallTimer) { clearInterval(stallTimer); stallTimer = null }
@@ -131,6 +135,9 @@ function startStallWatch() {
   stallSeen = -1
   stallStrikes = 0
   stallTimer = setInterval(() => {
+    hbTick = (hbTick + 1) % 3
+    if (hbTick === 0 && tsPlayer && video && video.readyState >= 2)
+      dbg('hb', bufState())   // latido: deja ver cuándo deja de crecer el buffer
     if (!video || !tsPlayer || video.paused || video.ended
         || video.readyState < 2 || !video.buffered.length) {
       stallSeen = -1
