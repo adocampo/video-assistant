@@ -144,10 +144,13 @@ function createTs(url, autoplay = true) {
     { type: 'mpegts', isLive: true, url },
     // enableWorker:false: el transmuxer en worker se atasca en silencio en
     // algún navegador (Safari sobre todo) y la imagen se hiela sin ERROR;
-    // a 2 Mbps la main thread va sobrada. liveBufferLatencyChasing OFF a
-    // propósito: con streams a ráfagas (Dispatcharr) perseguir el borde del
-    // directo provoca microcortes y saltos
-    { enableWorker: false, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true })
+    // a 2 Mbps la main thread va sobrada. liveSync:false: Dispatcharr entrega
+    // el TS a ráfagas de 1-1.5 s y liveSync (por defecto ON) persigue el borde
+    // del directo acelerando/frenando el reloj — con el borde saltando a
+    // tirones el player se atasca (misma familia que liveBufferLatencyChasing,
+    // que ya venía OFF por lo mismo)
+    { enableWorker: false, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true,
+      liveSync: false })
   const me = tsPlayer
   tsPlayer.on(mpegts.Events.ERROR, () => {
     // un player abortado por un seek nuevo también lanza NetworkError al
