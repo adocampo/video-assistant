@@ -3,6 +3,7 @@
 // Dispatcharr va por mpegts.js (MSE, modo directo); lo demás, <video> nativo.
 import { reactive } from 'vue'
 import mpegts from 'mpegts.js'
+import { api } from './api'
 
 export const webPlayer = reactive({
   active: false,       // hay algo cargado (la barra se muestra)
@@ -104,6 +105,22 @@ function stopStallWatch() {
   if (stallTimer) { clearInterval(stallTimer); stallTimer = null }
 }
 
+// baliza de diagnóstico: el servidor apunta en su log lo que ve el navegador
+// (así no dependemos de que el usuario abra la consola)
+function dbg(ev, extra = {}) {
+  try { api.post('/api/debug/webplayer', { ev, ...extra }).catch(() => {}) } catch { /* sin sesión */ }
+}
+
+function bufState() {
+  if (!video || !video.buffered.length) return { bufEnd: -1 }
+  const t = video.currentTime || 0
+  let end = 0
+  for (let i = 0; i < video.buffered.length; i++)
+    end = Math.max(end, video.buffered.end(i))
+  return { t: +t.toFixed(1), bufEnd: +end.toFixed(1), ahead: +(end - t).toFixed(1),
+           rs: video.readyState, paused: !!video.paused }
+}
+
 // mpegts.js a veces se atasca en TS directo y no avisa: el transmuxer (más
 // con worker) deja de volcar a MSE y la imagen se queda helada con la
 // conexión viva. Si habiendo datos y reproducción en marcha el reloj no
@@ -122,11 +139,14 @@ function startStallWatch() {
     }
     const t = video.currentTime || 0
     if (stallSeen >= 0 && t < stallSeen + 0.5) {
-      if (++stallStrikes < 3) return
-      if (++stallRebuilds > 4) { webPlayer.error = 'ts'; return }
+      stallStrikes++
+      if (stallStrikes === 1) dbg('stall', bufState())
+      if (stallStrikes < 3) return
+      if (++stallRebuilds > 4) { webPlayer.error = 'ts'; dbg('stall-giveup', bufState()); return }
       stallStrikes = 0
       console.warn('[va] directo congelado: reconstruyendo player',
                    { rebuild: stallRebuilds, t: t.toFixed(1) })
+      dbg('rebuild', { ...bufState(), rebuild: stallRebuilds })
       destroyTs()          // también apaga este timer
       createTs(tsUrl, true)
       return
@@ -157,6 +177,7 @@ function createTs(url, autoplay = true) {
     // morir su fetch: si ya no es el actual, ignorarlo (si no, la barra
     // muestra «playback error» en cuanto saltas durante una carga)
     if (me !== tsPlayer) return
+    dbg('ts-error', bufState())
     if (!tsRetried) {
       // el primer intento puede caer por una carrera con la sesión anterior
       // (ffmpeg recién matado en el server o probe lento): uno de reintento
@@ -188,6 +209,7 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
   webPlayer.duration = duration || 0
   tsRetried = false
   stallRebuilds = 0
+  dbg('start', { via, url: url.slice(0, 140) })
   // el TS del proxy y el fMP4 normalizado de /files/ son "directos" para el
   // navegador pero viven en vivo: seek = reiniciar el stream en el punto
   // pedido (start= en el servidor). Los ficheros crudos se seekan nativos

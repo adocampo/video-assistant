@@ -6,6 +6,7 @@ mandar cookies ni tokens; la protección real es que solo escucha en LAN.
 """
 import asyncio
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -143,6 +144,15 @@ async def play(payload: PlayIn, request: Request,
 class StopIn(BaseModel):
     player_id: int
     members: list[int] = []   # idem: mando conjunto a varios a la vez
+
+
+@api.post("/debug/webplayer")
+async def debug_webplayer(payload: dict, user: User = Depends(require_user)):
+    """Baliza del reproductor web: el watchdog manda aquí sus incidencias para
+    poder diagnosticar congelados desde el servidor sin pedirle al usuario que
+    lea la consola del navegador."""
+    logging.getLogger("va.webplayer").warning("debug: %s", payload)
+    return {"ok": True}
 
 
 @api.post("/play/stop")
