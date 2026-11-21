@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
@@ -8,6 +8,7 @@ import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 
 const { t, locale } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const srcId = computed(() => route.params.srcId)
 
 const src = ref(null)
@@ -75,6 +76,8 @@ let disposed = false
 watchEffect(() => {
   myMenu = {
     items: [
+      { icon: 'mdi-calendar-clock', label: t('guide.title'),
+        onClick: () => router.push(`/browse/darr/${srcId.value}/guide`) },
       { icon: 'mdi-refresh', label: t('browse.refresh'), onClick: load },
       {
         icon: view.value === 'list' ? 'mdi-view-grid-outline' : 'mdi-view-list-outline',

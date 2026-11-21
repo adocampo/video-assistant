@@ -8,15 +8,16 @@ Fuente = Source(kind=local|nfs|cifs|dispatcharr) con config_json:
 """
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
-from .. import dispatcharr, fsutil
+from .. import dispatcharr, epg, fsutil
+from ..epg import Airing
 from ..auth import require_user
 from ..config import DATA_DIR
 from ..db import Library, Source, User, get_session
@@ -469,49 +470,13 @@ async def darr_logo(source_id: int, logo_id: int,
 # martillear a Dispatcharr cada vez que alguien abre la lista de TV.
 # Ojo al emparejamiento: el `tvg_id` del grid es el uuid del canal (o su
 # tvg_id de texto en canales antiguos); los que no casan es que Dispatcharr
-# no les tiene guía asignada.
+# no les tiene guía asignada. El almacenamiento y el refresco viven en
+# va/epg.py (tabla `airings`); estos endpoints ya solo leen la BD, así que
+# son instantáneos y responden aunque Dispatcharr esté caído (con datos de
+# hasta 30 min).
 
-_epg_cache: dict[int, tuple[float, list[dict], list[dict]]] = {}
-_EPG_TTL = 60.0
-
-
-def _epg_ts(s: str) -> float:
-    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-
-
-def _epg_slim(p: dict) -> dict:
-    return {k: p.get(k) for k in ("title", "sub_title", "description",
-                                  "is_live", "is_new", "is_premiere",
-                                  "is_finale", "season", "episode")} | {
-        "start": p.get("start_time"), "end": p.get("end_time")}
-
-
-async def _epg_data(db: Session, s: Source) -> tuple[list[dict], list[dict]]:
-    """(canales, grid) con caché corto y refresco del JWT si caducó."""
-    hit = _epg_cache.get(s.id)
-    if hit and time.time() - hit[0] < _EPG_TTL:
-        return hit[1], hit[2]
-    base, tok = await _darr(s)
-
-    async def fetch(token: str):
-        return (await dispatcharr.list_channels(base, token),
-                await dispatcharr.get_grid(base, token))
-
-    try:
-        chans, grid = await fetch(tok)
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code != 401:
-            raise HTTPException(502, f"Dispatcharr respondió {e.response.status_code}")
-        chans, grid = await fetch(await _darr_refresh(db, s))
-    except httpx.HTTPError as e:
-        raise HTTPException(502, f"Dispatcharr no responde: {e}")
-    _epg_cache[s.id] = (time.time(), chans, grid)
-    return chans, grid
-
-
-def _progs_for(ch: dict, by_key: dict[str, list[dict]]) -> list[dict]:
-    progs = by_key.get(ch.get("uuid") or "") or by_key.get(ch.get("tvg") or "") or []
-    return sorted(progs, key=lambda p: p.get("start_time") or "")
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @router.get("/darr/{source_id}/epg")
@@ -519,29 +484,54 @@ async def darr_epg_now(source_id: int, user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
     """Programa en emisión y siguiente de cada canal, de una sola pasada."""
     s = _get_source(db, source_id, "dispatcharr")
-    chans, grid = await _epg_data(db, s)
-    by_key: dict[str, list[dict]] = {}
-    for p in grid:
-        by_key.setdefault(p["tvg_id"], []).append(p)
     now = time.time()
+    rows = db.exec(select(Airing).where(
+        Airing.source_id == s.id, Airing.end > now,
+        Airing.start < now + 86400).order_by(Airing.start)).all()
     out: dict[str, dict] = {}
-    for c in chans:
-        cur = nxt = None
-        for p in _progs_for(c, by_key):
-            if _epg_ts(p["end_time"]) <= now:
-                continue
-            if _epg_ts(p["start_time"]) > now:
-                nxt = nxt or p
-            else:
-                cur = p
-                nxt = None   # el "siguiente" se recalcula tras el actual
-            if cur and nxt:
-                break
-        if cur or nxt:
-            out[str(c["id"])] = {"now": _epg_slim(cur) if cur else None,
-                                 "next": _epg_slim(nxt) if nxt else None}
+    for a in rows:
+        slot = out.setdefault(str(a.channel_id), {"now": None, "next": None})
+        if a.start <= now:
+            # puede haber solapados (la EPG reajusta horas): gana el último
+            slot["now"] = epg.slim(a)
+        elif slot["now"] is not None and slot["next"] is None:
+            slot["next"] = epg.slim(a)
     return {"generated": now, "channels": out}
 
+
+@router.get("/darr/{source_id}/epg/search")
+async def darr_epg_search(source_id: int, q: str,
+                          days: int = Query(8, le=30),
+                          user: User = Depends(require_user),
+                          db: Session = Depends(get_session)):
+    """«¿Cuándo dan X?» — busca en lo almacenado (futuro + últimos 7 días)."""
+    s = _get_source(db, source_id, "dispatcharr")
+    q = q.strip()
+    if len(q) < 2:
+        return {"results": []}
+    like = f"%{q}%"
+    now = time.time()
+    rows = db.exec(select(Airing).where(
+        Airing.source_id == s.id, col(Airing.title).ilike(like),
+        Airing.end > now - epg._KEEP_DAYS * 86400,
+        Airing.start < now + days * 86400
+    ).order_by(Airing.start).limit(100)).all()
+    base, tok = await _darr(s)
+    try:
+        chans = await dispatcharr.list_channels(base, tok)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 401:
+            raise
+        chans = await dispatcharr.list_channels(base, await _darr_refresh(db, s))
+    chans = {c["id"]: c for c in chans}
+    out = []
+    for a in rows:
+        c = chans.get(a.channel_id, {})
+        out.append(epg.slim(a) | {"channel_id": a.channel_id,
+                                   "channel": c.get("name", ""),
+                                   "number": c.get("number"),
+                                   "logo_id": c.get("logo_id")})
+    return {"results": out}
 
 @router.get("/darr/{source_id}/epg/{channel_id}")
 async def darr_epg_schedule(source_id: int, channel_id: int,
@@ -550,18 +540,61 @@ async def darr_epg_schedule(source_id: int, channel_id: int,
     """Programación del canal: lo que se está emitiendo (aunque llevara
     horas) + lo que viene por delante."""
     s = _get_source(db, source_id, "dispatcharr")
-    chans, grid = await _epg_data(db, s)
-    ch = next((c for c in chans if c["id"] == channel_id), None)
-    if not ch:
-        raise HTTPException(404, "canal no encontrado")
-    by_key: dict[str, list[dict]] = {}
-    for p in grid:
-        by_key.setdefault(p["tvg_id"], []).append(p)
     now = time.time()
-    progs = [p for p in _progs_for(ch, by_key)
-             if _epg_ts(p["end_time"]) > now - 3600]
-    return {"channel": {"id": ch["id"], "name": ch["name"]},
-            "programs": [_epg_slim(p) for p in progs]}
+    rows = db.exec(select(Airing).where(
+        Airing.source_id == s.id, Airing.channel_id == channel_id,
+        Airing.end > now - 3600).order_by(Airing.start)).all()
+    if not rows:
+        raise HTTPException(404, "sin guía para ese canal")
+    ch_name = ""
+    try:
+        chans = await dispatcharr.list_channels(*await _darr(s))
+        ch = next((c for c in chans if c["id"] == channel_id), None)
+        ch_name = ch["name"] if ch else ""
+    except Exception:
+        pass
+    return {"channel": {"id": channel_id, "name": ch_name},
+            "programs": [epg.slim(a) for a in rows]}
+
+
+@router.get("/darr/{source_id}/guide")
+async def darr_guide(source_id: int, from_: int = Query(0, alias="from"),
+                     hours: int = Query(6, le=48),
+                     user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    """Parrilla: todos los canales con emisiones en la ventana pedida.
+
+    `from` es epoch (0 = ahora). Devuelve por canal sus emisiones que
+    tocan la ventana, recortadas mentalmente por el frontend."""
+    s = _get_source(db, source_id, "dispatcharr")
+    t0 = from_ or int(time.time())
+    t1 = t0 + hours * 3600
+    rows = db.exec(select(Airing).where(
+        Airing.source_id == s.id, Airing.end > t0,
+        Airing.start < t1).order_by(Airing.channel_id, Airing.start)).all()
+    by_ch: dict[int, list] = {}
+    for a in rows:
+        by_ch.setdefault(a.channel_id, []).append(epg.slim(a))
+    # nombres/logos: la pedimos directa (la parrilla es acción explícita,
+    # no un poll each 60 s como la lista de canales). El JWT puede haber
+    # caducado desde el último refresco del job: reintentar con token nuevo.
+    base, tok = await _darr(s)
+    try:
+        chans = await dispatcharr.list_channels(base, tok)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 401:
+            raise
+        chans = await dispatcharr.list_channels(base, await _darr_refresh(db, s))
+    out = []
+    for c in chans:
+        progs = by_ch.pop(c["id"], None)
+        if progs:
+            out.append({"id": c["id"], "number": c.get("number"),
+                        "name": c["name"], "logo_id": c.get("logo_id"),
+                        "programs": progs})
+    return {"from": t0, "to": t1, "channels": out}
+
+
 
 
 # --- raíz unificada del explorador ---

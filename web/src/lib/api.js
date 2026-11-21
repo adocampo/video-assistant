@@ -15,8 +15,16 @@ async function req(method, path, body) {
   return data
 }
 
+const qs = (o) => {
+  const e = new URLSearchParams()
+  for (const [k, v] of Object.entries(o || {}))
+    if (v !== undefined && v !== null && v !== '') e.set(k, v)
+  const s = e.toString()
+  return s ? `?${s}` : ''
+}
+
 export const api = {
-  get: (p) => req('GET', p),
+  get: (p, params) => req('GET', p + qs(params)),
   post: (p, b) => req('POST', p, b),
   put: (p, b) => req('PUT', p, b),
   delete: (p) => req('DELETE', p),

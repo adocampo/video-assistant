@@ -18,6 +18,7 @@ engine = create_engine(
 
 def init_db() -> None:
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    from . import epg  # noqa: F401  (registra la tabla airings en metadata)
     SQLModel.metadata.create_all(engine)
     _migrate()
 

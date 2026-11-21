@@ -32,7 +32,10 @@
     "settings": "Settings"
   },
   "placeholders": {
-    "players": { "title": "Players", "text": "TECHO5 and the browser as players, with per-device profiles. Coming in F2–F3." }
+    "players": {
+      "title": "Players",
+      "text": "TECHO5 and the browser as players, with per-device profiles. Coming in F2–F3."
+    }
   },
   "search": {
     "placeholder": "Search all libraries…",
@@ -101,6 +104,16 @@
     "noEpg": "This channel has no programme guide in Dispatcharr.",
     "live": "Live",
     "endsAt": "ends at {time}"
+  },
+  "guide": {
+    "title": "TV guide",
+    "now": "Now",
+    "prevHour": "Previous hour",
+    "nextHour": "Next hour",
+    "channels": "Channels",
+    "searchHint": "What's on? Search the guide…",
+    "searchEmpty": "Nothing in the guide for that search.",
+    "empty": "No guide stored yet: give VA a few minutes to download it."
   },
   "file": {
     "noKey": "No TMDB key set (Settings → System): playing with the file name instead",
@@ -244,9 +257,15 @@
       "dispatcharr": "Live channels from your Dispatcharr"
     },
     "fields": {
-      "name": "Name", "path": "Path", "server": "Server", "export": "Export",
-      "options": "Mount options (optional)", "share": "Share",
-      "username": "Username", "password": "Password", "url": "URL"
+      "name": "Name",
+      "path": "Path",
+      "server": "Server",
+      "export": "Export",
+      "options": "Mount options (optional)",
+      "share": "Share",
+      "username": "Username",
+      "password": "Password",
+      "url": "URL"
     },
     "hints": {
       "name": "How it will be displayed",
@@ -297,14 +316,38 @@
     "title": "Settings",
     "viewGrid": "Grid view",
     "viewList": "List view",
-    "sources": { "title": "Video sources", "desc": "Manage your Plex servers and local libraries" },
-    "players": { "title": "Players", "desc": "Configure and manage your output devices" },
-    "transcoding": { "title": "Transcoding", "desc": "GPU status, active sessions and engine settings" },
-    "homeassistant": { "title": "Home Assistant", "desc": "Connection to Home Assistant for players and sign-in" },
-    "interface": { "title": "User interface", "desc": "Personalize the theme, language and look of the app" },
-    "users": { "title": "User management", "desc": "Manage accounts, roles and permissions" },
-    "system": { "title": "System", "desc": "Server settings and main modules" },
-    "about": { "title": "About", "desc": "Version information, credits and more" }
+    "sources": {
+      "title": "Video sources",
+      "desc": "Manage your Plex servers and local libraries"
+    },
+    "players": {
+      "title": "Players",
+      "desc": "Configure and manage your output devices"
+    },
+    "transcoding": {
+      "title": "Transcoding",
+      "desc": "GPU status, active sessions and engine settings"
+    },
+    "homeassistant": {
+      "title": "Home Assistant",
+      "desc": "Connection to Home Assistant for players and sign-in"
+    },
+    "interface": {
+      "title": "User interface",
+      "desc": "Personalize the theme, language and look of the app"
+    },
+    "users": {
+      "title": "User management",
+      "desc": "Manage accounts, roles and permissions"
+    },
+    "system": {
+      "title": "System",
+      "desc": "Server settings and main modules"
+    },
+    "about": {
+      "title": "About",
+      "desc": "Version information, credits and more"
+    }
   },
   "users": {
     "title": "User management",
@@ -340,10 +383,18 @@
     "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
     "motto": "Music Assistant is to music what Video Assistant wants to be to video."
   },
-  "menu": { "profile": "Profile", "editMenu": "Edit menu", "rename": "Rename section", "language": "Language" },
+  "menu": {
+    "profile": "Profile",
+    "editMenu": "Edit menu",
+    "rename": "Rename section",
+    "language": "Language"
+  },
   "profile": {
     "title": "Profile",
-    "account": { "title": "Account settings", "desc": "Manage your profile information and settings." },
+    "account": {
+      "title": "Account settings",
+      "desc": "Manage your profile information and settings."
+    },
     "username": "Username",
     "displayName": "Display name",
     "optional": "Optional",
@@ -352,10 +403,49 @@
     "roleUser": "User",
     "save": "Save changes",
     "saved": "Changes saved",
-    "avatar": { "title": "Change avatar", "desc": "Enter the URL of the avatar image", "url": "Avatar URL", "hint": "Enter the URL of the avatar image", "broken": "The image could not be loaded, check the URL", "cancel": "Cancel", "save": "Save changes" },
-    "password": { "title": "Change password", "desc": "Update your account password", "new": "New password", "confirm": "Confirm password", "update": "Update password", "mismatch": "Passwords do not match", "updated": "Password updated" },
-    "sessions": { "title": "Active sessions", "desc": "Review and manage your active sessions.", "created": "Created", "expires": "Expires", "current": "current", "revoke": "End session" },
-    "tokens": { "title": "Long-lived access tokens", "desc": "Create and manage API tokens for external integrations.", "create": "Create new token", "name": "Token name", "created": "Created", "lastUsed": "Last used", "never": "never", "createdMsg": "Copy your access token. It will not be shown again.", "createdToast": "Token created successfully.", "revokedToast": "Token revoked successfully.", "revokeTitle": "Revoke token", "revokeConfirm": "Are you sure you want to revoke this token? This action cannot be undone", "revokeBtn": "Revoke", "close": "Close", "revoke": "Delete token" }
+    "avatar": {
+      "title": "Change avatar",
+      "desc": "Enter the URL of the avatar image",
+      "url": "Avatar URL",
+      "hint": "Enter the URL of the avatar image",
+      "broken": "The image could not be loaded, check the URL",
+      "cancel": "Cancel",
+      "save": "Save changes"
+    },
+    "password": {
+      "title": "Change password",
+      "desc": "Update your account password",
+      "new": "New password",
+      "confirm": "Confirm password",
+      "update": "Update password",
+      "mismatch": "Passwords do not match",
+      "updated": "Password updated"
+    },
+    "sessions": {
+      "title": "Active sessions",
+      "desc": "Review and manage your active sessions.",
+      "created": "Created",
+      "expires": "Expires",
+      "current": "current",
+      "revoke": "End session"
+    },
+    "tokens": {
+      "title": "Long-lived access tokens",
+      "desc": "Create and manage API tokens for external integrations.",
+      "create": "Create new token",
+      "name": "Token name",
+      "created": "Created",
+      "lastUsed": "Last used",
+      "never": "never",
+      "createdMsg": "Copy your access token. It will not be shown again.",
+      "createdToast": "Token created successfully.",
+      "revokedToast": "Token revoked successfully.",
+      "revokeTitle": "Revoke token",
+      "revokeConfirm": "Are you sure you want to revoke this token? This action cannot be undone",
+      "revokeBtn": "Revoke",
+      "close": "Close",
+      "revoke": "Delete token"
+    }
   },
   "login": {
     "local": "Local",

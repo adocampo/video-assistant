@@ -32,7 +32,10 @@
     "settings": "Ajustes"
   },
   "placeholders": {
-    "players": { "title": "Reproductores", "text": "TECHO5 y el navegador como reproductores, con perfiles por dispositivo. Llega en F2–F3." }
+    "players": {
+      "title": "Reproductores",
+      "text": "TECHO5 y el navegador como reproductores, con perfiles por dispositivo. Llega en F2–F3."
+    }
   },
   "search": {
     "placeholder": "Buscar en todas las librerías…",
@@ -101,6 +104,16 @@
     "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
     "live": "En directo",
     "endsAt": "termina a las {time}"
+  },
+  "guide": {
+    "title": "Guía de programación",
+    "now": "Ahora",
+    "prevHour": "Hora anterior",
+    "nextHour": "Hora siguiente",
+    "channels": "Canales",
+    "searchHint": "¿Cuándo dan algo? Busca en la guía…",
+    "searchEmpty": "Nada en la guía para esa búsqueda.",
+    "empty": "Sin guía almacenada todavía: espera unos minutos a que VA la descargue."
   },
   "file": {
     "noKey": "Sin clave de TMDB (Ajustes → Sistema): se reproduce con el nombre del fichero",
@@ -244,9 +257,15 @@
       "dispatcharr": "Canales en directo de tu Dispatcharr"
     },
     "fields": {
-      "name": "Nombre", "path": "Ruta", "server": "Servidor", "export": "Exportación",
-      "options": "Opciones de montaje (opcional)", "share": "Compartido",
-      "username": "Usuario", "password": "Contraseña", "url": "URL"
+      "name": "Nombre",
+      "path": "Ruta",
+      "server": "Servidor",
+      "export": "Exportación",
+      "options": "Opciones de montaje (opcional)",
+      "share": "Compartido",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "url": "URL"
     },
     "hints": {
       "name": "Cómo se mostrará",
@@ -297,14 +316,38 @@
     "title": "Ajustes",
     "viewGrid": "Vista de tarjetas",
     "viewList": "Vista de lista",
-    "sources": { "title": "Fuentes de vídeo", "desc": "Gestiona tus servidores Plex y librerías locales" },
-    "players": { "title": "Reproductores", "desc": "Configura y gestiona tus dispositivos de salida" },
-    "transcoding": { "title": "Transcodificación", "desc": "Estado de la GPU, sesiones activas y ajustes del motor" },
-    "homeassistant": { "title": "Home Assistant", "desc": "Conexión con Home Assistant para reproductores y login" },
-    "interface": { "title": "Interfaz de usuario", "desc": "Personaliza el tema, el idioma y la apariencia de la app" },
-    "users": { "title": "Gestión de usuarios", "desc": "Gestiona las cuentas, los roles y los permisos" },
-    "system": { "title": "Sistema", "desc": "Ajustes del servidor y módulos principales" },
-    "about": { "title": "Acerca de", "desc": "Información de versión, créditos y más" }
+    "sources": {
+      "title": "Fuentes de vídeo",
+      "desc": "Gestiona tus servidores Plex y librerías locales"
+    },
+    "players": {
+      "title": "Reproductores",
+      "desc": "Configura y gestiona tus dispositivos de salida"
+    },
+    "transcoding": {
+      "title": "Transcodificación",
+      "desc": "Estado de la GPU, sesiones activas y ajustes del motor"
+    },
+    "homeassistant": {
+      "title": "Home Assistant",
+      "desc": "Conexión con Home Assistant para reproductores y login"
+    },
+    "interface": {
+      "title": "Interfaz de usuario",
+      "desc": "Personaliza el tema, el idioma y la apariencia de la app"
+    },
+    "users": {
+      "title": "Gestión de usuarios",
+      "desc": "Gestiona las cuentas, los roles y los permisos"
+    },
+    "system": {
+      "title": "Sistema",
+      "desc": "Ajustes del servidor y módulos principales"
+    },
+    "about": {
+      "title": "Acerca de",
+      "desc": "Información de versión, créditos y más"
+    }
   },
   "users": {
     "title": "Gestión de usuarios",
@@ -340,10 +383,18 @@
     "stack": "FastAPI + Vue 3 + Vuetify + ffmpeg",
     "motto": "Music Assistant es a la música lo que Video Assistant quiere ser al vídeo."
   },
-  "menu": { "profile": "Perfil", "editMenu": "Menú de edición", "rename": "Renombrar sección", "language": "Idioma" },
+  "menu": {
+    "profile": "Perfil",
+    "editMenu": "Menú de edición",
+    "rename": "Renombrar sección",
+    "language": "Idioma"
+  },
   "profile": {
     "title": "Perfil",
-    "account": { "title": "Configuración de la cuenta", "desc": "Gestiona la información y la configuración de tu perfil." },
+    "account": {
+      "title": "Configuración de la cuenta",
+      "desc": "Gestiona la información y la configuración de tu perfil."
+    },
     "username": "Nombre de usuario",
     "displayName": "Nombre para mostrar",
     "optional": "Opcional",
@@ -352,10 +403,49 @@
     "roleUser": "Usuario",
     "save": "Guardar cambios",
     "saved": "Cambios guardados",
-    "avatar": { "title": "Cambiar avatar", "desc": "Introduce la URL de la imagen del avatar", "url": "URL del avatar", "hint": "Introduce la URL de la imagen del avatar", "broken": "No se pudo cargar la imagen, revisa la URL", "cancel": "Cancelar", "save": "Guardar cambios" },
-    "password": { "title": "Cambiar contraseña", "desc": "Actualiza la contraseña de tu cuenta", "new": "Nueva contraseña", "confirm": "Confirmar contraseña", "update": "Actualizar contraseña", "mismatch": "Las contraseñas no coinciden", "updated": "Contraseña actualizada" },
-    "sessions": { "title": "Sesiones activas", "desc": "Consulta y gestiona tus sesiones activas.", "created": "Creada", "expires": "Caduca", "current": "actual", "revoke": "Cerrar sesión" },
-    "tokens": { "title": "Tokens de acceso de larga duración", "desc": "Crea y gestiona tokens de API para integraciones externas.", "create": "Crear nuevo token", "name": "Nombre del token", "created": "Creado", "lastUsed": "Usado por última vez", "never": "nunca", "createdMsg": "Copia tu token de acceso. No volverá a mostrarse.", "createdToast": "Token creado correctamente.", "revokedToast": "Token revocado correctamente", "revokeTitle": "Revocar token", "revokeConfirm": "¿Seguro que quieres revocar este token? Esta acción no se puede deshacer", "revokeBtn": "Revocar", "close": "Cerrar", "revoke": "Eliminar token" }
+    "avatar": {
+      "title": "Cambiar avatar",
+      "desc": "Introduce la URL de la imagen del avatar",
+      "url": "URL del avatar",
+      "hint": "Introduce la URL de la imagen del avatar",
+      "broken": "No se pudo cargar la imagen, revisa la URL",
+      "cancel": "Cancelar",
+      "save": "Guardar cambios"
+    },
+    "password": {
+      "title": "Cambiar contraseña",
+      "desc": "Actualiza la contraseña de tu cuenta",
+      "new": "Nueva contraseña",
+      "confirm": "Confirmar contraseña",
+      "update": "Actualizar contraseña",
+      "mismatch": "Las contraseñas no coinciden",
+      "updated": "Contraseña actualizada"
+    },
+    "sessions": {
+      "title": "Sesiones activas",
+      "desc": "Consulta y gestiona tus sesiones activas.",
+      "created": "Creada",
+      "expires": "Caduca",
+      "current": "actual",
+      "revoke": "Cerrar sesión"
+    },
+    "tokens": {
+      "title": "Tokens de acceso de larga duración",
+      "desc": "Crea y gestiona tokens de API para integraciones externas.",
+      "create": "Crear nuevo token",
+      "name": "Nombre del token",
+      "created": "Creado",
+      "lastUsed": "Usado por última vez",
+      "never": "nunca",
+      "createdMsg": "Copia tu token de acceso. No volverá a mostrarse.",
+      "createdToast": "Token creado correctamente.",
+      "revokedToast": "Token revocado correctamente",
+      "revokeTitle": "Revocar token",
+      "revokeConfirm": "¿Seguro que quieres revocar este token? Esta acción no se puede deshacer",
+      "revokeBtn": "Revocar",
+      "close": "Cerrar",
+      "revoke": "Eliminar token"
+    }
   },
   "login": {
     "local": "Local",

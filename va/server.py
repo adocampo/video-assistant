@@ -43,8 +43,11 @@ async def lifespan(app: FastAPI):
     core.probe_gpu()
     _remount_sources()
     await preheat_mod.start()
+    from . import epg as epg_mod
+    await epg_mod.start()
     yield
     await preheat_mod.stop()
+    await epg_mod.stop()
 
 
 def _remount_sources() -> None:

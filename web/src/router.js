@@ -13,6 +13,7 @@ import LibraryBrowseView from './views/LibraryBrowseView.vue'
 import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
+import GuideView from './views/GuideView.vue'
 import SearchView from './views/SearchView.vue'
 import PlayersView from './views/PlayersView.vue'
 import LibrariesView from './views/LibrariesView.vue'
@@ -43,6 +44,8 @@ const routes = [
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
       { path: 'browse/darr/:srcId', component: DarrBrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/darr/:srcId/guide', component: GuideView,
+        meta: { icon: 'mdi-calendar-clock', lucide: 'folder', titleKey: 'guide.title' } },
       { path: 'browse/:libId', component: BrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
       { path: 'browse/:libId/:key', component: BrowseView,
