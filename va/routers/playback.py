@@ -665,10 +665,13 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
 
     async def pad(inner, max_wait=180.0):
         """Yielda `inner`; mientras no produzca, emite nulos cada ~150 ms.
-        Tras `max_wait` s sin datos deja de emitir (el Show da error en vez
-        de esperar eternamente). Los nulos solo se intercalan en frontera de
-        paquete TS (múltiplo de 188 del medio ya emitido): metidos a mitad
-        de paquete, mpegts.js pierde la sincronía y congela para siempre."""
+        Tras `max_wait` s SIN DATOS deja de emitir (el Show da error en vez
+        de esperar eternamente): el reloj se reinicia con cada chunk — si se
+        midiera desde el inicio de la sesión, cualquier hueco normal de las
+        ráfagas de Dispatcharr mataría el stream al cumplir max_wait.
+        Los nulos solo se intercalan en frontera de paquete TS (múltiplo de
+        188 del medio ya emitido): metidos a mitad de paquete, mpegts.js
+        pierde la sincronía y congela para siempre."""
         queue: asyncio.Queue = asyncio.Queue()
 
         async def feed():
@@ -680,20 +683,21 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
 
         task = asyncio.create_task(feed())
         loop = asyncio.get_running_loop()
-        t0 = loop.time()
+        last_data = loop.time()
         mod = 0   # bytes de medio emitidos módulo 188
         try:
             while True:
                 try:
                     item = await asyncio.wait_for(queue.get(), 0.15)
                 except asyncio.TimeoutError:
-                    if loop.time() - t0 > max_wait:
+                    if loop.time() - last_data > max_wait:
                         return
                     if mod == 0:
                         yield NULL_TS
                     continue
                 if item is None:
                     return
+                last_data = loop.time()
                 mod = (mod + len(item)) % 188
                 yield item
         finally:
@@ -744,16 +748,30 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 pass
 
         async def pump():
+            # si el upstream muere a mitad (el proveedor corta, gluetun tose),
+            # reabrir un par de veces: el Show aguanta con nulos mientras y
+            # el espectador no ve más que un arañazo
             try:
-                async with httpx.AsyncClient(timeout=None) as c:
-                    async for chunk in open_ts(c):
-                        flow["in"] += len(chunk)
-                        await asyncio.to_thread(proc.stdin.write, chunk)
-                lg.warning("flujo %s: upstream EOF in=%dKB",
-                           channel_uuid[:8], flow["in"] // 1024)
-            except (BrokenPipeError, OSError, httpx.HTTPError) as e:
-                lg.warning("flujo %s: upstream roto (%s) in=%dKB",
-                           channel_uuid[:8], type(e).__name__, flow["in"] // 1024)
+                for intento in (1, 2, 3):
+                    try:
+                        async with httpx.AsyncClient(timeout=None) as c:
+                            async for chunk in open_ts(c):
+                                flow["in"] += len(chunk)
+                                await asyncio.to_thread(proc.stdin.write, chunk)
+                        lg.warning("flujo %s: upstream EOF in=%dKB",
+                                   channel_uuid[:8], flow["in"] // 1024)
+                        return
+                    except (BrokenPipeError, OSError) as e:
+                        lg.warning("flujo %s: tubería rota (%s) in=%dKB",
+                                   channel_uuid[:8], type(e).__name__, flow["in"] // 1024)
+                        return   # el cliente/ffmpeg se fue: no hay a quién reabrir
+                    except httpx.HTTPError as e:
+                        lg.warning("flujo %s: upstream caído (%s) in=%dKB, "
+                                   "reabriendo (%d/3)", channel_uuid[:8],
+                                   type(e).__name__, flow["in"] // 1024, intento)
+                        await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                pass
 
         task = asyncio.create_task(pump())
         flowtask = asyncio.create_task(flowlog())
