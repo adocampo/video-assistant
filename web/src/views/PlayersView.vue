@@ -234,8 +234,11 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
                 </div>
                 <div class="d-flex mb-3" style="gap: 8px; flex-wrap: wrap">
                   <v-btn v-for="q in TV_QUALITY" :key="q.key" size="small"
-                         :variant="quality === q.key ? 'flat' : 'outlined'"
-                         :prepend-icon="q.icon" @click="setQuality(q.key)">
+                         :color="quality === q.key ? 'primary' : undefined"
+                         :variant="quality === q.key ? 'flat' : 'tonal'"
+                         :prepend-icon="quality === q.key
+                           ? 'mdi-check-circle' : q.icon"
+                         @click="setQuality(q.key)">
                     {{ t(`players.q.${q.key}`) }}
                   </v-btn>
                 </div>
