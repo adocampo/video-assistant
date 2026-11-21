@@ -687,7 +687,13 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                                                 "vmr": vmr, "ab": ab})
         except ValueError as e:
             raise HTTPException(400, str(e))
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+               # sin esto ffmpeg sondea la entrada 5 s (sin emitir nada: el
+               # navegador traga nulos) y luego vomita de golpe esos 5 s de
+               # medios; mpegts.js se atraganta con ese patrón y congela
+               # justo al acabar el volcamiento. Sonda corta = arranque ya
+               "-probesize", "1M", "-analyzeduration", "500000",
+               "-i", "pipe:0",
                "-map", "0:v:0", "-map", "0:a?", "-sn"]
         if norm.get("vh"):
             vmr_v = norm.get("vmr", "2600k")
