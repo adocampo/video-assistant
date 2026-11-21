@@ -69,15 +69,21 @@ function toggleView() {
   localStorage.setItem('va-browse-view', view.value)
 }
 // el toolbar es determinista: sin acción suelta, el toggle vive en el menú
-toolbarAction.value = null
+// acceso directo a la guía: botón en el toolbar (en el menú de tres puntos
+// pasaba desapercibida)
+let myGuideAction = null
+watchEffect(() => {
+  myGuideAction = { icon: 'mdi-calendar-clock', title: t('guide.title'),
+    onClick: () => router.push(`/browse/darr/${srcId.value}/guide`) }
+  toolbarAction.value = myGuideAction
+})
+// el toolbar es determinista: sin acción suelta, el toggle vive en el menú
 let myMenu = null
 let myCrumb = ''
 let disposed = false
 watchEffect(() => {
   myMenu = {
     items: [
-      { icon: 'mdi-calendar-clock', label: t('guide.title'),
-        onClick: () => router.push(`/browse/darr/${srcId.value}/guide`) },
       { icon: 'mdi-refresh', label: t('browse.refresh'), onClick: load },
       {
         icon: view.value === 'list' ? 'mdi-view-grid-outline' : 'mdi-view-list-outline',
@@ -98,6 +104,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true
   clearInterval(epgTimer)
+  if (toolbarAction.value === myGuideAction) toolbarAction.value = null
   if (toolbarMenu.value === myMenu) toolbarMenu.value = null
   if (toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
