@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn } from '../lib/players'
@@ -45,6 +45,26 @@ function toggleMember(id, on) {
   const s = new Set(form.value.members)
   if (on) s.add(id); else s.delete(id)
   form.value.members = [...s]
+}
+// calidad de TV (darr_norm) en el diálogo: presets legibles sobre los
+// campos finos de abajo. «Original» copia el stream tal cual (lo máximo
+// para TVs 4K por cable); recodificar alivia redes finas.
+const TV_QUALITY = [
+  { key: 'original', icon: 'mdi-creation', vh: 0, vb: '', vmr: '' },
+  { key: 'smooth', icon: 'mdi-feather', vh: 540, vb: '2200k', vmr: '2600k' },
+  { key: 'hd', icon: 'mdi-high-definition', vh: 720, vb: '3500k', vmr: '4500k' },
+]
+const quality = computed(() => {
+  const vh = Number(form.value.darr_norm.vh || 0)
+  const hit = TV_QUALITY.find((q) => q.vh === vh)
+  return hit && (!hit.vb || form.value.darr_norm.vb === hit.vb) ? hit.key : 'custom'
+})
+function setQuality(key) {
+  const q = TV_QUALITY.find((x) => x.key === key)
+  if (!q) return
+  form.value.darr_norm.vh = q.vh
+  form.value.darr_norm.vb = q.vb
+  form.value.darr_norm.vmr = q.vmr
 }
 async function save() {
   try {
@@ -209,6 +229,19 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
                 {{ t('players.advanced') }}
               </v-expansion-panel-title>
               <v-expansion-panel-text>
+                <div class="text-caption text-medium-emphasis mb-1">
+                  {{ t('players.tvQuality') }}
+                </div>
+                <div class="d-flex mb-3" style="gap: 8px; flex-wrap: wrap">
+                  <v-btn v-for="q in TV_QUALITY" :key="q.key" size="small"
+                         :variant="quality === q.key ? 'flat' : 'outlined'"
+                         :prepend-icon="q.icon" @click="setQuality(q.key)">
+                    {{ t(`players.q.${q.key}`) }}
+                  </v-btn>
+                </div>
+                <div class="text-caption text-medium-emphasis mb-2">
+                  {{ t(`players.q.${quality}Hint`) }}
+                </div>
                 <v-text-field v-model="form.darr_norm.vh" :label="t('players.darrVh')"
                               type="number" variant="outlined" density="compact" class="mb-2" />
                 <div class="d-flex" style="gap: 8px">

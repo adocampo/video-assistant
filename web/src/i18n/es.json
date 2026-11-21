@@ -218,7 +218,18 @@
     "haTitle": "Home Assistant",
     "haNotConfigured": "VA no tiene PAT configurado (VA_HA_URL/VA_HA_TOKEN): no puede controlar reproductores.",
     "haOk": "Conectado como {as}.",
-    "haFail": "Fallo de conexión: {error}"
+    "haFail": "Fallo de conexión: {error}",
+    "tvQuality": "Calidad de la TV en directo",
+    "q": {
+      "original": "Original",
+      "smooth": "Suave",
+      "hd": "HD",
+      "custom": "Personalizada",
+      "originalHint": "Copia el stream tal cual: máxima calidad (ideal 4K por cable), pero los canales HD emiten a ~8 Mbps y algo finos de red pueden renquear.",
+      "smoothHint": "Recodifica a 540p (~2,5 Mbps): va fino hasta por WiFi; es lo que usa el Echo Show.",
+      "hdHint": "Recodifica a 720p (~4 Mbps): buen equilibrio calidad/red para pantallas grandes.",
+      "customHint": "Ajuste fino a medida en los campos de abajo."
+    }
   },
   "sourceDetail": {
     "settings": "Ajustes",

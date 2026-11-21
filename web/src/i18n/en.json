@@ -218,7 +218,18 @@
     "haTitle": "Home Assistant",
     "haNotConfigured": "VA has no PAT configured (VA_HA_URL/VA_HA_TOKEN): it cannot control players.",
     "haOk": "Connected as {as}.",
-    "haFail": "Connection failed: {error}"
+    "haFail": "Connection failed: {error}",
+    "tvQuality": "Live TV quality",
+    "q": {
+      "original": "Original",
+      "smooth": "Smooth",
+      "hd": "HD",
+      "custom": "Custom",
+      "originalHint": "Copy the stream as-is: max quality (great for 4K over wire), but HD channels emit ~8 Mbps and thin networks may stutter.",
+      "smoothHint": "Re-encode to 540p (~2.5 Mbps): smooth even on WiFi; what the Echo Show uses.",
+      "hdHint": "Re-encode to 720p (~4 Mbps): good quality/network balance for big screens.",
+      "customHint": "Fine-grained custom values in the fields below."
+    }
   },
   "sourceDetail": {
     "settings": "Settings",
