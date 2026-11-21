@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -702,15 +703,36 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         proc = subprocess.Popen(cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
+        # contadores de flujo para diagnosticar congelados: si `in` crece pero
+        # `out` no, ffmpeg se atasca; si ninguno crece, Dispatcharr dejó de dar
+        flow = {"in": 0, "out": 0}
+        lg = logging.getLogger("va.darr")
+
+        async def flowlog():
+            t0 = time.time()
+            try:
+                while True:
+                    await asyncio.sleep(5)
+                    lg.warning("flujo %s t=%.0fs in=%dKB out=%dKB",
+                               channel_uuid[:8], time.time() - t0,
+                               flow["in"] // 1024, flow["out"] // 1024)
+            except asyncio.CancelledError:
+                pass
+
         async def pump():
             try:
                 async with httpx.AsyncClient(timeout=None) as c:
                     async for chunk in open_ts(c):
+                        flow["in"] += len(chunk)
                         await asyncio.to_thread(proc.stdin.write, chunk)
-            except (BrokenPipeError, OSError, httpx.HTTPError):
-                pass
+                lg.warning("flujo %s: upstream EOF in=%dKB",
+                           channel_uuid[:8], flow["in"] // 1024)
+            except (BrokenPipeError, OSError, httpx.HTTPError) as e:
+                lg.warning("flujo %s: upstream roto (%s) in=%dKB",
+                           channel_uuid[:8], type(e).__name__, flow["in"] // 1024)
 
         task = asyncio.create_task(pump())
+        flowtask = asyncio.create_task(flowlog())
 
         async def gen_aa():
             try:
@@ -719,10 +741,14 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                     # dentro del event loop, y proc.stdout.read es bloqueante
                     chunk = await asyncio.to_thread(proc.stdout.read, 1 << 16)
                     if not chunk:
+                        lg.warning("flujo %s: ffmpeg cerró out=%dKB",
+                                   channel_uuid[:8], flow["out"] // 1024)
                         break
+                    flow["out"] += len(chunk)
                     yield chunk
             finally:
                 task.cancel()
+                flowtask.cancel()
                 try:
                     proc.kill()
                 except Exception:

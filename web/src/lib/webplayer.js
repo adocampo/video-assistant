@@ -112,7 +112,9 @@ function stopStallWatch() {
 // baliza de diagnóstico: el servidor apunta en su log lo que ve el navegador
 // (así no dependemos de que el usuario abra la consola)
 function dbg(ev, extra = {}) {
-  try { api.post('/api/debug/webplayer', { ev, ...extra }).catch(() => {}) } catch { /* sin sesión */ }
+  try { api.post('/api/debug/webplayer',
+                  { ev, now: new Date().toISOString().slice(11, 23), ...extra })
+          .catch(() => {}) } catch { /* sin sesión */ }
 }
 
 function bufState() {
@@ -149,7 +151,11 @@ function startStallWatch() {
       stallStrikes++
       if (stallStrikes === 1) dbg('stall', bufState())
       if (stallStrikes < 3) return
-      if (++stallRebuilds > 4) { webPlayer.error = 'ts'; dbg('stall-giveup', bufState()); return }
+      if (++stallRebuilds > 4) {
+        webPlayer.error = 'ts'; dbg('stall-giveup', bufState())
+        stopStallWatch()
+        return
+      }
       stallStrikes = 0
       console.warn('[va] directo congelado: reconstruyendo player',
                    { rebuild: stallRebuilds, t: t.toFixed(1) })
