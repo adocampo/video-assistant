@@ -270,19 +270,19 @@ function applyRename() {
               {{ t('common.save') }}
             </v-btn>
           </div>
+          <div v-if="busy" class="d-flex align-center bg-primary text-white"
+               :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'"
+               style="gap: 8px; height: 32px; margin: 4px 10px; border-radius: 8px">
+            <v-progress-circular indeterminate :size="14" :width="2.5" color="white" />
+            <span v-if="!rail || smAndDown" class="text-caption text-truncate"
+                  style="color: #fff">
+              {{ t('shell.refreshing') }}
+            </span>
+          </div>
           <div v-if="!smAndDown" class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">
             <v-btn icon variant="text" size="x-small" @click="rail = !rail">
               <v-icon size="20">mdi-dock-left</v-icon>
             </v-btn>
-          </div>
-          <div v-if="busy" class="d-flex align-center"
-               :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'"
-               style="gap: 8px; height: 30px">
-            <v-progress-circular indeterminate :size="14" :width="2.5" color="primary" />
-            <span v-if="!rail || smAndDown"
-                  class="text-caption text-medium-emphasis text-truncate">
-              {{ t('shell.refreshing') }}
-            </span>
           </div>
           <div class="d-flex align-center" :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'">
             <!-- rail: el avatar se centra y abre el menú él solo -->
