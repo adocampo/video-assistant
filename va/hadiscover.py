@@ -121,6 +121,11 @@ def _media_players(states: list) -> list[dict]:
         name = (a.get("friendly_name") or eid).strip()
         if name.lower().endswith(" speaker"):   # sub-entidad de audio, no pantalla
             continue
+        # clientes Plex: son un espejo de sesiones ajenas (otro usuario está
+        # viendo algo en su FireTV) y HA no puede pararlas si no las lanzó él
+        # — solo confunden ("¿por qué reproduce esto?"). No se descubren.
+        if eid.startswith("media_player.plex") or name.startswith("Plex ("):
+            continue
         feats = a.get("supported_features") or 0
         if name not in best or feats > best[name][0]:
             best[name] = (feats, s)

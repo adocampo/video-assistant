@@ -53,8 +53,14 @@ _MAX_YEAR = __import__("datetime").date.today().year + 1
 
 
 def _pick_year(s: str) -> int | None:
-    """Primer año plausible de la cadena (1880..mañana): descarta los 2049
-    que llevan algunos títulos dentro del nombre."""
+    """Año del nombre: si va entre paréntesis es el de estreno casi siempre y
+    manda («Wonder Woman 1984 (2020)» es de 2020); si no, el primer año
+    plausible (1880..mañana), que descarta los 2049 que llevan algunos
+    títulos dentro del nombre."""
+    for m in re.finditer(r"\((\d{4})\)", s):
+        y = int(m.group(1))
+        if 1880 <= y <= _MAX_YEAR:
+            return y
     for m in _YEAR.finditer(s):
         y = int(m.group(1))
         if 1880 <= y <= _MAX_YEAR:
@@ -182,11 +188,18 @@ def _tv_candidates(p: dict) -> list:
     return cands
 
 
+_ROMANOS = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6",
+            "vii": "7", "viii": "8", "ix": "9", "x": "10"}
+
+
 def _norm(s: str) -> str:
-    """minúsculas, sin acentos ni símbolos: para comparar títulos."""
+    """minúsculas, sin acentos ni símbolos: para comparar títulos. Los
+    numerales romanos sueltos pasan a dígitos (en los dos lados de la
+    comparación, así que no puede inventar parecidos): «Clerks 2» es «Clerks II»."""
     s = unicodedata.normalize("NFD", (s or "").lower())
     s = "".join(c for c in s if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9 ]", " ", s)
+    s = re.sub(r"[^a-z0-9 ]", " ", s)
+    return " ".join(_ROMANOS.get(w, w) for w in s.split())
 
 
 # vacías que no identifican nada: no deben inflalar el parecido
@@ -216,11 +229,16 @@ def _similar(q: str, t: str) -> float:
 
 
 def _score(x: dict, year: int | None) -> int:
-    """Papeleta de un resultado de búsqueda: póster y año cercano valen."""
+    """Papeleta de un resultado de búsqueda: póster y año cercano valen. El
+    año clavado vale más que el aproximado: si no, «Los juegos del hambre
+    (2012)» pierde contra «Catching Fire (2013)» por popularidad."""
     s = 1 if x.get("poster_path") else 0
     ry = ((x.get("release_date") or x.get("first_air_date") or "")[:4])
-    if year and ry and abs(int(ry) - year) <= 1:
-        s += 2
+    if year and ry:
+        if int(ry) == year:
+            s += 3
+        elif abs(int(ry) - year) <= 1:
+            s += 1
     return s
 
 
@@ -275,8 +293,15 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
         # sisters» solo existe en inglés (su original es «장화, 홍련»). Entre
         # las que convencen puntúan póster, año y — para homónimas — popularidad
         other = "en" if _lang_chain(lang) == "es" else "es"
-        cands = list(res) + ((_tmdb("/search/movie", {"query": p["title"]},
-                                    other) or {}).get("results") or [])
+        extra = []
+        if p["year"]:
+            extra = (_tmdb("/search/movie", {"query": p["title"],
+                                             "year": p["year"]},
+                           other) or {}).get("results") or []
+        if not extra:
+            extra = (_tmdb("/search/movie", {"query": p["title"]},
+                           other) or {}).get("results") or []
+        cands = list(res) + extra
         good: dict = {}
         for x in cands:
             if _convincing(x, p):

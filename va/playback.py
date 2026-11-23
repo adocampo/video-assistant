@@ -339,6 +339,19 @@ def _split_service(dotted: str) -> tuple[str, str]:
     return domain, service
 
 
+def _raise_unsupported(err, verb: str):
+    """HA rechaza la orden porque el aparato no la soporta (típico: clientes
+    Plex cuya sesión no empezó VA: HA los ve pero no los manda). Traducir a
+    algo accionable en vez de vomitar el error de validación."""
+    if "does not support" in str(err):
+        raise HTTPException(400, f"HA no puede {verb}: este aparato no admite esa "
+                            "orden. Las sesiones de terceros (p. ej. clientes "
+                            "Plex que reproduce otra persona) son de solo "
+                            "lectura para VA; si te estorba, bórralo de la "
+                            "lista con el icono de la papelera.")
+    raise HTTPException(502, f"HA no pudo {verb}: {err}")
+
+
 async def _launch_on_ha(m: Player, url: str, title: str) -> None:
     """Lanzar la reproducción en un reproductor externo vía HA.
 
@@ -531,7 +544,7 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
                                     return_exceptions=True)
         bad = [o for o in outs if isinstance(o, ha.HAError)]
         if bad and stoppables and len(bad) == len(stoppables):
-            raise HTTPException(502, f"HA no pudo parar: {bad[0]}")
+            _raise_unsupported(bad[0], "parar")
     for s in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id.in_([m.id for m in members]),
             PlaybackSession.state == "playing")).all():
@@ -570,8 +583,10 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
                                   {"entity_id": cfg["media_player_entity"]})
 
     outs = await asyncio.gather(*(one(m) for m in targets), return_exceptions=True)
-    errs = [f"{m.name}: {o}" for m, o in zip(targets, outs) if isinstance(o, Exception)]
+    bad = [o for o in outs if isinstance(o, ha.HAError)]
     if len(errs) == len(targets):
+        if bad:
+            _raise_unsupported(bad[0], verb)
         raise HTTPException(502, f"HA no pudo {verb}: " + "; ".join(errs))
     out = {"ok": True, "player": player.name}
     if errs:

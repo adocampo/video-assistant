@@ -376,7 +376,12 @@ def _sort(recs: list[dict], sort: str) -> None:
 # en el árbol viven en el mismo carpeta y al limpiar el título coinciden.
 # Agrupamos y mostramos una sola tarjeta que reproduce la primera parte;
 # las demás quedan en `_fs.parts` para poder elegirlas en la ficha.
-_PART = re.compile(r"\b(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b", re.I)
+_PART = re.compile(r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b", re.I)
+# marcador de parte de edición (no «parte/part», que en «Sinsajo Parte 2» es
+# título oficial): de ahí hasta el final del nombre solo queda basura de
+# release («Zebraman.2004.CD2.DVDRip.XviD-PoD.(divxserwis)» → «Zebraman.2004»)
+_JUNKPART = re.compile(r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$",
+                       re.I | re.S)
 
 
 def _is_sample(rel: str) -> bool:
@@ -390,12 +395,15 @@ def _movierec(rel: str, mt: float, parts: list | None = None) -> dict:
     p = parse_name(rel)
     r = {"_rel": rel, "_mt": mt,
          "_t": (p["title"] or Path(rel).stem).lower()}
+    # para el lookup cortamos el nombre por el marcador de parte de edición:
+    # «X pt1.avi» debe buscarse como «X», y de «Movie.CD2.DVDRip.XviD-PoD»
+    # solo «Movie» (el marcador no siempre es basura: «Sinsajo Parte 2» es
+    # el título oficial tal cual, así que «parte/part» no se toca)
+    stem = Path(rel).stem
+    cut = _JUNKPART.sub("", stem).strip(" ._-")
+    if len(cut) >= 3:
+        r["_matchpath"] = str(Path(rel).parent / cut)
     if parts:
-        # para el lookup de la agrupación quitamos el marcador de parte de la
-        # ruta: «X pt1.avi» debe buscarse como «X» (el marcador no siempre es
-        # basura: «Sinsajo Parte 2» es el título oficial tal cual)
-        stem = Path(rel).stem
-        r["_matchpath"] = str(Path(rel).parent / (_PART.sub(" ", stem)))
         r["_parts"] = parts
     return r
 
@@ -658,12 +666,12 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
             }
         else:
             parts = _parts_of(entries, payload)
-            probe = payload
-            if len(parts) > 1 and _PART.search(Path(payload).stem):
-                # agrupada: buscar sin el marcador («X pt1» → «X»), pero solo
-                # si hay más partes: «Sinsajo Parte 2» es el título oficial
-                stem = Path(payload).stem
-                probe = str(Path(payload).parent / (_PART.sub(" ", stem)))
+            # buscar cortando por el marcador de edición («X pt1» → «X»,
+            # «X.CD2.DVDRip…» → «X»); «parte/part» no se toca (título oficial)
+            stem = Path(payload).stem
+            cut = _JUNKPART.sub("", stem).strip(" ._-")
+            probe = (str(Path(payload).parent / cut)
+                     if len(cut) >= 3 else payload)
             m = _match_cached(lib_id, payload, lang, probe)
             mt = next((t for r, t, _ in entries if r == payload), 0)
             d = _movie_item(payload, mt, src_id, m)
