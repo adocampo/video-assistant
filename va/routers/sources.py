@@ -302,6 +302,37 @@ def del_source(source_id: int, user: User = Depends(require_user),
     return {"ok": True}
 
 
+# --- navegador de ficheros para el alta de fuentes ---
+
+@router.get("/fsdirs")
+def fs_dirs(path: str = "", user: User = Depends(require_user)):
+    """Lista de subdirectorios de una ruta del servidor: lo que usa el
+    navegador de carpetas del diálogo «Add source». Solo directorios, se
+    saltan ocultos; sin raíz fija (quien añade fuentes ya puede leer
+    cualquier ruta por el propio formulario)."""
+    import os
+    p = os.path.realpath(path.strip() or "/")
+    if not os.path.isdir(p):
+        raise HTTPException(404, "no existe o no es un directorio")
+    try:
+        entries = sorted(os.scandir(p), key=lambda e: e.name.lower())
+    except PermissionError:
+        raise HTTPException(403, "sin permiso para leer el directorio")
+    dirs = []
+    for e in entries:
+        if e.name.startswith("."):
+            continue
+        try:
+            if e.is_dir(follow_symlinks=True):
+                dirs.append({"name": e.name, "path": os.path.join(p, e.name)})
+        except OSError:
+            pass   # enlaces rotos, montones que pinchan…
+    parent = os.path.dirname(p) or None
+    if p == "/":
+        parent = None
+    return {"path": p, "parent": parent, "dirs": dirs}
+
+
 # --- navegación de ficheros ---
 
 @router.get("/sources/{source_id}/content-scan")

@@ -410,6 +410,10 @@
       "username": "Opcional si hay acceso invitado",
       "password": "Opcional si hay acceso invitado",
       "url": "p. ej. http://192.168.1.50:9191"
+    },
+    "browse": {
+      "title": "Seleccionar carpeta",
+      "select": "Usar esta carpeta"
     }
   },
   "mylibs": {

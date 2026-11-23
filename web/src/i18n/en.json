@@ -410,6 +410,10 @@
       "username": "Optional with guest access",
       "password": "Optional with guest access",
       "url": "e.g. http://192.168.1.50:9191"
+    },
+    "browse": {
+      "title": "Select folder",
+      "select": "Use this folder"
     }
   },
   "mylibs": {

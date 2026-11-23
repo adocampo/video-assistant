@@ -113,6 +113,25 @@ function openForm(kind) {
   form.value = { kind, fields: {}, preheat: { ...PH_DEFAULT },
                  busy: false, error: '' }
 }
+// --- navegador de carpetas del servidor (campo Path de fuentes locales) ---
+const browser = ref(false)
+const fsBrowse = ref({ path: '/', parent: null, dirs: [], error: '' })
+async function lsDir(p) {
+  try {
+    fsBrowse.value = await api.get('/api/fsdirs', { path: p })
+  } catch (e) {
+    fsBrowse.value = { ...fsBrowse.value, error: e?.message || String(e) }
+  }
+}
+function openBrowser() {
+  browser.value = true
+  const cur = String(form.value?.fields.path || '').trim()
+  lsDir(cur.startsWith('/') ? cur : '/')
+}
+function pickDir() {
+  if (form.value) form.value.fields.path = fsBrowse.value.path
+  browser.value = false
+}
 async function submit() {
   const f = form.value
   f.busy = true
@@ -341,6 +360,9 @@ async function delSource() {
                         :label="t(`sourcesHub.fields.${f}`)"
                         :type="f === 'password' ? 'password' : 'text'"
                         :hint="t(`sourcesHub.hints.${f}`)"
+                        :append-inner-icon="form.kind === 'local' && f === 'path'
+                                            ? 'mdi-folder-open-outline' : undefined"
+                        @click:append-inner="openBrowser()"
                         persistent-hint variant="outlined" density="compact"
                         class="mb-3" />
           <v-divider v-if="form.kind !== 'dispatcharr'" class="my-3" />
@@ -350,6 +372,39 @@ async function delSource() {
           <v-btn variant="text" @click="form = null">{{ t('common.cancel') }}</v-btn>
           <v-btn color="primary" :loading="form.busy" @click="submit">
             {{ t('common.save') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- navegador de carpetas del servidor (campo Path) -->
+    <v-dialog v-model="browser" max-width="520">
+      <v-card variant="flat" color="grey-darken-4">
+        <v-card-title class="text-subtitle-1 d-flex align-center" style="gap: 8px">
+          <v-icon size="18">mdi-folder-network-outline</v-icon>
+          {{ t('sourcesHub.browse.title') }}
+        </v-card-title>
+        <v-card-text class="pt-0">
+          <div class="text-caption text-medium-emphasis text-truncate mb-1"
+               style="font-family: monospace" :title="fsBrowse.path">
+            {{ fsBrowse.path }}
+          </div>
+          <v-divider />
+          <v-list density="compact" nav style="max-height: 340px; overflow-y: auto">
+            <v-list-item v-if="fsBrowse.parent" prepend-icon="mdi-arrow-up"
+                         :title="'..'" :value="'..'" @click="lsDir(fsBrowse.parent)" />
+            <v-list-item v-for="d in fsBrowse.dirs" :key="d.path"
+                         prepend-icon="mdi-folder-outline" :title="d.name"
+                         :value="d.path" @click="lsDir(d.path)" />
+          </v-list>
+          <div v-if="fsBrowse.error" class="text-caption text-error mt-1">
+            {{ fsBrowse.error }}
+          </div>
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" @click="browser = false">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="primary" prepend-icon="mdi-check" @click="pickDir">
+            {{ t('sourcesHub.browse.select') }}
           </v-btn>
         </v-card-actions>
       </v-card>
