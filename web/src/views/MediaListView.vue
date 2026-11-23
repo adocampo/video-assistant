@@ -27,7 +27,11 @@ const libs = ref([])        // librerías del nuestro tipo (show/movie)
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
-const q = ref('')
+// la «x» del campo clearable de Vuetify pone el modelo a NULL, no a '':
+// sin esta normalización, cualquier q.value.trim() peta en pleno render y
+// el componente entero desaparece de la pantalla (buscador incluido)
+const qRaw = ref('')
+const q = computed({ get: () => qRaw.value, set: (v) => { qRaw.value = v ?? '' } })
 const broken = ref(new Set())
 const sentinel = ref(null)
 const PAGE = 60
