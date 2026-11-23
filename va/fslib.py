@@ -667,6 +667,8 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
             m = _match_cached(lib_id, payload, lang, probe)
             mt = next((t for r, t, _ in entries if r == payload), 0)
             d = _movie_item(payload, mt, src_id, m)
+            with Session(engine) as db:
+                d["pinned"] = db.get(KV, f"tmdb:pin:fs:{lib_id}:{payload}") is not None
             if len(parts) > 1:
                 d["_fs"]["parts"] = [{"path": pth, "label": Path(pth).stem}
                                      for pth in parts]

@@ -318,6 +318,84 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
     return d
 
 
+@router.get("/tmdb/search")
+async def tmdb_search(q: str = "", lang: str = "es",
+                      user: User = Depends(require_user)):
+    """Búsqueda TMDB para el «corregir match» de la ficha: pelis y series
+    con su póster, para asignar el título bueno a ojo."""
+    from .. import metadata as meta
+    q = q.strip()
+    if not q:
+        return {"results": []}
+
+    def go():
+        out = []
+        for kind, tk in (("movie", "title"), ("tv", "name")):
+            try:
+                res = meta._tmdb(f"/search/{kind}", {"query": q}, lang) or {}
+            except Exception:
+                res = {}
+            for x in (res.get("results") or [])[:8]:
+                out.append({"kind": kind, "tmdb_id": x["id"],
+                            "title": x.get(tk) or "",
+                            "original": x.get("original_title")
+                                        or x.get("original_name") or "",
+                            "year": ((x.get("release_date")
+                                      or x.get("first_air_date") or "")[:4]),
+                            "poster": meta._img(x.get("poster_path"), "w154")})
+        return out
+    return {"results": await run_in_threadpool(go)}
+
+
+class MatchBody(BaseModel):
+    tmdb_id: int | None = None
+    kind: str = "movie"
+    clear: bool = False
+    lang: str = "es"
+
+
+@router.post("/libraries/{lib_id}/item/{rating_key}/match")
+async def fix_match(lib_id: int, rating_key: str, body: MatchBody,
+                    user: User = Depends(require_user),
+                    db: Session = Depends(get_session)):
+    """Asignación manual de metadatos TMDB a un fichero (lo que Plex llama
+    «fix match»): lo elegido se clava en caché y manda sobre la búsqueda
+    automática, en todos los idiomas. clear:true devuelve al auto."""
+    from .. import metadata as meta
+    from ..db import KV
+    lib = db.get(Library, lib_id)
+    if not lib or not fslib.is_fs(db, lib):
+        raise HTTPException(404, "la corrección manual es solo para librerías de ficheros")
+    kind, payload = fslib.dec(rating_key)
+    if kind != "f":
+        raise HTTPException(400, "la corrección es para ficheros sueltos")
+    pk = f"tmdb:pin:fs:{lib_id}:{payload}"
+    if body.clear:
+        r = db.get(KV, pk)
+        if r:
+            db.delete(r)
+            db.commit()
+        return {"ok": True}
+    if not body.tmdb_id:
+        raise HTTPException(400, "falta tmdb_id")
+    lang = meta._lang_chain(body.lang or "es")
+    try:
+        if body.kind == "tv":
+            m = await run_in_threadpool(meta._tv_detail, body.tmdb_id, None, None, lang)
+        else:
+            m = await run_in_threadpool(meta._movie_detail, body.tmdb_id, lang)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
+    val = json.dumps({"match": m, "pinned": True})
+    r = db.get(KV, pk)
+    if r:
+        r.value = val
+    else:
+        db.add(KV(key=pk, value=val))
+    db.commit()
+    return {"ok": True, "match": m}
+
+
 @router.get("/libraries/{lib_id}/children/{rating_key}")
 async def library_children(lib_id: int, rating_key: str, lang: str = "es",
                            user: User = Depends(require_user),

@@ -116,9 +116,23 @@ def del_player(player_id: int, user: User = Depends(require_user),
         raise HTTPException(404, "reproductor no encontrado")
     if p.builtin:
         raise HTTPException(400, "los reproductores builtin no se borran")
+    from .. import hadiscover
+    hadiscover.dismiss(db, p)   # si lo descubrió HA, no resucitarlo nunca más
     db.delete(p)
     db.commit()
     return {"ok": True}
+
+
+@api.post("/players/scan")
+async def scan_players(user: User = Depends(require_user),
+                       db: Session = Depends(get_session)):
+    """Barrido inmediato de reproductores en HA (sin esperar al ciclo de 2 min)."""
+    from .. import hadiscover
+    try:
+        added = await hadiscover.discover(db)
+    except Exception as e:                    # HA caído: lo contamos, no petamos
+        raise HTTPException(502, f"HA no responde: {e}")
+    return {"ok": True, "added": added}
 
 
 # --- reproducción ---

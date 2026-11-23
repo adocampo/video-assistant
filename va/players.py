@@ -47,6 +47,17 @@ PROFILES: dict[str, dict] = {
         "maxh": 1080,
         "darr_norm": {"vh": 0, "ab": "160k"},
     },
+    # media_player genérico de HA (descubierto): se le manda la URL con
+    # media_player.play_media. Perfil conservador: solo h264+aac directo,
+    # lo demás pasa por el proxy (Plex clients y TVs lo digieren bien).
+    "ha": {
+        "label": "Home Assistant",
+        "direct_video": ["h264"],
+        "direct_audio": ["aac", "mp3"],
+        "max_width": 1920,
+        "maxh": 720,
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
+    },
     # grupo de pantallas: no reproduce por sí mismo, hace de abanico hacia
     # sus miembros (cada uno resuelve con SU perfil)
     "group": {

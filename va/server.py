@@ -46,9 +46,12 @@ async def lifespan(app: FastAPI):
     await preheat_mod.start()
     from . import epg as epg_mod
     await epg_mod.start()
+    from . import hadiscover as hadiscover_mod
+    await hadiscover_mod.start()
     yield
     await preheat_mod.stop()
     await epg_mod.stop()
+    await hadiscover_mod.stop()
 
 
 def _remount_sources() -> None:

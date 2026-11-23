@@ -24,6 +24,44 @@ const broken = ref(new Set())
 const audioLang = ref('')
 // multicopias/partes de ficheros locales: '' = la primera (representante)
 const partPath = ref('')
+
+// --- reasignación manual de metadatos (el «fix match» de Plex) -------------
+const fixOpen = ref(false)
+const fixQ = ref('')
+const fixBusy = ref(false)
+const fixResults = ref([])
+const canFix = computed(() => frame().type === 'item' && !!head()._fs
+                           && head().kind === 'movie')
+async function doFixSearch() {
+  if (!fixQ.value.trim()) return
+  fixBusy.value = true
+  try {
+    const d = await api.get('/api/tmdb/search',
+                            { q: fixQ.value.trim(), lang: locale.value })
+    fixResults.value = d.results || []
+  } catch {
+    fixResults.value = []
+  } finally {
+    fixBusy.value = false
+  }
+}
+async function applyFix(r) {
+  const it = head()
+  const libId = frame().libId
+  try {
+    await api.post(`/api/libraries/${libId}/item/${it.ratingKey}/match`,
+                   r ? { tmdb_id: r.tmdb_id, kind: r.kind, lang: locale.value }
+                     : { clear: true })
+    fixOpen.value = false
+    fixResults.value = []
+    stack.value = [await frameForItem(libId, it.ratingKey)]  // relaja la ficha
+    window.dispatchEvent(new CustomEvent('va:matched'))       // y la rejilla
+    window.dispatchEvent(new CustomEvent('va:toast',
+      { detail: t(r ? 'detail.fixDone' : 'detail.fixCleared') }))
+  } catch (e) {
+    playMsg.value = e.message || String(e)
+  }
+}
 const subLang = ref('')
 const playMsg = ref('')
 const playing = ref(false)
@@ -307,6 +345,52 @@ function goGenre(g) {
           </div>
           <p v-if="head().summary" class="text-body-2 detail-summary">{{ head().summary }}</p>
 
+          <!-- corregir match (TMDB) en ficheros locales -->
+          <template v-if="canFix">
+            <div class="d-flex align-center flex-wrap mt-1" style="gap: 8px">
+              <v-btn size="x-small" variant="text" prepend-icon="mdi-auto-fix"
+                     @click="fixOpen = !fixOpen">
+                {{ t('detail.fixMatch') }}
+              </v-btn>
+              <v-chip v-if="head().pinned" size="x-small" variant="tonal" color="primary">
+                {{ t('detail.fixPinned') }}
+              </v-chip>
+            </div>
+            <v-card v-if="fixOpen" variant="tonal" class="pa-3 mt-2 fix-panel">
+              <div class="d-flex" style="gap: 8px">
+                <v-text-field v-model="fixQ" density="compact" variant="outlined"
+                              hide-details :loading="fixBusy"
+                              :placeholder="t('detail.fixPlaceholder')"
+                              @keyup.enter="doFixSearch" />
+                <v-btn color="primary" icon="mdi-magnify" :loading="fixBusy"
+                       @click="doFixSearch" />
+              </div>
+              <div v-if="fixResults.length" class="fix-results mt-3">
+                <div v-for="r in fixResults" :key="r.kind + ':' + r.tmdb_id"
+                     class="fix-row" @click="applyFix(r)">
+                  <img v-if="r.poster" :src="r.poster" class="fix-poster" alt="" />
+                  <div v-else class="fix-poster fix-noposter">
+                    <v-icon size="20">mdi-image-off-outline</v-icon>
+                  </div>
+                  <div style="min-width: 0">
+                    <div class="text-body-2 text-truncate">{{ r.title }}</div>
+                    <div class="text-caption text-medium-emphasis text-truncate">
+                      {{ r.year }} · {{ r.original }} ·
+                      {{ t(r.kind === 'tv' ? 'nav.shows' : 'nav.movies') }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="!fixBusy && fixQ" class="text-caption text-medium-emphasis mt-2">
+                {{ t('detail.fixNone') }}
+              </div>
+              <v-btn v-if="head().pinned" size="small" variant="text" class="mt-1"
+                     @click="applyFix(null)">
+                {{ t('detail.fixClear') }}
+              </v-btn>
+            </v-card>
+          </template>
+
           <!-- controles de reproducción (solo ítems jugables) -->
           <template v-if="frame().type === 'item'">
             <div class="play-bar mt-4">
@@ -554,6 +638,21 @@ function goGenre(g) {
   font-size: 13px;
 }
 .stream-row:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
+
+/* panel «corregir match»: resultados apilados con mini-póster */
+.fix-panel { border-radius: 10px; }
+.fix-results { max-height: 300px; overflow-y: auto; }
+.fix-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer;
+}
+.fix-row:hover { background: rgba(3, 169, 244, 0.12); }
+.fix-poster {
+  width: 40px; height: 60px; object-fit: cover; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06); flex: none;
+}
+.fix-noposter { display: flex; align-items: center; justify-content: center;
+                color: rgba(255, 255, 255, 0.3); }
 .stream-lang { font-weight: 600; width: 84px; min-width: 84px; flex: none;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stream-codec { color: #a0a0a0; width: 52px; flex: none; }

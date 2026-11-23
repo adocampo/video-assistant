@@ -339,6 +339,25 @@ def _split_service(dotted: str) -> tuple[str, str]:
     return domain, service
 
 
+async def _launch_on_ha(m: Player, url: str, title: str) -> None:
+    """Lanzar la reproducción en un reproductor externo vía HA.
+
+    Dos sabores según cómo se descubrió/creó: action de ESPHome (Shows
+    TECHO5, reciben url+title) o media_player.play_media (genéricos)."""
+    cfg = players.config_of(m)
+    if cfg.get("media_player_entity") and not cfg.get("play_service"):
+        await ha.call_service(
+            config.HA_URL, config.HA_TOKEN, "media_player", "play_media",
+            {"entity_id": cfg["media_player_entity"],
+             "media_content_id": url,
+             "media_content_type": "video/mp4",
+             "metadata": {"title": title}})
+        return
+    domain, service = _split_service(cfg.get("play_service", ""))
+    await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
+                          {"url": url, "title": title})
+
+
 def group_members(db: Session, player: Player) -> list[Player]:
     """Miembros efectivos de un reproductor: uno mismo, o la lista si es grupo."""
     if player.kind != "group":
@@ -374,10 +393,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                 for m in members]
 
     async def launch(m: Player, r: dict):
-        cfg = players.config_of(m)
-        domain, service = _split_service(cfg.get("play_service", ""))
-        await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
-                              {"url": r["url"], "title": r["title"]})
+        await _launch_on_ha(m, r["url"], r["title"])
 
     externals = [(m, r) for m, r in resolved if m.kind != "browser"]
     if externals and not (config.HA_URL and config.HA_TOKEN):
@@ -465,11 +481,8 @@ async def play(db: Session, request, user_id: int, player_id: int,
     else:
         if not (config.HA_URL and config.HA_TOKEN):
             raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
-        cfg = players.config_of(player)
-        domain, service = _split_service(cfg.get("play_service", ""))
         try:
-            await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
-                                  {"url": r["url"], "title": r["title"]})
+            await _launch_on_ha(player, r["url"], r["title"])
         except ha.HAError as e:
             raise HTTPException(502, f"HA no pudo lanzar la reproducción: {e}")
     # la sesión anterior del reproductor se da por terminada
@@ -504,14 +517,20 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
     if config.HA_URL and config.HA_TOKEN:
         async def one(m: Player):
             cfg = players.config_of(m)
-            if not cfg.get("stop_service"):
-                return
-            domain, service = _split_service(cfg["stop_service"])
-            await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
-        outs = await asyncio.gather(*(one(m) for m in members), return_exceptions=True)
+            if cfg.get("stop_service"):
+                domain, service = _split_service(cfg["stop_service"])
+                await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+            elif cfg.get("media_player_entity"):
+                await ha.call_service(config.HA_URL, config.HA_TOKEN,
+                                      "media_player", "media_stop",
+                                      {"entity_id": cfg["media_player_entity"]})
+        stoppables = [m for m in members
+                      if players.config_of(m).get("stop_service")
+                      or players.config_of(m).get("media_player_entity")]
+        outs = await asyncio.gather(*(one(m) for m in stoppables),
+                                    return_exceptions=True)
         bad = [o for o in outs if isinstance(o, ha.HAError)]
-        if bad and len(bad) == len([m for m in members
-                                    if players.config_of(m).get("stop_service")]):
+        if bad and stoppables and len(bad) == len(stoppables):
             raise HTTPException(502, f"HA no pudo parar: {bad[0]}")
     for s in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id.in_([m.id for m in members]),
@@ -531,15 +550,24 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
     targets = [m for m in targets_of(db, player, members)
-               if players.config_of(m).get(key)]
+               if players.config_of(m).get(key)
+               or players.config_of(m).get("media_player_entity")]
     if not targets:
         raise HTTPException(400, f"{player.name} no soporta {verb}")
     if not (config.HA_URL and config.HA_TOKEN):
         raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
 
     async def one(m: Player):
-        domain, service = _split_service(players.config_of(m)[key])
-        await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+        cfg = players.config_of(m)
+        if cfg.get(key):
+            domain, service = _split_service(cfg[key])
+            await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service, {})
+        else:
+            # genérico de HA sin actions propias: los servicios estándar
+            svc = "media_pause" if key == "pause_service" else "media_play"
+            await ha.call_service(config.HA_URL, config.HA_TOKEN,
+                                  "media_player", svc,
+                                  {"entity_id": cfg["media_player_entity"]})
 
     outs = await asyncio.gather(*(one(m) for m in targets), return_exceptions=True)
     errs = [f"{m.name}: {o}" for m, o in zip(targets, outs) if isinstance(o, Exception)]
@@ -742,14 +770,18 @@ async def now_playing(db: Session) -> list[dict]:
     out = []
     states: dict[str, str] = {}
     vols: dict[str, float] = {}
+    titles: dict[str, str] = {}
     if config.HA_URL and config.HA_TOKEN:
         try:
             for ent in await ha.get_states(config.HA_URL, config.HA_TOKEN):
                 eid = ent.get("entity_id", "")
                 states[eid] = ent.get("state", "")
-                vl = (ent.get("attributes") or {}).get("volume_level")
+                a = ent.get("attributes") or {}
+                vl = a.get("volume_level")
                 if vl is not None:
                     vols[eid] = vl
+                if a.get("media_title"):
+                    titles[eid] = a["media_title"]
         except ha.HAError:
             pass
     entries: dict[int, dict] = {}
@@ -759,10 +791,15 @@ async def now_playing(db: Session) -> list[dict]:
         title = states.get(cfg.get("title_sensor", ""), "")
         error = states.get(cfg.get("error_sensor", ""), "")
         vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
+        # media_player genérico (descubierto): su propio entity es el sensor
+        mp = cfg.get("media_player_entity")
+        if mp and not cfg.get("state_sensor"):
+            state = states.get(mp, "")
+            title = titles.get(mp, "")
         # sesión viva del reproductor (la dejó play()): manda duración y da
         # sentido a la gracia del seek
         live = None
-        if cfg.get("state_sensor"):
+        if cfg.get("state_sensor") or mp:
             live = db.exec(select(PlaybackSession).where(
                 PlaybackSession.player_id == p.id,
                 PlaybackSession.state == "playing").order_by(

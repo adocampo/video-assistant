@@ -170,7 +170,14 @@
     "subsPartial": "pista incompleta en caché",
     "subPgsBurn": "se quema directamente del fichero (PGS)",
     "subsReprocess": "Reprocesar subtítulos",
-    "noStreams": "Sin información de medios disponible."
+    "noStreams": "Sin información de medios disponible.",
+    "fixMatch": "Corregir coincidencia",
+    "fixPinned": "Coincidencia manual",
+    "fixPlaceholder": "Buscar título en TMDB…",
+    "fixNone": "Sin resultados",
+    "fixClear": "Restaurar coincidencia automática",
+    "fixDone": "Metadatos actualizados",
+    "fixCleared": "Vuelta a la coincidencia automática"
   },
   "tv": {
     "now": "Ahora",
@@ -311,7 +318,10 @@
       "smoothHint": "Recodifica a 540p (~2,5 Mbps): va fino hasta por WiFi; es lo que usa el Echo Show.",
       "hdHint": "Recodifica a 720p (~4 Mbps): buen equilibrio calidad/red para pantallas grandes.",
       "customHint": "Ajuste fino a medida en los campos de abajo."
-    }
+    },
+    "scanHa": "Buscar reproductores en Home Assistant",
+    "scanFound": "{n} reproductor(es) nuevos añadidos",
+    "scanNone": "No hay reproductores nuevos en HA"
   },
   "fsLibs": {
     "title": "Librerías de esta fuente",

@@ -1,0 +1,182 @@
+"""Descubrimiento automático de reproductores desde Home Assistant.
+
+A la manera de Music Assistant: los aparatos que HA ve, VA los añade solo,
+sin formularios. Dos familias:
+
+- **Shows TECHO5**: cualquier dispositivo ESPHome que exponga el servicio
+  `<slug>_play_video` (la firmware TECHO5) entra como kind `techo5` con
+  sus acciones de play/stop/pausa y sus sensores si existen.
+- **media_player genéricos**: cualquier `media_player` disponible que
+  soporte play_media entra como kind `ha`: se le manda la URL con
+  `media_player.play_media` (Plex clients, TVs, altavoces con pantalla…).
+
+Si el usuario borra uno descubierto, se recuerda en KV (`ha:dismissed`)
+para no resucitarlo en el siguiente barrido. Nombres y entidades ya en
+uso por reproductores existentes nunca se duplican.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+
+from sqlmodel import Session, select
+
+from . import config, ha
+from .db import KV, Player, engine
+
+log = logging.getLogger("va.hadiscover")
+
+_INTERVAL = 120          # s entre barridos
+_DISMISS_KEY = "ha:dismissed"
+
+
+def _kv(db: Session, key: str, default: str = "") -> str:
+    row = db.get(KV, key)
+    return row.value if row else default
+
+
+def _kv_set(db: Session, key: str, value: str) -> None:
+    row = db.get(KV, key)
+    if row:
+        row.value = value
+    else:
+        row = KV(key=key, value=value)
+    db.add(row)
+    db.commit()
+
+
+def dismiss(db: Session, p: Player) -> None:
+    """El usuario borró un reproductor descubierto: apuntar sus señas para
+    que el barrido no lo traiga de vuelta."""
+    cfg = json.loads(p.config_json or "{}")
+    keys = [k for k in ("media_player_entity", "play_service") if cfg.get(k)]
+    if not keys:
+        return
+    dismissed = json.loads(_kv(db, _DISMISS_KEY, "[]"))
+    dismissed += [cfg[k] for k in keys]
+    _kv_set(db, _DISMISS_KEY, json.dumps(sorted(set(dismissed))))
+
+
+def _referenced(db: Session) -> tuple[set[str], set[str]]:
+    """(entidades/servicios ya usados, nombres en uso) de los players actuales."""
+    ents: set[str] = set()
+    names: set[str] = set()
+    for p in db.exec(select(Player)).all():
+        names.add(p.name.strip().lower())
+        cfg = json.loads(p.config_json or "{}")
+        for k in ("media_player_entity", "play_service", "stop_service",
+                  "volume_entity", "volume_state", "state_sensor",
+                  "title_sensor", "error_sensor"):
+            if cfg.get(k):
+                ents.add(cfg[k])
+    return ents, names
+
+
+def _shows(services: dict, states: list) -> list[dict]:
+    """Shows TECHO5: servicios esphome `*_play_video` sin reproductor aún."""
+    es = services.get("esphome", {})
+    have = {s for s in es if s.endswith("_play_video")}
+    out = []
+    for svc in sorted(have):
+        slug = svc[: -len("_play_video")]
+        spec = {"play_service": f"esphome.{slug}_play_video"}
+        for act in ("stop", "pause", "resume"):
+            s = f"esphome.{slug}_{act}_video"
+            if s in es:
+                spec[f"{act}_service"] = s
+        # el media_player master del Show (el más corto con el prefijo del
+        # slug: los sub-entidades llevan sufijos _speaker, _2…)
+        cands = [s["entity_id"] for s in states
+                 if s["entity_id"].startswith(f"media_player.{slug}")
+                 and not s["entity_id"].endswith("_speaker")]
+        if cands:
+            spec["volume_entity"] = sorted(cands, key=len)[0]
+        for k, suf in (("state_sensor", "video_state"),
+                       ("title_sensor", "video_title"),
+                       ("error_sensor", "video_error")):
+            ent = f"sensor.{slug}_{suf}"
+            if any(s["entity_id"] == ent for s in states):
+                spec[k] = ent
+        name = next((s["attributes"].get("friendly_name", slug)
+                     for s in states if s["entity_id"] == spec.get("volume_entity")),
+                    slug)
+        out.append({"name": name, "kind": "techo5", "config": spec})
+    return out
+
+
+def _media_players(states: list) -> list[dict]:
+    """media_player disponibles, uno por nombre (gana el de más capacidades:
+    el master gana a las sub-entidades assistant/speaker). No filtramos por
+    el flag play_media: HA moderno reporta features poco de fiar y si un
+    aparato no traga la URL, el error llega al reproducir y el usuario lo
+    borra (y dismiss lo recuerda)."""
+    best: dict[str, tuple[int, dict]] = {}
+    for s in states:
+        eid = s.get("entity_id", "")
+        if not eid.startswith("media_player.") or s.get("state") == "unavailable":
+            continue
+        a = s.get("attributes") or {}
+        name = (a.get("friendly_name") or eid).strip()
+        if name.lower().endswith(" speaker"):   # sub-entidad de audio, no pantalla
+            continue
+        feats = a.get("supported_features") or 0
+        if name not in best or feats > best[name][0]:
+            best[name] = (feats, s)
+    return [{"name": name, "kind": "ha",
+             "config": {"media_player_entity": s["entity_id"],
+                        "volume_entity": s["entity_id"]}}
+            for name, (_, s) in best.items()]
+
+
+async def discover(db: Session) -> int:
+    """Un barrido: devuelve cuántos reproductores nuevos se crearon."""
+    if not (config.HA_URL and config.HA_TOKEN):
+        return 0
+    states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
+    services = await ha.get_services(config.HA_URL, config.HA_TOKEN)
+    used_ents, used_names = _referenced(db)
+    dismissed = set(json.loads(_kv(db, _DISMISS_KEY, "[]")))
+    added = 0
+    from .players import PROFILES
+    for cand in _shows(services, states) + _media_players(states):
+        key = cand["config"].get("media_player_entity") \
+            or cand["config"].get("play_service", "")
+        if key in used_ents or key in dismissed:
+            continue
+        if cand["name"].strip().lower() in used_names or key in used_names:
+            continue
+        db.add(Player(name=cand["name"], kind=cand["kind"],
+                      profile_json=json.dumps(PROFILES[cand["kind"]]),
+                      config_json=json.dumps(cand["config"])))
+        used_names.add(cand["name"].strip().lower())
+        added += 1
+        log.info("descubierto reproductor: %s (%s)", cand["name"], cand["kind"])
+    if added:
+        db.commit()
+    return added
+
+
+_tasks: list[asyncio.Task] = []
+
+
+async def start():
+    _tasks.append(asyncio.create_task(_loop()))
+
+
+async def stop():
+    for t in _tasks:
+        t.cancel()
+    _tasks.clear()
+
+
+async def _loop():
+    await asyncio.sleep(8)     # con HA y los builtin ya en pie
+    while True:
+        try:
+            with Session(engine) as db:
+                await discover(db)
+        except Exception as e:      # noqa: BLE001 — HA caído no es noticia cada 2 min
+            log.debug("descubrimiento HA: %s", e)
+        await asyncio.sleep(_INTERVAL)

@@ -9,6 +9,15 @@ const ha = ref(null)
 const history = ref([])
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
+const scanning = ref(false)
+async function scanHa() {
+  scanning.value = true
+  try {
+    const r = await api.post('/api/players/scan')
+    await refreshPlayers()
+    toast(r.added ? t('players.scanFound', { n: r.added }) : t('players.scanNone'))
+  } catch (e) { toast(e.message || String(e)) } finally { scanning.value = false }
+}
 
 async function load() {
   ha.value = await api.get('/api/ha/status').catch(() => null)
@@ -117,13 +126,16 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
     <!-- reproductores -->
     <div class="d-flex align-center mb-2">
       <span class="text-subtitle-1" style="flex: 1">{{ t('players.title') }}</span>
+      <v-btn variant="text" icon="mdi-magnify" :loading="scanning"
+             :title="t('players.scanHa')" @click="scanHa" />
       <v-btn variant="text" prepend-icon="mdi-plus" @click="openAdd">
         {{ t('players.add') }}
       </v-btn>
     </div>
     <div v-for="p in players" :key="p.id" class="pl-row">
       <v-icon size="26" :color="stateOf(p).playing ? 'primary' : 'grey'">
-        {{ p.kind === 'group' ? 'mdi-television-classic' : 'mdi-television-play' }}
+        {{ p.kind === 'group' ? 'mdi-television-classic'
+           : p.kind === 'ha' ? 'mdi-home-automation' : 'mdi-television-play' }}
       </v-icon>
       <div style="min-width: 0; flex: 1">
         <div class="d-flex align-center" style="gap: 8px">

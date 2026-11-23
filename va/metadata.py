@@ -189,15 +189,29 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]", " ", s)
 
 
+# vacías que no identifican nada: no deben inflalar el parecido
+# («Leyendas de Pasión» no es «Leyendas de Hidros» por compartir «de»)
+_STOP = {"el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "de",
+         "del", "al", "en", "y", "o", "a", "que", "for", "the", "of", "and",
+         "in", "on", "at", "le", "les", "des", "du", "der", "den", "das"}
+
+
 def _similar(q: str, t: str) -> float:
     """Qué parte de las palabras de la consulta aparecen en el título
-    encontrado: evita que una búsqueda difusa nos pegue la póster de otra.
+    encontrado — y al revés: «Nadie» no es «La vida de Nadie» por mucho
+    que la contenga, así que pedimos parecido en las dos direcciones.
     Compara también sin espacios: «Hog Father» (camelCase partido) es
     «Hogfather» para TMDB."""
-    qt, tt = set(_norm(q).split()), set(_norm(t).split())
-    tok = len(qt & tt) / len(qt) if qt else 0.0
+    qt = {w for w in _norm(q).split() if w not in _STOP}
+    tt = {w for w in _norm(t).split() if w not in _STOP}
+    if not qt:
+        return 1.0
+    inter = len(qt & tt)
+    tok = min(inter / len(qt), inter / len(tt) if tt else 1.0)
+    # pegadas, exactas: «Hog Father» (camelCase partido) es «Hogfather» para
+    # TMDB. Solo igualdad: si admitimos trozos, «Terry» cabría en «Scary Terry»
     joined = 1.0 if qt and \
-        _norm(q).replace(" ", "") in _norm(t).replace(" ", "") else 0.0
+        _norm(q).replace(" ", "") == _norm(t).replace(" ", "") else 0.0
     return max(tok, joined)
 
 
@@ -254,19 +268,32 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
             break
     if res:
         # el primero no siempre es el bueno: homónimas sin póster y años
-        # torcidos ganan candidatas peores; puntuamos por póster y año
-        best = max(res, key=lambda x: _score(x, p["year"]))
-        if _convincing(best, p):
+        # torcidos ganan candidatas peores. Cruzamos con el otro idioma
+        # (castellano↔inglés) y mezclamos las pistas: un fichero «Leyendas de
+        # Pasión» visto en inglés jamás parecerá «Legends of the Fall», «Nadie»
+        # solo se parece a «Nobody» en español, y la coreana «A tale of two
+        # sisters» solo existe en inglés (su original es «장화, 홍련»). Entre
+        # las que convencen puntúan póster, año y — para homónimas — popularidad
+        other = "en" if _lang_chain(lang) == "es" else "es"
+        cands = list(res) + ((_tmdb("/search/movie", {"query": p["title"]},
+                                    other) or {}).get("results") or [])
+        good: dict = {}
+        for x in cands:
+            if _convincing(x, p):
+                good[x["id"]] = x
+        if good:
+            best = max(good.values(),
+                       key=lambda x: (_score(x, p["year"]),
+                                      x.get("popularity") or 0.0))
             return {"match": _movie_detail(best["id"], lang)}
-        fallback = best   # flojo: lo guardamos por si TV tampoco convence
         res = []          # nada convincente: probamos por el lado de TV
-    else:
-        fallback = None
     if not res:
         # queda basura que la limpieza no conoce: recortar el título por la
-        # derecha (palabra a palabra) y exigir parecido para no casar torcido
+        # derecha (palabra a palabra) y exigir parecido para no casar torcido.
+        # Nunca hasta dejar una sola palabra: «Terry» casaría con cualquier
+        # peli que se llame «Terry»
         toks = p["title"].split()
-        for i in range(len(toks) - 1, 0, -1):
+        for i in range(len(toks) - 1, 1, -1):
             q2 = " ".join(toks[:i])
             if len(q2) < 4:
                 break
@@ -274,9 +301,11 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
             # el parecido se mide también contra el título original: en
             # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
             # y contra el traducido nunca parecería
-            if res and max(_similar(q2, res[0].get("title") or ""),
-                           _similar(q2, res[0].get("original_title") or "")) >= 0.6:
-                best = max(res, key=lambda x: _score(x, p["year"]))
+            good = [x for x in res
+                    if _convincing(x, dict(p, title=q2))]
+            if good:
+                best = max(good, key=lambda x: (_score(x, p["year"]),
+                                                x.get("popularity") or 0.0))
                 ry = (best.get("release_date") or "")[:4]
                 if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
                     return {"match": _movie_detail(best["id"], lang)}
@@ -284,12 +313,14 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
     # miniseries y especiales viven en la parte de TV (Going Postal…):
     # sin esto se quedan sin póster aunque TMDB los tenga
     tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
-    if tv:
-        best = max(tv, key=lambda x: _score(x, p["year"]))
-        if _similar(p["title"], best.get("name") or "") >= 0.6:
-            return {"match": _tv_detail(best["id"], lang=lang)}
-    if fallback:
-        return {"match": _movie_detail(fallback["id"], lang)}
+    good = [x for x in tv
+            if max(_similar(p["title"], x.get("name") or ""),
+                   _similar(p["title"], x.get("original_name") or "")) >= 0.6]
+    if good:
+        best = max(good, key=lambda x: (_score(x, p["year"]),
+                                        x.get("popularity") or 0.0))
+        return {"match": _tv_detail(best["id"], lang=lang)}
+    # nada convincente: mejor sin póster que con el póster de otra
     return {"match": None}
 
 
@@ -412,6 +443,14 @@ def lookup(db, path: str, key: str = "", lang: str = "en") -> dict:
     # v2: la limpieza de nombres admitió más basura (SDTV, M1080, pt1…); al
     # subir la versión los negativos viejos se re-buscan con el parser nuevo
     ck = f"tmdb:v2:{lang}:{key or path}"
+    # asignación manual («corregir match» en la ficha): manda sobre cualquier
+    # caché automática y sobre cualquier idioma
+    pin = db.get(KV, f"tmdb:pin:{key or path}")
+    if pin:
+        try:
+            return json.loads(pin.value)
+        except ValueError:
+            pass
     r = db.get(KV, ck)
     if r:
         try:

@@ -69,6 +69,11 @@ async def get_states(url: str, token: str) -> list:
     return await _ws_call(url, token, {"type": "get_states"})
 
 
+async def get_services(url: str, token: str) -> dict:
+    """{dominio: {servicio: {...}}} de todo lo que HA expone ahora mismo."""
+    return await _ws_call(url, token, {"type": "get_services"}, timeout=30)
+
+
 async def ha_alive() -> dict:
     """Estado de la conexión global VA→HA (la del PAT de config)."""
     if not (config.HA_URL and config.HA_TOKEN):

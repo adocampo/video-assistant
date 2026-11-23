@@ -170,7 +170,14 @@
     "subsPartial": "incomplete track cached",
     "subPgsBurn": "burned in directly from the file (PGS)",
     "subsReprocess": "Reprocess subtitles",
-    "noStreams": "No media information available."
+    "noStreams": "No media information available.",
+    "fixMatch": "Fix match",
+    "fixPinned": "Manual match",
+    "fixPlaceholder": "Search title on TMDB…",
+    "fixNone": "No results",
+    "fixClear": "Restore automatic match",
+    "fixDone": "Metadata updated",
+    "fixCleared": "Back to automatic match"
   },
   "tv": {
     "now": "Now",
@@ -311,7 +318,10 @@
       "smoothHint": "Re-encode to 540p (~2.5 Mbps): smooth even on WiFi; what the Echo Show uses.",
       "hdHint": "Re-encode to 720p (~4 Mbps): good quality/network balance for big screens.",
       "customHint": "Fine-grained custom values in the fields below."
-    }
+    },
+    "scanHa": "Scan Home Assistant for players",
+    "scanFound": "{n} new player(s) added",
+    "scanNone": "No new players found in HA"
   },
   "fsLibs": {
     "title": "Libraries on this source",

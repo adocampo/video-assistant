@@ -425,10 +425,13 @@ onMounted(async () => {
     if (entries[0].isIntersecting) loadMore()
   })
   if (sentinel.value) io.observe(sentinel.value)
+  // alguien ha corregido el match desde la ficha: recargar la rejilla
+  window.addEventListener('va:matched', load)
 })
 onUnmounted(() => {
   io?.disconnect()
   clearTimeout(deb)
+  window.removeEventListener('va:matched', load)
   toolbarMenu.value = null
 })
 </script>
