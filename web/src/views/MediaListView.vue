@@ -292,11 +292,15 @@ const menuItems = computed(() => [
       // rejilla un par de veces con paciencia en vez de fingir un await
       window.dispatchEvent(new CustomEvent('va:toast',
         { detail: t(`${K.value}.refreshing`) }))
+      window.dispatchEvent(new CustomEvent('va:busy', { detail: { on: true } }))
       await Promise.all(targetLibs.value.map((l) =>
         api.post(`/api/libraries/${l.id}/refresh`).catch(() => {})))
       loadGenres()
       setTimeout(load, 2500)
-      setTimeout(load, 9000)
+      setTimeout(() => {
+        load()
+        window.dispatchEvent(new CustomEvent('va:busy', { detail: { on: false } }))
+      }, 9000)
     } },
   { icon: 'mdi-sort-alphabetical-ascending', label: t(`${K.value}.sortOptions`),
     children: SORTS.map((s) => ({ label: s.label(), checked: sortKey.value === s.key,

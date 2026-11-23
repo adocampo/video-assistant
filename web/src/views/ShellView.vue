@@ -22,6 +22,7 @@ const router = useRouter()
 const me = ref(null)
 const menu = ref(false)
 const rail = ref(false)
+const busy = ref(false)
 // en móvil el drawer pasa a overlay (temporal) y aparece la barra inferior
 const drawer = ref(false)
 watch(smAndDown, (m) => { if (!m) drawer.value = false })
@@ -58,6 +59,9 @@ onMounted(async () => {
   // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
   window.addEventListener('va:me', () => refreshMe().catch(() => {}))
   window.addEventListener('va:toast', onVaToast)
+  // refresco largo (Plex re-escaneando): spinner en la sidebar desde
+  // cualquier página, no solo donde se disparó
+  window.addEventListener('va:busy', (e) => { busy.value = !!e.detail?.on })
 })
 onUnmounted(() => window.removeEventListener('va:me', refreshMe))
 
@@ -270,6 +274,15 @@ function applyRename() {
             <v-btn icon variant="text" size="x-small" @click="rail = !rail">
               <v-icon size="20">mdi-dock-left</v-icon>
             </v-btn>
+          </div>
+          <div v-if="busy" class="d-flex align-center"
+               :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'"
+               style="gap: 8px; height: 30px">
+            <v-progress-circular indeterminate :size="14" :width="2.5" color="primary" />
+            <span v-if="!rail || smAndDown"
+                  class="text-caption text-medium-emphasis text-truncate">
+              {{ t('shell.refreshing') }}
+            </span>
           </div>
           <div class="d-flex align-center" :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'">
             <!-- rail: el avatar se centra y abre el menú él solo -->

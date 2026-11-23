@@ -597,5 +597,8 @@
     "title": "First run",
     "subtitle": "Create the Video Assistant administrator account",
     "create": "Create administrator"
+  },
+  "shell": {
+    "refreshing": "Refreshing libraries…"
   }
 }

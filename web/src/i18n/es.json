@@ -597,5 +597,8 @@
     "title": "Primer arranque",
     "subtitle": "Crea el usuario administrador de Video Assistant",
     "create": "Crear administrador"
+  },
+  "shell": {
+    "refreshing": "Actualizando librerías…"
   }
 }

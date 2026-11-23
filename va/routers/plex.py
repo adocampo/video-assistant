@@ -335,8 +335,14 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
 @router.get("/search")
 async def global_search(q: str, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
-    """Búsqueda por título en todas las librerías añadidas."""
+    """Búsqueda por título en todas las librerías añadidas. Ojo: el
+    /library/search de Plex se ignora alegremente sectionID y types, así que
+    cada librería nos devuelve TODO el servidor (pelis en la sección de
+    series, episodios sueltos…). Filtramos por el kind de cada librería y
+    deduplicamos por (fuente, ratingKey): si no, cada ítem sale tantas veces
+    como librerías haya añadidas del mismo servidor."""
     out = []
+    seen = set()
     for lib in db.exec(select(Library)).all():
         if fslib.is_fs(db, lib):
             try:
@@ -353,6 +359,13 @@ async def global_search(q: str, user: User = Depends(require_user),
             except httpx.HTTPError:
                 continue
         for it in items:
+            if it.get("kind") != lib.kind:
+                continue
+            key = (lib.source_id, it.get("ratingKey")
+                   or f"{it.get('title')}|{it.get('year')}")
+            if key in seen:
+                continue
+            seen.add(key)
             it["library_id"] = lib.id
             it["library_title"] = lib.title
             out.append(it)
