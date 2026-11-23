@@ -459,6 +459,39 @@ def leaves(lib_id: int, key: str, lang: str) -> list[dict]:
     return out
 
 
+# --- ffprobe para la ficha (importamos preheat in situ: se tira de él
+#     perezosamente y así evitamos el ciclo preheat↔fslib) ---
+
+_probe_cache: dict[str, tuple[float, list, list]] = {}
+
+
+def _media_for(root, rel: str) -> list:
+    """Pistas de audio/subtítulo del fichero, en formato Plex, para que la
+    ficha las liste y se puedan elegir al reproducir. Caché por (ruta, mtime):
+    abrir la ficha no debe re-sondear el NAS cada vez."""
+    try:
+        real = Path(root) / rel
+        mt = real.stat().st_mtime
+    except OSError:
+        return []
+    key = str(real)
+    hit = _probe_cache.get(key)
+    if hit and hit[0] == mt:
+        auds, subs = hit[1], hit[2]
+    else:
+        try:
+            from .preheat import _probe_auds, _probe_subs
+            auds = _probe_auds(key)
+            subs = _probe_subs(key)["subs"]
+        except Exception:
+            return []
+        if len(_probe_cache) > 500:
+            _probe_cache.clear()
+        _probe_cache[key] = (mt, auds, subs)
+    return [{"parts": [{"file": key, "audio_streams": auds,
+                        "subtitle_streams": subs}]}]
+
+
 def detail(lib_id: int, key: str, lang: str) -> dict:
     kind, payload = dec(key)
     with Session(engine) as db:
@@ -466,7 +499,8 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
         if not lib:
             raise HTTPException(404, "librería no encontrada")
         src = _source(db, lib)
-        entries = _entries(lib_id, _root(src, lib.source_key))
+        root = _root(src, lib.source_key)
+        entries = _entries(lib_id, root)
     src_id = src.id
     if kind == "d":
         title, m, by_season = _seasons_of(lib_id, payload, lang)
@@ -517,5 +551,8 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
             mt = next((t for r, t, _ in entries if r == payload), 0)
             d = _movie_item(payload, mt, src_id, m)
     d["library_id"] = lib_id
-    d["media"] = []           # sin pistas de Plex: la UI de subs va por fs
+    # fichero (película o episodio): sondeamos las pistas reales para que la
+    # ficha las liste y se puedan elegir al reproducir; las carpetas
+    # (serie/temporada) no tienen pistas
+    d["media"] = _media_for(root, payload) if kind == "f" else []
     return d
