@@ -1,0 +1,567 @@
+<script setup>
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { api } from '../lib/api'
+import { imgUrl, fmtDuration } from '../lib/plex'
+import { toolbarMenu } from '../lib/toolbar'
+import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+
+// La pantalla «Artistas» de MA, versión catálogo: rejilla de pósters con
+// buscador y el menú de opciones de siempre (selección múltiple, géneros,
+// favoritos, proveedor, orden y modo de vista). Sirve para Series (el clic
+// abre la ficha de la serie) y para Películas (el clic abre la ficha del
+// ítem de siempre, con reproducción).
+
+const props = defineProps({ kind: { type: String, default: 'show' } })
+const isShow = computed(() => props.kind !== 'movie')
+// claves i18n según el tipo (series.* / movies.*)
+const K = computed(() => (props.kind === 'movie' ? 'movies' : 'series'))
+
+const { t, locale } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const detail = ref(null)     // pelis: { libId, ratingKey } → ItemDetailDialog
+
+const libs = ref([])        // librerías del nuestro tipo (show/movie)
+const items = ref([])
+const total = ref(0)
+const loading = ref(false)
+const q = ref('')
+const broken = ref(new Set())
+const sentinel = ref(null)
+const PAGE = 60
+let start = 0
+
+// --- preferencias persistidas (como MA) ---
+const view = ref(localStorage.getItem(`va-${props.kind}-view`) || 'grid')
+const sortKey = ref(localStorage.getItem(`va-${props.kind}-sort`) || 'title')
+const SORTS = [
+  { key: 'title', plex: 'title:sort', label: () => t(`${K.value}.sortTitle`) },
+  { key: 'titleDesc', plex: 'title:desc', label: () => t(`${K.value}.sortTitleDesc`) },
+  { key: 'added', plex: 'addedAt:desc', label: () => t(`${K.value}.sortAdded`) },
+  { key: 'addedDesc', plex: 'addedAt:sort', label: () => t(`${K.value}.sortAddedDesc`) },
+  { key: 'lastPlayed', plex: 'lastViewedAt:desc', label: () => t(`${K.value}.sortLastPlayed`) },
+  { key: 'lastPlayedDesc', plex: 'lastViewedAt:sort', label: () => t(`${K.value}.sortLastPlayedDesc`) },
+  { key: 'playCount', plex: 'viewCount:desc', label: () => t(`${K.value}.sortPlayCount`) },
+  { key: 'playCountDesc', plex: 'viewCount:sort', label: () => t(`${K.value}.sortPlayCountDesc`) },
+]
+// orden «hacia abajo» de cada criterio al re-ordenar en el cliente
+const DESC_KEYS = new Set(['titleDesc', 'added', 'lastPlayed', 'playCount'])
+const plexSort = computed(
+  () => (SORTS.find((s) => s.key === sortKey.value) || SORTS[0]).plex)
+
+// --- filtros ---
+const activeLib = ref(null)   // null = todos los proveedores
+const genresSel = ref([])     // títulos de género (el id Plex varía por librería)
+const favOnly = ref(false)
+const genresByLib = ref({})   // libId -> [{key, title}]
+const favorites = ref([])
+const favKeys = computed(() => new Set(favorites.value.map((f) => f.item_key)))
+
+const targetLibs = computed(() =>
+  activeLib.value ? libs.value.filter((l) => l.id === activeLib.value) : libs.value)
+
+const genreUnion = computed(() => {
+  const s = new Set()
+  for (const l of libs.value)
+    for (const g of genresByLib.value[l.id] || []) s.add(g.title)
+  return [...s].sort((a, b) => a.localeCompare(b))
+})
+// ids Plex de los géneros elegidos en esa librería; null si la librería
+// no tiene alguno: con semántica AND ningún ítem suyo podría cumplirlo
+function genreKeysFor(libId) {
+  if (!genresSel.value.length) return []
+  const list = genresByLib.value[libId] || []
+  const keys = genresSel.value
+    .map((g) => list.find((x) => x.title === g)?.key).filter((k) => k !== undefined)
+  return keys.length === genresSel.value.length ? keys : null
+}
+function libName(id) {
+  const l = libs.value.find((x) => x.id === id)
+  if (!l) return ''
+  return l.server ? `${l.title} (${l.server})` : l.title
+}
+
+// línea secundaria de cada tarjeta/fila: año · (duración en pelis) · géneros
+function subLine(it) {
+  return [
+    it.year,
+    isShow.value ? '' : fmtDuration(it.duration),
+    (it.genre || []).slice(0, 3).join(', '),
+  ].filter(Boolean).join(' · ')
+}
+
+// --- favoritos como elementos (instantánea local, sin pasar por Plex) ---
+function favItem(f) {
+  const [, libId, ratingKey] = f.item_key.split(':')
+  return { library_id: Number(libId), ratingKey, title: f.title,
+           year: f.year, thumb: f.thumb, kind: props.kind }
+}
+const favList = computed(() => {
+  const needle = q.value.trim().toLowerCase()
+  return favorites.value
+    .filter((f) => f.kind === props.kind)
+    .map(favItem)
+    .filter((it) => !activeLib.value || it.library_id === activeLib.value)
+    .filter((it) => !needle || (it.title || '').toLowerCase().includes(needle))
+    .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+})
+
+const shown = computed(() => (favOnly.value ? favList.value : items.value))
+const hasMore = computed(() =>
+  !favOnly.value && !q.value.trim() && items.value.length < total.value)
+
+// --- selección múltiple ---
+const selectMode = ref(false)
+const selected = ref(new Set())
+const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
+
+function sortItems(list) {
+  const k = sortKey.value
+  const val = (it) => {
+    const lk = k.toLowerCase()
+    if (lk.startsWith('title')) return (it.title || '').toLowerCase()
+    if (lk.startsWith('added')) return it.addedAt || 0
+    if (lk.startsWith('lastplayed')) return it.lastViewedAt || 0
+    return it.viewCount || 0
+  }
+  const dir = DESC_KEYS.has(k) ? -1 : 1
+  return [...list].sort((a, b) => (val(a) > val(b) ? dir : val(a) < val(b) ? -dir : 0))
+}
+
+// --- carga: fan-out por librería (cada proveedor ordena por su cuenta y
+// luego re-ordenamos el merged en el cliente). Multi-género = AND: Plex ya
+// intersecta el parámetro genre repetido, así que se lo pasamos tal cual ---
+async function fetchPage(from) {
+  const reqs = targetLibs.value.map(async (l) => {
+    const gks = genreKeysFor(l.id)
+    if (gks === null) return { items: [], total: 0 }
+    const d = await api.get(`/api/libraries/${l.id}/items`,
+      { start: from, size: PAGE, sort: plexSort.value, genre: gks.join(','),
+        lang: locale.value })
+    for (const it of d.items) it.library_id = l.id
+    return { items: d.items, total: d.total }
+  })
+  // allSettled: una librería caída (fuente recién borrada, NAS sin montar…)
+  // no debe vaciar la rejilla de las demás
+  const res = await Promise.allSettled(reqs)
+  const ok = res.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+  return {
+    items: ok.flatMap((r) => r.items),
+    total: ok.reduce((s, r) => s + r.total, 0),
+  }
+}
+
+async function load() {
+  loading.value = true
+  start = 0
+  try {
+    if (favOnly.value) {
+      items.value = []
+      total.value = favList.value.length
+    } else if (q.value.trim()) {
+      const d = await api.get('/api/search', { q: q.value.trim() })
+      let out = d.items.filter((i) => i.kind === props.kind)
+      if (activeLib.value) out = out.filter((i) => i.library_id === activeLib.value)
+      if (genresSel.value.length)
+        out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
+      items.value = sortItems(out)
+      total.value = items.value.length
+    } else {
+      const d = await fetchPage(0)
+      items.value = sortItems(d.items)
+      total.value = d.total
+    }
+  } catch {
+    items.value = []
+    total.value = 0
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMore() {
+  if (loading.value || !hasMore.value) return
+  loading.value = true
+  try {
+    start += PAGE
+    const d = await fetchPage(start)
+    items.value = sortItems([...items.value, ...d.items])
+    total.value = d.total
+  } catch {
+    start -= PAGE
+  } finally {
+    loading.value = false
+  }
+}
+
+// --- favoritos ---
+async function loadFavorites() {
+  try {
+    const r = await api.get('/api/favorites')
+    favorites.value = Array.isArray(r) ? r : []
+  } catch { favorites.value = [] }
+}
+async function toggleFav(it) {
+  const key = keyOf(it)
+  try {
+    if (favKeys.value.has(key)) {
+      await api.delete(`/api/favorites?item_key=${encodeURIComponent(key)}`)
+    } else {
+      await api.post('/api/favorites', { item_key: key, kind: props.kind,
+        title: it.title, year: it.year, thumb: it.thumb })
+    }
+    await loadFavorites()
+  } catch { /* qué hacer */ }
+}
+async function favoriteSelected() {
+  const pool = [...items.value, ...favList.value]
+  for (const key of selected.value) {
+    const it = pool.find((x) => keyOf(x) === key)
+    if (!it) continue
+    await api.post('/api/favorites', { item_key: key, kind: props.kind,
+      title: it.title, year: it.year, thumb: it.thumb }).catch(() => {})
+  }
+  await loadFavorites()
+  selected.value = new Set()
+}
+
+// --- acciones del menú ---
+function setView(v) { view.value = v; localStorage.setItem(`va-${props.kind}-view`, v) }
+function setSort(k) {
+  sortKey.value = k
+  localStorage.setItem(`va-${props.kind}-sort`, k)
+  load()
+}
+function syncQuery() {
+  const query = {}
+  if (activeLib.value) query.lib = String(activeLib.value)
+  if (genresSel.value.length) query.genre = genresSel.value.join(',')
+  if (favOnly.value) query.fav = '1'
+  router.replace({ query })
+}
+function setLib(id) { activeLib.value = id; syncQuery(); load() }
+function setGenres(list) { genresSel.value = list; syncQuery(); load() }
+function toggleGenre(g) {
+  const s = new Set(genresSel.value)
+  s.has(g) ? s.delete(g) : s.add(g)
+  setGenres([...s])
+}
+function setFav(v) { favOnly.value = v; syncQuery(); load() }
+
+function onCard(it) {
+  if (selectMode.value) {
+    const key = keyOf(it)
+    const s = new Set(selected.value)
+    s.has(key) ? s.delete(key) : s.add(key)
+    selected.value = s
+    return
+  }
+  if (isShow.value) router.push(`/series/${it.library_id}/${it.ratingKey}`)
+  else detail.value = { libId: it.library_id, ratingKey: it.ratingKey }
+}
+function toggleSelectMode() {
+  selectMode.value = !selectMode.value
+  if (!selectMode.value) selected.value = new Set()
+}
+
+// --- menú del toolbar (los tres puntos, como en MA) ---
+const menuItems = computed(() => [
+  { icon: 'mdi-format-list-checkbox', label: t(`${K.value}.selectMultiple`),
+    checked: selectMode.value, onClick: toggleSelectMode },
+  { icon: 'mdi-filter-variant-outline', label: t(`${K.value}.filterGenre`), children: [
+    { label: t(`${K.value}.allGenres`), checked: !genresSel.value.length,
+      onClick: () => setGenres([]) },
+    ...genreUnion.value.map((g) => ({
+      label: g, checked: genresSel.value.includes(g), onClick: () => toggleGenre(g) })),
+  ] },
+  { icon: 'mdi-heart-outline', label: t(`${K.value}.favoritesOnly`),
+    checked: favOnly.value, onClick: () => setFav(!favOnly.value) },
+  { icon: 'mdi-database-outline', label: t(`${K.value}.filterProvider`), children: [
+    { label: t(`${K.value}.allProviders`), checked: !activeLib.value, onClick: () => setLib(null) },
+    ...libs.value.map((l) => ({
+      label: libName(l.id), checked: activeLib.value === l.id,
+      onClick: () => setLib(l.id) })),
+  ] },
+  { icon: 'mdi-refresh', label: t(`${K.value}.refresh`),
+    onClick: async () => { await loadGenres(); load() } },
+  { icon: 'mdi-sort-alphabetical-ascending', label: t(`${K.value}.sortOptions`),
+    children: SORTS.map((s) => ({ label: s.label(), checked: sortKey.value === s.key,
+      onClick: () => setSort(s.key) })) },
+  { icon: 'mdi-view-grid-outline', label: t(`${K.value}.viewMode`), children: [
+    { label: t(`${K.value}.viewList`), checked: view.value === 'list', onClick: () => setView('list') },
+    { label: t(`${K.value}.viewGrid`), checked: view.value === 'grid', onClick: () => setView('grid') },
+    { label: t(`${K.value}.viewCompact`), checked: view.value === 'compact', onClick: () => setView('compact') },
+  ] },
+])
+watchEffect(() => { toolbarMenu.value = { items: menuItems.value } })
+
+// buscador con debounce
+let deb = null
+watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
+
+// query → estado: si cambia solo la query de nuestra ruta (chip de género
+// desde el diálogo, botón atrás del navegador), Vue reutiliza el componente
+// y onMounted/init no vuelven a correr: hay que re-aplicar los filtros a mano.
+// Lo mismo al saltar entre /series y /movies: al compartir componente, el
+// router reutiliza la instancia, y con kind nuevo hay que reiniciar el
+// catálogo entero (librerías, géneros, favoritos, preferencias de vista).
+const sameList = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
+let mountedKind = props.kind
+watch([() => props.kind, () => route.fullPath], async () => {
+  if (route.path !== (isShow.value ? '/series' : '/movies')) return
+  if (props.kind !== mountedKind) {
+    mountedKind = props.kind
+    clearTimeout(deb)
+    q.value = ''
+    detail.value = null
+    view.value = localStorage.getItem(`va-${props.kind}-view`) || 'grid'
+    sortKey.value = localStorage.getItem(`va-${props.kind}-sort`) || 'title'
+    selectMode.value = false
+    selected.value = new Set()
+    broken.value = new Set()
+    await init()
+    return
+  }
+  const qLib = Number(route.query.lib)
+  const lib = qLib && libs.value.some((l) => l.id === qLib) ? qLib : null
+  const genres = String(route.query.genre || '').split(',').filter(Boolean)
+  const fav = route.query.fav === '1'
+  if (lib === activeLib.value && sameList(genres, genresSel.value) && fav === favOnly.value)
+    return // el que cambia la query somos nosotros (syncQuery): nada que hacer
+  activeLib.value = lib
+  genresSel.value = genres
+  favOnly.value = fav
+  load()
+})
+
+async function loadGenres() {
+  const entries = await Promise.all(libs.value.map(async (l) => {
+    try {
+      const g = await api.get(`/api/libraries/${l.id}/genres`)
+      return [l.id, Array.isArray(g) ? g : []]
+    } catch { return [l.id, []] }
+  }))
+  genresByLib.value = Object.fromEntries(entries)
+}
+
+// scroll infinito
+let io = null
+async function init() {
+  try {
+    const all = await api.get('/api/libraries')
+    libs.value = (Array.isArray(all) ? all : []).filter((l) => l.kind === props.kind)
+  } catch { libs.value = [] }
+  const qLib = Number(route.query.lib)
+  activeLib.value = qLib && libs.value.some((l) => l.id === qLib) ? qLib : null
+  genresSel.value = String(route.query.genre || '').split(',').filter(Boolean)
+  favOnly.value = route.query.fav === '1'
+  // hay que esperar los géneros: sin su mapa título→id el filtro de la query
+  // no resuelve y la rejilla saldría vacía (carrera que nos comimos al pinchar
+  // un género desde una ficha)
+  await loadGenres()
+  await loadFavorites()
+  await load()
+}
+onMounted(async () => {
+  await init()
+  await nextTick()
+  io = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting) loadMore()
+  })
+  if (sentinel.value) io.observe(sentinel.value)
+})
+onUnmounted(() => {
+  io?.disconnect()
+  clearTimeout(deb)
+  toolbarMenu.value = null
+})
+</script>
+
+<template>
+  <div>
+    <!-- buscador + chips de filtros activos -->
+    <div class="d-flex align-center flex-wrap mb-4" style="gap: 12px">
+      <v-text-field v-model="q" :placeholder="t(`${K}.searchPlaceholder`)"
+                    variant="outlined" density="compact" hide-details
+                    prepend-inner-icon="mdi-magnify" clearable
+                    style="max-width: 340px" />
+      <v-chip v-for="g in genresSel" :key="g" size="small" variant="tonal"
+              closable @click:close="toggleGenre(g)">
+        {{ g }}
+      </v-chip>
+      <v-chip v-if="activeLib" size="small" variant="tonal" closable
+              @click:close="setLib(null)">
+        {{ libName(activeLib) }}
+      </v-chip>
+      <v-chip v-if="favOnly" size="small" variant="tonal" color="error"
+              prepend-icon="mdi-heart" closable @click:close="setFav(false)">
+        {{ t(`${K}.favoritesOnly`) }}
+      </v-chip>
+    </div>
+
+    <v-progress-linear v-if="loading && !shown.length" indeterminate color="primary" />
+
+    <!-- rejilla de pósters (vista miniaturas / compacta) -->
+    <div v-else-if="shown.length && view !== 'list'"
+         class="poster-grid" :class="{ compact: view === 'compact' }">
+      <div v-for="it in shown" :key="keyOf(it)"
+           class="poster-card" :class="{ 'is-selected': selected.has(keyOf(it)) }"
+           @click="onCard(it)">
+        <div class="poster-img">
+          <img v-if="it.thumb && !broken.has(keyOf(it))"
+               :src="imgUrl(it.library_id, it.thumb)" loading="lazy" :alt="it.title"
+               @error="broken.add(keyOf(it))" />
+          <div v-else class="poster-fallback">
+            <v-icon size="30">{{ isShow ? 'mdi-television-classic' : 'mdi-filmstrip' }}</v-icon>
+          </div>
+          <div v-if="selectMode" class="card-check"
+               :class="{ on: selected.has(keyOf(it)) }">
+            <v-icon size="16">
+              {{ selected.has(keyOf(it)) ? 'mdi-check-box-outline' : 'mdi-checkbox-blank-outline' }}
+            </v-icon>
+          </div>
+        </div>
+        <div class="poster-title text-truncate">{{ it.title }}</div>
+        <div class="poster-sub">
+          <span>{{ it.year || '' }}</span>
+          <span v-if="isShow && it.leafCount">
+            {{ it.year ? ' · ' : '' }}{{ t(`${K}.episodesN`, { n: it.leafCount }) }}
+          </span>
+          <span v-else-if="!isShow && it.duration">
+            {{ it.year ? ' · ' : '' }}{{ fmtDuration(it.duration) }}
+          </span>
+        </div>
+        <div class="poster-acts">
+          <v-btn icon variant="text" size="x-small"
+                 :color="favKeys.has(keyOf(it)) ? 'error' : undefined"
+                 @click.stop="toggleFav(it)">
+            <v-icon size="17">{{ favKeys.has(keyOf(it)) ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+          </v-btn>
+        </div>
+      </div>
+    </div>
+
+    <!-- vista de lista -->
+    <div v-else-if="shown.length" class="series-list">
+      <div v-for="it in shown" :key="keyOf(it)"
+           class="series-row" :class="{ 'is-selected': selected.has(keyOf(it)) }"
+           @click="onCard(it)">
+        <div class="row-thumb">
+          <img v-if="it.thumb && !broken.has(keyOf(it))"
+               :src="imgUrl(it.library_id, it.thumb)" loading="lazy" :alt="it.title"
+               @error="broken.add(keyOf(it))" />
+          <v-icon v-else size="20">{{ isShow ? 'mdi-television-classic' : 'mdi-filmstrip' }}</v-icon>
+        </div>
+        <div class="row-main">
+          <div class="row-title text-truncate">{{ it.title }}</div>
+          <div class="row-sub text-truncate">{{ subLine(it) }}</div>
+        </div>
+        <v-btn icon variant="text" size="small"
+               :color="favKeys.has(keyOf(it)) ? 'error' : undefined"
+               @click.stop="toggleFav(it)">
+          <v-icon size="18">{{ favKeys.has(keyOf(it)) ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+        </v-btn>
+        <v-icon size="16" class="ms-1">mdi-chevron-right</v-icon>
+      </div>
+    </div>
+
+    <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
+      <template v-if="favOnly && !favorites.length">{{ t(`${K}.noFavorites`) }}</template>
+      <template v-else-if="!libs.length">
+        {{ t(`${K}.emptyNoLibs`) }}
+        <router-link to="/settings/sources" class="text-primary ms-1">
+          {{ t('browse.goSources') }}
+        </router-link>
+      </template>
+      <template v-else>{{ q.trim() ? t('browse.noResults') : t('browse.empty') }}</template>
+    </div>
+
+    <!-- centinela del scroll infinito -->
+    <div ref="sentinel" class="sentinel">
+      <v-progress-linear v-if="loading && shown.length" indeterminate color="primary" />
+    </div>
+
+    <!-- barra de selección múltiple -->
+    <div v-if="selectMode && selected.size" class="select-bar">
+      <span class="text-body-2">{{ t(`${K}.selectedN`, { n: selected.size }) }}</span>
+      <v-spacer />
+      <v-btn size="small" variant="flat" color="primary" prepend-icon="mdi-heart"
+             @click="favoriteSelected">
+        {{ t(`${K}.favoriteSelected`) }}
+      </v-btn>
+      <v-btn size="small" variant="text" @click="selected = new Set">
+        {{ t(`${K}.clearSelection`) }}
+      </v-btn>
+    </div>
+
+    <!-- ficha del ítem (pelis) -->
+    <ItemDetailDialog :open="!!detail" :target="detail"
+                      @update:open="detail = $event" />
+  </div>
+</template>
+
+<style scoped>
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
+  gap: 18px 14px;
+}
+.poster-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(min(110px, 32vw), 1fr));
+  gap: 14px 10px;
+}
+.poster-card { cursor: pointer; min-width: 0; }
+.poster-card.is-selected .poster-img { outline: 2px solid #03a9f4; }
+.poster-img {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #232323;
+  transition: transform .15s, box-shadow .15s;
+}
+.poster-card:hover .poster-img { transform: translateY(-2px); box-shadow: 0 6px 18px #00000080; }
+.poster-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  color: #4d4d4d;
+}
+.card-check {
+  position: absolute; top: 6px; left: 6px;
+  color: #fff; background: #0000008c; border-radius: 6px;
+  padding: 2px; line-height: 1;
+}
+.card-check.on { color: #03a9f4; }
+.poster-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
+.poster-sub { font-size: 12px; color: #a0a0a0; }
+.poster-acts { margin: 2px 0 0 -6px; }
+.series-list { display: flex; flex-direction: column; gap: 2px; }
+.series-row {
+  display: flex; align-items: center; gap: 14px;
+  padding: 8px; border-radius: 8px; cursor: pointer;
+}
+.series-row:hover { background: #ffffff0f; }
+.series-row.is-selected { background: #03a9f41f; }
+.row-thumb {
+  width: 40px; height: 60px; flex: none;
+  border-radius: 4px; overflow: hidden;
+  background: #232323;
+  display: flex; align-items: center; justify-content: center;
+  color: #4d4d4d;
+}
+.row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.row-main { flex: 1; min-width: 0; }
+.row-title { font-size: 14px; }
+.row-sub { font-size: 12px; color: #a0a0a0; }
+.sentinel { height: 24px; margin-top: 12px; }
+.select-bar {
+  position: fixed; left: 50%; transform: translate(-50%);
+  bottom: 96px; z-index: 1600;
+  display: flex; align-items: center; gap: 14px;
+  background: #232323; border: 1px solid #3d3d3d; border-radius: 10px;
+  padding: 8px 14px; box-shadow: 0 6px 24px #00000080;
+}
+</style>

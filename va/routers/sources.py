@@ -293,12 +293,83 @@ def del_source(source_id: int, user: User = Depends(require_user),
     s = _get_source(db, source_id)
     if s.kind in FS_KINDS:
         fsutil.umount(fsutil.mount_point(s.id))
+    # las librerías hijas mueren con la fuente: si no quedan huérfanas, sus
+    # /items fallan y vaciaban la rejilla entera del catálogo
+    for lib in db.exec(select(Library).where(Library.source_id == source_id)).all():
+        db.delete(lib)
     db.delete(s)
     db.commit()
     return {"ok": True}
 
 
 # --- navegación de ficheros ---
+
+@router.get("/sources/{source_id}/content-scan")
+def source_content_scan(source_id: int, user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    """¿Qué guarda esta fuente de ficheros? Series, pelis o una mezcla,
+    con ejemplos: basta para saber a qué librería conviene añadirla."""
+    from .. import contentscan
+    s = _get_source(db, source_id)
+    if s.kind not in ("local", "nfs", "cifs"):
+        raise HTTPException(400, "el análisis solo aplica a fuentes de ficheros")
+    root = _fs_root(s)
+    return contentscan.scan(root)
+
+
+# --- librerías sobre fuentes de ficheros ---
+
+class FsLibIn(BaseModel):
+    title: str
+    path: str = ""          # ruta relativa dentro de la fuente
+    kind: str = "movie"     # movie | show
+
+
+def _fslib_json(l: Library) -> dict:
+    return {"id": l.id, "title": l.title, "kind": l.kind,
+            "path": l.source_key, "source_id": l.source_id}
+
+
+@router.get("/fs/{source_id}/libraries")
+def fs_libraries(source_id: int, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    s = _get_source(db, source_id)
+    if s.kind not in FS_KINDS:
+        raise HTTPException(400, "solo fuentes de ficheros")
+    libs = db.exec(select(Library).where(Library.source_id == source_id)
+                   .order_by(col(Library.id))).all()
+    return [_fslib_json(l) for l in libs]
+
+
+@router.post("/fs/{source_id}/libraries")
+def add_fs_library(source_id: int, payload: FsLibIn,
+                   user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    s = _get_source(db, source_id)
+    if s.kind not in FS_KINDS:
+        raise HTTPException(400, "solo fuentes de ficheros")
+    if payload.kind not in ("movie", "show"):
+        raise HTTPException(400, "tipo de librería no válido")
+    rel = payload.path.strip().strip("/")
+    target = fsutil.safe_join(_fs_root(s), rel)
+    if not target.is_dir():
+        raise HTTPException(404, "la carpeta no existe en la fuente")
+    dup = db.exec(select(Library).where(Library.source_id == source_id,
+                                        col(Library.source_key) == rel)).first()
+    if dup:
+        raise HTTPException(409, "ya hay una librería en esa carpeta")
+    lib = Library(source_id=source_id, source_key=rel, kind=payload.kind,
+                  title=payload.title.strip() or target.name,
+                  # el nombre de la fuente en config_json: «Bibliotecas» lo
+                  # muestra como subtítulo sin consulta extra
+                  config_json=json.dumps({"server": s.name}))
+    db.add(lib)
+    db.commit()
+    db.refresh(lib)
+    from .. import fslib
+    fslib.invalidate(lib.id)
+    return _fslib_json(lib)
+
 
 @router.get("/fs/{source_id}/ls")
 def fs_ls(source_id: int, path: str = "",
@@ -501,14 +572,19 @@ async def darr_epg_now(source_id: int, user: User = Depends(require_user),
 
 @router.get("/darr/{source_id}/epg/search")
 async def darr_epg_search(source_id: int, q: str,
-                          days: int = Query(8, le=30),
+                          days: int = Query(0, le=365),
                           user: User = Depends(require_user),
                           db: Session = Depends(get_session)):
-    """«¿Cuándo dan X?» — busca en lo almacenado (futuro + últimos 7 días)."""
+    """«¿Cuándo dan X?» — busca en lo almacenado (futuro + últimos 7 días).
+
+    `days=0` (el default) = todo lo que guarda el refresco (ajuste epgDays)."""
+    from ..settings import current as cur_settings
     s = _get_source(db, source_id, "dispatcharr")
     q = q.strip()
     if len(q) < 2:
         return {"results": []}
+    if days <= 0:
+        days = int(cur_settings().get("epgDays", 30))
     like = f"%{q}%"
     now = time.time()
     rows = db.exec(select(Airing).where(
@@ -592,7 +668,18 @@ async def darr_guide(source_id: int, from_: int = Query(0, alias="from"),
             out.append({"id": c["id"], "number": c.get("number"),
                         "name": c["name"], "logo_id": c.get("logo_id"),
                         "programs": progs})
-    return {"from": t0, "to": t1, "channels": out}
+    return {"from": t0, "to": t1, "channels": out,
+            "updated": epg.last_refresh(db, s.id)}
+
+
+@router.post("/darr/{source_id}/epg/refresh")
+async def darr_epg_refresh(source_id: int, user: User = Depends(require_user),
+                           db: Session = Depends(get_session)):
+    """Refresco manual de la EPG (el botón de «ahora mismo» en la parrilla).
+    Comparte lock con el job periódico: si coincide, espera y no duplica."""
+    s = _get_source(db, source_id, "dispatcharr")
+    n = await epg.refresh_source(db, s)
+    return {"stored": n, "updated": epg.last_refresh(db, s.id)}
 
 
 

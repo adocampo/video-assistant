@@ -20,6 +20,7 @@ from .routers import auth as auth_router
 from .routers import plex as plex_router
 from .routers import playback as playback_router
 from .routers import preheat as preheat_router
+from .routers import series as series_router
 from .routers import settings as settings_router
 from .routers import sources as sources_router
 from .routers import system as system_router
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(playback_router.api)
     app.include_router(playback_router.router)
     app.include_router(preheat_router.router)
+    app.include_router(series_router.router)
     app.include_router(settings_router.router)
     app.include_router(system_router.router)
     app.include_router(transcode_router.router)
@@ -98,7 +100,12 @@ def create_app() -> FastAPI:
             f = (STATIC_DIR / path).resolve()
             if path and f.is_file() and f.is_relative_to(STATIC_DIR.resolve()):
                 return FileResponse(f)
-            return FileResponse(STATIC_DIR / "index.html")
+            # index.html siempre revalidado: si el navegador cachea uno viejo
+            # arrastra el bundle hash-viejo y bugs ya corregidos siguen vivos
+            # para el usuario hasta un Ctrl+F5 (nos pasó con el refresco
+            # /movies↔/series: el fix estaba servido y su navegador no lo vio)
+            return FileResponse(STATIC_DIR / "index.html",
+                                headers={"Cache-Control": "no-cache"})
 
     return app
 
