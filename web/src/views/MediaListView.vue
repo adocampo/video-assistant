@@ -321,6 +321,12 @@ watch([() => props.kind, () => route.fullPath], async () => {
     selectMode.value = false
     selected.value = new Set()
     broken.value = new Set()
+    // la rejilla vieja no debe quedarse media vez mientras llegan los datos
+    // nuevos: da sensación de que el cambio no ha hecho nada. Con la lista
+    // vacía y loading, sale la barrita azul de arriba igual que en la primera
+    // carga (que es lo que uno espera ver al pinchar en el menú)
+    items.value = []
+    total.value = 0
     await init()
     return
   }
@@ -349,6 +355,9 @@ async function loadGenres() {
 // scroll infinito
 let io = null
 async function init() {
+  // loading desde el primer salto (init hace varios viajes antes de load():
+  // sin esto la barra no aparecería hasta llegar a load)
+  loading.value = true
   try {
     const all = await api.get('/api/libraries')
     libs.value = (Array.isArray(all) ? all : []).filter((l) => l.kind === props.kind)
