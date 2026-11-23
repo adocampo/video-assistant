@@ -72,25 +72,11 @@ PROFILES: dict[str, dict] = {
 
 # El Show del despacho: acciones ESPHome + sensores de estado (docs/ha-integration.md)
 BUILTIN_PLAYERS = [
-    {
-        "name": "Despacho",
-        "kind": "techo5",
-        "config": {
-            "play_service": "esphome.despacho_play_video",
-            "stop_service": "esphome.despacho_stop_video",
-            "pause_service": "esphome.despacho_pause_video",
-            "resume_service": "esphome.despacho_resume_video",
-            # el master media_player del Show acepta volume_set (afecta al
-            # altavoz), pero no reporta su propio nivel: para pintar el % en
-            # la UI leemos del entity del speaker
-            "volume_entity": "media_player.despacho_despacho",
-            "volume_state": "media_player.despacho_despacho_speaker",
-            "state_sensor": "sensor.despacho_despacho_video_state",
-            "title_sensor": "sensor.despacho_despacho_video_title",
-            "error_sensor": "sensor.despacho_despacho_video_error",
-        },
-    },
-    # la pestaña del usuario: play() devuelve la URL y reproduce la SPA
+    # la pestaña del usuario: play() devuelve la URL y reproduce la SPA.
+    # Es el único builtin de verdad: no vive en HA, nadie puede descubrirlo.
+    # El Despacho ya no está aquí — desde que hay descubrimiento automático
+    # (hadiscover) es un reproductor normal y corriente: si se borra, se
+    # descubre otra vez (o no, si el usuario lo descarta).
     {"name": "Web", "kind": "browser", "config": {}},
 ]
 
