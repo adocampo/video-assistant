@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,10 +35,12 @@ FS_KINDS = ("local", "nfs", "cifs")
 # recorrido de directorios por librería: (marca, entradas) — los montajes de
 # red son lentos y el catálogo no cambia cada segundo
 _walk_cache: dict[int, tuple[float, list]] = {}
+_walk_busy: set[int] = set()          # librerías con re-escaneo en curso
 WALK_TTL = 60.0
 WALK_MAX_ENTRIES = 30000
 WALK_MAX_DEPTH = 8
-WALK_BUDGET = 20.0
+WALK_BUDGET = 20.0                    # frío: el cliente espera, poco
+WALK_BUDGET_BG = 300.0                # fondo: nadie espera, escaneamos a tope
 
 
 # --- claves opacas ---
@@ -87,8 +90,57 @@ def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
     hit = _walk_cache.get(lib_id)
     if hit and now - hit[0] < WALK_TTL:
         return hit[1]
+    if hit:
+        # caché caducada: servimos la lista vieja tal cual (la página responde
+        # al instante y la paginación no se atasca) y re-escanecemos de fondo
+        # con presupuesto amplio; la siguiente petición ya verá el fresco
+        _refresh_bg(lib_id, root)
+        return hit[1]
+    out = _walk(root, WALK_BUDGET)
+    _walk_cache[lib_id] = (time.time(), out)
+    return out
+
+
+def prewarm(db: Session, lib_id: int) -> None:
+    """Arranca el escaneo de fondo de una librería de ficheros sin caché,
+    normalmente al listar las librerías: cuando el usuario abre la rejilla el
+    catálogo ya estará (o estará de camino) en vez de pagar el paseo frío."""
+    if _walk_cache.get(lib_id) or lib_id in _walk_busy:
+        return
+    lib = db.get(Library, lib_id)
+    if not lib or not is_fs(db, lib):
+        return
+    try:
+        src = _source(db, lib)
+        root = _root(src, lib.source_key)
+    except HTTPException:
+        return
+    _refresh_bg(lib_id, root)
+
+
+def _refresh_bg(lib_id: int, root: Path) -> None:
+    if lib_id in _walk_busy:
+        return
+    _walk_busy.add(lib_id)
+
+    def run():
+        try:
+            out = _walk(root, WALK_BUDGET_BG)
+            old = _walk_cache.get(lib_id)
+            # un corte del montaje o un presupuesto justo no deben borrar una
+            # lista buena: si el escaneo nuevo sale vacío y había entradas,
+            # conservamos las viejas (el siguiente ciclo lo reintentará)
+            if not out and old and old[1]:
+                return
+            _walk_cache[lib_id] = (time.time(), out)
+        finally:
+            _walk_busy.discard(lib_id)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _walk(root: Path, budget: float) -> list[tuple[str, float, int]]:
     out: list[tuple[str, float, int]] = []
-    t0 = now
+    t0 = time.time()
     stack = [("", root, 0)]
     seen: set[tuple[int, int]] = set()   # (dev, ino) de carpetas ya visitadas
     n = 0
@@ -98,7 +150,7 @@ def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
         try:
             for e in os.scandir(d):
                 n += 1
-                if n > WALK_MAX_ENTRIES or time.time() - t0 > WALK_BUDGET:
+                if n > WALK_MAX_ENTRIES or time.time() - t0 > budget:
                     stop = True
                     break
                 erel = f"{rel}/{e.name}" if rel else e.name
@@ -121,7 +173,6 @@ def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
                     continue
         except OSError:
             continue
-    _walk_cache[lib_id] = (time.time(), out)
     return out
 
 

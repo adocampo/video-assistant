@@ -88,6 +88,11 @@ async def subs_cached(lib_id: int, rating_key: str,
     lib = db.get(Library, lib_id)
     if not lib:
         raise HTTPException(404, "librería no encontrada")
+    from .. import fslib
+    if fslib.is_fs(db, lib):
+        # ficheros: los subtítulos son pistas externas junto al vídeo, no
+        # hay caché de extracción que consultar
+        return {"cached": [], "partial": []}
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:

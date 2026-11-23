@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from sqlmodel import Session, SQLModel, Field, create_engine
+from sqlalchemy import event
 
 from . import config
 
@@ -12,8 +13,21 @@ def utcnow() -> datetime:
 
 engine = create_engine(
     f"sqlite:///{config.DB_PATH}",
-    connect_args={"check_same_thread": False},
+    # timeout: busy_timeout de sqlite3 en segundos — sin él, un lector
+    # concurrente peta con "database is locked" en cuanto hay un escritor
+    connect_args={"check_same_thread": False, "timeout": 15},
 )
+
+
+@event.listens_for(engine, "connect")
+def _sqlite_pragmas(dbapi_conn, _):
+    # WAL: los lectores (auth en cada petición) no se bloquean con los
+    # escritores (preheat, subs, sesiones de reproducción). Sin esto nos
+    # comimos un «database is locked» en plena reproducción de ficheros.
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA synchronous=NORMAL")
+    cur.close()
 
 
 def init_db() -> None:

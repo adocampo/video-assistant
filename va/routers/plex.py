@@ -192,7 +192,12 @@ async def add_libraries(payload: LibRefsIn, user: User = Depends(require_user),
 @router.get("/libraries")
 def my_libraries(user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    return [_lib_json(l) for l in db.exec(select(Library)).all()]
+    libs = db.exec(select(Library)).all()
+    # librerías de ficheros sin caché: el escaneo arranca ya, de fondo, para
+    # que al abrir la rejilla no se pague el paseo frío por el NAS
+    for l in libs:
+        fslib.prewarm(db, l.id)
+    return [_lib_json(l) for l in libs]
 
 
 @router.delete("/libraries/{lib_id}")
