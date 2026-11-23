@@ -25,7 +25,7 @@ TMDB_IMG = "https://image.tmdb.org/t/p"
 # basura de nomenclatura de releases: se quita antes de buscar
 _JUNK = re.compile(
     r"\b(1080p|2160p|720p|480p|360p|4k|x264|x265|h264|h265|hevc|av1|xvid|divx|"
-    r"web[-.]?dl|webrip|web[-.]?rip|bluray|bdrip|brrip|dvdrip|hdtv|hdcam|hdrip|"
+    r"web[-.]?dl\d*|webrip|web[-.]?rip|bluray|bdrip|brrip|dvdrip|hdtv|hdcam|hdrip|"
     r"remux|remastered|remaster|extended|directors?.?cut|proper|repack|"
     r"aac\d?(\.\d)?|ac3|eac3|dts(?:[-.]?hd)?|truehd|atmos|ddp?\d?(\.\d)?|"
     r"multi|dual|inglés|espanol|español|lat|castellano|esp\b|versi[oó]n|"
@@ -323,14 +323,20 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
             if len(q2) < 4:
                 break
             res = (_tmdb("/search/movie", {"query": q2}, lang) or {}).get("results") or []
+            other = "en" if _lang_chain(lang) == "es" else "es"
+            res += (_tmdb("/search/movie", {"query": q2},
+                          other) or {}).get("results") or []
             # el parecido se mide también contra el título original: en
             # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
             # y contra el traducido nunca parecería
-            good = [x for x in res
-                    if _convincing(x, dict(p, title=q2))]
+            good: dict = {}
+            for x in res:
+                if _convincing(x, dict(p, title=q2)):
+                    good[x["id"]] = x
             if good:
-                best = max(good, key=lambda x: (_score(x, p["year"]),
-                                                x.get("popularity") or 0.0))
+                best = max(good.values(),
+                           key=lambda x: (_score(x, p["year"]),
+                                          x.get("popularity") or 0.0))
                 ry = (best.get("release_date") or "")[:4]
                 if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
                     return {"match": _movie_detail(best["id"], lang)}
