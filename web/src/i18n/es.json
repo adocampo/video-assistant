@@ -276,7 +276,8 @@
     "groupPrimary": "principal",
     "volOnDevice": "El volumen se ajusta en el propio dispositivo",
     "soon": "Próximamente",
-    "nothingPlaying": "Nada en reproducción"
+    "nothingPlaying": "Nada en reproducción",
+    "part": "Parte"
   },
   "players": {
     "title": "Reproductores",

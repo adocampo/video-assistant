@@ -36,6 +36,7 @@ const broken = ref(new Set())
 const sentinel = ref(null)
 const PAGE = 60
 let start = 0
+let loadGen = 0        // va de load() en load(): descarta páginas huérfanas
 
 // --- preferencias persistidas (como MA) ---
 const view = ref(localStorage.getItem(`va-${props.kind}-view`) || 'grid')
@@ -158,6 +159,7 @@ async function fetchPage(from) {
 }
 
 async function load() {
+  const gen = ++loadGen
   loading.value = true
   start = 0
   try {
@@ -176,6 +178,7 @@ async function load() {
       const d = await fetchPage(0)
       items.value = sortItems(d.items)
       total.value = d.total
+      prefetchRest(gen)      // el resto va de fondo, sin esperar al scroll
     }
   } catch {
     items.value = []
@@ -187,16 +190,38 @@ async function load() {
 
 async function loadMore() {
   if (loading.value || !hasMore.value) return
+  const gen = loadGen
   loading.value = true
   try {
     start += PAGE
     const d = await fetchPage(start)
-    items.value = sortItems([...items.value, ...d.items])
+    if (gen !== loadGen) return        // load() reinició la rejilla: fuera
+    // el servidor puede habernos metido/quitar dedups entre páginas (la
+    // ventana se desplaza): filtra lo que ya tengamos
+    const have = new Set(items.value.map(keyOf))
+    items.value = sortItems([...items.value,
+                             ...d.items.filter((it) => !have.has(keyOf(it)))])
     total.value = d.total
   } catch {
-    start -= PAGE
+    if (gen === loadGen) start -= PAGE
   } finally {
-    loading.value = false
+    if (gen === loadGen) loading.value = false
+  }
+}
+
+// --- prefetcheo de fondo: con la primera página en pantalla seguimos pidiendo
+//     páginas solas, sin esperar a que el usuario llegue al final; al final
+//     está toda la librería en la rejilla (y en caché del servidor) ---
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function prefetchRest(gen) {
+  let fails = 0
+  while (gen === loadGen && hasMore.value) {
+    await sleep(350)                   // respiro entre páginas: no machacar
+    if (gen !== loadGen || !hasMore.value) return
+    if (loading.value) continue        // el centinela va por delante: esperar
+    const before = items.value.length
+    await loadMore()
+    if (items.value.length === before && ++fails >= 3) return
   }
 }
 

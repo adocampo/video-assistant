@@ -22,6 +22,8 @@ const broken = ref(new Set())
 
 // --- reproducción (F2) ---
 const audioLang = ref('')
+// multicopias/partes de ficheros locales: '' = la primera (representante)
+const partPath = ref('')
 const subLang = ref('')
 const playMsg = ref('')
 const playing = ref(false)
@@ -124,7 +126,8 @@ async function playOnPlayer(p) {
     }
     const r = await playOn(p.id,
       it._fs
-        ? { kind: 'file', src_id: it._fs.src, path: it._fs.path }
+        ? { kind: 'file', src_id: it._fs.src,
+            path: partPath.value || it._fs.path }
         : { kind: 'plex', lib_id: frame().libId, rating_key: it.ratingKey },
       audioLang.value, subLang.value, meta)
     // como en MA: al reproducir el diálogo se cierra y queda la barra
@@ -163,11 +166,14 @@ async function openTarget() {
   playMsg.value = ''
   audioLang.value = ''
   subLang.value = ''
+  partPath.value = ''
   subPrep.value = -1
   loadSettings()   // el toggle PGS puede haber cambiado desde otra pantalla
   refreshPlayers()
   try {
     stack.value = [await frameForItem(props.target.libId, props.target.ratingKey)]
+    // si está partida, empezar por la primera parte
+    partPath.value = stack.value[0]?.item?._fs?.parts?.[0]?.path || ''
   } catch {
     stack.value = []
   } finally {
@@ -206,12 +212,15 @@ const head = () => {
   if (!f) return {}
   return f.type === 'season' ? f.season : f.item
 }
-const parts = () => {
+const parts0 = () => {
   const it = frame()?.type === 'item' ? frame().item : null
   return (it?.media || []).flatMap((m) => m.parts || [])
 }
-const audios = () => parts().flatMap((p) => p.audio_streams || [])
-const subs = () => parts().flatMap((p) => p.subtitle_streams || [])
+const audios = () => parts0().flatMap((p) => p.audio_streams || [])
+const subs = () => parts0().flatMap((p) => p.subtitle_streams || [])
+// ficheros partidos en varias partes (pt1/pt2, CD1/CD2…): la ficha deja
+// elegir cuál reproducir; el grid siempre abre con la primera
+const parts = () => (frame().type === 'item' ? (head()._fs?.parts || []) : [])
 // pistas de subtítulo utilizables: las de texto siempre; las de imagen (PGS)
 // solo si el ajuste global está activado — se queman vía pgssub→libass, más
 // caro. Si hay varias en el mismo idioma se listan aparte y se pide la pista
@@ -301,6 +310,10 @@ function goGenre(g) {
           <!-- controles de reproducción (solo ítems jugables) -->
           <template v-if="frame().type === 'item'">
             <div class="play-bar mt-4">
+              <v-select v-if="parts().length > 1" v-model="partPath"
+                        :label="t('play.part')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
               <v-select v-if="audioLangs().length" v-model="audioLang"
                         :label="t('play.audioTrack')" density="compact" variant="outlined"
                         hide-details class="play-select"

@@ -14,6 +14,7 @@ El ratingKey es un código opaco: prefijo de tipo + base64url sin relleno.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import threading
@@ -26,7 +27,7 @@ from sqlmodel import Session
 
 from . import fsutil
 from .contentscan import _EP_RE, _SEASON_DIR_RE, _movie_title
-from .db import Library, Source, engine
+from .db import KV, Library, Source, engine
 from .metadata import lookup as meta_lookup
 from .metadata import parse_name
 
@@ -252,7 +253,8 @@ def _enrich(lib_id: int, recs: list[dict], lang: str) -> None:
     def one(r):
         try:
             with Session(engine) as db:
-                m = meta_lookup(db, r.get("_probe") or r["_rel"],
+                m = meta_lookup(db, r.get("_probe") or r.get("_matchpath")
+                                or r["_rel"],
                                 key=f"fs:{lib_id}:{r['_rel']}", lang=lang)
             r["_m"] = m.get("match") or {}
         except Exception:
@@ -269,6 +271,22 @@ def _match_cached(lib_id: int, rel: str, lang: str, probe: str = "") -> dict:
                                lang=lang).get("match") or {}
     except Exception:
         return {}
+
+
+def _cached_tmdb(lib_id: int, rel: str, lang: str) -> str:
+    """El tmdb_id si la caché KV ya tiene match para este fichero — sin
+    red: solo se usa para deduplicar multicopias de pelis ya resueltas."""
+    from .metadata import _lang_chain
+    ck = f"tmdb:v2:{_lang_chain(lang)}:fs:{lib_id}:{rel}"
+    try:
+        with Session(engine) as db:
+            r = db.get(KV, ck)
+        if not r:
+            return ""
+        m = json.loads(r.value).get("match") or {}
+        return str(m.get("tmdb_id") or "")
+    except Exception:
+        return ""
 
 
 # --- construcción de items (forma estilo Plex) ---
@@ -353,6 +371,85 @@ def _sort(recs: list[dict], sort: str) -> None:
         recs.sort(key=lambda r: r["_mt"], reverse=desc)
 
 
+# --- multicopias y películas partidas -----------------------------------------
+# «X pt1.avi» + «X pt2.avi» (o CD1/CD2, Parte 1/2…) son una peli, no dos:
+# en el árbol viven en el mismo carpeta y al limpiar el título coinciden.
+# Agrupamos y mostramos una sola tarjeta que reproduce la primera parte;
+# las demás quedan en `_fs.parts` para poder elegirlas en la ficha.
+_PART = re.compile(r"\b(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b", re.I)
+
+
+def _is_sample(rel: str) -> bool:
+    """«Sample/sample-jeff…mkv» y compañía: restos de descargas que TMDB
+    encuentra igual que la peli y salen como tarjetas clónicas."""
+    return any(p.lower().startswith("sample") for p in Path(rel).parts)
+
+
+def _movierec(rel: str, mt: float, parts: list | None = None) -> dict:
+    from .metadata import _clean
+    p = parse_name(rel)
+    r = {"_rel": rel, "_mt": mt,
+         "_t": (p["title"] or Path(rel).stem).lower()}
+    if parts:
+        # para el lookup de la agrupación quitamos el marcador de parte de la
+        # ruta: «X pt1.avi» debe buscarse como «X» (el marcador no siempre es
+        # basura: «Sinsajo Parte 2» es el título oficial tal cual)
+        stem = Path(rel).stem
+        r["_matchpath"] = str(Path(rel).parent / (_PART.sub(" ", stem)))
+        r["_parts"] = parts
+    return r
+
+
+def _group_key(rel: str) -> tuple:
+    """(carpeta, título limpio sin marcador de parte): dos ficheros con la
+    misma clave son la misma peli (partes o multicopias de una carpeta)."""
+    from .metadata import _clean
+    m = _PART.search(Path(rel).stem)
+    stem = _PART.sub(" ", Path(rel).stem) if m else Path(rel).stem
+    title = _clean(stem) or Path(rel).stem.lower()
+    return (str(Path(rel).parent), title.lower())
+
+
+def _group_sort(rel: str, sz: int) -> tuple:
+    m = _PART.search(Path(rel).stem)
+    return (int(m.group(1)) if m else 0, -sz, rel)
+
+
+def _parts_of(entries, rel: str) -> list:
+    """Todas las partes/copias del grupo de `rel`, primera parte delante."""
+    key = _group_key(rel)
+    out = [( _group_sort(r2, sz), r2)
+           for r2, _mt, sz in entries
+           if _group_key(r2) == key and not _is_sample(r2)]
+    return [r for _, r in sorted(out)]
+
+
+def _group_movies(entries) -> list[dict]:
+    """Una tarjeta por película: agrupa por (carpeta, título limpio) y, si el
+    fichero trae marcador de parte, también por número de parte."""
+    groups: dict[tuple, list] = {}
+    order: list[tuple] = []
+    for rel, mt, sz in entries:
+        if _is_sample(rel):
+            continue
+        key = _group_key(rel)
+        if key not in groups:
+            order.append(key)
+            groups[key] = []
+        groups[key].append((sz, rel, mt))
+    recs = []
+    for key in order:
+        parts = sorted(groups[key], key=lambda x: _group_sort(x[1], x[0]))
+        if len(parts) == 1:
+            recs.append(_movierec(parts[0][1], parts[0][2]))
+        else:
+            # representante: la parte de número menor (o la más grande si no
+            # van numeradas); el resto se elige en la ficha
+            recs.append(_movierec(parts[0][1], parts[0][2],
+                                  parts=[p[1] for p in parts]))
+    return recs
+
+
 def items(lib_id: int, start: int, size: int, sort: str,
           q: str | None, lang: str) -> dict:
     with Session(engine) as db:
@@ -371,10 +468,20 @@ def items(lib_id: int, start: int, size: int, sort: str,
                          "_t": _show_title(show, eps).lower(),
                          "_mt": max(e["mtime"] for e in eps)})
     else:
-        for rel, mt, sz in entries:
-            p = parse_name(rel)
-            recs.append({"_rel": rel, "_mt": mt,
-                         "_t": (p["title"] or Path(rel).stem).lower()})
+        recs = _group_movies(entries)
+        # multicopias de una misma peli repartidas en carpetas (el mkv en
+        # inglés + los avi partidos en español…): si la caché ya sabe que
+        # comparten TMDB, nos quedamos con la primera
+        seen: set[str] = set()
+        uniq = []
+        for r in recs:
+            tid = _cached_tmdb(lib_id, r["_rel"], lang)
+            if tid:
+                if tid in seen:
+                    continue
+                seen.add(tid)
+            uniq.append(r)
+        recs = uniq
     if q:
         needle = q.lower()
         recs = [r for r in recs if needle in r["_t"]]
@@ -391,6 +498,9 @@ def items(lib_id: int, start: int, size: int, sort: str,
             out.append(_movie_item(r["_rel"], r["_mt"], src_id, m))
         it = out[-1]
         it["library_id"] = lib_id
+        if r.get("_parts"):
+            it["_fs"]["parts"] = [{"path": p, "label": Path(p).stem}
+                                  for p in r["_parts"]]
         # el título TMDB puede diferir del de fichero: reordena la página tal
         # cual se pidió (estable, solo afecta a la página visible)
     if sort.startswith("title") and out:
@@ -547,9 +657,19 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
                 "_fs": {"src": src_id, "path": payload},
             }
         else:
-            m = _match_cached(lib_id, payload, lang)
+            parts = _parts_of(entries, payload)
+            probe = payload
+            if len(parts) > 1 and _PART.search(Path(payload).stem):
+                # agrupada: buscar sin el marcador («X pt1» → «X»), pero solo
+                # si hay más partes: «Sinsajo Parte 2» es el título oficial
+                stem = Path(payload).stem
+                probe = str(Path(payload).parent / (_PART.sub(" ", stem)))
+            m = _match_cached(lib_id, payload, lang, probe)
             mt = next((t for r, t, _ in entries if r == payload), 0)
             d = _movie_item(payload, mt, src_id, m)
+            if len(parts) > 1:
+                d["_fs"]["parts"] = [{"path": pth, "label": Path(pth).stem}
+                                     for pth in parts]
     d["library_id"] = lib_id
     # fichero (película o episodio): sondeamos las pistas reales para que la
     # ficha las liste y se puedan elegir al reproducir; las carpetas

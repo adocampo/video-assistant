@@ -276,7 +276,8 @@
     "groupPrimary": "primary",
     "volOnDevice": "Volume is adjusted on the device itself",
     "soon": "Coming soon",
-    "nothingPlaying": "Nothing playing"
+    "nothingPlaying": "Nothing playing",
+    "part": "Part"
   },
   "players": {
     "title": "Players",

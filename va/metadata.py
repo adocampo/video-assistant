@@ -31,7 +31,7 @@ _JUNK = re.compile(
     r"multi|dual|inglés|espanol|español|lat|castellano|esp\b|versi[oó]n|"
     # restos que sí vemos en el NAS: calidad suelta, partes, webs de descargas
     r"sdtv|dvds?cr|telesync|telesine|camrip|workprint|unrated|uncut|converted|"
-    r"m\d{3,4}p?|brm\d{3,4}|pt\s*\d|parte\s*\d+|part\s*\d+|cd\s*\d|subs?|"
+    r"m\d{3,4}p?|brm\d{3,4}|subs?|final[\s.]*alternativo|"
     r"v[\s.]*extendida|extendida|subtitulada?|alternativo|"
     r"www|pct\d*\w*|hdo|mbaro|sadpanda|microhd|latino|org|sample|"
     r"[\w-]+\.(com|net|org|es))\b"
@@ -48,17 +48,38 @@ _BRACKET = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 _SEASON_TOKEN = re.compile(r"\b(?:[sS](?:eason)?\s*\d{1,2}|[tT]emporada\s*\d{1,2})\b")
 
 
+# años plausibles: «Blade Runner 2049» no es de 2049
+_MAX_YEAR = __import__("datetime").date.today().year + 1
+
+
+def _pick_year(s: str) -> int | None:
+    """Primer año plausible de la cadena (1880..mañana): descarta los 2049
+    que llevan algunos títulos dentro del nombre."""
+    for m in _YEAR.finditer(s):
+        y = int(m.group(1))
+        if 1880 <= y <= _MAX_YEAR:
+            return y
+    return None
+
+
+def _strip_year(s: str) -> str:
+    """Fuera el año de cara a la consulta, pero solo si es un año de verdad:
+    «Blade Runner 2049» debe conservarse entero."""
+    return _YEAR.sub(lambda m: " " if 1880 <= int(m.group(1)) <= _MAX_YEAR
+                     else m.group(0), s)
+
+
 def _clean(s: str) -> str:
     """Del nombre sucio a la consulta TMDB: fuera año, grupos entre
     paréntesis/corchetes, basura de release y restos de temporada."""
-    s = _YEAR.sub(" ", s)
+    s = _strip_year(s)
     s = _BRACKET.sub(" ", s)
     s = _AT.sub(" ", s)
     s = _JUNK.sub(" ", s)
     s = _SEASON_TOKEN.sub(" ", s)
-    # «RedadaAsesina10980»: fuera colas de cifras que no son año y separo
+    # «RedadaAsesina10980»: fuera colas de cifras pegadas a letras y separo
     # camelCase de títulos pegados («Redada Asesina»)
-    s = re.sub(r"\d{4,}", " ", s)
+    s = re.sub(r"(?<=[a-z])\d{4,}\b", " ", s, flags=re.I)
     s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
     return re.sub(r"\s{2,}", " ", s).strip(" -–—()[]")
 
@@ -84,8 +105,10 @@ def parse_name(path: str) -> dict:
         title_is_show = bool(before)
         s = (before + " " + s[m.end():]).strip()
     s = s.replace(".", " ").replace("_", " ")
-    ym = _YEAR.search(s)
-    year = int(ym.group(1)) if ym else None
+    year = _pick_year(s)
+    if year is None:
+        # muchas carpetas llevan el año aunque el fichero no: «X (2012)/X.mkv»
+        year = _pick_year(parent) if parent else None
     return {"title": _clean(s), "year": year, "season": season,
             "episode": episode, "show_hint": parent,
             "title_is_show": title_is_show}
@@ -168,9 +191,14 @@ def _norm(s: str) -> str:
 
 def _similar(q: str, t: str) -> float:
     """Qué parte de las palabras de la consulta aparecen en el título
-    encontrado: evita que una búsqueda difusa nos pegue la póster de otra."""
+    encontrado: evita que una búsqueda difusa nos pegue la póster de otra.
+    Compara también sin espacios: «Hog Father» (camelCase partido) es
+    «Hogfather» para TMDB."""
     qt, tt = set(_norm(q).split()), set(_norm(t).split())
-    return len(qt & tt) / len(qt) if qt else 0.0
+    tok = len(qt & tt) / len(qt) if qt else 0.0
+    joined = 1.0 if qt and \
+        _norm(q).replace(" ", "") in _norm(t).replace(" ", "") else 0.0
+    return max(tok, joined)
 
 
 def _score(x: dict, year: int | None) -> int:
@@ -180,6 +208,21 @@ def _score(x: dict, year: int | None) -> int:
     if year and ry and abs(int(ry) - year) <= 1:
         s += 2
     return s
+
+
+def _convincing(x: dict, p: dict) -> bool:
+    """TMDB es difuso y las homónimas cuelan pósters equivocados: no aceptes
+    nada que no se parezca a lo preguntado (contra el título de aquí o el
+    original, que «London Has Fallen» llega como «Londres ha caído») ni un
+    año torcido si el nombre traía uno."""
+    sim = max(_similar(p["title"], x.get("title") or ""),
+              _similar(p["title"], x.get("original_title") or ""))
+    if sim < 0.6:
+        return False
+    ry = (x.get("release_date") or "")[:4]
+    if p["year"] and ry and abs(int(ry) - p["year"]) > 1:
+        return False
+    return True
 
 
 def _lookup_fresh(p: dict, lang: str = "en") -> dict:
@@ -193,19 +236,27 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
         return {"match": None}
     if not p["title"]:
         return {"match": None}
-    params = {"query": p["title"]}
-    if p["year"]:
-        params["year"] = p["year"]
-    res = (_tmdb("/search/movie", params, lang) or {}).get("results") or []
-    if not res and p["year"]:
-        # el año del nombre a veces es el de emisión en el país y TMDB lo
-        # desconoce: reintentar sin él antes de rendirse
-        res = (_tmdb("/search/movie", {"query": p["title"]}, lang) or {}).get("results") or []
+    # tandas de consulta: con el año del nombre, sin él (a veces es el de
+    # emisión en el país), y pegadas por si el camelCase partió un título que
+    # TMDB conoce junto («Hog Father» → «Hogfather»)
+    tries = [p["title"]]
+    if " " in p["title"]:
+        tries.append(p["title"].replace(" ", ""))
+    res = []
+    for t in tries:
+        if p["year"]:
+            res = (_tmdb("/search/movie", {"query": t, "year": p["year"]},
+                         lang) or {}).get("results") or []
+            if res:
+                break
+        res = (_tmdb("/search/movie", {"query": t}, lang) or {}).get("results") or []
+        if res:
+            break
     if res:
         # el primero no siempre es el bueno: homónimas sin póster y años
         # torcidos ganan candidatas peores; puntuamos por póster y año
         best = max(res, key=lambda x: _score(x, p["year"]))
-        if _score(best, p["year"]) or not p["year"]:
+        if _convincing(best, p):
             return {"match": _movie_detail(best["id"], lang)}
         fallback = best   # flojo: lo guardamos por si TV tampoco convence
         res = []          # nada convincente: probamos por el lado de TV
@@ -226,7 +277,9 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
             if res and max(_similar(q2, res[0].get("title") or ""),
                            _similar(q2, res[0].get("original_title") or "")) >= 0.6:
                 best = max(res, key=lambda x: _score(x, p["year"]))
-                return {"match": _movie_detail(best["id"], lang)}
+                ry = (best.get("release_date") or "")[:4]
+                if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
+                    return {"match": _movie_detail(best["id"], lang)}
             res = []
     # miniseries y especiales viven en la parte de TV (Going Postal…):
     # sin esto se quedan sin póster aunque TMDB los tenga
