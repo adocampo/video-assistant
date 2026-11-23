@@ -12,6 +12,7 @@ CDN sin autenticación. IMDB no tiene API pública; TVDB exige cuenta.
 """
 import json
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -23,11 +24,20 @@ TMDB_IMG = "https://image.tmdb.org/t/p"
 
 # basura de nomenclatura de releases: se quita antes de buscar
 _JUNK = re.compile(
-    r"\b(1080p|2160p|720p|4k|x264|x265|h264|h265|hevc|av1|xvid|divx|"
-    r"web[-.]?dl|webrip|web[-.]?rip|bluray|bdrip|brrip|dvdrip|hdtv|hdcam|"
+    r"\b(1080p|2160p|720p|480p|360p|4k|x264|x265|h264|h265|hevc|av1|xvid|divx|"
+    r"web[-.]?dl|webrip|web[-.]?rip|bluray|bdrip|brrip|dvdrip|hdtv|hdcam|hdrip|"
     r"remux|remastered|remaster|extended|directors?.?cut|proper|repack|"
     r"aac\d?(\.\d)?|ac3|eac3|dts(?:[-.]?hd)?|truehd|atmos|ddp?\d?(\.\d)?|"
-    r"multi|dual|inglés|espanol|español|lat|castellano)\b[\s._-]*", re.I)
+    r"multi|dual|inglés|espanol|español|lat|castellano|esp\b|versi[oó]n|"
+    # restos que sí vemos en el NAS: calidad suelta, partes, webs de descargas
+    r"sdtv|dvds?cr|telesync|telesine|camrip|workprint|unrated|uncut|converted|"
+    r"m\d{3,4}p?|brm\d{3,4}|pt\s*\d|parte\s*\d+|part\s*\d+|cd\s*\d|subs?|"
+    r"v[\s.]*extendida|extendida|subtitulada?|alternativo|"
+    r"www|pct\d*\w*|hdo|mbaro|sadpanda|microhd|latino|org|sample|"
+    r"[\w-]+\.(com|net|org|es))\b"
+    r"[\s._-]*", re.I)
+# manejos de grupos tipo «@cinepalomitas»: fuera siempre
+_AT = re.compile(r"@[\w.-]+")
 _EP = re.compile(r"\b[sS](\d{1,2})[eE](\d{1,2})\b")
 _YEAR = re.compile(r"\b(19\d{2}|20\d{2})\b")
 # carpetas que nombran temporada, no serie: al buscar hay que saltárselas
@@ -43,8 +53,13 @@ def _clean(s: str) -> str:
     paréntesis/corchetes, basura de release y restos de temporada."""
     s = _YEAR.sub(" ", s)
     s = _BRACKET.sub(" ", s)
+    s = _AT.sub(" ", s)
     s = _JUNK.sub(" ", s)
     s = _SEASON_TOKEN.sub(" ", s)
+    # «RedadaAsesina10980»: fuera colas de cifras que no son año y separo
+    # camelCase de títulos pegados («Redada Asesina»)
+    s = re.sub(r"\d{4,}", " ", s)
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
     return re.sub(r"\s{2,}", " ", s).strip(" -–—()[]")
 
 
@@ -144,6 +159,29 @@ def _tv_candidates(p: dict) -> list:
     return cands
 
 
+def _norm(s: str) -> str:
+    """minúsculas, sin acentos ni símbolos: para comparar títulos."""
+    s = unicodedata.normalize("NFD", (s or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9 ]", " ", s)
+
+
+def _similar(q: str, t: str) -> float:
+    """Qué parte de las palabras de la consulta aparecen en el título
+    encontrado: evita que una búsqueda difusa nos pegue la póster de otra."""
+    qt, tt = set(_norm(q).split()), set(_norm(t).split())
+    return len(qt & tt) / len(qt) if qt else 0.0
+
+
+def _score(x: dict, year: int | None) -> int:
+    """Papeleta de un resultado de búsqueda: póster y año cercano valen."""
+    s = 1 if x.get("poster_path") else 0
+    ry = ((x.get("release_date") or x.get("first_air_date") or "")[:4])
+    if year and ry and abs(int(ry) - year) <= 1:
+        s += 2
+    return s
+
+
 def _lookup_fresh(p: dict, lang: str = "en") -> dict:
     """TMDB en frío: primera pista razonable de la búsqueda."""
     if p["season"] is not None:
@@ -163,10 +201,43 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
         # el año del nombre a veces es el de emisión en el país y TMDB lo
         # desconoce: reintentar sin él antes de rendirse
         res = (_tmdb("/search/movie", {"query": p["title"]}, lang) or {}).get("results") or []
+    if res:
+        # el primero no siempre es el bueno: homónimas sin póster y años
+        # torcidos ganan candidatas peores; puntuamos por póster y año
+        best = max(res, key=lambda x: _score(x, p["year"]))
+        if _score(best, p["year"]) or not p["year"]:
+            return {"match": _movie_detail(best["id"], lang)}
+        fallback = best   # flojo: lo guardamos por si TV tampoco convence
+        res = []          # nada convincente: probamos por el lado de TV
+    else:
+        fallback = None
     if not res:
-        return {"match": None}
-    best = res[0]
-    return {"match": _movie_detail(best["id"], lang)}
+        # queda basura que la limpieza no conoce: recortar el título por la
+        # derecha (palabra a palabra) y exigir parecido para no casar torcido
+        toks = p["title"].split()
+        for i in range(len(toks) - 1, 0, -1):
+            q2 = " ".join(toks[:i])
+            if len(q2) < 4:
+                break
+            res = (_tmdb("/search/movie", {"query": q2}, lang) or {}).get("results") or []
+            # el parecido se mide también contra el título original: en
+            # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
+            # y contra el traducido nunca parecería
+            if res and max(_similar(q2, res[0].get("title") or ""),
+                           _similar(q2, res[0].get("original_title") or "")) >= 0.6:
+                best = max(res, key=lambda x: _score(x, p["year"]))
+                return {"match": _movie_detail(best["id"], lang)}
+            res = []
+    # miniseries y especiales viven en la parte de TV (Going Postal…):
+    # sin esto se quedan sin póster aunque TMDB los tenga
+    tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
+    if tv:
+        best = max(tv, key=lambda x: _score(x, p["year"]))
+        if _similar(p["title"], best.get("name") or "") >= 0.6:
+            return {"match": _tv_detail(best["id"], lang=lang)}
+    if fallback:
+        return {"match": _movie_detail(fallback["id"], lang)}
+    return {"match": None}
 
 
 def tmdb_configured() -> bool:
@@ -285,7 +356,9 @@ def lookup(db, path: str, key: str = "", lang: str = "en") -> dict:
     if not (settings.current().get("tmdbApiKey") or ""):
         return {"match": None, "configured": False}
     lang = _lang_chain(lang)
-    ck = f"tmdb:{lang}:{key or path}"
+    # v2: la limpieza de nombres admitió más basura (SDTV, M1080, pt1…); al
+    # subir la versión los negativos viejos se re-buscan con el parser nuevo
+    ck = f"tmdb:v2:{lang}:{key or path}"
     r = db.get(KV, ck)
     if r:
         try:
