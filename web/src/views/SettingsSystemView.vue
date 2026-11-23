@@ -17,6 +17,18 @@ const tmdbSaved = ref(false)
 const tmdbShow = ref(false)
 const tmdbDirty = computed(() => tmdb.value.trim() !== tmdbOrig.value)
 watch(tmdb, () => { tmdbSaved.value = false })
+const epgDays = ref(30)
+const epgDaysOrig = ref(30)
+const epgDaysBusy = ref(false)
+const epgDaysSaved = ref(false)
+const epgDaysDirty = computed(() => epgDays.value !== epgDaysOrig.value)
+watch(epgDays, () => { epgDaysSaved.value = false })
+const epgMins = ref(30)
+const epgMinsOrig = ref(30)
+const epgMinsBusy = ref(false)
+const epgMinsSaved = ref(false)
+const epgMinsDirty = computed(() => epgMins.value !== epgMinsOrig.value)
+watch(epgMins, () => { epgMinsSaved.value = false })
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
@@ -25,6 +37,8 @@ onMounted(async () => {
   pgs.value = !!gsettings.value.pgsSubs
   gsync.value = gsettings.value.groupSync !== false
   tmdb.value = tmdbOrig.value = gsettings.value.tmdbApiKey || ''
+  epgDays.value = epgDaysOrig.value = Number(gsettings.value.epgDays) || 30
+  epgMins.value = epgMinsOrig.value = Number(gsettings.value.epgRefreshMins) || 30
 })
 
 async function togglePgs() {
@@ -49,6 +63,28 @@ async function saveTmdb() {
     tmdbSaved.value = true
   } catch { /* gsettings no cambiada: el botón sigue activo */ }
   finally { tmdbBusy.value = false }
+}
+
+async function saveEpgDays() {
+  epgDaysBusy.value = true
+  try {
+    const d = Math.min(365, Math.max(1, Number(epgDays.value) || 30))
+    await saveSettings({ epgDays: d })
+    epgDays.value = epgDaysOrig.value = d
+    epgDaysSaved.value = true
+  } catch { /* el botón sigue activo */ }
+  finally { epgDaysBusy.value = false }
+}
+
+async function saveEpgMins() {
+  epgMinsBusy.value = true
+  try {
+    const m = Math.min(1440, Math.max(5, Number(epgMins.value) || 30))
+    await saveSettings({ epgRefreshMins: m })
+    epgMins.value = epgMinsOrig.value = m
+    epgMinsSaved.value = true
+  } catch { /* el botón sigue activo */ }
+  finally { epgMinsBusy.value = false }
 }
 </script>
 
@@ -83,6 +119,30 @@ async function saveTmdb() {
           <template #append>
             <v-switch v-model="gsync" color="primary" hide-details density="compact"
                       :loading="pgsBusy" @update:model-value="toggleGsync" />
+          </template>
+        </v-list-item>
+        <v-list-item :title="t('system.epgDays')" :subtitle="t('system.epgDaysDesc')">
+          <template #append>
+            <div class="tmdb-row">
+              <v-text-field v-model="epgDays" density="compact" variant="outlined"
+                            hide-details type="number" min="1" max="365"
+                            style="max-width: 90px" />
+              <v-btn v-if="epgDaysDirty" color="primary" variant="flat" size="small"
+                     :loading="epgDaysBusy" @click="saveEpgDays">{{ t('common.save') }}</v-btn>
+              <v-icon v-else-if="epgDaysSaved" size="18" color="success">mdi-check-circle</v-icon>
+            </div>
+          </template>
+        </v-list-item>
+        <v-list-item :title="t('system.epgRefresh')" :subtitle="t('system.epgRefreshDesc')">
+          <template #append>
+            <div class="tmdb-row">
+              <v-text-field v-model="epgMins" density="compact" variant="outlined"
+                            hide-details type="number" min="5" max="1440"
+                            style="max-width: 90px" />
+              <v-btn v-if="epgMinsDirty" color="primary" variant="flat" size="small"
+                     :loading="epgMinsBusy" @click="saveEpgMins">{{ t('common.save') }}</v-btn>
+              <v-icon v-else-if="epgMinsSaved" size="18" color="success">mdi-check-circle</v-icon>
+            </div>
           </template>
         </v-list-item>
         <v-list-item :title="t('system.tmdb')" :subtitle="t('system.tmdbDesc')">

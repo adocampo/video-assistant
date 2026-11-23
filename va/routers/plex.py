@@ -12,8 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
-from .. import config, plex
+from .. import config, fslib, plex
 from ..auth import require_user
 from ..db import Library, Source, User, get_session
 
@@ -210,11 +211,15 @@ def remove_library(lib_id: int, user: User = Depends(require_user),
 @router.get("/libraries/{lib_id}/items")
 async def library_items(lib_id: int, start: int = 0, size: int = 60,
                         sort: str = "addedAt:desc", q: str | None = None,
+                        genre: str | None = None, lang: str = "es",
                         user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
         raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return await run_in_threadpool(fslib.items, lib_id, start, size,
+                                       sort, q, lang)
     base, tok = _lib_conn(lib)
     try:
         if q:
@@ -223,7 +228,8 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
             res = {"total": len(items), "start": 0, "items": items}
         else:
             res = await plex.list_items(base, tok, client_id(), lib.source_key,
-                                        start=start, size=size, sort=sort)
+                                          start=start, size=size, sort=sort,
+                                          genre=genre)
     except httpx.HTTPError as e:
         raise HTTPException(502, f"Plex no respondió: {e}")
     for it in res["items"]:
@@ -231,13 +237,71 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
     return res
 
 
+@router.post("/libraries/{lib_id}/refresh")
+async def refresh_library(lib_id: int, user: User = Depends(require_user),
+                          db: Session = Depends(get_session)):
+    """El botón «Refresh item list» de verdad: pide a Plex que re-escanee la
+    sección (sin esto solo recargábamos nuestro proxy, que devuelve lo mismo
+    viejo que ya teníamos). Plex escanea de fondo: el frontend recarga con
+    algo de paciencia."""
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return {"ok": True, "plex": False}   # ficheros: siempre live
+    base, tok = _lib_conn(lib)
+    try:
+        await plex.refresh_section(base, tok, client_id(), lib.source_key)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    return {"ok": True, "plex": True}
+
+
+@router.get("/libraries/{lib_id}/genres")
+async def library_genres(lib_id: int, user: User = Depends(require_user),
+                         db: Session = Depends(get_session)):
+    """Géneros de la sección (para el filtro «Filtrar por género»)."""
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return []           # géneros solo vía TMDB en la ficha: sin filtro aquí
+    base, tok = _lib_conn(lib)
+    try:
+        return await plex.get_genres(base, tok, client_id(), lib.source_key)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+
+
+@router.get("/libraries/{lib_id}/leaves/{rating_key}")
+async def library_leaves(lib_id: int, rating_key: str, lang: str = "es",
+                         user: User = Depends(require_user),
+                         db: Session = Depends(get_session)):
+    """Todos los episodios de una serie (vista «todos los capítulos»)."""
+    lib = db.get(Library, lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return await run_in_threadpool(fslib.leaves, lib_id, rating_key, lang)
+    base, tok = _lib_conn(lib)
+    try:
+        eps = await plex.get_all_leaves(base, tok, client_id(), rating_key)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Plex no respondió: {e}")
+    for e in eps:
+        e["library_id"] = lib_id
+    return eps
+
+
 @router.get("/libraries/{lib_id}/item/{rating_key}")
-async def library_item(lib_id: int, rating_key: str,
+async def library_item(lib_id: int, rating_key: str, lang: str = "es",
                        user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
         raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return await run_in_threadpool(fslib.detail, lib_id, rating_key, lang)
     base, tok = _lib_conn(lib)
     try:
         d = await plex.get_item(base, tok, client_id(), rating_key)
@@ -250,12 +314,14 @@ async def library_item(lib_id: int, rating_key: str,
 
 
 @router.get("/libraries/{lib_id}/children/{rating_key}")
-async def library_children(lib_id: int, rating_key: str,
+async def library_children(lib_id: int, rating_key: str, lang: str = "es",
                            user: User = Depends(require_user),
                            db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
         raise HTTPException(404, "librería no encontrada")
+    if fslib.is_fs(db, lib):
+        return await run_in_threadpool(fslib.children, lib_id, rating_key, lang)
     base, tok = _lib_conn(lib)
     try:
         kids = await plex.get_children(base, tok, client_id(), rating_key)
@@ -272,12 +338,20 @@ async def global_search(q: str, user: User = Depends(require_user),
     """Búsqueda por título en todas las librerías añadidas."""
     out = []
     for lib in db.exec(select(Library)).all():
-        base, tok = _lib_conn(lib)
-        try:
-            items = await plex.search_items(base, tok, client_id(),
-                                            lib.source_key, lib.kind, q)
-        except httpx.HTTPError:
-            continue
+        if fslib.is_fs(db, lib):
+            try:
+                d = await run_in_threadpool(fslib.items, lib.id, 0, 25,
+                                            "title:sort", q, "es")
+                items = d["items"]
+            except Exception:
+                continue
+        else:
+            base, tok = _lib_conn(lib)
+            try:
+                items = await plex.search_items(base, tok, client_id(),
+                                                lib.source_key, lib.kind, q)
+            except httpx.HTTPError:
+                continue
         for it in items:
             it["library_id"] = lib.id
             it["library_title"] = lib.title

@@ -169,6 +169,113 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
     return {"match": _movie_detail(best["id"], lang)}
 
 
+def tmdb_configured() -> bool:
+    return bool((settings.current().get("tmdbApiKey") or ""))
+
+
+def _cache_get(db, key: str):
+    r = db.get(KV, key)
+    if r:
+        try:
+            return json.loads(r.value)
+        except ValueError:
+            pass
+    return None
+
+
+def _cache_put(db, key: str, obj) -> None:
+    db.add(KV(key=key, value=json.dumps(obj)))
+    db.commit()
+
+
+def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
+    """Ficha TMDB de una serie con sus temporadas (póster y sinopsis de cada
+    una). Cacheada en KV: es la pantalla que más se repite."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    ck = f"tmdb:tv:{tmdb_id}:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    d = _tmdb(f"/tv/{tmdb_id}", {}, lang)
+    out = {
+        "tmdb_id": tmdb_id,
+        "title": d.get("name"),
+        "year": (d.get("first_air_date") or "")[:4] or None,
+        "genres": [g["name"] for g in (d.get("genres") or [])],
+        "overview": d.get("overview") or "",
+        "rating": d.get("vote_average"),
+        "status": d.get("status"),
+        "creators": [c.get("name") for c in (d.get("created_by") or [])
+                     if c.get("name")],
+        "poster": _img(d.get("poster_path"), "w500"),
+        "backdrop": _img(d.get("backdrop_path"), "w1280"),
+        "seasons": [
+            {"season": s.get("season_number"), "title": s.get("name"),
+             "overview": s.get("overview") or "",
+             "poster": _img(s.get("poster_path"), "w300"),
+             "air_date": s.get("air_date"),
+             "episode_count": s.get("episode_count")}
+            for s in (d.get("seasons") or [])
+        ],
+    }
+    _cache_put(db, ck, out)
+    return out
+
+
+def tv_season(db, tmdb_id: int, season: int, lang: str = "en") -> dict | None:
+    """Temporada TMDB con sinopsis, póster y episodios (still + sinopsis)."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    ck = f"tmdb:tv:{tmdb_id}:s{season}:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    d = _tmdb(f"/tv/{tmdb_id}/season/{season}", {}, lang)
+    out = {
+        "season": season,
+        "title": d.get("name"),
+        "overview": d.get("overview") or "",
+        "poster": _img(d.get("poster_path"), "w300"),
+        "air_date": d.get("air_date"),
+        "episodes": [
+            {"episode": e.get("episode_number"), "title": e.get("name"),
+             "overview": e.get("overview") or "",
+             # tamaños válidos de still en TMDB: w300, w780, original
+             "still": _img(e.get("still_path"), "w780"),
+             "air_date": e.get("air_date"),
+             "runtime": e.get("runtime"),
+             "rating": e.get("vote_average")}
+            for e in (d.get("episodes") or [])
+        ],
+    }
+    _cache_put(db, ck, out)
+    return out
+
+
+def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
+    """«Series relacionadas» de la ficha, al estilo de Similares de MA."""
+    if not tmdb_configured():
+        return []
+    lang = _lang_chain(lang)
+    ck = f"tmdb:tv:{tmdb_id}:recs:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    d = _tmdb(f"/tv/{tmdb_id}/recommendations", {}, lang)
+    out = [
+        {"tmdb_id": r["id"], "title": r.get("name"),
+         "year": (r.get("first_air_date") or "")[:4] or None,
+         "poster": _img(r.get("poster_path"), "w342"),
+         "rating": r.get("vote_average")}
+        for r in (d.get("results") or []) if r.get("poster_path")
+    ][:16]
+    _cache_put(db, ck, out)
+    return out
+
+
 def lookup(db, path: str, key: str = "", lang: str = "en") -> dict:
     """{match: {...} | None} para la ruta; cacheado por ruta e idioma (la
     ficha en castellano no vale si mañana cambias la interfaz a inglés). El

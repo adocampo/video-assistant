@@ -82,8 +82,8 @@ const sections = [
   {
     label: 'nav.library',
     items: [
-      { to: '/library/movies', icon: 'clapperboard', title: 'nav.movies' },
-      { to: '/library/shows', icon: 'tv-minimal', title: 'nav.shows' },
+      { to: '/movies', icon: 'clapperboard', title: 'nav.movies' },
+      { to: '/series', icon: 'tv-minimal', title: 'nav.shows' },
       { to: '/library/libraries', icon: 'database', title: 'nav.libraries' },
     ],
   },
@@ -109,7 +109,7 @@ const mobileNav = computed(() => [
   { to: '/', icon: 'compass', title: t('nav.discover') },
   { to: '/search', icon: 'search', title: t('nav.search') },
   { to: '/browse', icon: 'folder', title: t('nav.browse') },
-  { to: '/library/movies', icon: 'clapperboard', title: t('nav.movies') },
+  { to: '/movies', icon: 'clapperboard', title: t('nav.movies') },
 ])
 
 // "Subir un nivel": padre de la ruta actual, solo si ese padre existe como
@@ -333,16 +333,42 @@ function applyRename() {
             </v-btn>
           </template>
           <v-list density="compact" min-width="240" class="py-1">
-            <v-list-item v-for="it in toolbarMenu.items" :key="it.label"
-                         @click="it.onClick()">
-              <template #prepend>
-                <v-icon size="18">{{ it.icon }}</v-icon>
-              </template>
-              <v-list-item-title>{{ it.label }}</v-list-item-title>
-              <template v-if="it.checked" #append>
-                <v-icon size="16" color="primary">mdi-check</v-icon>
-              </template>
-            </v-list-item>
+            <template v-for="it in toolbarMenu.items" :key="it.label">
+              <!-- item con children → submenú (estilo MA) -->
+              <v-menu v-if="it.children" :offset="0" location="end"
+                      open-on-hover :close-delay="150">
+                <template #activator="{ props: cprops }">
+                  <v-list-item v-bind="cprops">
+                    <template #prepend>
+                      <v-icon size="18">{{ it.icon }}</v-icon>
+                    </template>
+                    <v-list-item-title>{{ it.label }}</v-list-item-title>
+                    <template #append>
+                      <v-icon size="16">mdi-chevron-right</v-icon>
+                    </template>
+                  </v-list-item>
+                </template>
+                <v-list density="compact" min-width="200" max-height="420"
+                        class="py-1" style="overflow-y: auto">
+                  <v-list-item v-for="c in it.children" :key="c.label"
+                               @click="c.onClick()">
+                    <v-list-item-title>{{ c.label }}</v-list-item-title>
+                    <template v-if="c.checked" #append>
+                      <v-icon size="16" color="primary">mdi-check</v-icon>
+                    </template>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+              <v-list-item v-else @click="it.onClick()">
+                <template #prepend>
+                  <v-icon size="18">{{ it.icon }}</v-icon>
+                </template>
+                <v-list-item-title>{{ it.label }}</v-list-item-title>
+                <template v-if="it.checked" #append>
+                  <v-icon size="16" color="primary">mdi-check</v-icon>
+                </template>
+              </v-list-item>
+            </template>
           </v-list>
         </v-menu>
       </div>

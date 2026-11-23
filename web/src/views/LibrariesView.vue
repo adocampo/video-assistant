@@ -1,8 +1,9 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
+import { toolbarMenu } from '../lib/toolbar'
 import PreheatConfig from '../components/PreheatConfig.vue'
 
 const { t } = useI18n()
@@ -11,9 +12,21 @@ const libs = ref([])
 const snackbar = ref({ show: false, text: '', color: 'green' })
 function toast(text, color = 'green') { snackbar.value = { show: true, text, color } }
 
+// vista lista/miniaturas, como en los catálogos (persistida)
+const view = ref(localStorage.getItem('va-libraries-view') || 'grid')
+function setView(v) { view.value = v; localStorage.setItem('va-libraries-view', v) }
+const menuItems = computed(() => [
+  { icon: 'mdi-view-grid-outline', label: t('series.viewMode'), children: [
+    { label: t('series.viewList'), checked: view.value === 'list', onClick: () => setView('list') },
+    { label: t('series.viewGrid'), checked: view.value === 'grid', onClick: () => setView('grid') },
+  ] },
+])
+watchEffect(() => { toolbarMenu.value = { items: menuItems.value } })
+
 onMounted(async () => {
   libs.value = await api.get('/api/libraries')
 })
+onUnmounted(() => { toolbarMenu.value = null })
 
 function open(l) {
   router.push(l.kind === 'movie' ? `/library/movies?lib=${l.id}`
@@ -62,9 +75,9 @@ async function savePh() {
         {{ t('mylibs.goSources') }}
       </router-link>
     </div>
-    <div v-else class="lib-grid">
-      <v-card v-for="l in libs" :key="l.id" class="lib-card" variant="flat"
-              @click="open(l)">
+    <div v-else :class="view === 'list' ? 'lib-list' : 'lib-grid'">
+      <v-card v-for="l in libs" :key="l.id" variant="flat"
+              :class="view === 'list' ? 'lib-row' : 'lib-card'" @click="open(l)">
         <div class="d-flex align-center" style="gap: 14px">
           <v-avatar color="#282a2d" size="44">
             <v-icon size="22" :color="l.kind === 'movie' ? '#e5a00d' : '#42a5f5'">
@@ -126,5 +139,13 @@ async function savePh() {
   transition: background 0.15s;
 }
 .lib-card:hover { background: #2a2a2a !important; }
+.lib-list { display: flex; flex-direction: column; gap: 2px; }
+.lib-row {
+  background: transparent !important;
+  border-radius: 8px !important;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.lib-row:hover { background: #ffffff0f !important; }
 .ph-on { color: #8fd19e; white-space: nowrap; }
 </style>

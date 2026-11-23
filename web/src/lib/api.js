@@ -6,6 +6,14 @@ async function req(method, path, body) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
+  // un backend viejo responde el HTML del SPA a rutas /api que no conoce:
+  // si no es JSON, mejor petar aquí que propagar un objeto raro a las vistas
+  const ct = res.headers.get('content-type') || ''
+  if (res.ok && !ct.includes('json')) {
+    const err = new Error(`el servidor no devolvió JSON (${path})`)
+    err.status = res.status
+    throw err
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error || data.detail || res.statusText)

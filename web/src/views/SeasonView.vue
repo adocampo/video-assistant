@@ -1,0 +1,307 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { api } from '../lib/api'
+import { imgUrl, fmtDuration } from '../lib/plex'
+import { toolbarCrumb } from '../lib/toolbar'
+import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+
+// La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
+// de TMDB, y los episodios con su still, duración, fecha y sinopsis. Botón
+// para ver todos los episodios de la serie de golpe (agrupados por
+// temporada). El clic en un episodio abre la ficha del capítulo (calidad,
+// pistas de audio/subtítulos, reproducción).
+
+const route = useRoute()
+const router = useRouter()
+const { t, locale } = useI18n()
+
+const libId = computed(() => Number(route.params.libId))
+const showKey = computed(() => String(route.params.showKey))
+const seasonKey = computed(() => String(route.params.seasonKey))
+
+const show = ref(null)
+const seasons = ref([])
+const season = ref(null)
+const episodes = ref([])
+const tmdbSeason = ref(null)
+const leaves = ref([])          // todos los episodios (modo «todos»)
+const allMode = ref(false)
+const detail = ref(null)
+const loading = ref(true)
+const playBusy = ref(false)
+const broken = ref(new Set())
+
+const tmdbId = computed(() => {
+  const g = (show.value?.guids || []).find((x) => x.startsWith('tmdb://'))
+  return g ? Number(g.slice(7)) : null
+})
+const seasonNum = computed(() => season.value?.index ?? 1)
+
+// episodios TMDB indexados por número: still + sinopsis + fecha buena
+const epMap = computed(() =>
+  Object.fromEntries((tmdbSeason.value?.episodes || []).map((e) => [e.episode, e])))
+
+const poster = computed(() => {
+  if (season.value?.thumb && !broken.value.has('poster'))
+    return imgUrl(libId.value, season.value.thumb)
+  return tmdbSeason.value?.poster || ''
+})
+
+const metaLine = computed(() => {
+  const bits = []
+  const y = (season.value?.year || tmdbSeason.value?.air_date || '').toString().slice(0, 4)
+  if (y) bits.push(y)
+  const n = season.value?.leafCount || episodes.value.length
+  if (n) bits.push(t('series.episodesN', { n }))
+  return bits.join(' · ')
+})
+
+// en modo «todos», los episodios agrupados por temporada
+const groups = computed(() => {
+  if (!allMode.value) {
+    return [{ n: seasonNum.value, title: season.value?.title,
+              episodes: episodes.value, useTmdb: true }]
+  }
+  const bySeason = new Map()
+  for (const e of leaves.value) {
+    const k = e.parentIndex ?? 1
+    if (!bySeason.has(k)) bySeason.set(k, [])
+    bySeason.get(k).push(e)
+  }
+  return [...bySeason.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([n, eps]) => ({
+      n, useTmdb: false,
+      title: seasons.value.find((s) => s.index === n)?.title
+        || t('series.seasonN', { n }),
+      episodes: eps,
+    }))
+})
+
+// miniatura del capítulo: still de TMDB → thumb de Plex → icono. Si una
+// fuente falla al cargar se marca y probamos con la siguiente.
+function stillOf(e, useTmdb) {
+  const ts = useTmdb ? epMap.value[e.index] : null
+  if (ts?.still && !broken.value.has(`t${e.ratingKey}`))
+    return { url: ts.still, tag: 't' }
+  if (e.thumb && !broken.value.has(`p${e.ratingKey}`))
+    return { url: imgUrl(libId.value, e.thumb), tag: 'p' }
+  return null
+}
+function airFor(e, useTmdb) {
+  if (useTmdb) {
+    const ts = epMap.value[e.index]
+    if (ts?.air_date) return ts.air_date
+  }
+  return e.originallyAvailableAt || ''
+}
+function summaryFor(e, useTmdb) {
+  if (useTmdb) return epMap.value[e.index]?.overview || e.summary || ''
+  return e.summary || ''
+}
+async function load() {
+  loading.value = true
+  allMode.value = false
+  leaves.value = []
+  tmdbSeason.value = null
+  try {
+    const [item, kids, eps] = await Promise.all([
+      api.get(`/api/libraries/${libId.value}/item/${showKey.value}`, { lang: locale.value }),
+      api.get(`/api/libraries/${libId.value}/children/${showKey.value}`, { lang: locale.value }),
+      api.get(`/api/libraries/${libId.value}/children/${seasonKey.value}`, { lang: locale.value }),
+    ])
+    show.value = item
+    seasons.value = kids
+    season.value = kids.find((s) => String(s.ratingKey) === seasonKey.value)
+      || await api.get(`/api/libraries/${libId.value}/item/${seasonKey.value}`,
+                       { lang: locale.value })
+    episodes.value = eps
+    toolbarCrumb.value = `${item.title} · ${season.value?.title || ''}`
+    const g = (item.guids || []).find((x) => x.startsWith('tmdb://'))
+    if (g) {
+      tmdbSeason.value = await api.get(
+        `/api/tmdb/tv/${Number(g.slice(7))}/season/${season.value?.index ?? 1}`,
+        { lang: locale.value }).catch(() => null)
+    }
+  } catch {
+    season.value = null
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+watch(() => [route.params.libId, route.params.showKey, route.params.seasonKey], load)
+onUnmounted(() => { toolbarCrumb.value = '' })
+
+async function toggleAll() {
+  allMode.value = !allMode.value
+  if (allMode.value && !leaves.value.length) {
+    try {
+      leaves.value = await api.get(`/api/libraries/${libId.value}/leaves/${showKey.value}`)
+    } catch { leaves.value = [] }
+  }
+}
+
+async function playSeason() {
+  playBusy.value = true
+  try {
+    const pool = episodes.value
+    const ep = pool.find((e) => !e.viewCount) || pool[pool.length - 1]
+    if (ep) detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
+  } catch { /* qué hacer */ } finally {
+    playBusy.value = false
+  }
+}
+
+function openEp(e) {
+  detail.value = { libId: libId.value, ratingKey: e.ratingKey }
+}
+</script>
+
+<template>
+  <div>
+    <v-progress-linear v-if="loading" indeterminate color="primary" />
+
+    <template v-if="season">
+      <!-- cabecera de temporada -->
+      <div class="album-head">
+        <div class="album-poster">
+          <img v-if="poster" :src="poster" :alt="season.title"
+               @error="broken.add('poster')" />
+          <div v-else class="poster-fallback">
+            <v-icon size="40">mdi-television-classic</v-icon>
+          </div>
+        </div>
+        <div class="album-info">
+          <h1 class="album-title">{{ season.title }}</h1>
+          <div class="album-sub album-link" :title="show?.title"
+               @click="router.push(`/series/${libId}/${showKey}`)">
+            {{ show?.title }}
+          </div>
+          <div class="album-meta">{{ metaLine }}</div>
+          <div class="album-actions">
+            <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
+                   :loading="playBusy" @click="playSeason">
+              {{ t('series.play') }}
+            </v-btn>
+            <v-btn variant="outlined"
+                   :prepend-icon="allMode ? 'mdi-filter-remove-outline' : 'mdi-filter-variant'"
+                   @click="toggleAll">
+              {{ allMode ? t('series.thisSeason') : t('series.allEpisodes') }}
+            </v-btn>
+          </div>
+          <p v-if="tmdbSeason?.overview || show?.summary" class="album-summary">
+            {{ tmdbSeason?.overview || show?.summary }}
+          </p>
+        </div>
+      </div>
+
+      <!-- episodios -->
+      <div class="section-head">
+        {{ t('series.episodes') }}
+        <span class="section-count">· {{ (allMode ? leaves : episodes).length }}</span>
+      </div>
+      <template v-for="g in groups" :key="g.n">
+        <div v-if="allMode" class="group-head">
+          {{ g.title || t('series.seasonN', { n: g.n }) }}
+        </div>
+        <div v-for="e in g.episodes" :key="e.ratingKey" class="ep-row"
+             @click="openEp(e)">
+          <div class="ep-still">
+            <img v-if="stillOf(e, g.useTmdb)" :src="stillOf(e, g.useTmdb).url"
+                 loading="lazy" :alt="e.title"
+                 @error="broken.add(`${stillOf(e, g.useTmdb).tag}${e.ratingKey}`)" />
+            <div v-else class="poster-fallback"><v-icon size="20">mdi-play-box-outline</v-icon></div>
+            <span v-if="!e.viewCount" class="ep-unseen" :title="t('series.unwatched')" />
+          </div>
+          <div class="ep-main">
+            <div class="ep-title">
+              <span class="ep-num">{{ e.index }}</span>
+              <span class="text-truncate">{{ e.title }}</span>
+            </div>
+            <div class="ep-meta">
+              {{ [airFor(e, g.useTmdb), fmtDuration(e.duration)].filter(Boolean).join(' · ') }}
+            </div>
+            <div v-if="summaryFor(e, g.useTmdb)" class="ep-summary">
+              {{ summaryFor(e, g.useTmdb) }}
+            </div>
+          </div>
+          <v-icon size="16" class="ep-chev">mdi-chevron-right</v-icon>
+        </div>
+      </template>
+    </template>
+
+    <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
+      {{ t('browse.empty') }}
+    </div>
+
+    <ItemDetailDialog :open="!!detail" :target="detail" @update:open="detail = null" />
+  </div>
+</template>
+
+<style scoped>
+.album-head { display: flex; gap: 26px; align-items: flex-end; padding: 8px 0 4px; }
+.album-poster {
+  flex: none; width: 170px; aspect-ratio: 2 / 3;
+  border-radius: 10px; overflow: hidden; background: #232323;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+.album-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  color: #4d4d4d;
+}
+.album-info { min-width: 0; }
+.album-title { font-size: 1.7rem; font-weight: 700; line-height: 1.15; }
+.album-sub { margin-top: 4px; font-size: 14px; color: #c9c9c9; }
+.album-link { cursor: pointer; width: fit-content; }
+.album-link:hover { color: #03a9f4; text-decoration: underline; }
+.album-meta { margin-top: 4px; font-size: 13px; color: #a0a0a0; }
+.album-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.album-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
+
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }
+.section-count { color: #a0a0a0; font-weight: 400; font-size: 0.95rem; }
+.group-head {
+  font-size: 13px; font-weight: 600; color: #a0a0a0;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #2d2d2d;
+}
+
+.ep-row {
+  display: flex; gap: 16px; align-items: flex-start;
+  padding: 8px; border-radius: 10px; cursor: pointer;
+}
+.ep-row:hover { background: rgba(255, 255, 255, 0.06); }
+.ep-still {
+  position: relative; flex: none;
+  width: 156px; aspect-ratio: 16 / 9;
+  border-radius: 8px; overflow: hidden; background: #232323;
+}
+.ep-still img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-unseen {
+  position: absolute; top: 6px; right: 6px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #03a9f4; box-shadow: 0 0 6px rgba(3, 169, 244, 0.8);
+}
+.ep-main { flex: 1; min-width: 0; }
+.ep-title { display: flex; align-items: baseline; gap: 8px; font-size: 14.5px; min-width: 0; }
+.ep-num { color: #a0a0a0; font-variant-numeric: tabular-nums; flex: none; }
+.ep-meta { margin-top: 2px; font-size: 12.5px; color: #a0a0a0; }
+.ep-summary {
+  margin-top: 4px; font-size: 13px; color: #b8b8b8; line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ep-chev { margin-top: 8px; }
+
+@media (max-width: 700px) {
+  .album-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .album-poster { width: 130px; }
+  .ep-still { width: 110px; }
+  .ep-summary { display: none; }
+}
+</style>

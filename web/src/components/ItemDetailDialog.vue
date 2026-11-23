@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
@@ -13,7 +14,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const router = useRouter()
 const stack = ref([]) // frames: item | show+seasons | season+episodes
 const loading = ref(false)
 const broken = ref(new Set())
@@ -121,7 +123,9 @@ async function playOnPlayer(p) {
       art: imgUrl(frame().libId, it.art),
     }
     const r = await playOn(p.id,
-      { kind: 'plex', lib_id: frame().libId, rating_key: head().ratingKey },
+      it._fs
+        ? { kind: 'file', src_id: it._fs.src, path: it._fs.path }
+        : { kind: 'plex', lib_id: frame().libId, rating_key: it.ratingKey },
       audioLang.value, subLang.value, meta)
     // como en MA: al reproducir el diálogo se cierra y queda la barra
     emit('update:open', false)
@@ -141,9 +145,11 @@ async function playOnPlayer(p) {
 }
 
 async function frameForItem(libId, ratingKey) {
-  const d = await api.get(`/api/libraries/${libId}/item/${ratingKey}`)
+  const d = await api.get(`/api/libraries/${libId}/item/${ratingKey}`,
+                          { lang: locale.value })
   if (d.kind === 'show' && !d.leaf) {
-    const seasons = await api.get(`/api/libraries/${libId}/children/${ratingKey}`)
+    const seasons = await api.get(`/api/libraries/${libId}/children/${ratingKey}`,
+                                  { lang: locale.value })
     return { type: 'show', libId, item: d, seasons }
   }
   loadCachedSubs(libId, ratingKey)
@@ -177,7 +183,8 @@ async function openSeason(season) {
   loading.value = true
   try {
     const episodes = await api.get(
-      `/api/libraries/${stack.value[0].libId}/children/${season.ratingKey}`)
+      `/api/libraries/${stack.value[0].libId}/children/${season.ratingKey}`,
+      { lang: locale.value })
     stack.value.push({ type: 'season', libId: stack.value[0].libId,
                        show: stack.value[0].item, season, episodes })
   } finally {
@@ -236,6 +243,13 @@ const subTracks = () => {
     return { title: label, value: String(s.id) }
   })
 }
+
+// los géneros llevan al catálogo filtrado (pelis o series según el tipo)
+function goGenre(g) {
+  const base = head().kind === 'movie' ? '/movies' : '/series'
+  emit('update:open', false)
+  router.push({ path: base, query: { genre: g } })
+}
 </script>
 
 <template>
@@ -277,7 +291,8 @@ const subTracks = () => {
             <span v-if="head().contentRating">· {{ head().contentRating }}</span>
           </div>
           <div v-if="head().genre?.length" class="d-flex flex-wrap ga-1 mt-2">
-            <v-chip v-for="g in head().genre" :key="g" size="small" variant="tonal">
+            <v-chip v-for="g in head().genre" :key="g" size="small" variant="tonal"
+                    class="genre-chip" :title="g" @click="goGenre(g)">
               {{ g }}
             </v-chip>
           </div>
@@ -546,4 +561,6 @@ const subTracks = () => {
   color: #a0a0a0;
   font-variant-numeric: tabular-nums;
 }
+.genre-chip { cursor: pointer; }
+.genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 </style>

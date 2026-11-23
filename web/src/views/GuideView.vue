@@ -64,6 +64,23 @@ async function load() {
       { from: t0.value, hours: HOURS })
   } catch { guide.value = { channels: [] } } finally { loading.value = false }
 }
+const refreshing = ref(false)
+async function refreshEpg() {
+  refreshing.value = true
+  try {
+    await api.post(`/api/darr/${srcId.value}/epg/refresh`)
+    await load()
+  } finally { refreshing.value = false }
+}
+// antigüedad de lo que se está viendo (el job periódico lo refresca solo)
+const updatedAgo = computed(() => {
+  const ts = guide.value?.updated
+  if (!ts) return ''
+  const mins = Math.max(0, Math.round((now.value / 1000 - ts) / 60))
+  if (mins < 1) return t('guide.updatedNow')
+  if (mins < 60) return t('guide.updatedMin', { n: mins })
+  return t('guide.updatedHour', { n: Math.round(mins / 60) })
+})
 function shift(h) { anchor.value += h * 3600 }
 function goNow() { anchor.value = Math.floor(Date.now() / 1000 / 3600) * 3600 }
 
@@ -117,9 +134,19 @@ watch(anchor, load)
              :aria-label="t('guide.prevHour')" @click="shift(-1)" />
       <v-btn icon="mdi-chevron-right" size="small" variant="tonal"
              :aria-label="t('guide.nextHour')" @click="shift(1)" />
+      <v-btn icon="mdi-chevron-double-left" size="small" variant="text"
+             :aria-label="t('guide.prevDay')" @click="shift(-24)" />
+      <v-btn icon="mdi-chevron-double-right" size="small" variant="text"
+             :aria-label="t('guide.nextDay')" @click="shift(24)" />
       <v-btn size="small" variant="tonal" @click="goNow">{{ t('guide.now') }}</v-btn>
+      <v-btn icon="mdi-refresh" size="small" variant="text" :loading="refreshing"
+             :title="t('guide.refresh')" :aria-label="t('guide.refresh')"
+             @click="refreshEpg" />
       <span class="text-body-2 text-medium-emphasis ms-1">
         {{ fmtDay(t0 * 1000) }} {{ fmtHour(t0 * 1000) }}
+      </span>
+      <span v-if="updatedAgo" class="text-caption text-medium-emphasis">
+        · {{ updatedAgo }}
       </span>
       <v-spacer />
       <v-text-field v-model="search" density="compact" variant="outlined"

@@ -24,8 +24,9 @@ async def refresh_token(cfg: dict) -> tuple[str, dict]:
     return tok, {**cfg, "token": tok}
 
 
-async def _get(base: str, token: str, path: str, params: dict | None = None):
-    async with httpx.AsyncClient(timeout=30) as c:
+async def _get(base: str, token: str, path: str, params: dict | None = None,
+               timeout: float = 30):
+    async with httpx.AsyncClient(timeout=timeout) as c:
         r = await c.get(f"{base}{path}", params=params,
                         headers={"Authorization": f"Bearer {token}"})
         r.raise_for_status()
@@ -78,12 +79,14 @@ async def list_channels(base: str, token: str) -> list[dict]:
 
 
 async def get_grid(base: str, token: str, days: int = 1) -> list[dict]:
-    """Guía desde ahora hasta +`days` días (una petición, ~300 KB).
+    """Guía desde ahora hasta +`days` días (una petición: ~300 KB a un día,
+    ~40 MB al año entero).
 
     Cada programa viene con `tvg_id`, que es el **uuid del canal** al que
     Dispatcharr lo tiene emparejado (o el tvg_id de texto en canales
     antiguos): hay que casarlo con canal.uuid y, si no, con canal.tvg."""
-    data = await _get(base, token, "/api/epg/grid/", {"days": days})
+    data = await _get(base, token, "/api/epg/grid/", {"days": days},
+                      timeout=120)
     return data.get("data", data) if isinstance(data, dict) else data
 
 

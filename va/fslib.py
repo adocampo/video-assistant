@@ -1,0 +1,470 @@
+"""Librerías de ficheros: contenido local/NFS/SMB como librerías de verdad.
+
+Una librería `fs` es una fila de `libraries` cuyo `source_key` es una ruta
+relativa dentro de la fuente y cuyo `source_id` apunta a una fuente local,
+NFS o CIFS. Para que el frontend no necesite dos mundos, las respuestas
+imitan la forma de los items de Plex (ratingKey, leafCount, guids tmdb://…)
+con un campo extra `_fs: {src, path}` que delata el fichero real: la UI lo
+usa para reproducir vía el reproductor de ficheros en vez del de Plex.
+
+El ratingKey es un código opaco: prefijo de tipo + base64url sin relleno.
+  f → fichero (ruta relativa)          d → carpeta-serie
+  s → temporada, payload «carpeta|n»
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi import HTTPException
+from sqlmodel import Session
+
+from . import fsutil
+from .contentscan import _EP_RE, _SEASON_DIR_RE, _movie_title
+from .db import Library, Source, engine
+from .metadata import lookup as meta_lookup
+from .metadata import parse_name
+
+FS_KINDS = ("local", "nfs", "cifs")
+
+# recorrido de directorios por librería: (marca, entradas) — los montajes de
+# red son lentos y el catálogo no cambia cada segundo
+_walk_cache: dict[int, tuple[float, list]] = {}
+WALK_TTL = 60.0
+WALK_MAX_ENTRIES = 30000
+WALK_MAX_DEPTH = 8
+WALK_BUDGET = 20.0
+
+
+# --- claves opacas ---
+
+def enc(kind: str, payload: str) -> str:
+    return kind + base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+
+
+def dec(key: str) -> tuple[str, str]:
+    body = key[1:] + "=" * ((4 - (len(key) - 1) % 4) % 4)
+    try:
+        return key[0], base64.urlsafe_b64decode(body).decode()
+    except Exception:
+        raise HTTPException(404, "clave de librería no válida")
+
+
+# --- acceso a la fuente ---
+
+def is_fs(db: Session, lib: Library) -> bool:
+    if not lib.source_id:
+        return False
+    s = db.get(Source, lib.source_id)
+    return bool(s and s.kind in FS_KINDS)
+
+
+def _source(db: Session, lib: Library) -> Source:
+    s = db.get(Source, lib.source_id) if lib.source_id else None
+    if not s:
+        raise HTTPException(404, "la fuente de esta librería ya no existe")
+    return s
+
+
+def _root(src: Source, rel: str = "") -> Path:
+    from .routers.sources import _fs_root   # perezoso: evita ciclos
+    root = _fs_root(src)
+    return fsutil.safe_join(root, rel.strip("/")) if rel else root
+
+
+def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
+    """[(ruta_relativa, mtime, tamaño)] de los vídeos bajo `root` (TTL corto).
+
+    Con topes de profundidad, entradas y tiempo: en montajes hay árboles
+    patológicos (backups con `proc/self/.../cwd` que apuntan a sí mismos)
+    que recursan al infinito si dejas que el CIFS se los invente como
+    carpetas reales."""
+    now = time.time()
+    hit = _walk_cache.get(lib_id)
+    if hit and now - hit[0] < WALK_TTL:
+        return hit[1]
+    out: list[tuple[str, float, int]] = []
+    t0 = now
+    stack = [("", root, 0)]
+    seen: set[tuple[int, int]] = set()   # (dev, ino) de carpetas ya visitadas
+    n = 0
+    stop = False
+    while stack and not stop:
+        rel, d, depth = stack.pop()
+        try:
+            for e in os.scandir(d):
+                n += 1
+                if n > WALK_MAX_ENTRIES or time.time() - t0 > WALK_BUDGET:
+                    stop = True
+                    break
+                erel = f"{rel}/{e.name}" if rel else e.name
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if depth >= WALK_MAX_DEPTH:
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                        if st.st_ino:     # CIFS a veces reporta ino 0: nada
+                            key = (st.st_dev, st.st_ino)
+                            if key in seen:
+                                continue    # bucle: ya estuvimos aquí
+                            seen.add(key)
+                        stack.append((erel, Path(e.path), depth + 1))
+                    elif "." in e.name and \
+                            e.name.rsplit(".", 1)[1].lower() in fsutil.VIDEO_EXT:
+                        st = e.stat()
+                        out.append((erel, st.st_mtime, st.st_size))
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    _walk_cache[lib_id] = (time.time(), out)
+    return out
+
+
+def invalidate(lib_id: int) -> None:
+    _walk_cache.pop(lib_id, None)
+
+
+# --- agrupación de series ---
+
+def _season_num(dirname: str) -> int:
+    m = re.search(r"(\d+)", dirname)
+    return int(m.group(1)) if m else 1
+
+
+def _shows(entries: list) -> dict[str, list[dict]]:
+    """carpeta-serie → episodios [{rel, mtime, season, ep}] agrupados."""
+    groups: dict[str, list[dict]] = {}
+    for rel, mt, sz in sorted(entries):
+        parts = rel.split("/")
+        p = parse_name(rel)
+        parent = parts[-2] if len(parts) >= 2 else ""
+        if _SEASON_DIR_RE.match(parent or ""):
+            show = "/".join(parts[:-2])
+            season = p["season"] or _season_num(parent)
+        elif p["season"] is not None:
+            show = "/".join(parts[:-1])
+            season = p["season"]
+        elif len(parts) >= 2:
+            show = "/".join(parts[:-1])
+            season = 1
+        else:
+            show = ""
+            season = 1
+        if not show:
+            # fichero suelto en la raíz: agrupa por título parseado si lo hay
+            show = ("@t:" + p["title"]) if p["title"] else ("@f:" + rel)
+        groups.setdefault(show, []).append(
+            {"rel": rel, "mtime": mt, "season": season, "ep": p["episode"]})
+    for eps in groups.values():
+        eps.sort(key=lambda e: (e["season"], e["ep"] or 0, e["rel"]))
+        auto = 0
+        for e in eps:
+            if e["ep"] is None:
+                auto += 1
+                e["ep"] = auto
+    return groups
+
+
+def _show_title(show: str, eps: list) -> str:
+    if show.startswith("@t:"):
+        return show[3:]
+    if show.startswith("@f:"):
+        return _movie_title(eps[0]["rel"].rsplit("/", 1)[-1])
+    return show.rsplit("/", 1)[-1]
+
+
+def _show_probe(show: str, eps: list) -> str:
+    """Ruta que se manda a TMDB para identificar la serie."""
+    return eps[0]["rel"]
+
+
+def _probe_for(show: str, e: dict) -> str:
+    """Ruta sintética que parse_name entiende: dentro de carpetas «Season N»
+    el fichero no siempre lleva SxxExx (o solo «2x01»), y entonces TMDB se
+    busca a ciegas. Fabricamos «Serie SxxEyy.mkv» con lo que ya sabemos."""
+    title = _show_title(show, [e])
+    return f"{title} S{e['season']:02d}E{e['ep']:02d}.mkv"
+
+
+# --- enriquecimiento TMDB (cacheado en KV) ---
+
+def _enrich(lib_id: int, recs: list[dict], lang: str) -> None:
+    todo = [r for r in recs if r.get("_rel")]
+    if not todo:
+        return
+
+    def one(r):
+        try:
+            with Session(engine) as db:
+                m = meta_lookup(db, r.get("_probe") or r["_rel"],
+                                key=f"fs:{lib_id}:{r['_rel']}", lang=lang)
+            r["_m"] = m.get("match") or {}
+        except Exception:
+            r["_m"] = {}
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(one, todo))
+
+
+def _match_cached(lib_id: int, rel: str, lang: str, probe: str = "") -> dict:
+    try:
+        with Session(engine) as db:
+            return meta_lookup(db, probe or rel, key=f"fs:{lib_id}:{rel}",
+                               lang=lang).get("match") or {}
+    except Exception:
+        return {}
+
+
+# --- construcción de items (forma estilo Plex) ---
+
+def _movie_item(rel, mt, src_id, m):
+    p = parse_name(rel)
+    return {
+        "ratingKey": enc("f", rel), "kind": "movie", "leaf": 1,
+        "title": m.get("title") or p["title"] or Path(rel).stem,
+        "year": m.get("year") or (str(p["year"]) if p["year"] else None),
+        "addedAt": int(mt), "lastViewedAt": None, "viewCount": 0,
+        "duration": None, "contentRating": None,
+        "summary": m.get("overview") or "",
+        "thumb": m.get("poster") or "", "art": m.get("backdrop") or "",
+        "genre": m.get("genres") or [],
+        "guids": [f"tmdb://{m['tmdb_id']}"] if m.get("tmdb_id") else [],
+        "index": None, "parentIndex": None, "originallyAvailableAt": None,
+        "leafCount": 1, "childCount": None,
+        "_fs": {"src": src_id, "path": rel},
+    }
+
+
+def _show_item(show, eps, src_id, m):
+    seasons = {e["season"] for e in eps}
+    return {
+        "ratingKey": enc("d", show), "kind": "show", "leaf": 0,
+        "title": m.get("title") or _show_title(show, eps),
+        "year": m.get("year"),
+        "addedAt": int(max(e["mtime"] for e in eps)),
+        "lastViewedAt": None, "viewCount": 0,
+        "duration": None, "contentRating": None,
+        "summary": m.get("overview") or "",
+        "thumb": m.get("poster") or "", "art": m.get("backdrop") or "",
+        "genre": m.get("genres") or [],
+        "guids": [f"tmdb://{m['tmdb_id']}"] if m.get("tmdb_id") else [],
+        "index": None, "parentIndex": None, "originallyAvailableAt": None,
+        "leafCount": len(eps), "childCount": len(seasons),
+        "_fs": {"src": src_id, "path": _show_probe(show, eps)},
+    }
+
+
+def _season_item(show, n, eps, thumb=""):
+    return {
+        "ratingKey": enc("s", f"{show}|{n}"), "kind": "season", "leaf": 0,
+        "title": f"Season {n}", "index": n, "parentIndex": n,
+        "addedAt": int(max(e["mtime"] for e in eps)),
+        "lastViewedAt": None, "viewCount": 0, "duration": None,
+        "year": None, "summary": "", "thumb": thumb, "art": "",
+        "genre": [], "guids": [],
+        "leafCount": len(eps), "childCount": len(eps),
+        "_fs": None,
+    }
+
+
+def _ep_item(e, src_id, show_title):
+    p = parse_name(e["rel"])
+    label = f"E{e['ep']:02d}" if e["ep"] else ""
+    name = p["title"] if not p["title_is_show"] else ""
+    title = " · ".join(x for x in (label, name) if x) or Path(e["rel"]).stem
+    return {
+        "ratingKey": enc("f", e["rel"]), "kind": "episode", "leaf": 1,
+        "title": title, "index": e["ep"], "parentIndex": e["season"],
+        "grandparentTitle": show_title, "parentTitle": show_title,
+        "addedAt": int(e["mtime"]), "lastViewedAt": None, "viewCount": 0,
+        "duration": None, "year": None, "summary": "",
+        "thumb": "", "art": "", "genre": [], "guids": [],
+        "leafCount": 1, "childCount": None,
+        "_fs": {"src": src_id, "path": e["rel"]},
+    }
+
+
+# --- API que consumen los endpoints ---
+
+def _sort(recs: list[dict], sort: str) -> None:
+    key, _, dirn = sort.partition(":")
+    desc = dirn == "desc"
+    if key in ("title", "viewCount"):        # sin historial de reproducción:
+        recs.sort(key=lambda r: r["_t"], reverse=desc)      # ordena por título
+    elif key in ("lastViewedAt",):
+        recs.sort(key=lambda r: r["_mt"], reverse=True)     # sin vistas: mtime
+    else:                                    # addedAt y compañía
+        recs.sort(key=lambda r: r["_mt"], reverse=desc)
+
+
+def items(lib_id: int, start: int, size: int, sort: str,
+          q: str | None, lang: str) -> dict:
+    with Session(engine) as db:
+        lib = db.get(Library, lib_id)
+        if not lib:
+            raise HTTPException(404, "librería no encontrada")
+        src = _source(db, lib)
+        entries = _entries(lib_id, _root(src, lib.source_key))
+    src_id = src.id
+    recs: list[dict] = []
+    if lib.kind == "show":
+        for show, eps in _shows(entries).items():
+            recs.append({"_show": show, "_eps": eps,
+                         "_rel": _show_probe(show, eps),
+                         "_probe": _probe_for(show, eps[0]),
+                         "_t": _show_title(show, eps).lower(),
+                         "_mt": max(e["mtime"] for e in eps)})
+    else:
+        for rel, mt, sz in entries:
+            p = parse_name(rel)
+            recs.append({"_rel": rel, "_mt": mt,
+                         "_t": (p["title"] or Path(rel).stem).lower()})
+    if q:
+        needle = q.lower()
+        recs = [r for r in recs if needle in r["_t"]]
+    _sort(recs, sort)
+    total = len(recs)
+    page = recs[start:start + size]
+    _enrich(lib_id, page, lang)
+    out = []
+    for r in page:
+        m = r.get("_m") or {}
+        if "_show" in r:
+            out.append(_show_item(r["_show"], r["_eps"], src_id, m))
+        else:
+            out.append(_movie_item(r["_rel"], r["_mt"], src_id, m))
+        it = out[-1]
+        it["library_id"] = lib_id
+        # el título TMDB puede diferir del de fichero: reordena la página tal
+        # cual se pidió (estable, solo afecta a la página visible)
+    if sort.startswith("title") and out:
+        rev = sort.endswith("desc")
+        out.sort(key=lambda i: (i["title"] or "").lower(), reverse=rev)
+    return {"total": total, "start": start, "items": out}
+
+
+def _seasons_of(lib_id: int, show: str, lang: str):
+    with Session(engine) as db:
+        lib = db.get(Library, lib_id)
+        src = _source(db, lib)
+        entries = _entries(lib_id, _root(src, lib.source_key))
+    groups = _shows(entries)
+    if show not in groups:
+        raise HTTPException(404, "serie no encontrada")
+    eps = groups[show]
+    m = _match_cached(lib_id, _show_probe(show, eps), lang,
+                      _probe_for(show, eps[0]))
+    title = m.get("title") or _show_title(show, eps)
+    by_season: dict[int, list] = {}
+    for e in eps:
+        by_season.setdefault(e["season"], []).append(e)
+    return title, m, by_season
+
+
+def children(lib_id: int, key: str, lang: str) -> list[dict]:
+    kind, payload = dec(key)
+    if kind == "d":
+        title, m, by_season = _seasons_of(lib_id, payload, lang)
+        out = [_season_item(payload, n, by_season[n], m.get("poster") or "")
+               for n in sorted(by_season)]
+    elif kind == "s":
+        show, _, n = payload.rpartition("|")
+        title, _m, by_season = _seasons_of(lib_id, show, lang)
+        eps = by_season.get(int(n), [])
+        with Session(engine) as db:
+            src = _source(db, db.get(Library, lib_id))
+        out = [_ep_item(e, src.id, title) for e in eps]
+    else:
+        out = []
+    for it in out:
+        it["library_id"] = lib_id
+    return out
+
+
+def leaves(lib_id: int, key: str, lang: str) -> list[dict]:
+    kind, payload = dec(key)
+    if kind == "f":
+        with Session(engine) as db:
+            lib = db.get(Library, lib_id)
+            src = _source(db, lib)
+        e = {"rel": payload, "mtime": 0, "season": 1, "ep": 1}
+        return [_ep_item(e, src.id, "")]
+    if kind == "s":
+        show, _, n = payload.rpartition("|")
+        return children(lib_id, enc("s", f"{show}|{n}"), lang)
+    title, _m, by_season = _seasons_of(lib_id, payload, lang)
+    with Session(engine) as db:
+        src = _source(db, db.get(Library, lib_id))
+    out = []
+    for n in sorted(by_season):
+        out.extend(_ep_item(e, src.id, title) for e in by_season[n])
+    for it in out:
+        it["library_id"] = lib_id
+    return out
+
+
+def detail(lib_id: int, key: str, lang: str) -> dict:
+    kind, payload = dec(key)
+    with Session(engine) as db:
+        lib = db.get(Library, lib_id)
+        if not lib:
+            raise HTTPException(404, "librería no encontrada")
+        src = _source(db, lib)
+        entries = _entries(lib_id, _root(src, lib.source_key))
+    src_id = src.id
+    if kind == "d":
+        title, m, by_season = _seasons_of(lib_id, payload, lang)
+        eps = [e for n in sorted(by_season) for e in by_season[n]]
+        d = _show_item(payload, eps, src_id, m)
+    elif kind == "s":
+        show, _, n = payload.rpartition("|")
+        title, m, by_season = _seasons_of(lib_id, show, lang)
+        eps = by_season.get(int(n), [])
+        d = _season_item(show, int(n), eps, m.get("poster") or "")
+        d["title"] = f"Season {n}"
+    else:
+        if lib.kind == "show":
+            e_rec = show_key = None
+            for show, eps in _shows(entries).items():
+                for e in eps:
+                    if e["rel"] == payload:
+                        show_key, e_rec = show, e
+                        break
+                if e_rec:
+                    break
+            probe = _probe_for(show_key, e_rec) if e_rec else ""
+            m = _match_cached(lib_id, payload, lang, probe)
+            p = parse_name(payload)
+            show_title = m.get("title") or (
+                _show_title(show_key, [e_rec]) if e_rec
+                else _movie_title(payload.rsplit("/", 1)[-1]))
+            d = {
+                "ratingKey": key, "kind": "episode", "leaf": 1,
+                "title": m.get("episode_title")
+                         or (p["title"] if not p["title_is_show"] else "")
+                         or Path(payload).stem,
+                "showTitle": show_title,
+                "grandparentTitle": show_title, "parentTitle": show_title,
+                "index": m.get("episode") or (e_rec["ep"] if e_rec else p["episode"]),
+                "parentIndex": m.get("season") or (e_rec["season"] if e_rec else p["season"]) or 1,
+                "year": m.get("year"), "addedAt": 0, "lastViewedAt": None,
+                "viewCount": 0, "duration": None,
+                "summary": m.get("overview") or "",
+                "thumb": m.get("still") or m.get("poster") or "",
+                "art": m.get("backdrop") or "",
+                "genre": [], "guids": [],
+                "leafCount": 1, "childCount": None,
+                "_fs": {"src": src_id, "path": payload},
+            }
+        else:
+            m = _match_cached(lib_id, payload, lang)
+            mt = next((t for r, t, _ in entries if r == payload), 0)
+            d = _movie_item(payload, mt, src_id, m)
+    d["library_id"] = lib_id
+    d["media"] = []           # sin pistas de Plex: la UI de subs va por fs
+    return d

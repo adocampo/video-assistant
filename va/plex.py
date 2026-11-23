@@ -136,7 +136,8 @@ async def search_items(base: str, token: str, client_id: str, section_key: str,
 async def list_items(base: str, token: str, client_id: str, section_key: str,
                      start: int = 0, size: int = 60,
                      sort: str = "addedAt:desc", query: str | None = None,
-                     item_type: str | None = None) -> dict:
+                     item_type: str | None = None,
+                     genre: str | None = None) -> dict:
     params = {
         "X-Plex-Container-Start": start,
         "X-Plex-Container-Size": size,
@@ -147,6 +148,11 @@ async def list_items(base: str, token: str, client_id: str, section_key: str,
         params["type"] = item_type   # p.ej. "3" = todos los episodios sueltos
     if query:
         params["query"] = query
+    if genre:
+        # id(s) numéricos de /library/sections/{k}/genre. Si se repite el
+        # parámetro Plex hace INTERSECCIÓN (AND) sobre su taxonomía de
+        # géneros — que es justo la semántica multi-género de VA
+        params["genre"] = genre.split(",")
     async with httpx.AsyncClient(timeout=45) as c:
         r = await c.get(f"{base}/library/sections/{section_key}/all",
                         params=params, headers=headers(client_id, token))
@@ -181,9 +187,44 @@ async def get_children(base: str, token: str, client_id: str,
     return [_item(m) for m in md.get("Metadata", [])]
 
 
+async def get_all_leaves(base: str, token: str, client_id: str,
+                         rating_key: str) -> list[dict]:
+    """Todos los episodios de una serie de golpe (orden cronológico)."""
+    async with httpx.AsyncClient(timeout=45) as c:
+        r = await c.get(f"{base}/library/metadata/{rating_key}/allLeaves",
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        md = r.json()["MediaContainer"]
+    return [_item(m) for m in md.get("Metadata", [])]
+
+
+async def get_genres(base: str, token: str, client_id: str,
+                     section_key: str) -> list[dict]:
+    """Etiquetas de género de una sección: [{key, title}]. El key es el id
+    numérico que luego acepta /all?genre= — no el título."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{base}/library/sections/{section_key}/genre",
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        dirs = r.json()["MediaContainer"].get("Directory", [])
+    return [{"key": d["key"], "title": d.get("title")} for d in dirs
+            if d.get("title")]
+
+
 async def fetch_image(base: str, token: str, client_id: str, path: str) -> httpx.Response:
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
         return await c.get(f"{base}{path}", headers=headers(client_id, token))
+
+
+async def refresh_section(base: str, token: str, client_id: str,
+                          section_key: str) -> None:
+    """Pide a Plex que re-escanee la sección: es lo único que actualiza ficheros
+    cambiados o metadatos corregidos a mano. Es asíncrono en Plex (responde al
+    instante y escanea de fondo)."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{base}/library/sections/{section_key}/refresh",
+                        headers=headers(client_id, token))
+        r.raise_for_status()
 
 
 # --- simplificación de metadatos para la SPA ---
@@ -209,6 +250,11 @@ def _item(m: dict) -> dict:
         "parentIndex": m.get("parentIndex"),  # temporada
         "grandparentTitle": m.get("grandparentTitle"),
         "parentTitle": m.get("parentTitle"),
+        # contadores para las fichas estilo MA (series → temporadas/episodios)
+        "childCount": m.get("childCount"),
+        "leafCount": m.get("leafCount"),
+        "lastViewedAt": m.get("lastViewedAt"),
+        "originallyAvailableAt": m.get("originallyAvailableAt"),
     }
 
 

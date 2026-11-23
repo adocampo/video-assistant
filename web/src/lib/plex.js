@@ -3,6 +3,8 @@
 // Pósters/fondos servidos por nuestro proxy: el token de Plex nunca ve el navegador
 export function imgUrl(libId, path) {
   if (!path) return ''
+  // las librerías de ficheros traen miniaturas de TMDB (URL absoluta): tal cual
+  if (/^https?:\/\//.test(path)) return path
   return `/api/plex/image/${libId}?path=${encodeURIComponent(path)}`
 }
 

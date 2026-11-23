@@ -17,12 +17,13 @@ from datetime import datetime, timezone
 
 from sqlmodel import Field, Session, SQLModel, delete, select
 
-from .db import Source, engine
+from .db import KV, Source, engine
 
 log = logging.getLogger("va.epg")
 
-_REFRESH = 1800      # s entre refrescos de la grid
+_REFRESH = 1800      # s entre refrescos de la grid (default; ver epgRefreshMins)
 _KEEP_DAYS = 7       # cuánto sobrevive lo emitido en la BD
+_LAST_KEY = "epg:last:{}"   # KV: último refresco con éxito de cada fuente
 
 
 class Airing(SQLModel, table=True):
@@ -106,13 +107,23 @@ def slim(a: Airing) -> dict:
 
 
 async def refresh_source(db: Session, s: Source) -> int:
+    """Refresca la fuente con lock: si el botón y el loop coinciden, uno
+    espera al otro en vez de doblarle el trabajo a Dispatcharr."""
+    lock = _locks.setdefault(s.id, asyncio.Lock())
+    async with lock:
+        return await _refresh_source(db, s)
+
+
+async def _refresh_source(db: Session, s: Source) -> int:
     from . import dispatcharr
+    from . import settings as settings_mod
     from .routers.sources import _darr, _darr_refresh   # helpers de token
     base, tok = await _darr(s)
+    days = min(365, max(1, int(settings_mod.current().get("epgDays", 30))))
 
     async def fetch(token):
         return (await dispatcharr.list_channels(base, token),
-                await dispatcharr.get_grid(base, token))
+                await dispatcharr.get_grid(base, token, days=days))
 
     import httpx
     try:
@@ -122,10 +133,24 @@ async def refresh_source(db: Session, s: Source) -> int:
             raise
         chans, grid = await fetch(await _darr_refresh(db, s))
     n = store_grid(db, s.id, chans, grid)
+    ts = str(time.time())
+    r = db.get(KV, _LAST_KEY.format(s.id))
+    if r:
+        r.value = ts
+    else:
+        db.add(KV(key=_LAST_KEY.format(s.id), value=ts))
+    db.commit()
     log.info("EPG %s: %d emisiones almacenadas", s.name, n)
     return n
 
 
+def last_refresh(db: Session, source_id: int) -> float | None:
+    """Epoch del último refresco con éxito (None si nunca lo hubo)."""
+    r = db.get(KV, _LAST_KEY.format(source_id))
+    return float(r.value) if r else None
+
+
+_locks: dict[int, asyncio.Lock] = {}
 _tasks: list[asyncio.Task] = []
 
 
@@ -140,6 +165,7 @@ async def stop():
 
 
 async def _loop():
+    from . import settings as settings_mod
     await asyncio.sleep(5)          # dejar arrancar al server
     while True:
         try:
@@ -153,4 +179,5 @@ async def _loop():
                         log.warning("EPG fuente %s: %s", s.id, e)
         except Exception as e:      # noqa: BLE001
             log.warning("refresco EPG: %s", e)
-        await asyncio.sleep(_REFRESH)
+        mins = int(settings_mod.current().get("epgRefreshMins", 30) or 30)
+        await asyncio.sleep(min(1440, max(5, mins)) * 60)

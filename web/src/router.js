@@ -9,7 +9,9 @@ import SettingsHubView from './views/SettingsHubView.vue'
 import SourcesView from './views/SourcesView.vue'
 import SourcesHubView from './views/SourcesHubView.vue'
 import SourceDetailView from './views/SourceDetailView.vue'
-import LibraryBrowseView from './views/LibraryBrowseView.vue'
+import MediaListView from './views/MediaListView.vue'
+import SeriesDetailView from './views/SeriesDetailView.vue'
+import SeasonView from './views/SeasonView.vue'
 import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
@@ -52,9 +54,17 @@ const routes = [
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
       { path: 'browse/:libId/:key/:key2', component: BrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
-      { path: 'library/movies', component: LibraryBrowseView, props: { kind: 'movie' },
+      // Catálogo estilo MA: Películas (ficha en diálogo) y Series
+      // (lista → ficha → temporada)
+      { path: 'library/movies', redirect: '/movies' },
+      { path: 'movies', component: MediaListView, props: { kind: 'movie' },
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
-      { path: 'library/shows', component: LibraryBrowseView, props: { kind: 'show' },
+      { path: 'library/shows', redirect: '/series' },
+      { path: 'series', component: MediaListView, props: { kind: 'show' },
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      { path: 'series/:libId/:showKey', component: SeriesDetailView, props: true,
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      { path: 'series/:libId/:showKey/season/:seasonKey', component: SeasonView, props: true,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },

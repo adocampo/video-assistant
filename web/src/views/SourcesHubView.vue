@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import PreheatConfig from '../components/PreheatConfig.vue'
+import ContentScanResult from '../components/ContentScanResult.vue'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -120,15 +121,54 @@ async function submit() {
     const body = f.kind === 'dispatcharr'
       ? f.fields
       : { ...f.fields, preheat: f.preheat }
-    await api.post(`/api/sources/${f.kind}`, body)
+    const created = await api.post(`/api/sources/${f.kind}`, body)
     form.value = null
-    toast(t('sourcesHub.added'))
     await load()
+    // fuente de ficheros recién alta: ¿qué guarda? (series/pelis) para
+    // saber a qué librería mandarla
+    if (['local', 'nfs', 'cifs'].includes(f.kind)) startScan(created.id, created.name)
+    else toast(t('sourcesHub.added'))
   } catch (e) {
     f.error = e.message || String(e)
   } finally {
     f.busy = false
   }
+}
+
+// --- análisis de contenido post-alta ---
+const scanDlg = ref(false)
+const scanBusy = ref(false)
+const scanRes = ref(null)
+const scanErr = ref('')
+const scanSrc = ref(null)   // {id, name} de la fuente analizada
+async function startScan(id, name) {
+  scanDlg.value = true
+  scanBusy.value = true
+  scanRes.value = null
+  scanErr.value = ''
+  scanSrc.value = { id, name }
+  try { scanRes.value = await api.get(`/api/sources/${id}/content-scan`) }
+  catch (e) { scanErr.value = e.message || String(e) }
+  finally { scanBusy.value = false }
+}
+
+// veredicto claro (todo series o todo pelis): crear la librería en la raíz
+// sin tener que pasar por el detalle de la fuente
+const quickBusy = ref('')
+function goSource() {
+  scanDlg.value = false
+  router.push(`/settings/sources/${scanSrc.value.id}`)
+}
+async function quickLib(kind) {
+  quickBusy.value = kind
+  try {
+    await api.post(`/api/fs/${scanSrc.value.id}/libraries`,
+                   { title: scanSrc.value.name, path: '', kind })
+    scanDlg.value = false
+    toast(t('fsLibs.added'))
+    await load()
+  } catch (e) { scanErr.value = e.message || String(e) }
+  finally { quickBusy.value = '' }
 }
 
 // --- baja ---
@@ -311,6 +351,47 @@ async function delSource() {
           <v-btn color="primary" :loading="form.busy" @click="submit">
             {{ t('common.save') }}
           </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- análisis de contenido tras el alta -->
+    <v-dialog v-model="scanDlg" max-width="480">
+      <v-card variant="flat" color="grey-darken-4" class="pa-2">
+        <v-card-title class="text-h6">{{ t('contentScan.title') }}</v-card-title>
+        <v-card-text>
+          <template v-if="scanBusy">
+            <v-progress-linear indeterminate color="primary" class="mb-3" />
+            <div class="text-body-2">{{ t('contentScan.analyzing') }}</div>
+          </template>
+          <v-alert v-else-if="scanErr" type="error" variant="tonal"
+                   density="compact" style="font-size: 13px">
+            {{ t('contentScan.error', { err: scanErr }) }}
+          </v-alert>
+          <ContentScanResult v-else-if="scanRes" :res="scanRes" />
+          <!-- veredicto claro: crear la librería de un golpe -->
+          <div v-if="scanRes && !scanErr && scanRes.verdict === 'shows'"
+               class="mt-4">
+            <v-btn color="primary" variant="flat" size="small"
+                   :loading="quickBusy === 'show'" prepend-icon="mdi-plus"
+                   @click="quickLib('show')">
+              {{ t('fsLibs.addAsShow') }}
+            </v-btn>
+          </div>
+          <div v-else-if="scanRes && !scanErr && scanRes.verdict === 'movies'"
+               class="mt-4">
+            <v-btn color="primary" variant="flat" size="small"
+                   :loading="quickBusy === 'movie'" prepend-icon="mdi-plus"
+                   @click="quickLib('movie')">
+              {{ t('fsLibs.addAsMovie') }}
+            </v-btn>
+          </div>
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" prepend-icon="mdi-bookshelf" @click="goSource">
+            {{ t('contentScan.goSource') }}
+          </v-btn>
+          <v-btn variant="text" @click="scanDlg = false">{{ t('common.close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

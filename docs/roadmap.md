@@ -42,6 +42,13 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   (grid en `GET /api/darr/{id}/epg`: programa actual + siguiente en la
   lista de canales, y ficha de canal con programación en
   `ChannelDetailDialog.vue`).
+- **EPG: días configurables — HECHO (2026-11-22)**: ajuste global `epgDays`
+  (1-365, default 30) en Ajustes → Sistema; el refresco de `va/epg.py` lo
+  usa para pedir la grid (`/api/epg/grid/?days=`), y el buscador
+  «¿cuándo dan X?» cubre todo lo almacenado (`days=0` por defecto). La
+  parrilla gana botones ±1 día. Ojo: la clave KV de ajustes globales lleva
+  un carácter elipsis literal (`setti…obal`) — escribir en
+  `settings::global` «normales» no lo lee nadie.
 - **Proveedores de metadatos** (al estilo «Metadata Providers» de MA): TMDB en
   marcha para ficheros sueltos (`va/metadata.py`): parseo de nombre → búsqueda
   → ficha con póster/sinopsis en el diálogo de fichero y en la barra ampliada,
@@ -49,12 +56,77 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   fanart y enriquecimiento de ítems Plex (Plex ya trae sinopsis y géneros), y
   otros proveedores (TVDB) si algún día hacen falta.
 
+### Series estilo «Artistas» de MA — HECHO (2026-11-21)
+- Mapeo: **Artista→Serie, Álbum→Temporada, Canción→Episodio**. Ruta nueva
+  `/series` (la sidebar «Series» ya apunta ahí; `/library/shows` redirige).
+- **`SeriesListView`** (hoy renombrada **`MediaListView`**, ver abajo):
+  rejilla/lista/compacta con buscador y el menú de
+  opciones de MA en los tres puntos del toolbar (submenús anidados ahora
+  soportados por `toolbar.js`/`ShellView`): selección múltiple, filtro por
+  género (ids Plex por librería, unión por título), solo favoritos, filtro
+  por proveedor (librería), actualizar, ordenación (título/año de
+  incorporación/última reproducción/conteo — ordena Plex y re-ordena el
+  merged en el cliente) y modo de vista. Todo persistido (localStorage +
+  query params).
+- **`SeriesDetailView`** (ficha de artista calcada): hero con fanart (art de
+  Plex o backdrop TMDB), metadatos, géneros, play al primer episodio sin ver,
+  temporadas enriquecidas con TMDB, **series relacionadas** (TMDB
+  recommendations; al pinchar busca el título por tus librerías) y **Detalles
+  del proveedor** al pie (plex://…, library://…, TMDB).
+- **`SeasonView`** (ficha de álbum): póster + sinopsis de TMDB, episodios con
+  still/duración/fecha/sinopsis, toggle «todos los episodios» (allLeaves de
+  Plex, agrupados por temporada). El clic abre la ficha del capítulo
+  (`ItemDetailDialog`: calidad, pistas de audio/subs, reproducción).
+- Backend: tabla `favorites` (instantánea por usuario), `GET/POST/DELETE
+  /api/favorites`, `GET /api/libraries/{id}/genres`, `GET
+  /api/libraries/{id}/leaves/{key}`, `?genre=` en `/items`, y TMDB para
+  series: `/api/tmdb/tv/{id}` (+`/season/{n}`, +`/recommendations`) cacheado
+  en KV. Verificado e2e contra Plex real (TV Shows) y TMDB en castellano.
+- Pendiente de pulir: sinopsis/quality badges por episodio en la vista de
+  temporada, acciones de la selección múltiple (más allá de favoritos),
+  related→ficha cuando el título coincide borroso.
+
+### Catálogo de Películas con el mismo menú — HECHO (2026-11-21)
+- `SeriesListView` → **`MediaListView`** con prop `kind` (`show`/`movie`):
+  la misma pantalla MA-style sirve los dos catálogos. Ruta nueva `/movies`
+  (sidebar y barra móvil apuntan ahí; `/library/movies` redirige). En pelis el
+  clic en la tarjeta abre `ItemDetailDialog` (no hay ficha a pantalla
+  completa); en series navega a la ficha como siempre. Claves i18n `movies.*`.
+- **Filtro multi-género con AND**: marcar varios géneros en el menú pide a
+  Plex los ids separados por comas — Plex intersecta su taxonomía, que es la
+  semántica esperada («Action+Adventure+Anime» → 13 series, no media
+  biblioteca). Una librería sin alguno de los géneros marcados se salta.
+  Ojo: `genre` repetido en Plex es AND, no OR.
+- **Géneros clicables por todas partes**: chips en `SeriesDetailView` y en
+  `ItemDetailDialog` llevan a `/series?genre=…` / `/movies?genre=…` (la lista
+  espera a tener el mapa de géneros antes de cargar: sin eso el `?genre=` de
+  entrada no resolvía y salía vacío).
+
 ### Browse y buscador — TODO
 - **Filtros en Browse**: además de filtrar por fuentes, poder filtrar por
   **géneros** y por **clasificación por edad** (content rating).
 - **Buscador global por todas las fuentes**: hoy `/api/search` solo consulta
   Plex; debe buscar en todas las fuentes registradas (local, NFS, CIFS,
   Dispatcharr… y las que vengan).
+- **Detección de contenido al añadir fuentes de ficheros — HECHO
+  (2026-11-22)**: `va/contentscan.py` clasifica por estructura y nombres
+  (SxxExx, carpetas «Season/Temporada N», «Título (Año)») con presupuestos
+  de entradas/tiempo; `GET /api/sources/{id}/content-scan` responde
+  series/pelis/mixto con ejemplos. El alta de una local/NFS/SMB lanza el
+  análisis automáticamente (`ContentScanResult.vue`) y en el detalle de la
+  fuente hay botón «Analizar contenido» para re-consultarlo.
+- **Librerías sobre fuentes de ficheros — HECHO (2026-11-22)**: sin Plex,
+  el contenido NFS/SMB/local ya llena «Series» y «Películas». Una librería
+  fs es una fila de `libraries` (source_key = carpeta relativa) y
+  `va/fslib.py` imita la forma de los items Plex (ratingKey opaco
+  base64url, leafCount, guids tmdb://) enriqueciendo con TMDB cacheado en
+  KV; los endpoints de navegación de `plex.py` bifurcan según el tipo de
+  fuente. La reproducción de ítems fs sale por el reproductor de ficheros
+  (`_fs: {src, path}` en cada item → `kind:'file'` en ItemDetailDialog).
+  Alta de librerías: tarjeta «Librerías» en el detalle de fuente, o botón
+  directo en el diálogo de análisis post-alta cuando el veredicto es claro.
+  Pendiente: géneros filtrables en librerías fs (hoy solo en la ficha),
+  selector de subtítulos en la ficha para ítems fs (usa el auto del backend).
 - **Atajo de teclado para el buscador**: `Ctrl+K` (en macOS, `Cmd+K`) invoca el
   buscador desde cualquier vista.
 

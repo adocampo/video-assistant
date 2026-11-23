@@ -22,6 +22,8 @@ class SettingsIn(BaseModel):
     pgsSubs: bool | None = None
     groupSync: bool | None = None
     tmdbApiKey: str | None = None
+    epgDays: int | None = None
+    epgRefreshMins: int | None = None
 
 
 @router.put("/settings")

@@ -159,6 +159,23 @@ class Player(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class Favorite(SQLModel, table=True):
+    """Elemento marcado con el corazón (como los favoritos de MA).
+
+    item_key cualifica al proveedor: "plex:{libId}:{ratingKey}". Guardamos
+    también una instantánea (título/año/thumb) para que el filtro «solo
+    favoritos» pinte la rejilla sin preguntar al proveedor."""
+    __tablename__ = "favorites"
+
+    user_id: int = Field(primary_key=True)
+    item_key: str = Field(primary_key=True)
+    kind: str = "show"          # show | movie
+    title: str = ""
+    year: int | None = None
+    thumb: str = ""             # ruta relativa del proveedor (p.ej. /web/…)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class PlaybackSession(SQLModel, table=True):
     """Historial/sesión viva de reproducción."""
     __tablename__ = "playback_sessions"
