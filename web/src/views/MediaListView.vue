@@ -447,8 +447,8 @@ onUnmounted(() => {
           </div>
           <div v-if="selectMode" class="card-check"
                :class="{ on: selected.has(keyOf(it)) }">
-            <v-icon size="16">
-              {{ selected.has(keyOf(it)) ? 'mdi-check-box-outline' : 'mdi-checkbox-blank-outline' }}
+            <v-icon size="18">
+              {{ selected.has(keyOf(it)) ? 'mdi-check' : 'mdi-checkbox-blank-outline' }}
             </v-icon>
           </div>
         </div>
@@ -560,10 +560,13 @@ onUnmounted(() => {
 }
 .card-check {
   position: absolute; top: 6px; left: 6px;
-  color: #fff; background: #0000008c; border-radius: 6px;
-  padding: 2px; line-height: 1;
+  color: #fff; background: #000000a8; border-radius: 6px;
+  padding: 3px; line-height: 1;
+  border: 1px solid #ffffff70;
 }
-.card-check.on { color: #03a9f4; }
+/* seleccionado: caja azul sólida con check blanco (azul sobre el póster
+   era invisible: el problema que nos comimos) */
+.card-check.on { color: #fff; background: #03a9f4; border-color: #03a9f4; }
 .poster-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
 .poster-sub { font-size: 12px; color: #a0a0a0; }
 .poster-acts { margin: 2px 0 0 -6px; }
