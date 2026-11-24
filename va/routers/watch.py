@@ -108,10 +108,15 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
         try:
             for k in payload.keys:
                 head = await plex.get_item(base, tok, client_id(), k)
-                # allLeaves solo sirve para series/temporadas; una peli es su
-                # propia hoja
-                eps = [head] if head.get("kind") == "movie" \
-                    else await plex.get_all_leaves(base, tok, client_id(), k)
+                # una peli es su propia hoja; una serie se expande con allLeaves
+                # (que NO funciona sobre temporadas: devuelve vacío); una
+                # temporada se expande con children, que da sus episodios a pelo
+                if head.get("kind") == "movie":
+                    eps = [head]
+                elif head.get("kind") == "season":
+                    eps = await plex.get_children(base, tok, client_id(), k)
+                else:
+                    eps = await plex.get_all_leaves(base, tok, client_id(), k)
                 if head.get("kind") in ("show", "season"):
                     markers.append((f"plex:{lib.id}:{k}", head["kind"]))
                 for e in eps:
