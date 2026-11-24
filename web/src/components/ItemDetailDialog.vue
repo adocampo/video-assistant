@@ -342,8 +342,12 @@ function goGenre(g) {
 </script>
 
 <template>
-  <v-dialog :model-value="open" :fullscreen="page" :max-width="page ? undefined : 860"
-            :class="page ? 'page-dialog' : 'va-dialog-fluid'" @update:model-value="close">
+  <!-- modo página: una vista normal dentro del área de contenido de la shell
+       (sidebar y toolbar a la vista); modo diálogo: la ventana de siempre -->
+  <component :is="page ? 'div' : 'v-dialog'"
+             v-bind="page ? { class: 'movie-page' }
+                           : { modelValue: open, maxWidth: 860, class: 'va-dialog-fluid' }"
+             @update:model-value="close">
     <v-card variant="flat" color="grey-darken-4" :class="['detail-card', page && 'page-card']">
       <!-- modo página: el fanart hace de héroe tras la ficha -->
       <div v-if="page && head() && head().art" class="page-art">
@@ -653,21 +657,23 @@ function goGenre(g) {
       </v-card-actions>
     </v-card>
   </v-dialog>
-  </v-dialog>
+  </component>
 </template>
 
 <style scoped>
 .detail-card { border-radius: 12px !important; overflow: hidden; }
-/* modo página (ruta /movie/…): el diálogo se estira a pantalla completa y el
-   fanart hace de héroe; la ficha flota encima con la misma lógica de siempre */
-.page-card { position: relative; height: 100%; border-radius: 0 !important; overflow-y: auto; }
-.page-art { position: absolute; inset: 0 0 auto; height: 62vh; overflow: hidden; }
+/* modo página (ruta /movie/…): vista normal dentro del área de contenido de
+   la shell — nada de overlays: sidebar y toolbar siguen a la vista. El fanart
+   hace de héroe y la ficha flota encima, con la misma lógica del diálogo */
+.movie-page { position: relative; }
+.page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
+.page-art { position: absolute; inset: 0 0 auto; height: 55vh; overflow: hidden; }
 .page-art img { width: 100%; height: 100%; object-fit: cover; }
 .page-art::after {
   content: ''; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(33, 33, 33, .3) 0%, rgba(33, 33, 33, .72) 55%, #212121 100%);
+  background: linear-gradient(180deg, rgba(24, 24, 24, .25) 0%, rgba(24, 24, 24, .7) 55%, #181818 100%);
 }
-.page-card .detail-head, .page-card .detail-body { position: relative; z-index: 1; }
+.page-card .detail-head, .page-card .detail-body { position: relative; }
 .page-body { max-width: 1080px; margin: 0 auto; padding: 24px 32px 48px; gap: 40px; }
 .page-body .detail-poster { width: 260px; box-shadow: 0 12px 40px rgb(0 0 0 / .65); }
 .page-body .detail-title { font-size: 34px; line-height: 1.15; }
