@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
 import { toolbarCrumb } from '../lib/toolbar'
+import { bulkWatch } from '../lib/watch'
+import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
 // La ficha de artista de MA, versión Serie: cabecera con fanart, metadatos y
@@ -153,10 +155,22 @@ async function playFirst() {
     const eps = await api.get(`/api/libraries/${libId.value}/leaves/${showKey.value}`,
                               { lang: locale.value })
     const ep = eps.find((e) => !e.viewCount) || eps[eps.length - 1]
-    if (ep) detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
+    if (!ep) return
+    if (gsettings.value.movieDetail !== "popup")
+      router.push(`/movie/${libId.value}/${ep.ratingKey}`)
+    else detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
   } catch { /* qué hacer */ } finally {
     playBusy.value = false
   }
+}
+
+// marcar la serie entera como vista/no vista: el servidor expande la clave
+// a todos sus episodios (allLeaves) y avisa a Plex de golpe
+const markBusy = ref(false)
+async function markShow(watched) {
+  markBusy.value = true
+  try { await bulkWatch(libId.value, [showKey.value], watched) }
+  finally { markBusy.value = false }
 }
 
 function openSeason(s) {
@@ -221,6 +235,14 @@ async function openRelated(r) {
                      :color="isFav ? 'error' : undefined"
                      :title="t('series.favoritesOnly')" @click="toggleFav">
                 <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+              </v-btn>
+              <v-btn icon variant="text" :loading="markBusy"
+                     :title="t('play.markSeen')" @click="markShow(true)">
+                <v-icon>mdi-check-circle-outline</v-icon>
+              </v-btn>
+              <v-btn icon variant="text" :loading="markBusy"
+                     :title="t('play.markUnseen')" @click="markShow(false)">
+                <v-icon>mdi-eye-off-outline</v-icon>
               </v-btn>
             </div>
             <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-3">

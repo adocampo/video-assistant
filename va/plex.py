@@ -30,6 +30,29 @@ def push_watched(base: str, token: str, client: str, rating_key: str,
         raise RuntimeError(f"Plex {r.status_code} en /:/{verb}")
 
 
+def push_watchlist(base: str, token: str, client: str, rating_key: str,
+                   add: bool) -> None:
+    """Pon/quita el ítem del watchlist de la cuenta Plex. Ojo: el watchlist no
+    vive en el PMS, vive en la nube de Plex (discover.provider.plex.tv) y
+    identifica el ítem por su guid online (`plex://movie/…`), no por su
+    ratingKey local: primero preguntamos el guid al servidor y luego vamos a
+    la nube. Plex no tiene «favoritos»: el watchlist es lo más parecido.
+    Bloqueante: desde un hilo."""
+    with httpx.Client(timeout=15) as c:
+        r = c.get(f"{base}/library/metadata/{rating_key}", headers=headers(client, token))
+        r.raise_for_status()
+        md = r.json()["MediaContainer"]["Metadata"][0]
+        guid = md.get("guid") or ""
+        if not guid.startswith("plex://"):
+            raise RuntimeError(f"ítem {rating_key} sin guid online ({guid!r})")
+        action = "addToWatchlist" if add else "removeFromWatchlist"
+        r = c.put(f"https://discover.provider.plex.tv/actions/{action}",
+                  headers=headers(client, token),
+                  params={"ratingKey": guid.rsplit("/", 1)[-1]})
+        if r.status_code >= 400:
+            raise RuntimeError(f"Plex {r.status_code} en {action}")
+
+
 def headers(client_id: str, token: str | None = None) -> dict:
     h = {
         "X-Plex-Product": "Video Assistant",

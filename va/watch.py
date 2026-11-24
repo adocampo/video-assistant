@@ -51,6 +51,12 @@ def kind_for(db: Session, item_key: str) -> str:
     return "movie"
 
 
+def _plex_conn_for(db: Session, lib_id: int) -> tuple[str, str]:
+    lib = db.get(Library, lib_id)
+    cfg = json.loads(lib.config_json or "{}") if lib else {}
+    return cfg.get("base") or "", cfg.get("access_token") or ""
+
+
 def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
     """Lo visto POR AQUÍ se propaga a Plex (cuenta dueña de la librería: la
     que metió el pin, que por ahora somos todos). Fire-and-forget en un hilo:
@@ -58,9 +64,7 @@ def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
     parts = item_key.split(":", 2)
     if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
         return
-    lib = db.get(Library, int(parts[1]))
-    cfg = json.loads(lib.config_json or "{}") if lib else {}
-    base, tok = cfg.get("base"), cfg.get("access_token")
+    base, tok = _plex_conn_for(db, int(parts[1]))
     if not base or not tok:
         return
     from .routers.plex import client_id
@@ -76,9 +80,62 @@ def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+def _plex_sync_many(db: Session, item_keys: list[str], watched: bool) -> None:
+    """Lo mismo pero en lote (marcar temporada/serie): un solo hilo que va
+    episodio a episodio, no un hilo por episodio — marcar «Los Simpson» no
+    puede soltar 774 hilos."""
+    from .routers.plex import client_id
+    cid = client_id()
+    jobs = []
+    for ik in item_keys:
+        parts = ik.split(":", 2)
+        if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
+            continue
+        base, tok = _plex_conn_for(db, int(parts[1]))
+        if base and tok:
+            jobs.append((base, tok, parts[2]))
+    if not jobs:
+        return
+
+    def work():
+        for base, tok, rk in jobs:
+            try:
+                plex.push_watched(base, tok, cid, rk, watched)
+            except Exception as e:  # noqa: BLE001
+                log.debug("plex bulk sync %s: %s", rk, e)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
+    """Favorito VA ↔ watchlist de Plex (la cuenta dueña de la librería).
+    Solo series y pelis (los episodios no van al watchlist).
+    TODO: con Jellyfin, el equivalente es su FavoriteItems (POST/DELETE
+    /Users/{userId}/FavoriteItems/{itemId}) cuando haya fuente Jellyfin."""
+    parts = item_key.split(":", 2)
+    if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
+        return
+    if kind not in ("show", "movie"):
+        return
+    base, tok = _plex_conn_for(db, int(parts[1]))
+    if not base or not tok:
+        return
+    from .routers.plex import client_id
+    cid = client_id()
+
+    def work():
+        try:
+            plex.push_watchlist(base, tok, cid, parts[2], add)
+            log.info("plex watchlist: %s %s", parts[2], "añadida" if add else "quitada")
+        except Exception as e:      # noqa: BLE001
+            log.debug("plex watchlist %s: %s", item_key, e)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def touch(db: Session, user_id: int, item_key: str, position: int,
           duration: int = 0, title: str = "", kind: str = "",
-          completed: bool | None = None) -> None:
+          completed: bool | None = None, sync: bool = True) -> None:
     """Apuntar progreso (o finalización) de un ítem. Auto-considera visto al
     acercarse al final, y deja de considerarlo si se vuelve al principio."""
     if not item_key:
@@ -116,10 +173,11 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
     db.add(row)
     db.commit()
     # lo que cambió de "visto" aquí, cambia también allí fuera
-    if row.completed and not was:
-        _plex_sync(db, item_key, True)
-    elif was and not row.completed:
-        _plex_sync(db, item_key, False)
+    if sync:
+        if row.completed and not was:
+            _plex_sync(db, item_key, True)
+        elif was and not row.completed:
+            _plex_sync(db, item_key, False)
 
 
 def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
@@ -133,7 +191,7 @@ def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
 
 
 def mark_unwatched(db: Session, user_id: int, item_key: str,
-                   kind: str = "", title: str = "") -> None:
+                   kind: str = "", title: str = "", sync: bool = True) -> None:
     """Desmarcar a mano. Ojo: no borramos la fila, escribimos un "no vista"
     EXPRESO (a cero) — si no, en ítems de Plex el viewCount de Plex volvería a
     pintar el visto y el botón no se enteraría de que mandamos lo contrario."""
@@ -153,7 +211,30 @@ def mark_unwatched(db: Session, user_id: int, item_key: str,
     db.add(row)
     db.commit()
     # el desmarque manual también viaja a Plex (si estaba visto por allí, fuera)
-    _plex_sync(db, item_key, False)
+    if sync:
+        _plex_sync(db, item_key, False)
+
+
+def bulk_apply(db: Session, user_id: int, entries: list[dict],
+               watched: bool) -> int:
+    """Marcar visto/no visto en lote (temporada, serie, selección de la
+    rejilla). entries: [{item_key, title, duration, kind}]. El aviso a Plex
+    va en un único hilo secuencial, no uno por episodio."""
+    keys = []
+    for e in entries:
+        ik = e.get("item_key") or ""
+        if not ik:
+            continue
+        dur = int(e.get("duration") or 0)
+        if watched:
+            touch(db, user_id, ik, dur, dur, e.get("title") or "",
+                  e.get("kind") or "", completed=True, sync=False)
+        else:
+            mark_unwatched(db, user_id, ik, e.get("kind") or "",
+                           e.get("title") or "", sync=False)
+        keys.append(ik)
+    _plex_sync_many(db, keys, watched)
+    return len(keys)
 
 
 async def tick() -> None:

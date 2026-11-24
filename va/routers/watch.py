@@ -1,11 +1,15 @@
 """Endpoints de visionado: badges del catálogo, reanudación y marcado manual."""
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from .. import fslib, plex
 from .. import watch as watch_mod
 from ..auth import require_user
-from ..db import User, WatchState, get_session
+from ..db import Library, User, WatchState, get_session
 
 api = APIRouter(prefix="/api", tags=["watch"])
 
@@ -62,3 +66,55 @@ def clear_watch(item_key: str, user: User = Depends(require_user),
     viewCount de Plex, y borra el punto de reanudación)."""
     watch_mod.mark_unwatched(db, user.id, item_key)
     return {"ok": True}
+
+
+class BulkIn(BaseModel):
+    lib_id: int
+    keys: list[str]        # ratingKeys de pelis, series o temporadas
+    watched: bool
+
+
+@api.post("/watch/bulk")
+async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    """Marcar visto/no visto en lote: una peli, una temporada, una serie o la
+    selección de la rejilla. Las series se expanden a todos sus episodios
+    (allLeaves), que es como Plex lo entiende."""
+    lib = db.get(Library, payload.lib_id)
+    if not lib:
+        raise HTTPException(404, "librería no encontrada")
+    entries: list[dict] = []
+    if fslib.is_fs(db, lib):
+        for k in payload.keys:
+            for e in await run_in_threadpool(fslib.leaves, lib.id, k, "es"):
+                fs = e.get("_fs") or {}
+                if not fs:
+                    continue
+                # en ficheros el visionado vive bajo file:{src}:{path}, que es
+                # la clave que usan ficha y reproductor (no el ratingKey cifrado)
+                entries.append({"item_key": f"file:{fs['src']}:{fs['path']}",
+                                "title": e.get("title") or "",
+                                "duration": int((e.get("duration") or 0) / 1000),
+                                "kind": "episode" if e.get("kind") == "episode" else "movie"})
+    else:
+        cfg = json.loads(lib.config_json or "{}")
+        base, tok = cfg.get("base"), cfg.get("access_token")
+        if not base or not tok:
+            raise HTTPException(500, "librería sin conexión guardada")
+        from .plex import client_id
+        try:
+            for k in payload.keys:
+                head = await plex.get_item(base, tok, client_id(), k)
+                # allLeaves solo sirve para series/temporadas; una peli es su
+                # propia hoja
+                eps = [head] if head.get("kind") == "movie" \
+                    else await plex.get_all_leaves(base, tok, client_id(), k)
+                for e in eps:
+                    entries.append({"item_key": f"plex:{lib.id}:{e['ratingKey']}",
+                                    "title": e.get("title") or "",
+                                    "duration": int((e.get("duration") or 0) / 1000),
+                                    "kind": e.get("kind") or "movie"})
+        except Exception as e:      # noqa: BLE001
+            raise HTTPException(502, f"Plex no respondió: {e}")
+    n = watch_mod.bulk_apply(db, user.id, entries, payload.watched)
+    return {"ok": True, "n": n}

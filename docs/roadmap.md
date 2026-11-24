@@ -192,6 +192,11 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   marcar visto con `POST /Users/{userId}/Items/{itemId}/Played` (y `DELETE`
   para desmarcar), y el respaldo de "visto en Jellyfin" saldría de
   `UserData.Played` en los ítems. Un solo usuario también al principio.
+- Favoritos: lo de Plex es el watchlist de cuenta (nube,
+  `discover.provider.plex.tv/actions/{add,remove}ToWatchlist`, ítem por guid).
+  El equivalente de Jellyfin son sus favoritos de usuario:
+  `POST/DELETE /Users/{userId}/FavoriteItems/{itemId}` (y `UserData.IsFavorite`
+  como respaldo de lectura). Mismo patrón fire-and-forget en `va/watch.py`.
 
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.

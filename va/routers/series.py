@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from .. import metadata
+from .. import watch
 from ..auth import require_user
 from ..db import Favorite, User, get_session
 
@@ -48,17 +49,23 @@ def add_favorite(payload: FavoriteIn, user: User = Depends(require_user),
     if not existing:
         db.add(Favorite(user_id=user.id, **payload.model_dump()))
         db.commit()
+    # favorito aquí = watchlist en Plex (fire-and-forget; TODO Jellyfin)
+    watch.plex_watchlist(db, payload.item_key, payload.kind, True)
     return {"ok": True}
 
 
 @router.delete("/favorites")
-def del_favorite(item_key: str, user: User = Depends(require_user),
+def del_favorite(item_key: str, kind: str = "", user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    for f in db.exec(select(Favorite).where(
-            Favorite.user_id == user.id,
-            Favorite.item_key == item_key)).all():
+    rows = db.exec(select(Favorite).where(
+        Favorite.user_id == user.id,
+        Favorite.item_key == item_key)).all()
+    for f in rows:
+        kind = kind or f.kind
         db.delete(f)
     db.commit()
+    if rows:
+        watch.plex_watchlist(db, item_key, kind, False)
     return {"ok": True}
 
 

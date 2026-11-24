@@ -72,6 +72,14 @@ export async function markUnseen(itemKey) {
                                   completed: false } }
 }
 
+// Marcar visto/no visto en lote: la selección de la rejilla, una temporada
+// entera o una serie. El servidor expande series/temporadas a sus episodios.
+export async function bulkWatch(libId, keys, watched) {
+  if (!keys.length) return
+  await api.post('/api/watch/bulk', { lib_id: Number(libId), keys, watched })
+  await loadWatch()   // badges al día
+}
+
 export function fmtResume(sec) {
   sec = Math.round(sec || 0)
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60

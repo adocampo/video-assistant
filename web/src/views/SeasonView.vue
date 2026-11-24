@@ -5,7 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarCrumb } from '../lib/toolbar'
-import { plexKey, watchOf, seenFor, progressPct } from '../lib/watch'
+import { plexKey, fileKey, watchOf, seenFor, progressPct, bulkWatch, markSeen, markUnseen } from '../lib/watch'
+import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
 // La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
@@ -18,11 +19,15 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-// visionado: manda el estado de VA; si no lo tenemos, el contador de Plex
-function epSeen(e) { return seenFor(plexKey(libId.value, e.ratingKey), e.viewCount) }
+// visionado: manda el estado de VA; si no lo tenemos, el contador de Plex.
+// En librerías de ficheros la clave es file:{src}:{path}, como en la ficha.
+function epKey(e) {
+  return e._fs ? fileKey(e._fs.src, e._fs.path) : plexKey(libId.value, e.ratingKey)
+}
+function epSeen(e) { return seenFor(epKey(e), e._fs ? false : e.viewCount) }
 function epPct(e) {
-  const w = watchOf(plexKey(libId.value, e.ratingKey))
-  return w && !w.completed ? progressPct(plexKey(libId.value, e.ratingKey)) : 0
+  const w = watchOf(epKey(e))
+  return w && !w.completed ? progressPct(epKey(e)) : 0
 }
 
 const libId = computed(() => Number(route.params.libId))
@@ -164,7 +169,30 @@ async function playSeason() {
 }
 
 function openEp(e) {
-  detail.value = { libId: libId.value, ratingKey: e.ratingKey }
+  // con el ajuste en «pantalla completa» el capítulo abre como vista propia
+  // (misma ficha que las pelis); en «ventana emergente», el popup de siempre
+  if (gsettings.value.movieDetail !== "popup")
+    router.push(`/movie/${libId.value}/${e.ratingKey}`)
+  else detail.value = { libId: libId.value, ratingKey: e.ratingKey }
+}
+
+// marcar la temporada entera (o la serie si vamos por «todos los episodios»):
+// el servidor expande la clave a sus capítulos
+const seasonBusy = ref(false)
+async function markSeason(watched) {
+  seasonBusy.value = true
+  try {
+    // en modo «todos los episodios» el botón habla de la serie entera
+    await bulkWatch(libId.value, [allMode.value ? showKey.value : seasonKey.value], watched)
+  } finally { seasonBusy.value = false }
+}
+
+// visto/no visto suelto desde la fila del episodio
+async function toggleEp(e) {
+  const key = epKey(e)
+  if (epSeen(e)) await markUnseen(key)
+  else await markSeen({ itemKey: key, kind: 'episode', title: e.title || '',
+                        duration: Math.round((e.duration || 0) / 1000) })
 }
 </script>
 
@@ -198,6 +226,14 @@ function openEp(e) {
                    :prepend-icon="allMode ? 'mdi-filter-remove-outline' : 'mdi-filter-variant'"
                    @click="toggleAll">
               {{ allMode ? t('series.thisSeason') : t('series.allEpisodes') }}
+            </v-btn>
+            <v-btn variant="text" :loading="seasonBusy" prepend-icon="mdi-check-circle-outline"
+                   :title="t('play.markSeen')" @click="markSeason(true)">
+              {{ t('play.markSeen') }}
+            </v-btn>
+            <v-btn variant="text" :loading="seasonBusy" prepend-icon="mdi-eye-off-outline"
+                   :title="t('play.markUnseen')" @click="markSeason(false)">
+              {{ t('play.markUnseen') }}
             </v-btn>
           </div>
           <p v-if="tmdbSeason?.overview || show?.summary" class="album-summary">
@@ -241,6 +277,13 @@ function openEp(e) {
               {{ summaryFor(e, g.useTmdb) }}
             </div>
           </div>
+          <v-btn icon size="x-small" variant="text" class="ep-mark"
+                 :title="t(epSeen(e) ? 'play.markUnseen' : 'play.markSeen')"
+                 @click.stop="toggleEp(e)">
+            <v-icon size="17" :color="epSeen(e) ? 'success' : 'grey'">
+              {{ epSeen(e) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
+            </v-icon>
+          </v-btn>
           <v-icon size="16" class="ep-chev">mdi-chevron-right</v-icon>
         </div>
       </template>

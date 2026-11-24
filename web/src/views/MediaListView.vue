@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { seenFor, progressPct } from '../lib/watch'
+import { seenFor, progressPct, bulkWatch, fileKey } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
@@ -129,6 +129,8 @@ const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
 // sobre leafCount), que es lo único que tenemos a nivel de serie
 function cardSeen(it) {
   if (isShow.value) return it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount
+  // en ficheros el visionado se guarda bajo file:{src}:{path}, no por ratingKey
+  if (it._fs) return seenFor(fileKey(it._fs.src, it._fs.path))
   return seenFor(keyOf(it), it.viewCount)
 }
 function cardPct(it) {
@@ -136,7 +138,7 @@ function cardPct(it) {
     if (!it.leafCount || !it.viewedLeafCount) return 0
     return Math.round((it.viewedLeafCount / it.leafCount) * 100)
   }
-  return progressPct(keyOf(it))
+  return progressPct(it._fs ? fileKey(it._fs.src, it._fs.path) : keyOf(it))
 }
 
 function sortItems(list) {
@@ -270,6 +272,21 @@ async function favoriteSelected() {
       title: it.title, year: it.year, thumb: it.thumb }).catch(() => {})
   }
   await loadFavorites()
+  selected.value = new Set()
+}
+
+// marcar visto/no visto la selección: agrupamos por librería (la rejilla
+// puede mezclar varias) y cada grupo va a su bulk. Series y temporadas se
+// expanden a episodios en el servidor.
+async function watchSelected(watched) {
+  const byLib = {}
+  for (const key of selected.value) {
+    const [, lib, ...rest] = key.split(':')
+    ;(byLib[lib] ||= []).push(rest.join(':'))
+  }
+  for (const [lib, keys] of Object.entries(byLib)) {
+    await bulkWatch(lib, keys, watched).catch(() => {})
+  }
   selected.value = new Set()
 }
 
@@ -573,6 +590,14 @@ onUnmounted(() => {
       <v-btn size="small" variant="flat" color="primary" prepend-icon="mdi-heart"
              @click="favoriteSelected">
         {{ t(`${K}.favoriteSelected`) }}
+      </v-btn>
+      <v-btn size="small" variant="flat" prepend-icon="mdi-check-circle-outline"
+             @click="watchSelected(true)">
+        {{ t('play.markSeen') }}
+      </v-btn>
+      <v-btn size="small" variant="outlined" prepend-icon="mdi-eye-off-outline"
+             @click="watchSelected(false)">
+        {{ t('play.markUnseen') }}
       </v-btn>
       <v-btn size="small" variant="text" @click="selected = new Set">
         {{ t(`${K}.clearSelection`) }}
