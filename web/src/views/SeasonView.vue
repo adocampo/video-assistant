@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarCrumb } from '../lib/toolbar'
-import { plexKey, watchOf, progressPct } from '../lib/watch'
+import { plexKey, watchOf, seenFor, progressPct } from '../lib/watch'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
 // La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
@@ -19,10 +19,7 @@ const router = useRouter()
 const { t, locale } = useI18n()
 
 // visionado: manda el estado de VA; si no lo tenemos, el contador de Plex
-function epSeen(e) {
-  const w = watchOf(plexKey(libId.value, e.ratingKey))
-  return w ? w.completed : !!e.viewCount
-}
+function epSeen(e) { return seenFor(plexKey(libId.value, e.ratingKey), e.viewCount) }
 function epPct(e) {
   const w = watchOf(plexKey(libId.value, e.ratingKey))
   return w && !w.completed ? progressPct(plexKey(libId.value, e.ratingKey)) : 0

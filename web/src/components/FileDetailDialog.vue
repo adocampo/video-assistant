@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { langName } from '../lib/langs'
-import { fileKey, resumeAt, isWatched, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
 
 // Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
 // reproducción con elección de reproductor. Con la clave de TMDB sin configurar
@@ -146,6 +146,7 @@ const watchKey = computed(() => props.file
   ? fileKey(props.file.srcId, props.file.path) : '')
 const watchKind = computed(() => (showTitle.value ? 'episode' : 'movie'))
 const seen = computed(() => isWatched(watchKey.value))
+const watchPct = computed(() => (seen.value ? 0 : progressPct(watchKey.value)))
 const resumeAsk = ref(null)
 
 async function toggleSeen() {
@@ -229,7 +230,16 @@ refreshPlayers()
 
         <div class="detail-info">
           <div v-if="showTitle" class="text-subtitle-2 show-line">{{ showTitle }}</div>
-          <div class="text-h5 detail-title">{{ title }}</div>
+          <div class="text-h5 detail-title">{{ title }}
+            <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
+                    class="ml-2" prepend-icon="mdi-check-circle">
+              {{ t('watch.watched') }}
+            </v-chip>
+            <v-chip v-else-if="watchPct" size="x-small" color="primary" variant="tonal"
+                    class="ml-2" prepend-icon="mdi-bookmark">
+              {{ t('watch.inProgress', { pct: watchPct }) }}
+            </v-chip>
+          </div>
           <div class="text-body-2 text-medium-emphasis detail-meta">
             <span v-if="metaLine">{{ metaLine }}</span>
             <span v-if="match?.rating" class="star">★ {{ Number(match.rating).toFixed(1) }}</span>
@@ -299,6 +309,7 @@ refreshPlayers()
             </span>
             <v-btn variant="text" size="small" class="ml-1"
                    :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+                   :color="seen ? 'success' : undefined"
                    @click="toggleSeen">
               {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
             </v-btn>

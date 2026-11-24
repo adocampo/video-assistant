@@ -253,6 +253,7 @@ def _item(m: dict) -> dict:
         # contadores para las fichas estilo MA (series → temporadas/episodios)
         "childCount": m.get("childCount"),
         "leafCount": m.get("leafCount"),
+        "viewedLeafCount": m.get("viewedLeafCount"),
         "lastViewedAt": m.get("lastViewedAt"),
         "originallyAvailableAt": m.get("originallyAvailableAt"),
     }

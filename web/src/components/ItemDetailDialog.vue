@@ -7,7 +7,7 @@ import { imgUrl, fmtDuration } from '../lib/plex'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
-import { plexKey, fileKey, resumeAt, isWatched, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { plexKey, fileKey, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
 
 const props = defineProps({
   open: Boolean,
@@ -161,7 +161,14 @@ const watchKey = computed(() => {
                 : plexKey(frame().libId, it.ratingKey)
 })
 const watchKind = computed(() => (head()?.parentIndex ? 'episode' : 'movie'))
-const seen = computed(() => isWatched(watchKey.value))
+// manda nuestro estado; si no lo tenemos, lo que ya sabe Plex (los ficheros
+// locales, claro, solo saben de lo que se vea por aquí)
+const seen = computed(() => {
+  const it = head()
+  if (!it) return false
+  return seenFor(watchKey.value, it._fs ? false : !!it.viewCount)
+})
+const watchPct = computed(() => (seen.value ? 0 : progressPct(watchKey.value)))
 const resumeAsk = ref(null)   // { at, player } mientras preguntamos
 
 async function toggleSeen() {
@@ -358,7 +365,17 @@ function goGenre(g) {
 
         <!-- info -->
         <div class="detail-info">
-          <div class="text-h5 detail-title">{{ head().title }}</div>
+          <div class="text-h5 detail-title">{{ head().title }}
+            <!-- el estado de visionado, también a la vista en la ficha -->
+            <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
+                    class="ml-2" prepend-icon="mdi-check-circle">
+              {{ t('watch.watched') }}
+            </v-chip>
+            <v-chip v-else-if="watchPct" size="x-small" color="primary" variant="tonal"
+                    class="ml-2" prepend-icon="mdi-bookmark">
+              {{ t('watch.inProgress', { pct: watchPct }) }}
+            </v-chip>
+          </div>
           <div class="text-body-2 text-medium-emphasis detail-meta">
             <span v-if="head().year">{{ head().year }}</span>
             <span v-if="head().parentIndex && frame().type === 'item'">
@@ -492,6 +509,7 @@ function goGenre(g) {
               </span>
               <v-btn variant="text" size="small" class="ml-1"
                      :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+                     :color="seen ? 'success' : undefined"
                      @click="toggleSeen">
                 {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
               </v-btn>

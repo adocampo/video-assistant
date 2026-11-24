@@ -621,5 +621,9 @@
   },
   "shell": {
     "refreshing": "Refreshing libraries…"
+  },
+  "watch": {
+    "watched": "Watched",
+    "inProgress": "In progress · {pct}%"
   }
 }

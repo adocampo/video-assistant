@@ -99,6 +99,28 @@ def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
           completed=done or None)
 
 
+def mark_unwatched(db: Session, user_id: int, item_key: str,
+                   kind: str = "", title: str = "") -> None:
+    """Desmarcar a mano. Ojo: no borramos la fila, escribimos un "no vista"
+    EXPRESO (a cero) — si no, en ítems de Plex el viewCount de Plex volvería a
+    pintar el visto y el botón no se enteraría de que mandamos lo contrario."""
+    if not item_key:
+        return
+    row = db.get(WatchState, (user_id, item_key))
+    if row is None:
+        row = WatchState(user_id=user_id, item_key=item_key,
+                         kind=kind or kind_for(db, item_key))
+    if title:
+        row.title = title
+    if kind:
+        row.kind = kind
+    row.completed = False
+    row.position_s = 0
+    row.updated_at = utcnow()
+    db.add(row)
+    db.commit()
+
+
 async def tick() -> None:
     """Una pasada: avanzar y persistir la posición estimada de las sesiones
     externas vivas; cerrar las que el aparato ya dejó (swipe, final, apagón)."""

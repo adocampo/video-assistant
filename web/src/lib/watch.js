@@ -20,6 +20,15 @@ export function watchOf(key) { return (key && watchMap.value[key]) || null }
 
 export function isWatched(key) { return !!watchOf(key)?.completed }
 
+// El estado de VA manda; si VA no sabe nada del ítem, caemos al viewCount de
+// Plex (lo ya visto por Plex cuenta sin obligar a marcarlo a mano). Un
+// «desmarcar» nuestro escribe fila a cero, así que también puede ganar la
+// contraria: decir «no vista» sobre un capítulo visto por Plex vale.
+export function seenFor(key, plexSeen = false) {
+  const w = watchOf(key)
+  return w ? !!w.completed : !!plexSeen
+}
+
 // segundos a reanudar (0 = desde cero): ni los arranques tímidos ni lo casi-terminado
 export function resumeAt(key) {
   const w = watchOf(key)
@@ -56,8 +65,11 @@ export async function markSeen({ itemKey, kind = 'movie', title = '', duration =
 
 export async function markUnseen(itemKey) {
   await api.delete(`/api/watch?item_key=${encodeURIComponent(itemKey)}`)
-  delete watchMap.value[itemKey]
-  watchMap.value = { ...watchMap.value }
+  // el servidor guarda un «no vista» expreso (véase mark_unwatched): local igual
+  const prev = watchMap.value[itemKey] || {}
+  watchMap.value = { ...watchMap.value,
+                     [itemKey]: { ...prev, item_key: itemKey, position: 0,
+                                  completed: false } }
 }
 
 export function fmtResume(sec) {

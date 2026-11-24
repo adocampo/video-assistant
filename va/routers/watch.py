@@ -58,9 +58,7 @@ def mark_seen(payload: WatchIn, user: User = Depends(require_user),
 @api.delete("/watch")
 def clear_watch(item_key: str, user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Marcar como no vista: borra el estado (y el punto de reanudación)."""
-    row = db.get(WatchState, (user.id, item_key))
-    if row:
-        db.delete(row)
-        db.commit()
+    """Marcar como no vista: queda un "no vista" expreso (gana sobre el
+    viewCount de Plex, y borra el punto de reanudación)."""
+    watch_mod.mark_unwatched(db, user.id, item_key)
     return {"ok": True}

@@ -621,5 +621,9 @@
   },
   "shell": {
     "refreshing": "Actualizando librerías…"
+  },
+  "watch": {
+    "watched": "Visto",
+    "inProgress": "En curso · {pct}%"
   }
 }

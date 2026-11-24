@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { refreshPlayers } from '../lib/players'
+import { fileKey, isWatched } from '../lib/watch'
 import FileDetailDialog from '../components/FileDetailDialog.vue'
 
 const { t } = useI18n()
@@ -48,6 +49,8 @@ async function load() {
 function childPath(name) {
   return path.value ? `${path.value}/${name}` : name
 }
+// sello de visto en los vídeos del cajón (estado VA: aquí Plex no pinta nada)
+const fileSeen = (e) => !e.dir && e.video && isWatched(fileKey(srcId.value, childPath(e.name)))
 const detail = ref(null) // fichero cuya ficha se muestra
 async function goEntry(e) {
   if (e.dir) {
@@ -137,6 +140,8 @@ onUnmounted(() => {
             {{ e.name }}
             <v-icon v-if="e.subs" size="14" color="success"
                     :title="t('detail.subsReady')">mdi-subtitles</v-icon>
+            <v-icon v-if="fileSeen(e)" size="14" color="success" fill="currentColor"
+                    :title="t('watch.watched')">mdi-check-circle</v-icon>
           </div>
           <div class="row-sub">
             {{ e.dir ? t('browse.folder') : fmtSize(e.size) || t('browse.file') }}
@@ -164,6 +169,8 @@ onUnmounted(() => {
           {{ e.name }}
           <v-icon v-if="e.subs" size="13" color="success"
                   :title="t('detail.subsReady')">mdi-subtitles</v-icon>
+          <v-icon v-if="fileSeen(e)" size="13" color="success" fill="currentColor"
+                  :title="t('watch.watched')">mdi-check-circle</v-icon>
         </div>
         <div class="tile-sub">
           {{ e.dir ? t('browse.folder') : fmtSize(e.size) || t('browse.file') }}

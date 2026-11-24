@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { isWatched, progressPct } from '../lib/watch'
+import { seenFor, progressPct } from '../lib/watch'
 import { toolbarMenu } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -122,6 +122,21 @@ const hasMore = computed(() =>
 const selectMode = ref(false)
 const selected = ref(new Set())
 const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
+
+// visionado en la rejilla: películas = estado VA (con el viewCount de Plex de
+// respaldo); series = el parte de Plex de sus episodios (viewedLeafCount
+// sobre leafCount), que es lo único que tenemos a nivel de serie
+function cardSeen(it) {
+  if (isShow.value) return it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount
+  return seenFor(keyOf(it), it.viewCount)
+}
+function cardPct(it) {
+  if (isShow.value) {
+    if (!it.leafCount || !it.viewedLeafCount) return 0
+    return Math.round((it.viewedLeafCount / it.leafCount) * 100)
+  }
+  return progressPct(keyOf(it))
+}
 
 function sortItems(list) {
   const k = sortKey.value
@@ -480,12 +495,12 @@ onUnmounted(() => {
               {{ selected.has(keyOf(it)) ? 'mdi-check' : 'mdi-checkbox-blank-outline' }}
             </v-icon>
           </div>
-          <!-- visionado (películas): visto = sello; a medias = barra de progreso -->
-          <div v-if="!isShow && isWatched(keyOf(it))" class="watch-check">
+          <!-- visionado: visto = sello; a medias = barra de progreso -->
+          <div v-if="cardSeen(it)" class="watch-check">
             <v-icon size="18" color="success" fill="currentColor">mdi-check-circle</v-icon>
           </div>
-          <div v-else-if="!isShow && progressPct(keyOf(it))" class="watch-progress">
-            <div :style="{ width: progressPct(keyOf(it)) + '%' }" />
+          <div v-else-if="cardPct(it)" class="watch-progress">
+            <div :style="{ width: cardPct(it) + '%' }" />
           </div>
         </div>
         <div class="poster-title text-truncate">{{ it.title }}</div>
