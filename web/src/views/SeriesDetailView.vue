@@ -4,8 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
-import { toolbarCrumb } from '../lib/toolbar'
-import { bulkWatch } from '../lib/watch'
+import { toolbarCrumb, crumbs } from '../lib/toolbar'
+import { plexKey, seenFor, bulkWatch } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -114,6 +114,8 @@ async function load() {
     favorites.value = favs
     libInfo.value = libs.find((x) => x.id === libId.value) || null
     toolbarCrumb.value = item.title || ''
+    crumbs.value = [{ title: t('nav.shows'), to: '/series' },
+                    { title: item.title || '' }]
     const g = (item.guids || []).find((x) => x.startsWith('tmdb://'))
     if (g) {
       const id = Number(g.slice(7))
@@ -131,7 +133,7 @@ async function load() {
 onMounted(load)
 // de «relacionadas» a otra ficha: el componente se reutiliza
 watch(() => [route.params.libId, route.params.showKey], load)
-onUnmounted(() => { toolbarCrumb.value = '' })
+onUnmounted(() => { toolbarCrumb.value = ''; crumbs.value = [] })
 
 async function toggleFav() {
   const it = show.value
@@ -175,6 +177,21 @@ async function markShow(watched) {
 
 function openSeason(s) {
   router.push(`/series/${libId.value}/${showKey.value}/season/${s.ratingKey}`)
+}
+
+// visto/no visto por temporada desde la ficha de la serie. El orden de
+// preferencia: la fila VA de la temporada > la fila VA de la serie entera
+// (marcar la serie pinta todas sus temporadas) > el parte Plex de la temporada
+const seasonBusyKey = ref('')
+function seasonSeen(s) {
+  const plexDone = s.leafCount > 0 && (s.viewedLeafCount || 0) >= s.leafCount
+  return seenFor(plexKey(libId.value, s.ratingKey),
+                 seenFor(plexKey(libId.value, showKey.value), plexDone))
+}
+async function toggleSeason(s) {
+  seasonBusyKey.value = s.ratingKey
+  try { await bulkWatch(libId.value, [s.ratingKey], !seasonSeen(s)) }
+  finally { seasonBusyKey.value = '' }
 }
 
 // los géneros de la ficha llevan a la lista filtrada por ese género
@@ -278,6 +295,13 @@ async function openRelated(r) {
             ].filter(Boolean).join(' · ') }}
           </div>
         </div>
+        <v-btn icon size="small" variant="text"
+               :title="t(seasonSeen(s) ? 'play.markUnseen' : 'play.markSeen')"
+               :loading="seasonBusyKey === s.ratingKey" @click.stop="toggleSeason(s)">
+          <v-icon :color="seasonSeen(s) ? 'success' : 'grey'" size="18">
+            {{ seasonSeen(s) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
+          </v-icon>
+        </v-btn>
         <v-icon size="16">mdi-chevron-right</v-icon>
       </div>
 

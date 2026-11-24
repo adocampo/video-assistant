@@ -287,6 +287,7 @@ def _item(m: dict) -> dict:
         "viewCount": m.get("viewCount", 0),
         "index": m.get("index"),      # episodio
         "parentIndex": m.get("parentIndex"),  # temporada
+        "grandparentRatingKey": m.get("grandparentRatingKey"),
         "grandparentTitle": m.get("grandparentTitle"),
         "parentTitle": m.get("parentTitle"),
         # contadores para las fichas estilo MA (series → temporadas/episodios)

@@ -8,7 +8,7 @@ import {
   House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
-import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
 import { startNowPolling } from '../lib/players'
 import { loadWatch } from '../lib/watch'
 import { loadSettings } from '../lib/settings'
@@ -332,7 +332,15 @@ function applyRename() {
         <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
         <div class="va-toolbar-heading">
           <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
-          <span v-if="$route.meta.subKey || toolbarCrumb" class="va-toolbar-sub">
+          <!-- miga de pan navegable (Series → Nombre → Temporada) -->
+          <span v-if="crumbs.length" class="va-toolbar-sub va-crumbs">
+            <template v-for="(cr, i) in crumbs" :key="i">
+              <span v-if="i" class="crumb-sep">›</span>
+              <span :class="cr.to ? 'crumb crumb-link' : 'crumb'"
+                    @click="cr.to && router.push(cr.to)">{{ cr.title }}</span>
+            </template>
+          </span>
+          <span v-else-if="$route.meta.subKey || toolbarCrumb" class="va-toolbar-sub">
             {{ toolbarCrumb || t($route.meta.subKey) }}
           </span>
         </div>
@@ -618,6 +626,11 @@ function applyRename() {
   font-size: 0.7rem;
   color: #a0a0a0;
 }
+/* miga de pan del toolbar: tramos clicables separados por › */
+.va-crumbs { display: inline-flex; align-items: center; flex-wrap: wrap; }
+.crumb-link { cursor: pointer; }
+.crumb-link:hover { color: #fff; text-decoration: underline; }
+.crumb-sep { margin: 0 6px; opacity: 0.45; }
 .va-toast {
   position: fixed;
   left: 50%;

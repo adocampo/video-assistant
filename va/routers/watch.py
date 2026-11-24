@@ -84,6 +84,7 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
     if not lib:
         raise HTTPException(404, "librería no encontrada")
     entries: list[dict] = []
+    markers: list[tuple[str, str]] = []   # (item_key, kind) de serie/temporada
     if fslib.is_fs(db, lib):
         for k in payload.keys:
             for e in await run_in_threadpool(fslib.leaves, lib.id, k, "es"):
@@ -96,6 +97,8 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
                                 "title": e.get("title") or "",
                                 "duration": int((e.get("duration") or 0) / 1000),
                                 "kind": "episode" if e.get("kind") == "episode" else "movie"})
+            if not k.startswith("f"):     # serie o temporada (no peli): marcador
+                markers.append((f"plex:{lib.id}:{k}", "show"))
     else:
         cfg = json.loads(lib.config_json or "{}")
         base, tok = cfg.get("base"), cfg.get("access_token")
@@ -109,6 +112,8 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
                 # propia hoja
                 eps = [head] if head.get("kind") == "movie" \
                     else await plex.get_all_leaves(base, tok, client_id(), k)
+                if head.get("kind") in ("show", "season"):
+                    markers.append((f"plex:{lib.id}:{k}", head["kind"]))
                 for e in eps:
                     entries.append({"item_key": f"plex:{lib.id}:{e['ratingKey']}",
                                     "title": e.get("title") or "",
@@ -117,4 +122,12 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
         except Exception as e:      # noqa: BLE001
             raise HTTPException(502, f"Plex no respondió: {e}")
     n = watch_mod.bulk_apply(db, user.id, entries, payload.watched)
+    # Fila marcadora también para la clave pedida (serie o temporada): la rejilla
+    # y los ojitos de temporada leen el estado de VA, que es reactivo; el parte
+    # de Plex (viewedLeafCount) no se entera hasta recargar la lista.
+    for mk, kind in markers:
+        if payload.watched:
+            watch_mod.touch(db, user.id, mk, 0, 0, "", kind, completed=True, sync=False)
+        else:
+            watch_mod.mark_unwatched(db, user.id, mk, kind, "")
     return {"ok": True, "n": n}

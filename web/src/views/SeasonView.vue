@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { toolbarCrumb } from '../lib/toolbar'
+import { toolbarCrumb, crumbs } from '../lib/toolbar'
 import { plexKey, fileKey, watchOf, seenFor, progressPct, bulkWatch, markSeen, markUnseen } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
@@ -132,6 +132,11 @@ async function load() {
                        { lang: locale.value })
     episodes.value = eps
     toolbarCrumb.value = `${item.title} · ${season.value?.title || ''}`
+    crumbs.value = [
+      { title: t('nav.shows'), to: '/series' },
+      { title: item.title || '', to: `/series/${libId.value}/${showKey.value}` },
+      { title: season.value?.title || '' },
+    ]
     const g = (item.guids || []).find((x) => x.startsWith('tmdb://'))
     if (g) {
       tmdbSeason.value = await api.get(
@@ -146,7 +151,7 @@ async function load() {
 }
 onMounted(load)
 watch(() => [route.params.libId, route.params.showKey, route.params.seasonKey], load)
-onUnmounted(() => { toolbarCrumb.value = '' })
+onUnmounted(() => { toolbarCrumb.value = ''; crumbs.value = [] })
 
 async function toggleAll() {
   allMode.value = !allMode.value
@@ -190,9 +195,16 @@ async function markSeason(watched) {
 // visto/no visto suelto desde la fila del episodio
 async function toggleEp(e) {
   const key = epKey(e)
-  if (epSeen(e)) await markUnseen(key)
-  else await markSeen({ itemKey: key, kind: 'episode', title: e.title || '',
-                        duration: Math.round((e.duration || 0) / 1000) })
+  if (epSeen(e)) {
+    await markUnseen(key)
+    // si la temporada o la serie estaban marcadas enteras por VA, ya no lo están
+    for (const mk of [seasonKey.value, showKey.value].map((k) => plexKey(libId.value, k))) {
+      if (watchOf(mk)?.completed) await markUnseen(mk)
+    }
+  } else {
+    await markSeen({ itemKey: key, kind: 'episode', title: e.title || '',
+                     duration: Math.round((e.duration || 0) / 1000) })
+  }
 }
 </script>
 

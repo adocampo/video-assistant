@@ -1,13 +1,14 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
+import { crumbs } from '../lib/toolbar'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
-import { plexKey, fileKey, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
 
 const props = defineProps({
   open: Boolean,
@@ -174,10 +175,18 @@ const resumeAsk = ref(null)   // { at, player } mientras preguntamos
 
 async function toggleSeen() {
   const it = head()
-  if (seen.value) await markUnseen(watchKey.value)
-  else await markSeen({ itemKey: watchKey.value, kind: watchKind.value,
-                        title: it.title,
-                        duration: Math.round((it.duration || 0) / 1000) })
+  if (seen.value) {
+    await markUnseen(watchKey.value)
+    // si la temporada o la serie estaban marcadas enteras por VA, ya no lo están
+    const lib = frame()?.libId
+    for (const pk of [it.parentRatingKey, it.grandparentRatingKey]) {
+      if (!pk || !lib) continue
+      const mk = plexKey(lib, pk)
+      if (watchOf(mk)?.completed) await markUnseen(mk)
+    }
+  } else await markSeen({ itemKey: watchKey.value, kind: watchKind.value,
+                          title: it.title,
+                          duration: Math.round((it.duration || 0) / 1000) })
 }
 
 async function playOnPlayer(p, start = null) {
@@ -292,6 +301,24 @@ const head = () => {
   if (!f) return {}
   return f.type === 'season' ? f.season : f.item
 }
+
+// modo página sobre un episodio: miga Series → serie → temporada, navegable
+// (la ruta /movie/… no dice de qué serie viene: la dice el propio episodio)
+const epCrumbs = computed(() => {
+  const it = head()
+  if (!props.page || it.kind !== 'episode' || !it.grandparentRatingKey) return []
+  const lib = frame().libId
+  return [
+    { title: t('nav.shows'), to: '/series' },
+    { title: it.grandparentTitle || '', to: `/series/${lib}/${it.grandparentRatingKey}` },
+    { title: it.parentTitle || t('series.seasonN', { n: it.parentIndex }),
+      to: `/series/${lib}/${it.grandparentRatingKey}/season/${it.parentRatingKey}` },
+  ]
+})
+if (props.page) {
+  watch(epCrumbs, (v) => { crumbs.value = v }, { immediate: true })
+  onUnmounted(() => { crumbs.value = [] })
+}
 const parts0 = () => {
   const it = frame()?.type === 'item' ? frame().item : null
   return (it?.media || []).flatMap((m) => m.parts || [])
@@ -358,7 +385,14 @@ function goGenre(g) {
                :title="t('common.back')" @click="close">
           <v-icon>mdi-arrow-left</v-icon>
         </v-btn>
-        <v-btn v-else-if="stack.length > 1" icon variant="text" size="small"
+        <!-- dentro de la ficha-página de un episodio: Series › serie › temporada -->
+        <div v-if="page && epCrumbs.length" class="page-crumbs">
+          <template v-for="(cr, i) in epCrumbs" :key="i">
+            <span v-if="i" class="pcrumb-sep">›</span>
+            <span class="pcrumb" @click="router.push(cr.to)">{{ cr.title }}</span>
+          </template>
+        </div>
+        <v-btn v-if="!page && stack.length > 1" icon variant="text" size="small"
                :title="t('common.back')" @click="back">
           <v-icon>mdi-arrow-left</v-icon>
         </v-btn>
@@ -674,6 +708,12 @@ function goGenre(g) {
   background: linear-gradient(180deg, rgba(24, 24, 24, .25) 0%, rgba(24, 24, 24, .7) 55%, #181818 100%);
 }
 .page-card .detail-head, .page-card .detail-body { position: relative; }
+/* miga interna de la ficha-página (episodio): Series › serie › temporada */
+.page-crumbs { display: flex; align-items: center; flex-wrap: wrap;
+  font-size: 13px; color: #b8b8b8; margin-left: 8px; min-width: 0; }
+.pcrumb { cursor: pointer; white-space: nowrap; }
+.pcrumb:hover { color: #fff; text-decoration: underline; }
+.pcrumb-sep { margin: 0 6px; opacity: 0.45; }
 .page-body { max-width: 1080px; margin: 0 auto; padding: 24px 32px 48px; gap: 40px; }
 .page-body .detail-poster { width: 260px; box-shadow: 0 12px 40px rgb(0 0 0 / .65); }
 .page-body .detail-title { font-size: 34px; line-height: 1.15; }

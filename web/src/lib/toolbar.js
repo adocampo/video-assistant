@@ -14,3 +14,8 @@ export const toolbarMenu = shallowRef(null)
 
 // Subtítulo dinámico del toolbar (p. ej. la miga de pan del explorador)
 export const toolbarCrumb = ref('')
+
+// Miga de pan navegable del toolbar: [{ title, to }]. Cuando una vista la
+// rellena, sustituye al subtítulo simple: cada tramo con `to` es clicable
+// (Series → Nombre → Temporada). La vista la fija al cargar y la limpia al irse.
+export const crumbs = ref([])

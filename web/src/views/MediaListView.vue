@@ -128,7 +128,10 @@ const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
 // respaldo); series = el parte de Plex de sus episodios (viewedLeafCount
 // sobre leafCount), que es lo único que tenemos a nivel de serie
 function cardSeen(it) {
-  if (isShow.value) return it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount
+  if (isShow.value)
+    // el estado de VA manda (el bulk escribe una fila para la serie); si VA
+    // no sabe, el parte de Plex: todos sus episodios vistos
+    return seenFor(keyOf(it), it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount)
   // en ficheros el visionado se guarda bajo file:{src}:{path}, no por ratingKey
   if (it._fs) return seenFor(fileKey(it._fs.src, it._fs.path))
   return seenFor(keyOf(it), it.viewCount)
