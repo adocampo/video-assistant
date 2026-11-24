@@ -284,7 +284,13 @@
     "volOnDevice": "Volume is adjusted on the device itself",
     "soon": "Coming soon",
     "nothingPlaying": "Nothing playing",
-    "part": "Part"
+    "part": "Part",
+    "resumeQ": "Resume where you left off?",
+    "resumeSub": "There's a saved point at {time}.",
+    "resumeBtn": "Resume",
+    "startOver": "Start over",
+    "markSeen": "Mark as watched",
+    "markUnseen": "Mark as unwatched"
   },
   "players": {
     "title": "Players",

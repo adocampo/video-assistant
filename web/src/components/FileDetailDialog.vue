@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { langName } from '../lib/langs'
+import { fileKey, resumeAt, isWatched, markSeen, markUnseen, fmtResume } from '../lib/watch'
 
 // Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
 // reproducción con elección de reproductor. Con la clave de TMDB sin configurar
@@ -140,7 +141,27 @@ async function prepareSubs() {
   }
 }
 
-async function playOnPlayer(p) {
+// visionado: los ficheros sueltos también guardan su punto y su "visto"
+const watchKey = computed(() => props.file
+  ? fileKey(props.file.srcId, props.file.path) : '')
+const watchKind = computed(() => (showTitle.value ? 'episode' : 'movie'))
+const seen = computed(() => isWatched(watchKey.value))
+const resumeAsk = ref(null)
+
+async function toggleSeen() {
+  if (seen.value) await markUnseen(watchKey.value)
+  else await markSeen({ itemKey: watchKey.value, kind: watchKind.value,
+                        title: title.value })
+}
+
+async function playOnPlayer(p, start = null) {
+  if (start === null) {
+    const at = resumeAt(watchKey.value)
+    if (at) { resumeAsk.value = { at, player: p }; return }
+    start = 0
+  }
+  const resume = start
+  resumeAsk.value = null
   playing.value = true
   playMsg.value = ''
   try {
@@ -163,10 +184,11 @@ async function playOnPlayer(p) {
       thumb: m?.poster || '',
       art: m?.backdrop || '',
       ficha: m || null, // la barra ampliada pinta la ficha con esto
+      watchKind: watchKind.value,
     }
     const r = await playOn(p.id,
       { kind: 'file', src_id: props.file.srcId, path: props.file.path },
-      audioLang.value, subLang.value, metaArg)
+      audioLang.value, subLang.value, metaArg, resume)
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
       detail: subsWarn ? t('play.subsFailed')
@@ -275,6 +297,11 @@ refreshPlayers()
             <span v-else class="text-caption text-medium-emphasis">
               {{ t('play.noPlayers') }}
             </span>
+            <v-btn variant="text" size="small" class="ml-1"
+                   :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+                   @click="toggleSeen">
+              {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
+            </v-btn>
           </div>
           <div v-if="subPrep >= 0" class="mt-2">
             <div class="text-caption text-medium-emphasis">
@@ -289,6 +316,21 @@ refreshPlayers()
         </div>
       </div>
     </v-card>
+  <v-dialog :model-value="!!resumeAsk" max-width="420" persistent>
+    <v-card v-if="resumeAsk" :title="t('play.resumeQ')" prepend-icon="mdi-bookmark-check">
+      <v-card-text>{{ t('play.resumeSub', { time: fmtResume(resumeAsk.at) }) }}</v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" @click="resumeAsk = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-skip-forward"
+               @click="playOnPlayer(resumeAsk.player, 0)">{{ t('play.startOver') }}</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
+               @click="playOnPlayer(resumeAsk.player, resumeAsk.at)">
+          {{ t('play.resumeBtn') }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
   </v-dialog>
 </template>
 

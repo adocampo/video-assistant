@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarCrumb } from '../lib/toolbar'
+import { plexKey, watchOf, progressPct } from '../lib/watch'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
 // La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
@@ -16,6 +17,16 @@ import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+
+// visionado: manda el estado de VA; si no lo tenemos, el contador de Plex
+function epSeen(e) {
+  const w = watchOf(plexKey(libId.value, e.ratingKey))
+  return w ? w.completed : !!e.viewCount
+}
+function epPct(e) {
+  const w = watchOf(plexKey(libId.value, e.ratingKey))
+  return w && !w.completed ? progressPct(plexKey(libId.value, e.ratingKey)) : 0
+}
 
 const libId = computed(() => Number(route.params.libId))
 const showKey = computed(() => String(route.params.showKey))
@@ -214,7 +225,12 @@ function openEp(e) {
                  loading="lazy" :alt="e.title"
                  @error="broken.add(`${stillOf(e, g.useTmdb).tag}${e.ratingKey}`)" />
             <div v-else class="poster-fallback"><v-icon size="20">mdi-play-box-outline</v-icon></div>
-            <span v-if="!e.viewCount" class="ep-unseen" :title="t('series.unwatched')" />
+            <span v-if="!epSeen(e)" class="ep-unseen" :title="t('series.unwatched')" />
+            <div v-if="epPct(e)" class="watch-progress">
+              <div :style="{ width: epPct(e) + '%' }" />
+            </div>
+            <v-icon v-if="epSeen(e)" size="16" class="ep-seen"
+                    color="success" fill="currentColor">mdi-check-circle</v-icon>
           </div>
           <div class="ep-main">
             <div class="ep-title">
@@ -286,6 +302,19 @@ function openEp(e) {
   position: absolute; top: 6px; right: 6px;
   width: 8px; height: 8px; border-radius: 50%;
   background: #03a9f4; box-shadow: 0 0 6px rgba(3, 169, 244, 0.8);
+}
+.ep-seen { position: absolute; top: 4px; right: 4px; filter: drop-shadow(0 1px 3px #000); }
+.watch-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: #ffffff40;
+}
+.watch-progress > div {
+  height: 100%;
+  background: #03a9f4;
 }
 .ep-main { flex: 1; min-width: 0; }
 .ep-title { display: flex; align-items: baseline; gap: 8px; font-size: 14.5px; min-width: 0; }

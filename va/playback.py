@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
-from . import config, dispatcharr, ha, players, plex, remuxcache, settings
+from . import config, dispatcharr, ha, players, plex, remuxcache, settings, watch
 from .db import Library, PlaybackSession, Player, Source, utcnow
 
 # códecs que el navegador digiere nativamente (Chrome/Chromium de escritorio)
@@ -394,7 +394,8 @@ def targets_of(db: Session, player: Player, extra=None) -> list[Player]:
 
 async def _play_group(db: Session, request, user_id: int, group: Player,
                       members: list[Player], target: dict, audio: str,
-                      subs: str, caps: dict | None) -> dict:
+                      subs: str, caps: dict | None,
+                      start: int = 0, watch_kind: str = "") -> dict:
     """Play a un grupo (entidad o efímero): resolvemos PARA CADA MIEMBRO (cada
     perfil traga una URL distinta: copia para el navegador, 540p para el Show)
     y lanzamos en paralelo — sin clock sync (TECHO5 no acepta offset), el
@@ -402,8 +403,13 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
     propia SPA si el play salió de esa pestaña; desde fuera queda muda."""
     if not members:
         raise HTTPException(400, "el grupo no tiene miembros")
-    resolved = [(m, await resolve(db, request, target, m, audio, subs, caps))
-                for m in members]
+    ikey = watch.item_key_of(target)
+    resolved = []
+    for m in members:
+        r = await resolve(db, request, target, m, audio, subs, caps)
+        if start > 0 and m.kind != "browser":
+            r = await _started(db, request, target, m, r, start, audio, subs, caps)
+        resolved.append((m, r))
 
     async def launch(m: Player, r: dict):
         await _launch_on_ha(m, r["url"], r["title"])
@@ -422,6 +428,10 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                 failed.add(m.id)
         if len(errs) == len(externals):
             raise HTTPException(502, "ningún miembro del grupo respondió: " + "; ".join(errs))
+    if start > 0:
+        for m, r in externals:
+            if m.id not in failed:
+                prime_pos(m.id, r["title"], start)
     # sesiones: una por miembro lanzado con éxito (las viejas se dan por paradas)
     ok_members = [m for (m, _) in resolved
                   if m.kind == "browser" or m.id not in failed]
@@ -453,14 +463,20 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
         r = dict(next(rr for mm, rr in resolved if mm.id == m.id))
         db.add(PlaybackSession(user_id=user_id, player_id=m.id,
                                item_ref=f"{target.get('kind')}:{target}",
+                               item_key=ikey, position_s=int(start or 0),
                                title=r["title"], via_proxy=r["via"] == "proxy",
                                stream_url=r["url"],
                                duration_s=int(r.get("duration") or 0)))
     db.commit()
+    if ikey and start > 0:
+        watch.touch(db, user_id, ikey, start, first.get("duration") or 0,
+                    first["title"], watch_kind)
     out = {"ok": True, "title": first["title"], "via": first["via"],
-           "player": group.name, "group": True,
+           "player": group.name, "group": True, "item_key": ikey,
            "members": [m.name for m in ok_members],
            "duration": first.get("duration", 0)}
+    if start > 0:
+        out["start"] = int(start)
     br = next((r for m, r in resolved if m.kind == "browser"), None)
     if br:
         # esta pestaña es miembro: recibe SU resolución (copia directa si
@@ -478,15 +494,17 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
 
 async def play(db: Session, request, user_id: int, player_id: int,
                target: dict, audio: str = "", subs: str = "",
-               caps: dict | None = None, members: list[int] | None = None) -> dict:
+               caps: dict | None = None, members: list[int] | None = None,
+               start: int = 0, watch_kind: str = "") -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "reproductor no encontrado")
     targets = targets_of(db, player, members)
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,
-                                 target, audio, subs, caps)
+                                 target, audio, subs, caps, start, watch_kind)
     r = await resolve(db, request, target, player, audio, subs, caps)
+    ikey = watch.item_key_of(target)
     if player.kind == "browser":
         # el reproductor es la propia SPA: no hay a quién llamar, devolvemos
         # la URL resuelta y el frontend monta su <video> con ella
@@ -494,10 +512,16 @@ async def play(db: Session, request, user_id: int, player_id: int,
     else:
         if not (config.HA_URL and config.HA_TOKEN):
             raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+        if start > 0:
+            r = await _started(db, request, target, player, r, start,
+                               audio, subs, caps)
         try:
             await _launch_on_ha(player, r["url"], r["title"])
         except ha.HAError as e:
             raise HTTPException(502, f"HA no pudo lanzar la reproducción: {e}")
+        if start > 0:
+            # el reloj estimado del aparato arranca del punto reanudado
+            prime_pos(player_id, r["title"], start)
     # la sesión anterior del reproductor se da por terminada
     for old in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id == player_id,
@@ -506,13 +530,24 @@ async def play(db: Session, request, user_id: int, player_id: int,
         db.add(old)
     sess = PlaybackSession(user_id=user_id, player_id=player_id,
                            item_ref=f"{target.get('kind')}:{target}",
+                           item_key=ikey,
                            title=r["title"], via_proxy=r["via"] == "proxy",
                            stream_url=r["url"],
                            duration_s=int(r.get("duration") or 0))
+    if start > 0:
+        sess.position_s = int(start)
     db.add(sess)
     db.commit()
+    if ikey and start > 0:
+        # el arranque reanudado también cuenta (si no, cerrar a los 10 s no
+        # dejaría punto de reanudación hasta el primer latido del job)
+        watch.touch(db, user_id, ikey, start, sess.duration_s, r["title"],
+                    watch_kind)
     out = {"ok": True, "title": r["title"], "via": r["via"],
-           "player": player.name, "duration": r.get("duration", 0)}
+           "player": player.name, "duration": r.get("duration", 0),
+           "item_key": ikey}
+    if start > 0:
+        out["start"] = int(start)
     if r.get("browser"):
         out.update({"url": r["url"], "browser": True})
     if r.get("cacheKey"):
@@ -548,6 +583,8 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
     for s in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id.in_([m.id for m in members]),
             PlaybackSession.state == "playing")).all():
+        # el punto por el que lo dejamos queda apuntado para la próxima
+        watch.persist_session(db, s, s.position_s)
         s.state = "stopped"
         db.add(s)
     db.commit()
@@ -694,6 +731,30 @@ def _with_start(url: str, position: int) -> str:
     return url + f"{'&' if '?' in url else '?'}start={position}"
 
 
+async def _started(db: Session, request, target: dict, player: Player,
+                   r: dict, start: int, audio: str, subs: str,
+                   caps: dict | None) -> dict:
+    """Resuelto con un corte de arranque (reanudar en aparatos tontos, que no
+    saben saltar solos): mismo recetario que _seek_one — si ya venía por proxy
+    o transcode se le añade start=; si iba crudo (fichero normalizable) se
+    pasa a stream copiado con start=; si iba directo de Plex se re-resuelve
+    forzando proxy."""
+    if start <= 0:
+        return r
+    url = r["url"]
+    if "/transcode" in url:
+        return dict(r, url=_with_start(url, start))
+    if "/files/" in url:
+        if "stream=" not in url:
+            url += ("&" if "?" in url else "?") + "stream=aa"
+        if "fmt=" not in url:
+            url += "&fmt=ts"
+        return dict(r, url=_with_start(url, start))
+    r2 = await resolve(db, request, target, player, audio, subs, caps,
+                       force_proxy=True)
+    return dict(r2, url=_with_start(r2["url"], start))
+
+
 async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
     """Seek en un reproductor externo; devuelve si hubo que cambiar de
     directo a proxy. El aparato no puede saltar dentro del stream: se para y
@@ -743,6 +804,9 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
     db.add(s)
     db.commit()
     prime_pos(m.id, s.title, position)
+    s.position_s = position
+    db.add(s)
+    db.commit()
     return downgraded
 
 

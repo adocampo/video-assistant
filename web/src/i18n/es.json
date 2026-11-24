@@ -284,7 +284,13 @@
     "volOnDevice": "El volumen se ajusta en el propio dispositivo",
     "soon": "Próximamente",
     "nothingPlaying": "Nada en reproducción",
-    "part": "Parte"
+    "part": "Parte",
+    "resumeQ": "¿Continuar donde lo dejaste?",
+    "resumeSub": "Hay un punto guardado en {time}.",
+    "resumeBtn": "Continuar",
+    "startOver": "Desde cero",
+    "markSeen": "Marcar como vista",
+    "markUnseen": "Marcar como no vista"
   },
   "players": {
     "title": "Reproductores",

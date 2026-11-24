@@ -1,9 +1,10 @@
 // Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { playWeb, stopWeb, webPlayer } from './webplayer'
 import { browserCaps } from './caps'
 import { i18n } from '../i18n'
+import { reportWatch, resumeAt } from './watch'
 
 export const players = ref([])
 export const nowPlaying = ref([])
@@ -15,6 +16,8 @@ let timer = null
 export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
   || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0, meta: null })
 if (playCtx.meta === undefined) playCtx.meta = null
+if (playCtx.itemKey === undefined) playCtx.itemKey = ''
+if (playCtx.watchKind === undefined) playCtx.watchKind = ''
 // agrupación efímera de la barra (como MA): reproductores extra que mandamos
 // juntos con el primario. No es una entidad: no ensucia la lista de reproductores.
 if (!Array.isArray(playCtx.group)) playCtx.group = []
@@ -120,6 +123,29 @@ export function startNowPolling() {
   refreshPlayers()
   refreshNow()
   timer = setInterval(refreshNow, 5000)
+  startWatchHb()
+}
+
+// --- corazón de visionado del reproductor Web -------------------------------
+// La posición del <video> es la única exacta que tenemos: la mandamos cada 15 s
+// mientras juega y también al pausar/parar (el "ended" llega como pausa con el
+// contador al final, y el servidor lo convierte en "visto").
+function reportWebPos() {
+  if (!playCtx.itemKey) return
+  const p = players.value.find((x) => x.id === playCtx.playerId)
+  if (p?.kind !== 'browser') return
+  // ojo: al parar, active ya es false — el contador del <video> sigue en su
+  // último sitio y es justo el último latido que queremos mandar
+  reportWatch({ itemKey: playCtx.itemKey, kind: playCtx.watchKind || 'movie',
+                title: playCtx.title, position: webPlayer.currentTime,
+                duration: webPlayer.duration })
+}
+let hbTimer = null
+function startWatchHb() {
+  if (hbTimer) return
+  hbTimer = setInterval(() => { if (webPlayer.playing) reportWebPos() }, 15000)
+  watch(() => webPlayer.playing, (now, prev) => { if (prev && !now) reportWebPos() })
+  watch(() => webPlayer.active, (now, prev) => { if (prev && !now) reportWebPos() })
 }
 
 // el reproductor por defecto es el de la propia pestaña (como MA)
@@ -127,12 +153,13 @@ export function defaultPlayer() {
   return players.value.find((p) => p.kind === 'browser') || players.value[0] || null
 }
 
-export async function playOn(playerId, target, audio = '', subs = '', meta = {}) {
+export async function playOn(playerId, target, audio = '', subs = '', meta = {}, start = 0) {
   const r = await api.post('/api/play',
     { player_id: playerId, target, audio, subs, caps: browserCaps(),
-      members: withMembers(playerId) })
+      members: withMembers(playerId), start: Math.round(start || 0),
+      watch_kind: meta.watchKind || '' })
   if (playerId !== playCtx.playerId) playCtx.group = []   // cambiar de destino desagrupa
-  if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '')
+  if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0)
   else stopWeb()   // cambiar a un reproductor externo para el vídeo de esta pestaña
   playCtx.target = target
   playCtx.audio = audio
@@ -143,6 +170,8 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
   playCtx.subtitle = meta.subtitle || ''
   playCtx.thumb = meta.thumb || ''
   playCtx.art = meta.art || ''
+  playCtx.itemKey = r.item_key || ''
+  playCtx.watchKind = meta.watchKind || ''
   // ficha TMDB de ficheros sueltos: la barra ampliada la pinta igual que la
   // de Plex (que esta vez viene de la API, no del servidor de medios)
   playCtx.meta = meta.ficha || null
@@ -162,12 +191,15 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {})
   return r
 }
 
-// reproducir el último target en otro reproductor (la hoja «Reproductores»)
-export function switchTo(playerId) {
+// reproducir el último target en otro reproductor (la hoja «Reproductores»):
+// se lleva también el punto por donde íbamos — cambiar de sofá no es empezar de nuevo
+export async function switchTo(playerId) {
   if (!playCtx.target) return Promise.reject(new Error('nada que reproducir'))
+  let start = resumeAt(playCtx.itemKey)
+  if (webPlayer.active && webPlayer.playing) start = Math.round(webPlayer.currentTime)
   return playOn(playerId, playCtx.target, playCtx.audio, playCtx.subs,
     { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb,
-      art: playCtx.art, ficha: playCtx.meta })
+      art: playCtx.art, ficha: playCtx.meta, watchKind: playCtx.watchKind }, start)
 }
 
 // cambiar el destino por defecto sin reproducir nada (agrupar desde la barra)

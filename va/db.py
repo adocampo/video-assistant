@@ -45,6 +45,7 @@ def _migrate() -> None:
         "ALTER TABLE auth_sessions ADD COLUMN client TEXT",
         "ALTER TABLE libraries ADD COLUMN config_json TEXT DEFAULT '{}'",
         "ALTER TABLE playback_sessions ADD COLUMN duration_s INTEGER DEFAULT 0",
+        "ALTER TABLE playback_sessions ADD COLUMN item_key TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -199,6 +200,9 @@ class PlaybackSession(SQLModel, table=True):
     player_id: int = Field(index=True)
     source_id: int | None = None
     item_ref: str  # ej. "plex:<ratingKey>"
+    # señas estables del ítem ("plex:{lib}:{rk}" | "file:{src}:{path}") — lo
+    # que indexa WatchState; vacío en TV en directo, que no se reanuda
+    item_key: str = ""
     title: str = ""
     started_at: datetime = Field(default_factory=utcnow)
     state: str = "playing"  # playing | stopped | done
@@ -207,3 +211,23 @@ class PlaybackSession(SQLModel, table=True):
     position_s: int = 0
     duration_s: int = 0   # duración del ítem: now_playing la devuelve tal cual
                           # y la barra la pinta sin depender del navegador
+
+
+class WatchState(SQLModel, table=True):
+    """Estado de visionado por usuario e ítem (lo visto, lo a medias, dónde).
+
+    item_key es el mismo que PlaybackSession.item_key. El progreso lo alimentan
+    dos caminos: el reproductor Web (corazón exacto desde el <video>) y el
+    trabajo de estimación para aparatos tontos (Show: reloj entre sondeos del
+    sensor de estado). completed se auto-activa al llegar al final y con el
+    marcado manual."""
+    __tablename__ = "watch_states"
+
+    user_id: int = Field(primary_key=True)
+    item_key: str = Field(primary_key=True)
+    kind: str = "movie"           # movie | episode
+    title: str = ""
+    position_s: int = 0
+    duration_s: int = 0
+    completed: bool = False
+    updated_at: datetime = Field(default_factory=utcnow)

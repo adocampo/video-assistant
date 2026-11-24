@@ -7,6 +7,7 @@ import { imgUrl, fmtDuration } from '../lib/plex'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
+import { plexKey, fileKey, resumeAt, isWatched, markSeen, markUnseen, fmtResume } from '../lib/watch'
 
 const props = defineProps({
   open: Boolean,
@@ -146,7 +147,40 @@ const groupTarget = computed(() => {
   return extra ? { primary, label: `${primary.name} +${extra}` } : null
 })
 
-async function playOnPlayer(p) {
+// --- visionado: reanudar y marcar --------------------------------------------
+function playTarget() {
+  const it = head()
+  return it._fs
+    ? { kind: 'file', src_id: it._fs.src, path: partPath.value || it._fs.path }
+    : { kind: 'plex', lib_id: frame().libId, rating_key: it.ratingKey }
+}
+const watchKey = computed(() => {
+  const it = head()
+  if (!it) return ''
+  return it._fs ? fileKey(it._fs.src, partPath.value || it._fs.path)
+                : plexKey(frame().libId, it.ratingKey)
+})
+const watchKind = computed(() => (head()?.parentIndex ? 'episode' : 'movie'))
+const seen = computed(() => isWatched(watchKey.value))
+const resumeAsk = ref(null)   // { at, player } mientras preguntamos
+
+async function toggleSeen() {
+  const it = head()
+  if (seen.value) await markUnseen(watchKey.value)
+  else await markSeen({ itemKey: watchKey.value, kind: watchKind.value,
+                        title: it.title,
+                        duration: Math.round((it.duration || 0) / 1000) })
+}
+
+async function playOnPlayer(p, start = null) {
+  if (start === null) {
+    // si hay punto guardado, preguntamos: continuar o empezar de cero
+    const at = resumeAt(watchKey.value)
+    if (at) { resumeAsk.value = { at, player: p }; return }
+    start = 0
+  }
+  const resume = start
+  resumeAsk.value = null
   playing.value = true
   playMsg.value = ''
   try {
@@ -161,13 +195,10 @@ async function playOnPlayer(p) {
         : [it.year, (it.genre || []).slice(0, 2).join(', ')].filter(Boolean).join(' · '),
       thumb: imgUrl(frame().libId, it.thumb),
       art: imgUrl(frame().libId, it.art),
+      watchKind: watchKind.value,
     }
-    const r = await playOn(p.id,
-      it._fs
-        ? { kind: 'file', src_id: it._fs.src,
-            path: partPath.value || it._fs.path }
-        : { kind: 'plex', lib_id: frame().libId, rating_key: it.ratingKey },
-      audioLang.value, subLang.value, meta)
+    const r = await playOn(p.id, playTarget(),
+      audioLang.value, subLang.value, meta, resume)
     // como en MA: al reproducir el diálogo se cierra y queda la barra
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('va:toast', {
@@ -459,6 +490,11 @@ function goGenre(g) {
               <span v-else class="text-caption text-medium-emphasis">
                 {{ t('play.noPlayers') }}
               </span>
+              <v-btn variant="text" size="small" class="ml-1"
+                     :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+                     @click="toggleSeen">
+                {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
+              </v-btn>
             </div>
             <div v-if="subPrep >= 0" class="mt-2">
               <div class="text-caption text-medium-emphasis">
@@ -568,6 +604,23 @@ function goGenre(g) {
         </div>
       </div>
     </v-card>
+  <!-- ¿continuar por donde íbamos? (la pregunta sale al pulsar play con punto
+       guardado; cambiar de reproductor desde la barra no pregunta: reanuda) -->
+  <v-dialog :model-value="!!resumeAsk" max-width="420" persistent>
+    <v-card v-if="resumeAsk" :title="t('play.resumeQ')" prepend-icon="mdi-bookmark-check">
+      <v-card-text>{{ t('play.resumeSub', { time: fmtResume(resumeAsk.at) }) }}</v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" @click="resumeAsk = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-skip-forward"
+               @click="playOnPlayer(resumeAsk.player, 0)">{{ t('play.startOver') }}</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
+               @click="playOnPlayer(resumeAsk.player, resumeAsk.at)">
+          {{ t('play.resumeBtn') }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
   </v-dialog>
 </template>
 

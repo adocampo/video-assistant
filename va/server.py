@@ -24,6 +24,7 @@ from .routers import series as series_router
 from .routers import settings as settings_router
 from .routers import sources as sources_router
 from .routers import system as system_router
+from .routers import watch as watch_router
 from .transcode import core
 from .transcode import router as transcode_router
 
@@ -48,10 +49,13 @@ async def lifespan(app: FastAPI):
     await epg_mod.start()
     from . import hadiscover as hadiscover_mod
     await hadiscover_mod.start()
+    from . import watch as watch_mod
+    await watch_mod.start()
     yield
     await preheat_mod.stop()
     await epg_mod.stop()
     await hadiscover_mod.stop()
+    await watch_mod.stop()
 
 
 def _remount_sources() -> None:
@@ -78,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(sources_router.router)
     app.include_router(playback_router.api)
     app.include_router(playback_router.router)
+    app.include_router(watch_router.api)
     app.include_router(preheat_router.router)
     app.include_router(series_router.router)
     app.include_router(settings_router.router)

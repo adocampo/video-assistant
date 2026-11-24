@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
+import { isWatched, progressPct } from '../lib/watch'
 import { toolbarMenu } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -479,6 +480,13 @@ onUnmounted(() => {
               {{ selected.has(keyOf(it)) ? 'mdi-check' : 'mdi-checkbox-blank-outline' }}
             </v-icon>
           </div>
+          <!-- visionado (películas): visto = sello; a medias = barra de progreso -->
+          <div v-if="!isShow && isWatched(keyOf(it))" class="watch-check">
+            <v-icon size="18" color="success" fill="currentColor">mdi-check-circle</v-icon>
+          </div>
+          <div v-else-if="!isShow && progressPct(keyOf(it))" class="watch-progress">
+            <div :style="{ width: progressPct(keyOf(it)) + '%' }" />
+          </div>
         </div>
         <div class="poster-title text-truncate">{{ it.title }}</div>
         <div class="poster-sub">
@@ -598,6 +606,27 @@ onUnmounted(() => {
 .poster-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
 .poster-sub { font-size: 12px; color: #a0a0a0; }
 .poster-acts { margin: 2px 0 0 -6px; }
+.watch-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: #000000a0;
+  border-radius: 50%;
+  line-height: 0;
+  padding: 2px;
+}
+.watch-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: #ffffff40;
+}
+.watch-progress > div {
+  height: 100%;
+  background: #03a9f4;
+}
 .series-list { display: flex; flex-direction: column; gap: 2px; }
 .series-row {
   display: flex; align-items: center; gap: 14px;

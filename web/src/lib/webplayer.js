@@ -24,6 +24,7 @@ let tsPlayer = null    // instancia mpegts.js cuando vamos en modo TS
 let cacheTimer = null  // polling del remux en background
 let startAt = 0        // segundos del metraje donde arranca el stream en vivo
 let liveStream = false // stream vivo (proxy o fichero normalizado): seek = re-lanzar
+let pendingSeek = 0    // arranque reanudado en fichero nativo: se aplica al metadata
 
 // mpegts llama a media.play() sin capturar: si un seek/stop llega antes de que
 // resuelva, el navegador lanza AbortError («play interrupted by pause»). Es
@@ -56,7 +57,13 @@ export function attachVideo(el) {
   }
   video.addEventListener('timeupdate', sync)
   video.addEventListener('durationchange', sync)
-  video.addEventListener('loadedmetadata', sync)
+  video.addEventListener('loadedmetadata', () => {
+    sync()
+    if (pendingSeek) {
+      try { video.currentTime = pendingSeek } catch { /* sin duration aún */ }
+      pendingSeek = 0
+    }
+  })
   video.addEventListener('ended', () => { webPlayer.playing = false })
   video.addEventListener('pause', () => { webPlayer.playing = false })
   video.addEventListener('play', () => { webPlayer.playing = true })
@@ -84,7 +91,9 @@ function watchCache(key) {
       if (r.status !== 200 && r.status !== 206) return
       stopCacheWatch()
       if (!video || !webPlayer.active) return
-      const t = video.currentTime
+      // en streams vivos el elemento va contados desde startAt: el fichero
+      // completo que entra ahora se seeka desde la posición real
+      const t = (liveStream ? startAt : 0) + video.currentTime
       const wasPlaying = !video.paused
       destroyTs()
       video.src = `/play/cached/${key}`
@@ -211,7 +220,7 @@ function createTs(url, autoplay = true) {
   startStallWatch()
 }
 
-export function playWeb(url, title, via, duration = 0, cacheKey = '') {
+export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0) {
   stopWeb()
   webPlayer.active = true
   webPlayer.title = title
@@ -228,13 +237,26 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '') {
   // pedido (start= en el servidor). Los ficheros crudos se seekan nativos
   liveStream = via === 'proxy' || (via === 'file' && url.includes('stream='))
   webPlayer.seekable = liveStream && duration > 0
+  // arranque reanudado: en vivo se corta en el servidor (la URL base queda
+  // limpia para los seeks siguientes); en nativo, salto al tener metadatos
+  let src = url
+  if (start > 0) {
+    if (liveStream) {
+      startAt = start
+      webPlayer.currentTime = start
+      src = url + (url.includes('?') ? '&' : '?') + 'start=' + Math.round(start)
+    } else {
+      pendingSeek = start
+      webPlayer.currentTime = start
+    }
+  }
   if (cacheKey) watchCache(cacheKey)
   if (!video) return
   const isTs = via === 'proxy' || via === 'darr'
   if (isTs && mpegts.isSupported()) {
-    createTs(url)
+    createTs(src)
   } else {
-    video.src = url
+    video.src = src
     video.play().catch(() => { /* autoplay bloqueado: el usuario pulsa play */ })
   }
   // webPlayer.playing lo fijará el evento 'play' del elemento
@@ -246,6 +268,7 @@ export function stopWeb() {
   stopCacheWatch()
   if (video) { video.removeAttribute('src'); video.load() }
   startAt = 0
+  pendingSeek = 0
   liveStream = false
   webPlayer.active = false
   webPlayer.playing = false

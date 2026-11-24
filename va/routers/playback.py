@@ -145,6 +145,8 @@ class PlayIn(BaseModel):
     caps: dict = {}         # códecs que digiere el navegador (player Web)
     members: list[int] = []  # agrupación efímera de la barra: reproductores
                             # extra que deben reproducir a la vez
+    start: int = 0          # reanudar desde este segundo (0 = desde cero)
+    watch_kind: str = ""    # movie | episode (para el badge)
 
 
 @api.post("/play")
@@ -153,7 +155,9 @@ async def play(payload: PlayIn, request: Request,
                db: Session = Depends(get_session)):
     return await playback.play(db, request, user.id, payload.player_id,
                                payload.target, payload.audio, payload.subs,
-                               payload.caps or None, payload.members)
+                               payload.caps or None, payload.members,
+                               start=max(0, int(payload.start or 0)),
+                               watch_kind=payload.watch_kind)
 
 
 class StopIn(BaseModel):
