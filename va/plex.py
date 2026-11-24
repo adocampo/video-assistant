@@ -14,6 +14,22 @@ from . import __version__
 MYPLEX = "https://plex.tv"
 
 
+def push_watched(base: str, token: str, client: str, rating_key: str,
+                 watched: bool) -> None:
+    """Marca/desmarca visto en Plex con la cuenta dueña de la librería.
+
+    El camino que usa PlexAPI: `/:/scrobble` (marca visto de golpe si no
+    había sesión) y `/:/unscrobble` (lo limpia). Es bloqueante: llámalo
+    desde un hilo, nunca desde el bucle de eventos."""
+    verb = "scrobble" if watched else "unscrobble"
+    url = f"{base}/:/{verb}"
+    r = httpx.Client(timeout=10).get(url, headers=headers(client, token),
+                                     params={"key": rating_key,
+                                             "identifier": "com.plexapp.plugins.library"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"Plex {r.status_code} en /:/{verb}")
+
+
 def headers(client_id: str, token: str | None = None) -> dict:
     h = {
         "X-Plex-Product": "Video Assistant",

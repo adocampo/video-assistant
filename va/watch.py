@@ -14,11 +14,13 @@ medias, el punto de reanudación espera al siguiente intento, en el aparato
 que sea: el estado es por usuario, no por reproductor.
 """
 import asyncio
+import json
 import logging
+import threading
 
 from sqlmodel import Session, select
 
-from . import config, ha, players
+from . import config, ha, players, plex
 from .db import Library, PlaybackSession, Player, WatchState, engine, utcnow
 
 log = logging.getLogger("va.watch")
@@ -49,6 +51,31 @@ def kind_for(db: Session, item_key: str) -> str:
     return "movie"
 
 
+def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
+    """Lo visto POR AQUÍ se propaga a Plex (cuenta dueña de la librería: la
+    que metió el pin, que por ahora somos todos). Fire-and-forget en un hilo:
+    si Plex no está, el visionado de VA sigue su vida sin enterarse."""
+    parts = item_key.split(":", 2)
+    if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
+        return
+    lib = db.get(Library, int(parts[1]))
+    cfg = json.loads(lib.config_json or "{}") if lib else {}
+    base, tok = cfg.get("base"), cfg.get("access_token")
+    if not base or not tok:
+        return
+    from .routers.plex import client_id
+    cid = client_id()
+
+    def work():
+        try:
+            plex.push_watched(base, tok, cid, parts[2], watched)
+            log.info("plex: %s → %s", parts[2], "vista" if watched else "no vista")
+        except Exception as e:      # noqa: BLE001
+            log.debug("plex sync %s: %s", item_key, e)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def touch(db: Session, user_id: int, item_key: str, position: int,
           duration: int = 0, title: str = "", kind: str = "",
           completed: bool | None = None) -> None:
@@ -66,6 +93,7 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
         # un cero sobre fila existente (stop de una sesión Web sin estimación)
         # nunca pisa un punto guardado de verdad: eso lo hace el play desde cero
         return
+    was = row.completed
     if title:
         row.title = title
     if kind:
@@ -87,6 +115,11 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
     row.updated_at = utcnow()
     db.add(row)
     db.commit()
+    # lo que cambió de "visto" aquí, cambia también allí fuera
+    if row.completed and not was:
+        _plex_sync(db, item_key, True)
+    elif was and not row.completed:
+        _plex_sync(db, item_key, False)
 
 
 def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
@@ -119,6 +152,8 @@ def mark_unwatched(db: Session, user_id: int, item_key: str,
     row.updated_at = utcnow()
     db.add(row)
     db.commit()
+    # el desmarque manual también viaja a Plex (si estaba visto por allí, fuera)
+    _plex_sync(db, item_key, False)
 
 
 async def tick() -> None:
