@@ -184,6 +184,15 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   sigue hablando solo Plex/Jellyfin-por-venir porque necesita su metadata
   para elegir pistas; los ficheros no la necesitan.
 
+### Visionado — Jellyfin (pendiente)
+- El núcleo de visionado (`va/watch.py`, tabla `watch_states`) es agnóstico de
+  proveedor: `item_key` ya distingue `plex:` / `file:`. Lo visto por VA se
+  propaga a Plex (`/:/scrobble` + `/:/unscrobble`, cuenta de la librería).
+  Cuando haya fuente Jellyfin, replicar el trato: claves `jelly:{server}:{item_id}`,
+  marcar visto con `POST /Users/{userId}/Items/{itemId}/Played` (y `DELETE`
+  para desmarcar), y el respaldo de "visto en Jellyfin" saldría de
+  `UserData.Played` en los ítems. Un solo usuario también al principio.
+
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
 - Vista «Cine» pensada para la pantalla del Show (botones por librería, estado,
