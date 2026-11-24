@@ -534,7 +534,11 @@
     "epgRefreshDesc": "Cada cuánto baja VA la EPG de Dispatcharr en segundo plano (5-1440). En la parrilla hay un botón para refrescar a demanda",
     "tmdb": "Clave de TMDB",
     "tmdbDesc": "Para las fichas de los ficheros sueltos (póster, sinopsis). Gratis en themoviedb.org → Ajustes de la cuenta → API. Vacía = sin ficha",
-    "tmdbSaved": "Guardada"
+    "tmdbSaved": "Guardada",
+    "movieDetail": "Ficha de película",
+    "movieDetailDesc": "Cómo se abre la ficha al pinchar una carátula",
+    "movieDetailPage": "Pantalla completa",
+    "movieDetailPopup": "Ventana emergente"
   },
   "about": {
     "title": "Acerca de",

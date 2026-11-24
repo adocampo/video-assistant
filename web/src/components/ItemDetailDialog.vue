@@ -12,6 +12,7 @@ import { plexKey, fileKey, resumeAt, seenFor, progressPct, markSeen, markUnseen,
 const props = defineProps({
   open: Boolean,
   target: Object, // { libId, ratingKey }
+  page: Boolean,  // modo página: la misma ficha, a pantalla completa (ruta /movie/…)
 })
 const emit = defineEmits(['update:open'])
 
@@ -256,7 +257,10 @@ async function openTarget() {
     loading.value = false
   }
 }
-watch(() => [props.open, props.target], openTarget)
+// immediate: en modo página (ruta directa) el componente nace ya abierto y
+// nadie vuelve a tocar las props; en modo diálogo target arranca null y no
+// hace nada hasta el primer clic
+watch(() => [props.open, props.target], openTarget, { immediate: true })
 
 function close() { emit('update:open', false) }
 function back() { stack.value.pop() }
@@ -338,22 +342,32 @@ function goGenre(g) {
 </script>
 
 <template>
-  <v-dialog :model-value="open" max-width="860" class="va-dialog-fluid" @update:model-value="close">
-    <v-card variant="flat" color="grey-darken-4" class="detail-card">
+  <v-dialog :model-value="open" :fullscreen="page" :max-width="page ? undefined : 860"
+            :class="page ? 'page-dialog' : 'va-dialog-fluid'" @update:model-value="close">
+    <v-card variant="flat" color="grey-darken-4" :class="['detail-card', page && 'page-card']">
+      <!-- modo página: el fanart hace de héroe tras la ficha -->
+      <div v-if="page && head() && head().art" class="page-art">
+        <img :src="imgUrl(frame().libId, head().art)" alt="" />
+      </div>
       <div class="detail-head">
-        <v-btn v-if="stack.length > 1" icon variant="text" size="small"
+        <v-btn v-if="page" icon variant="text" size="small"
+               :title="t('common.back')" @click="close">
+          <v-icon>mdi-arrow-left</v-icon>
+        </v-btn>
+        <v-btn v-else-if="stack.length > 1" icon variant="text" size="small"
                :title="t('common.back')" @click="back">
           <v-icon>mdi-arrow-left</v-icon>
         </v-btn>
         <v-spacer />
-        <v-btn icon variant="text" size="small" :title="t('detail.close')" @click="close">
+        <v-btn v-if="!page" icon variant="text" size="small"
+               :title="t('detail.close')" @click="close">
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </div>
 
       <v-progress-linear v-if="loading" indeterminate color="primary" />
 
-      <div v-if="frame()" class="detail-body">
+      <div v-if="frame()" :class="['detail-body', page && 'page-body']">
         <!-- póster -->
         <div class="detail-poster">
           <img v-if="head().thumb && !broken.has(String(head().ratingKey))"
@@ -644,6 +658,20 @@ function goGenre(g) {
 
 <style scoped>
 .detail-card { border-radius: 12px !important; overflow: hidden; }
+/* modo página (ruta /movie/…): el diálogo se estira a pantalla completa y el
+   fanart hace de héroe; la ficha flota encima con la misma lógica de siempre */
+.page-card { position: relative; height: 100%; border-radius: 0 !important; overflow-y: auto; }
+.page-art { position: absolute; inset: 0 0 auto; height: 62vh; overflow: hidden; }
+.page-art img { width: 100%; height: 100%; object-fit: cover; }
+.page-art::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(33, 33, 33, .3) 0%, rgba(33, 33, 33, .72) 55%, #212121 100%);
+}
+.page-card .detail-head, .page-card .detail-body { position: relative; z-index: 1; }
+.page-body { max-width: 1080px; margin: 0 auto; padding: 24px 32px 48px; gap: 40px; }
+.page-body .detail-poster { width: 260px; box-shadow: 0 12px 40px rgb(0 0 0 / .65); }
+.page-body .detail-title { font-size: 34px; line-height: 1.15; }
+.page-body .detail-meta { font-size: 15px; }
 .detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
 .detail-body { display: flex; gap: 24px; padding: 8px 24px 24px; }
 .detail-poster {

@@ -24,6 +24,7 @@ class SettingsIn(BaseModel):
     tmdbApiKey: str | None = None
     epgDays: int | None = None
     epgRefreshMins: int | None = None
+    movieDetail: str | None = None
 
 
 @router.put("/settings")

@@ -534,7 +534,11 @@
     "epgRefreshDesc": "How often VA pulls the EPG from Dispatcharr in the background (5-1440). The guide has a button to refresh on demand",
     "tmdb": "TMDB API key",
     "tmdbDesc": "Enables metadata for loose files (poster, synopsis). Free at themoviedb.org → Account settings → API. Empty = no metadata",
-    "tmdbSaved": "Saved"
+    "tmdbSaved": "Saved",
+    "movieDetail": "Movie detail view",
+    "movieDetailDesc": "How the detail opens when clicking a poster",
+    "movieDetailPage": "Full screen",
+    "movieDetailPopup": "Popup window"
   },
   "about": {
     "title": "About",

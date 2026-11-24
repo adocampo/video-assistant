@@ -29,6 +29,8 @@ const epgMinsBusy = ref(false)
 const epgMinsSaved = ref(false)
 const epgMinsDirty = computed(() => epgMins.value !== epgMinsOrig.value)
 watch(epgMins, () => { epgMinsSaved.value = false })
+const movieDetail = ref('page')
+const movieDetailBusy = ref(false)
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
@@ -39,7 +41,15 @@ onMounted(async () => {
   tmdb.value = tmdbOrig.value = gsettings.value.tmdbApiKey || ''
   epgDays.value = epgDaysOrig.value = Number(gsettings.value.epgDays) || 30
   epgMins.value = epgMinsOrig.value = Number(gsettings.value.epgRefreshMins) || 30
+  movieDetail.value = gsettings.value.movieDetail || 'page'
 })
+
+async function saveMovieDetail(v) {
+  movieDetailBusy.value = true
+  try { await saveSettings({ movieDetail: v }) }
+  catch { movieDetail.value = v === 'page' ? 'popup' : 'page' }   // no se guardó
+  finally { movieDetailBusy.value = false }
+}
 
 async function togglePgs() {
   pgsBusy.value = true
@@ -119,6 +129,15 @@ async function saveEpgMins() {
           <template #append>
             <v-switch v-model="gsync" color="primary" hide-details density="compact"
                       :loading="pgsBusy" @update:model-value="toggleGsync" />
+          </template>
+        </v-list-item>
+        <v-list-item :title="t('system.movieDetail')" :subtitle="t('system.movieDetailDesc')">
+          <template #append>
+            <v-select v-model="movieDetail" density="compact" variant="outlined"
+                      hide-details :loading="movieDetailBusy" style="max-width: 200px"
+                      :items="[{ title: t('system.movieDetailPage'), value: 'page' },
+                               { title: t('system.movieDetailPopup'), value: 'popup' }]"
+                      @update:model-value="saveMovieDetail" />
           </template>
         </v-list-item>
         <v-list-item :title="t('system.epgDays')" :subtitle="t('system.epgDaysDesc')">

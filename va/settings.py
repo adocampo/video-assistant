@@ -17,6 +17,10 @@ apaña con el nombre del fichero.
 El techo real lo pone la fuente de cada uno (la de 192.168.1.100 llega al
 año entero); 365 son ~100k emisiones y ~40 MB por refresco, así que el
 default moderado de 30 sube solo si de verdad se mira lejos.
+
+`movieDetail`: cómo se abre la ficha de una película al pinchar su carátula.
+"page" (default) = pantalla completa con el fanart de fondo, como la ficha
+de las series; "popup" = la ventana flotante de siempre.
 """
 import json
 
@@ -27,7 +31,7 @@ from .transcode import core as tcore
 
 KEY = "setti…obal"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
-            "epgDays": 30, "epgRefreshMins": 30}
+            "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page"}
 # márgenes de los ajustes numéricos (min, max) al guardar
 INT_RANGES = {"epgDays": (1, 365), "epgRefreshMins": (5, 1440)}
 
@@ -75,6 +79,8 @@ def save(db: Session, patch: dict) -> dict:
                     pass
             else:
                 cfg[k] = str(val or "")
+    if cfg.get("movieDetail") not in ("page", "popup"):
+        cfg["movieDetail"] = DEFAULTS["movieDetail"]
     v = json.dumps(cfg)
     r = db.get(KV, KEY)
     if r:

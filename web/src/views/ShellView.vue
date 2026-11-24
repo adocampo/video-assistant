@@ -11,6 +11,7 @@ import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { startNowPolling } from '../lib/players'
 import { loadWatch } from '../lib/watch'
+import { loadSettings } from '../lib/settings'
 import PlayerBar from '../components/PlayerBar.vue'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
@@ -58,6 +59,7 @@ onMounted(async () => {
   }
   startNowPolling()
   loadWatch()
+  loadSettings()   // p.ej. movieDetail decide si la peli abre a página o popup
   // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
   window.addEventListener('va:me', () => refreshMe().catch(() => {}))
   window.addEventListener('va:toast', onVaToast)

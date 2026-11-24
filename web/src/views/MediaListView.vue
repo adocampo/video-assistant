@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { seenFor, progressPct } from '../lib/watch'
+import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -304,6 +305,8 @@ function onCard(it) {
     return
   }
   if (isShow.value) router.push(`/series/${it.library_id}/${it.ratingKey}`)
+  else if (gsettings.value.movieDetail !== "popup")
+    router.push(`/movie/${it.library_id}/${it.ratingKey}`)
   else detail.value = { libId: it.library_id, ratingKey: it.ratingKey }
 }
 function toggleSelectMode() {

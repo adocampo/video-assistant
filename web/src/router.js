@@ -10,6 +10,7 @@ import SourcesView from './views/SourcesView.vue'
 import SourcesHubView from './views/SourcesHubView.vue'
 import SourceDetailView from './views/SourceDetailView.vue'
 import MediaListView from './views/MediaListView.vue'
+import MovieDetailView from './views/MovieDetailView.vue'
 import SeriesDetailView from './views/SeriesDetailView.vue'
 import SeasonView from './views/SeasonView.vue'
 import BrowseView from './views/BrowseView.vue'
@@ -58,6 +59,9 @@ const routes = [
       // (lista → ficha → temporada)
       { path: 'library/movies', redirect: '/movies' },
       { path: 'movies', component: MediaListView, props: { kind: 'movie' },
+        meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
+      // ficha de peli a pantalla completa (ajuste global movieDetail)
+      { path: 'movie/:libId/:ratingKey', component: MovieDetailView,
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
       { path: 'library/shows', redirect: '/series' },
       { path: 'series', component: MediaListView, props: { kind: 'show' },
