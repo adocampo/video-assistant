@@ -30,6 +30,20 @@ def push_watched(base: str, token: str, client: str, rating_key: str,
         raise RuntimeError(f"Plex {r.status_code} en /:/{verb}")
 
 
+def push_progress(base: str, token: str, client: str, rating_key: str,
+                  position_s: int, duration_s: int) -> None:
+    """Deja el punto de reanudación en Plex (`/:/progress`, state=paused), que
+    es lo que alimenta su «seguir viendo». Lo visto del todo ya viaja con
+    /:/scrobble; esto es el a-medias. Bloqueante: desde un hilo."""
+    r = httpx.Client(timeout=10).put(
+        f"{base}/:/progress", headers=headers(client, token),
+        params={"key": rating_key, "identifier": "com.plexapp.plugins.library",
+                "time": int(position_s) * 1000, "duration": int(duration_s) * 1000,
+                "state": "paused"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"Plex {r.status_code} en /:/progress")
+
+
 def push_watchlist(base: str, token: str, client: str, rating_key: str,
                    add: bool) -> None:
     """Pon/quita el ítem del watchlist de la cuenta Plex. Ojo: el watchlist no
@@ -285,6 +299,7 @@ def _item(m: dict) -> dict:
         "contentRating": m.get("contentRating"),
         "genre": [g.get("tag") for g in m.get("Genre", []) if g.get("tag")],
         "viewCount": m.get("viewCount", 0),
+        "viewOffset": m.get("viewOffset", 0),   # ms: punto de reanudación de Plex
         "index": m.get("index"),      # episodio
         "parentIndex": m.get("parentIndex"),  # temporada
         "grandparentRatingKey": m.get("grandparentRatingKey"),

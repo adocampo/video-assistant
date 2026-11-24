@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
 import { toolbarCrumb, crumbs } from '../lib/toolbar'
-import { plexKey, seenFor, bulkWatch } from '../lib/watch'
+import { plexKey, seenFor, resumeAt, bulkWatch } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -149,14 +149,18 @@ async function toggleFav() {
   } catch { /* qué hacer */ }
 }
 
-// «Reproducir» estilo MA: al primer episodio sin ver (o el último si ya te
-// lo has comido todo); la ficha del episodio hace el resto
+// «Reproducir» estilo MA, pero sabio: al primer episodio sin ver (según VA,
+// con Plex de respaldo); si ya lo viste todo, al que tengas a medias; y si no,
+// al último. La ficha del episodio hace el resto (y preguntará si reanudar).
 async function playFirst() {
   playBusy.value = true
   try {
     const eps = await api.get(`/api/libraries/${libId.value}/leaves/${showKey.value}`,
                               { lang: locale.value })
-    const ep = eps.find((e) => !e.viewCount) || eps[eps.length - 1]
+    const seen = (e) => seenFor(plexKey(libId.value, e.ratingKey), !!e.viewCount)
+    const ep = eps.find((e) => !seen(e))
+      || eps.find((e) => resumeAt(plexKey(libId.value, e.ratingKey)) > 0)
+      || eps[eps.length - 1]
     if (!ep) return
     if (gsettings.value.movieDetail !== "popup")
       router.push(`/movie/${libId.value}/${ep.ratingKey}`)
@@ -190,8 +194,15 @@ function seasonSeen(s) {
 }
 async function toggleSeason(s) {
   seasonBusyKey.value = s.ratingKey
-  try { await bulkWatch(libId.value, [s.ratingKey], !seasonSeen(s)) }
-  finally { seasonBusyKey.value = '' }
+  try {
+    const was = seasonSeen(s)
+    await bulkWatch(libId.value, [s.ratingKey], !was)
+    // si la serie entera estaba marcada por VA, ya no lo está
+    if (was) {
+      const sk = plexKey(libId.value, showKey.value)
+      if (watchOf(sk)?.completed) await markUnseen(sk)
+    }
+  } finally { seasonBusyKey.value = '' }
 }
 
 // los géneros de la ficha llevan a la lista filtrada por ese género

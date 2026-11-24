@@ -30,9 +30,15 @@ export function seenFor(key, plexSeen = false) {
 }
 
 // segundos a reanudar (0 = desde cero): ni los arranques tímidos ni lo casi-terminado
-export function resumeAt(key) {
+// Si VA no sabe nada del ítem, usamos el offset que Plex guarda para los que
+// se empezaron fuera de VA (viewOffset en ms).
+export function resumeAt(key, plexMs = 0) {
   const w = watchOf(key)
-  if (!w || w.completed || !w.position || w.position < 30) return 0
+  if (!w) {
+    const s = Math.round((plexMs || 0) / 1000)
+    return s >= 30 ? s : 0
+  }
+  if (w.completed || !w.position || w.position < 30) return 0
   if (w.duration && w.position > w.duration - 120) return 0
   return w.position
 }
@@ -78,6 +84,27 @@ export async function bulkWatch(libId, keys, watched) {
   if (!keys.length) return
   await api.post('/api/watch/bulk', { lib_id: Number(libId), keys, watched })
   await loadWatch()   // badges al día
+}
+
+// Pistas elegidas por ítem (idioma de audio / id de subtítulo): se guardan al
+// reproducir y la ficha las precarga la próxima vez. El servidor las guarda en
+// su tabla clave-valor, así que viajan con la sesión de usuario.
+export const playPrefs = ref({})
+let prefsReady_ = false
+export function prefsReady() { return prefsReady_ }
+
+export async function loadPrefs() {
+  try {
+    const d = await api.get('/api/watch/prefs')
+    playPrefs.value = d && typeof d === 'object' ? d : {}
+    prefsReady_ = true
+  } catch { /* sin sesión aún */ }
+}
+
+export function savePrefs(itemKey, audio, sub) {
+  playPrefs.value = { ...playPrefs.value, [itemKey]: { audio: audio || '', sub: sub || '' } }
+  api.put('/api/watch/prefs', { item_key: itemKey, audio: audio || '', sub: sub || '' })
+    .catch(() => {})
 }
 
 export function fmtResume(sec) {

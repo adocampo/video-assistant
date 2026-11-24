@@ -8,7 +8,7 @@ import { crumbs } from '../lib/toolbar'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
-import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
 
 const props = defineProps({
   open: Boolean,
@@ -191,8 +191,9 @@ async function toggleSeen() {
 
 async function playOnPlayer(p, start = null) {
   if (start === null) {
-    // si hay punto guardado, preguntamos: continuar o empezar de cero
-    const at = resumeAt(watchKey.value)
+    // si hay punto guardado (el nuestro, o el que Plex tiene del ítem),
+    // preguntamos: continuar o empezar de cero
+    const at = resumeAt(watchKey.value, (head().viewOffset || 0) / 1000)
     if (at) { resumeAsk.value = { at, player: p }; return }
     start = 0
   }
@@ -200,6 +201,7 @@ async function playOnPlayer(p, start = null) {
   resumeAsk.value = null
   playing.value = true
   playMsg.value = ''
+  savePrefs(watchKey.value, audioLang.value, subLang.value)
   try {
     let subsWarn = false
     if (subLang.value && !(await prepareSubs())) subsWarn = true
@@ -260,6 +262,14 @@ async function openTarget() {
     stack.value = [await frameForItem(props.target.libId, props.target.ratingKey)]
     // si está partida, empezar por la primera parte
     partPath.value = stack.value[0]?.item?._fs?.parts?.[0]?.path || ''
+    // pistas de la vez anterior: idioma de audio y subtítulo precargados
+    if (!prefsReady()) await loadPrefs()
+    const pr = playPrefs.value[watchKey.value]
+    if (pr) {
+      if (pr.audio && audioLangs().includes(pr.audio)) audioLang.value = pr.audio
+      if (pr.sub && subTracks().some((x) => String(x.value) === String(pr.sub)))
+        subLang.value = pr.sub
+    }
   } catch {
     stack.value = []
   } finally {

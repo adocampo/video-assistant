@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 
 from sqlmodel import Session, select
 
@@ -26,6 +27,7 @@ from .db import Library, PlaybackSession, Player, WatchState, engine, utcnow
 log = logging.getLogger("va.watch")
 
 _INTERVAL = 20          # s entre estimaciones de los reproductores externos
+_prog_last: dict[str, tuple[float, int]] = {}   # ítem → (mono, posición) último progreso a Plex
 _END_SLACK = 90         # a menos de estos segundos del final → visto
 
 
@@ -107,6 +109,39 @@ def _plex_sync_many(db: Session, item_keys: list[str], watched: bool) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+def plex_progress(db: Session, item_key: str, position: int, duration: int) -> None:
+    """Deja el punto «a medias» en Plex (/:/progress, state=paused): es lo que
+    alimenta su «Seguir viendo», y de ahí lee VA de vuelta si el progreso nació
+    fuera (otro aparato reproduciendo directo en Plex). Estrangulado a un envío
+    por minuto o cuando la posición avanza otro minuto: el corazón web llama
+    cada 15 s y a Plex no le vamos a martillear así.
+    TODO Jellyfin: POST /Sessions/Playing/Progress (ticks) y leer el respaldo
+    de UserData.PlaybackPositionTicks."""
+    parts = item_key.split(":", 2)
+    if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
+        return
+    if position < 30 or not duration:
+        return
+    now = time.monotonic()
+    last = _prog_last.get(item_key)
+    if last and now - last[0] < 60 and abs(position - last[1]) < 60:
+        return
+    _prog_last[item_key] = (now, position)
+    base, tok = _plex_conn_for(db, int(parts[1]))
+    if not base or not tok:
+        return
+    from .routers.plex import client_id
+    cid = client_id()
+
+    def work():
+        try:
+            plex.push_progress(base, tok, cid, parts[2], position, duration)
+        except Exception as e:      # noqa: BLE001
+            log.debug("plex progress %s: %s", item_key, e)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
     """Favorito VA ↔ watchlist de Plex (la cuenta dueña de la librería).
     Solo series y pelis (los episodios no van al watchlist).
@@ -178,6 +213,9 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
             _plex_sync(db, item_key, True)
         elif was and not row.completed:
             _plex_sync(db, item_key, False)
+        if not row.completed:
+            # el punto a-medias viaja siempre (por dentro lo estrangula plex_progress)
+            plex_progress(db, item_key, row.position_s, row.duration_s)
 
 
 def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:

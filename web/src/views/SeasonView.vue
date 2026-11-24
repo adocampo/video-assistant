@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarCrumb, crumbs } from '../lib/toolbar'
-import { plexKey, fileKey, watchOf, seenFor, progressPct, bulkWatch, markSeen, markUnseen } from '../lib/watch'
+import { plexKey, fileKey, watchOf, seenFor, progressPct, resumeAt, bulkWatch, markSeen, markUnseen } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
@@ -162,12 +162,16 @@ async function toggleAll() {
   }
 }
 
+// «Reproducir» de la temporada: al primer episodio sin ver (según VA), si no
+// al que esté a medias, y si no al último; abre su ficha (página o popup)
 async function playSeason() {
   playBusy.value = true
   try {
     const pool = episodes.value
-    const ep = pool.find((e) => !e.viewCount) || pool[pool.length - 1]
-    if (ep) detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
+    const ep = pool.find((e) => !epSeen(e))
+      || pool.find((e) => resumeAt(epKey(e)) > 0)
+      || pool[pool.length - 1]
+    if (ep) openEp(ep)
   } catch { /* qué hacer */ } finally {
     playBusy.value = false
   }
@@ -188,7 +192,14 @@ async function markSeason(watched) {
   seasonBusy.value = true
   try {
     // en modo «todos los episodios» el botón habla de la serie entera
-    await bulkWatch(libId.value, [allMode.value ? showKey.value : seasonKey.value], watched)
+    const whole = allMode.value
+    await bulkWatch(libId.value, [whole ? showKey.value : seasonKey.value], watched)
+    // si la serie estaba marcada entera por VA y desmarcamos solo una
+    // temporada, el marcador de la serie tiene que caer
+    if (!watched && !whole) {
+      const sk = plexKey(libId.value, showKey.value)
+      if (watchOf(sk)?.completed) await markUnseen(sk)
+    }
   } finally { seasonBusy.value = false }
 }
 

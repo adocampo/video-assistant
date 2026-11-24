@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 from .. import fslib, plex
 from .. import watch as watch_mod
 from ..auth import require_user
-from ..db import Library, User, WatchState, get_session
+from ..db import KV, Library, User, WatchState, get_session
 
 api = APIRouter(prefix="/api", tags=["watch"])
 
@@ -68,6 +68,42 @@ def clear_watch(item_key: str, user: User = Depends(require_user),
     return {"ok": True}
 
 
+class PrefIn(BaseModel):
+    item_key: str
+    audio: str = ""     # etiqueta de idioma de la pista de audio elegida
+    sub: str = ""       # id de la pista de subtítulos ('' = sin subs)
+
+
+@api.get("/watch/prefs")
+def get_prefs(user: User = Depends(require_user), db: Session = Depends(get_session)):
+    """Pistas elegidas por ítem (audio/subs): la ficha las precarga al abrir."""
+    pref = f"playpref:{user.id}:"
+    out = {}
+    for r in db.exec(select(KV).where(KV.key.startswith(pref))).all():
+        try:
+            out[r.key[len(pref):]] = json.loads(r.value)
+        except ValueError:
+            pass
+    return out
+
+
+@api.put("/watch/prefs")
+def put_prefs(payload: PrefIn, user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    """Guardar las pistas con las que se reproduce el ítem, para la próxima."""
+    if not payload.item_key:
+        raise HTTPException(400, "item_key vacío")
+    key = f"playpref:{user.id}:{payload.item_key}"
+    v = json.dumps({"audio": payload.audio or "", "sub": payload.sub or ""})
+    r = db.get(KV, key)
+    if r:
+        r.value = v
+    else:
+        db.add(KV(key=key, value=v))
+    db.commit()
+    return {"ok": True}
+
+
 class BulkIn(BaseModel):
     lib_id: int
     keys: list[str]        # ratingKeys de pelis, series o temporadas
@@ -99,6 +135,9 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
                                 "kind": "episode" if e.get("kind") == "episode" else "movie"})
             if not k.startswith("f"):     # serie o temporada (no peli): marcador
                 markers.append((f"plex:{lib.id}:{k}", "show"))
+                if k.startswith("d"):     # serie: también sus temporadas
+                    for s in await run_in_threadpool(fslib.children, lib.id, k, "es"):
+                        markers.append((f"plex:{lib.id}:{s['ratingKey']}", "season"))
     else:
         cfg = json.loads(lib.config_json or "{}")
         base, tok = cfg.get("base"), cfg.get("access_token")
@@ -119,6 +158,12 @@ async def bulk_watch(payload: BulkIn, user: User = Depends(require_user),
                     eps = await plex.get_all_leaves(base, tok, client_id(), k)
                 if head.get("kind") in ("show", "season"):
                     markers.append((f"plex:{lib.id}:{k}", head["kind"]))
+                if head.get("kind") == "show":
+                    # y las temporadas por debajo: si marcamos la serie entera,
+                    # los ojos de cada temporada tienen que enterarse (una fila
+                    # a cero de una temporada ganaría si no la pisamos también)
+                    for s in await plex.get_children(base, tok, client_id(), k):
+                        markers.append((f"plex:{lib.id}:{s['ratingKey']}", "season"))
                 for e in eps:
                     entries.append({"item_key": f"plex:{lib.id}:{e['ratingKey']}",
                                     "title": e.get("title") or "",

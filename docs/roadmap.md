@@ -197,6 +197,11 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   El equivalente de Jellyfin son sus favoritos de usuario:
   `POST/DELETE /Users/{userId}/FavoriteItems/{itemId}` (y `UserData.IsFavorite`
   como respaldo de lectura). Mismo patrón fire-and-forget en `va/watch.py`.
+- Progreso a medias: VA lo guarda en su DB y lo espeja en Plex con
+  `/:/progress` (state=paused) al hacer corazón de progreso; al abrir, si VA
+  no sabe nada se reanuda del `viewOffset` de Plex. En Jellyfin:
+  `POST /Sessions/Playing/Progress` (posición en ticks, 100 ns) y leer
+  `UserData.PlaybackPositionTicks` como respaldo.
 
 ### Fase B — panel táctil «Cine» en el Show (dashcast)
 - Desplegar `dashcast` (existe en el repo techo5, `dashcast/`) junto a HA.
