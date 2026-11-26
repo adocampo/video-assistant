@@ -25,7 +25,10 @@ def _ws_url(http_url: str) -> str:
 
 async def _ws_call(url: str, token: str, command: dict, timeout: float = 15):
     """Conecta, autentica y ejecuta un comando; devuelve su result."""
-    async with connect(_ws_url(url), open_timeout=timeout, close_timeout=5) as ws:
+    # max_size=None: los registros de entidades/devices de un HA grande pasan
+    # del límite por defecto (1 MB) y el frame gigante cortaba la conexión.
+    async with connect(_ws_url(url), open_timeout=timeout, close_timeout=5,
+                       max_size=None) as ws:
         hello = json.loads(await ws.recv())
         if hello.get("type") == "auth_required":
             await ws.send(json.dumps({"type": "auth", "access_token": token}))
@@ -72,6 +75,18 @@ async def get_states(url: str, token: str) -> list:
 async def get_services(url: str, token: str) -> dict:
     """{dominio: {servicio: {...}}} de todo lo que HA expone ahora mismo."""
     return await _ws_call(url, token, {"type": "get_services"}, timeout=30)
+
+
+async def get_entity_registry(url: str, token: str) -> list:
+    """Fichas del registro de entidades (entity_id → device_id, platform…)."""
+    return await _ws_call(url, token, {"type": "config/entity_registry/list"},
+                          timeout=30)
+
+
+async def get_device_registry(url: str, token: str) -> list:
+    """Fichas del registro de dispositivos (id, name, name_by_user, area…)."""
+    return await _ws_call(url, token, {"type": "config/device_registry/list"},
+                          timeout=30)
 
 
 async def ha_alive() -> dict:

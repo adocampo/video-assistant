@@ -30,6 +30,7 @@ log = logging.getLogger("va.hadiscover")
 
 _INTERVAL = 120          # s entre barridos
 _DISMISS_KEY = "ha:dismissed"
+_TAKEN = object()        # marcador: un nombre ya asignado en este barrido
 
 
 def _kv(db: Session, key: str, default: str = "") -> str:
@@ -74,7 +75,8 @@ def _referenced(db: Session) -> tuple[set[str], set[str]]:
     return ents, names
 
 
-def _shows(services: dict, states: list) -> list[dict]:
+def _shows(services: dict, states: list, ent_dev: dict | None = None,
+           dev_name: dict | None = None) -> list[dict]:
     """Shows TECHO5: servicios esphome `*_play_video` sin reproductor aún."""
     es = services.get("esphome", {})
     have = {s for s in es if s.endswith("_play_video")}
@@ -109,14 +111,36 @@ def _shows(services: dict, states: list) -> list[dict]:
                         and s["entity_id"].endswith(f"_{suf}")), "")
             if ent:
                 spec[k] = ent
-        name = next((s["attributes"].get("friendly_name", slug)
-                     for s in states if s["entity_id"] == spec.get("volume_entity")),
-                    slug)
-        out.append({"name": name, "kind": "techo5", "config": spec})
+        # nombre: primero el del dispositivo del registro — es lo que el
+        # usuario edita al renombrar, y las entidades viejas no siguen el
+        # cambio; si no, el friendly del master; si no, el del sensor de
+        # estado recortando « Video state»; y si no, el slug, que al menos
+        # es único
+        name = ""
+        for ent in (spec.get("volume_entity"), spec.get("state_sensor")):
+            name = (dev_name or {}).get((ent_dev or {}).get(ent or "", ""), "")
+            if name:
+                break
+        if not name:
+            for ent, cut in ((spec.get("volume_entity"), ""),
+                             (spec.get("state_sensor"), " video state")):
+                if not ent:
+                    continue
+                name = next((s["attributes"].get("friendly_name", "")
+                             for s in states if s["entity_id"] == ent), "")
+                if name and cut and name.lower().endswith(cut):
+                    name = name[: -len(cut)].strip()
+                if name:
+                    break
+        name = name or slug
+        out.append({"name": name, "kind": "techo5", "config": spec,
+                    "device": (ent_dev or {}).get(spec.get("volume_entity")
+                                                  or spec.get("state_sensor") or "")})
     return out
 
 
-def _media_players(states: list, show_slugs: tuple[str, ...] = ()) -> list[dict]:
+def _media_players(states: list, show_slugs: tuple[str, ...] = (),
+                   ent_dev: dict | None = None) -> list[dict]:
     """media_player disponibles, uno por nombre (gana el de más capacidades:
     el master gana a las sub-entidades assistant/speaker). No filtramos por
     el flag play_media: HA moderno reporta features poco de fiar y si un
@@ -144,55 +168,121 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = ()) -> list[dict]
             best[name] = (feats, s)
     return [{"name": name, "kind": "ha",
              "config": {"media_player_entity": s["entity_id"],
-                        "volume_entity": s["entity_id"]}}
+                        "volume_entity": s["entity_id"]},
+             "device": (ent_dev or {}).get(s["entity_id"], "")}
             for name, (_, s) in best.items()]
 
 
 async def discover(db: Session) -> int:
     """Un barrido: devuelve cuántos reproductores nuevos se crearon (las
-    mejoras ha→techo5 cuentan también)."""
+    mejoras ha→techo5 cuentan también). Refresca además los nombres que HA
+    cambió: el player sigue el renombrado salvo que el usuario lo hubiera
+    personalizado en VA (name ≠ ha_name registrado → intocable)."""
     if not (config.HA_URL and config.HA_TOKEN):
         return 0
     states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
     services = await ha.get_services(config.HA_URL, config.HA_TOKEN)
-    used_ents, used_names = _referenced(db)
+    try:    # los registros casan candidatos con players por dispositivo:
+            # renombrar en HA no cambia el device_id y evita duplicados
+        ent_dev = {e["entity_id"]: e.get("device_id")
+                   for e in await ha.get_entity_registry(config.HA_URL, config.HA_TOKEN)
+                   if e.get("device_id")}
+        dev_name = {d["id"]: (d.get("name_by_user") or d.get("name") or "")
+                    for d in await ha.get_device_registry(config.HA_URL, config.HA_TOKEN)}
+    except ha.HAError:
+        ent_dev, dev_name = {}, {}
+    used_ents, _ = _referenced(db)
     dismissed = set(json.loads(_kv(db, _DISMISS_KEY, "[]")))
-    by_name = {p.name.strip().lower(): p for p in db.exec(select(Player)).all()}
+    players = db.exec(select(Player)).all()
+    by_name: dict = {}
+    for p in players:
+        by_name.setdefault(p.name.strip().lower(), p)
+    by_key: dict[str, Player] = {}
+    by_dev: dict[str, Player] = {}
+    by_token: dict[str, Player] = {}     # tokens del entity_id → player «ha»
+    for p in players:
+        cfg = json.loads(p.config_json or "{}")
+        key = cfg.get("media_player_entity") or cfg.get("play_service") or ""
+        if key:
+            by_key[key] = p
+        if p.kind == "ha" and cfg.get("media_player_entity"):
+            for tok in cfg["media_player_entity"].split(".", 1)[-1].split("_"):
+                by_token.setdefault(tok, p)
+        for ent in (cfg.get("media_player_entity"), cfg.get("volume_entity"),
+                    cfg.get("state_sensor")):
+            d = ent_dev.get(ent or "")
+            if d and d not in by_dev:
+                by_dev[d] = p
     added = 0
+    dirty = False
     from .players import PROFILES
-    shows = _shows(services, states)
+    shows = _shows(services, states, ent_dev, dev_name)
     # un Show descubierto ya se lleva su media_player (el MA o el dlna_dmr son
     # la misma caja por otra puerta: duplicado)
     slugs = tuple(s["config"]["play_service"].split(".")[1][:-len("_play_video")]
                   for s in shows if s["config"].get("play_service"))
-    for cand in shows + _media_players(states, slugs):
-        key = cand["config"].get("media_player_entity") \
-            or cand["config"].get("play_service", "")
-        if key in used_ents or key in dismissed:
+    for cand in shows + _media_players(states, slugs, ent_dev):
+        cfg_c = cand["config"]
+        key = cfg_c.get("media_player_entity") or cfg_c.get("play_service", "")
+        if key in dismissed:
             continue
-        old = by_name.get(cand["name"].strip().lower())
-        if old and old.kind == "ha" and cand["kind"] == "techo5":
+        old = by_key.get(key)
+        if old is None and cand.get("device"):
+            old = by_dev.get(cand["device"])
+        if old is None:
+            old = by_name.get(cand["name"].strip().lower())
+        if (old is None and cand["kind"] == "techo5"
+                and cfg_c.get("play_service")):
+            # red de seguridad del renombrado (plan, problema 2a): un aparato
+            # renombrado cambia de slug (panel_play_video) pero su media_player
+            # viejo conserva el entity_id antiguo (techo5_panel_540a85), y los
+            # dispositivos MA y esphome son registros aparte: ni clave ni
+            # dispositivo casan. El token del slug sí sobrevive en el id.
+            slug = key.split(".")[1][:-len("_play_video")]
+            old = by_token.get(slug)
+        if old is None:
+            if key in used_ents:
+                continue
+            db.add(Player(name=cand["name"], kind=cand["kind"],
+                          profile_json=json.dumps(PROFILES[cand["kind"]]),
+                          config_json=json.dumps({**cfg_c, "ha_name": cand["name"]})))
+            by_name[cand["name"].strip().lower()] = _TAKEN   # no doblar en el barrido
+            added += 1
+            dirty = True
+            log.info("descubierto reproductor: %s (%s)", cand["name"], cand["kind"])
+            continue
+        if old is _TAKEN or old.builtin:
+            continue
+        cfg = json.loads(old.config_json or "{}")
+        changed = False
+        if (old.kind == "ha" and cand["kind"] == "techo5"
+                and cfg_c.get("play_service") and cfg_c.get("state_sensor")):
             # el aparato empezó a exponer play_video (vídeo activado en un
             # Show, o el firmware nuevo del Panel): subir el descubierto a
-            # techo5 in situ, conservando los overrides del usuario
-            cfg = json.loads(old.config_json or "{}")
-            cfg.update(cand["config"])
+            # techo5 in situ, conservando los overrides del usuario. Solo con
+            # acciones Y sensores listos: a medias dejaría el seguimiento de
+            # sesión ciego; el siguiente barrido (≤2 min) lo completa.
+            cfg.update(cfg_c)
             old.kind = "techo5"
             old.profile_json = json.dumps(PROFILES["techo5"])
-            old.config_json = json.dumps(cfg)
-            db.add(old)
+            changed = True
             added += 1
             log.info("reproductor mejorado a Show TECHO5: %s", old.name)
-            continue
-        if old or cand["name"].strip().lower() in used_names:
-            continue
-        db.add(Player(name=cand["name"], kind=cand["kind"],
-                      profile_json=json.dumps(PROFILES[cand["kind"]]),
-                      config_json=json.dumps(cand["config"])))
-        used_names.add(cand["name"].strip().lower())
-        added += 1
-        log.info("descubierto reproductor: %s (%s)", cand["name"], cand["kind"])
-    if added:
+        ha_name = cfg.get("ha_name") or old.name   # legado: el nombre actual
+        if cand["name"] != old.name and old.name == ha_name:
+            log.info("renombrado desde HA: %s → %s", old.name, cand["name"])
+            old.name = cand["name"]
+            changed = True
+        if "ha_name" not in cfg:      # players anteriores al refresco: a partir
+            cfg["ha_name"] = old.name  # de ahora sabemos si el nombre es de HA
+            changed = True
+        if changed:
+            cfg["ha_name"] = cand["name"]
+            old.config_json = json.dumps(cfg)
+            db.add(old)
+            by_name[cand["name"].strip().lower()] = old
+            dirty = True
+    if dirty:
         db.commit()
     return added
 
