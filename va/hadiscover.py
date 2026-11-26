@@ -116,16 +116,19 @@ def _shows(services: dict, states: list) -> list[dict]:
     return out
 
 
-def _media_players(states: list) -> list[dict]:
+def _media_players(states: list, show_slugs: tuple[str, ...] = ()) -> list[dict]:
     """media_player disponibles, uno por nombre (gana el de más capacidades:
     el master gana a las sub-entidades assistant/speaker). No filtramos por
     el flag play_media: HA moderno reporta features poco de fiar y si un
     aparato no traga la URL, el error llega al reproducir y el usuario lo
-    borra (y dismiss lo recuerda)."""
+    borra (y dismiss lo recuerda). Las entidades de un Show ya descubierto
+    (media_player.<slug>…) se saltan: serían duplicados del techo5."""
     best: dict[str, tuple[int, dict]] = {}
     for s in states:
         eid = s.get("entity_id", "")
         if not eid.startswith("media_player.") or s.get("state") == "unavailable":
+            continue
+        if any(eid.startswith(f"media_player.{slug}") for slug in show_slugs):
             continue
         a = s.get("attributes") or {}
         name = (a.get("friendly_name") or eid).strip()
@@ -157,7 +160,12 @@ async def discover(db: Session) -> int:
     by_name = {p.name.strip().lower(): p for p in db.exec(select(Player)).all()}
     added = 0
     from .players import PROFILES
-    for cand in _shows(services, states) + _media_players(states):
+    shows = _shows(services, states)
+    # un Show descubierto ya se lleva su media_player (el MA o el dlna_dmr son
+    # la misma caja por otra puerta: duplicado)
+    slugs = tuple(s["config"]["play_service"].split(".")[1][:-len("_play_video")]
+                  for s in shows if s["config"].get("play_service"))
+    for cand in shows + _media_players(states, slugs):
         key = cand["config"].get("media_player_entity") \
             or cand["config"].get("play_service", "")
         if key in used_ents or key in dismissed:
@@ -176,7 +184,7 @@ async def discover(db: Session) -> int:
             added += 1
             log.info("reproductor mejorado a Show TECHO5: %s", old.name)
             continue
-        if old or key in used_names:
+        if old or cand["name"].strip().lower() in used_names:
             continue
         db.add(Player(name=cand["name"], kind=cand["kind"],
                       profile_json=json.dumps(PROFILES[cand["kind"]]),
