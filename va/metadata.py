@@ -573,6 +573,58 @@ def movie_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     return out
 
 
+_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+
+
+def _rt_slug(title: str) -> str:
+    """«American Horror Story!» → «american_horror_story»: el formato de
+    los slugs de Rotten Tomatoes (minúsculas, sin acentos, no-alfanumérico
+    guion bajo)."""
+    s = unicodedata.normalize("NFD", title.lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+
+
+def _rt_norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
+    """Puntuación Rotten Tomatoes cuando OMDb no la trae (solo la tiene para
+    media de títulos). RT no tiene API pública: queda raspar. El slug se
+    deduce del título (las pelis llevan el año para desambiguar) y la
+    página se verifica por título antes de fiarse. Cacheado 7 días; si no
+    hay coincidencia, dict vacío y la ficha sale sin chip de RT."""
+    ck = f"rt:{kind}:{tmdb_id}"
+    hit = _cache_get(db, ck)
+    if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
+        return hit["data"]
+    out: dict = {}
+    base = _rt_slug(title or "")
+    cands = ([f"{base}_{year}", base] if kind != "tv" and year
+             else [base] if base else [])
+    path = "tv" if kind == "tv" else "m"
+    want = _rt_norm(title or "")
+    for slug in cands:
+        url = f"https://www.rottentomatoes.com/{path}/{slug}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": _UA})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                html, url = r.read().decode("utf-8", "replace"), r.geturl()
+        except Exception:
+            continue
+        m = re.search(r"<title>([^<]*)", html)
+        if not m or not _rt_norm(m.group(1)).startswith(want):
+            continue                       # slug ocupado por otro título
+        m = re.search(r'"criticsScore":\{[^}]*?"scorePercent":"(\d+)%', html)
+        if m:
+            out = {"score": m.group(1) + "%", "url": url}
+        break
+    kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
+    return out
+
+
 def external_ratings(db, imdb_id: str) -> dict:
     """Valoraciones de IMDb y Rotten Tomatoes vía OMDb (la API pública de
     TMDB no las da). Sin clave de OMDb o sin imdb_id, solo TMDB: la UI se

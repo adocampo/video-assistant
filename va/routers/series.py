@@ -261,7 +261,16 @@ def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
             d = metadata.movie_details(db, tmdb_id, lang)
         else:
             raise HTTPException(400, "kind inválido")
-        return metadata.external_ratings(db, (d or {}).get("imdb_id") or "")
+        out = metadata.external_ratings(db, (d or {}).get("imdb_id") or "")
+        # OMDb solo trae RT para media títulos y nunca su URL: la nota y el
+        # enlace que falten se los pregunta a RT directamente (raspado con
+        # verificación, cacheado una semana)
+        if d:
+            rt = metadata.rt_rating(db, kind, tmdb_id,
+                                     d.get("title") or "", d.get("year"))
+            if rt:
+                out["rt"] = {**(out.get("rt") or {}), **rt}
+        return out
     except HTTPException:
         raise
     except Exception as e:

@@ -84,7 +84,7 @@ const ratingChips = computed(() => {
                score: ratings.value.imdb.score, sub: ratings.value.imdb.votes })
   if (ratings.value.rt)
     out.push({ brand: 'rt', label: 'Rotten Tomatoes',
-               href: id ? `https://www.rottentomatoes.com/${isTv.value ? 'tv' : 'movie'}/${id}` : '',
+               href: ratings.value.rt.url || '',
                score: ratings.value.rt.score })
   return out
 })
