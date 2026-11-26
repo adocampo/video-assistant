@@ -27,6 +27,26 @@ El perfil del player del Panel debería exigir audio decodificable para el direc
 h264+aac+TS, que ya se ha verificado que el Panel reproduce de maravilla). Sin esto,
 el auto-remedio no puede ayudar: no hay error que leer.
 
+## 3. Renombrar/reparear deja `volume_entity` señalando a un dispositivo muerto
+
+El Panel se renombró (y luego se volvió a emparejar, con lo que cambió de id de dispositivo:
+`techo5_panel_540a85` → `techo5_panel_087f22`). El upgrade `ha`→`techo5` funcionó por la red de
+seguridad del token (`by_token`, slug «panel» sobrevive en el entity_id viejo), y `cfg.update`
+actualizó servicios y sensores — pero **no** `media_player_entity`/`volume_entity`: `_shows` los
+busca por `startswith("media_player.<slug>")` y el media_player conserva el prefijo viejo
+(`techo5_panel_…`, no `panel…`), así que el candidato no los llevaba y se quedaron apuntando a
+la entidad del dispositivo viejo (`…540a85`, ya `unavailable`). Resultado: el slider de volumen
+de la web no controlaba nada.
+
+Sugerencia para hadiscover: al subir un player a techo5 (sobre todo por `by_token`), recasar
+`media_player_entity`/`volume_entity` **por dispositivo** (`ent_dev`) o por el slug nuevo, y
+descartar candidatos cuyo estado sea `unavailable`. El firmware no puede ayudar aquí: la
+entidad muerta y la viva son registros distintos en HA.
+
+Entretanto el config del player «Panel» se ha corregido a mano en la BD (26/11):
+`media_player_entity`/`volume_entity` → `media_player.techo5_panel_087f22`, `volume_state` →
+`…_speaker`. Verificado: `volume_set` mueve el volumen real de Android.
+
 ## Contrato verificado desde el firmware
 
 - `play_video` con URL de transcode TS y directa MP4: apertura, `loading`→`playing`,
