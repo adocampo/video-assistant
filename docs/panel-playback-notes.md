@@ -2,22 +2,18 @@
 
 Hallazgos de la puesta en marcha del vídeo del Panel (2026-11-26, firmware fork
 `adocampo/techo5-panel` rama `video` + `adocampo/techo5` rama `video`). El player «Panel»
-ya subió solo a kind `techo5` — el upgrade por dispositivo funciona. Dos cosas que necesita
-el lado VA; la segunda es la que más muerde:
+ya subió solo a kind `techo5` — el upgrade por dispositivo funciona. Queda una cosa para el
+lado VA (la sección 2), y una corrección histórica (la 1):
 
-## 1. El arranque en frío del transcode mata la reproducción (MediaPlayer ~30 s)
+## 1. (Corregido 26/11 tarde) Los fallos a los 30 s no eran el transcode frío: era HTTP cleartext
 
-Medido: *12 Monos* con `/transcode` recién nacido (VA recién reiniciado) no dio ni un byte
-en 30 s → `MediaPlayer error (what 1)` en el Panel, sesión cerrada. Minutos después, la
-misma URL servía 40 MB de TS en 20 s sin despeinarse. El `MediaPlayer` del Panel abandona
-si el servidor tarda en dar los primeros bytes; el Show con ffmpeg es más paciente.
-
-Opciones del lado VA (la primera existe ya en la casa):
-
-- **Preheat antes de llamar a `play_video`**: calentar el transcode (`preheat_items`) y solo
-  entonces lanzar; con el worker caliente la latencia de primeros bytes es de un par de s.
-- O fiarse del auto-remedio: el primer intento falla con `video_error` fresco y el reintento
-  (ya caliente) funciona. Feo para el usuario, pero funciona.
+La nota original culpaba al arranque en frío del transcode. Descartado: los `MediaPlayer
+error (what 1)` a los 30 s exactos ocurrían porque el manifiesto del Panel tenía
+`usesCleartextTraffic=false` y Android **bloqueaba la conexión del reproductor antes de
+salir del dispositivo** (NuCachedSource2 reintentando 10×3 s, ni un paquete en el servidor).
+Arreglado en el firmware (fork, rama `video`): cleartext permitido. Plex funcionaba porque
+es https. El preheat sigue siendo buena idea de UX (arranque más rápido), pero no era la
+causa y no es necesario para que el Panel reproduzca el `/transcode`.
 
 ## 2. El perfil techo5 no vale tal cual para el Panel: audio que Android no decoda
 
