@@ -85,7 +85,8 @@ const ratingChips = computed(() => {
   if (ratings.value.rt)
     out.push({ brand: 'rt', label: 'Rotten Tomatoes',
                href: ratings.value.rt.url || '',
-               score: ratings.value.rt.score })
+               score: ratings.value.rt.score,
+               sub: ratings.value.rt.avg ? ratings.value.rt.avg + '/10' : '' })
   return out
 })
 
@@ -99,6 +100,26 @@ async function loadSeason(n) {
 function toggleSeason(n) {
   openSeason.value = openSeason.value === n ? null : n
   if (openSeason.value === n) loadSeason(n)
+}
+
+// Palomímetro y Tomatometer por temporada: los raspa RT uno por uno, en
+// tandas de a tres para no atosigarles; cada fila se rellena al llegar.
+const rtS = ref({})   // n → {tomato, avg, pop}
+async function loadRtSeasons() {
+  rtS.value = {}
+  if (!isTv.value || !ratings.value.rt?.url) return
+  const queue = (d.value?.seasons || [])
+    .map((s) => s.season).filter((n) => n > 0)
+  async function worker() {
+    while (queue.length) {
+      const n = queue.shift()
+      try {
+        const r = await api.get(`/api/tmdb/ratings/tv/${tmdbId.value}/season/${n}`)
+        if (r && (r.tomato || r.pop)) rtS.value = { ...rtS.value, [n]: r }
+      } catch { /* sin RT para esa temporada */ }
+    }
+  }
+  await Promise.all(Array.from({ length: 3 }, worker))
 }
 
 async function load() {
@@ -134,6 +155,7 @@ async function load() {
     crumbs.value = [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
                       to: isTv.value ? '/series' : '/movies' },
                     { title: det?.title || '' }]
+    loadRtSeasons()   // los badges de temporada van llegando solos
   } catch {
     d.value = null
     failed.value = true
@@ -243,6 +265,15 @@ function goGenre(g) {
                 {{ [s.air_date?.slice(0, 4),
                     s.episode_count ? t('series.episodesN', { n: s.episode_count }) : ''
                 ].filter(Boolean).join(' · ') }}
+                <span v-if="rtS[s.season]?.tomato" class="rt-badge"
+                      :title="`Tomatometer${rtS[s.season].avg ? ' · ' + rtS[s.season].avg + '/10' : ''}`">
+                  <BrandIcon brand="rt" :size="12" /> {{ rtS[s.season].tomato }}%
+                </span>
+                <span v-if="rtS[s.season]?.pop" class="rt-badge"
+                      title="Popcornmeter">
+                  <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
+                  {{ rtS[s.season].pop }}%
+                </span>
               </div>
               <div v-if="s.overview" class="season-overview text-truncate-2">{{ s.overview }}</div>
             </div>
@@ -348,6 +379,11 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .back-btn:hover { background: rgba(0, 0, 0, 0.8); }
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
+.rt-badge {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
+  font-size: 12px; font-weight: 600; color: #e8e8e8;
+  background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
+}
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
 
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }

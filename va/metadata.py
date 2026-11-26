@@ -590,12 +590,31 @@ def _rt_norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+def _rt_obj(html: str, name: str) -> dict:
+    """Saca scorePercent y averageRating del JSON que RT embebe en la
+    página ({"criticsScore":{...}} / {"audienceScore":{...}})."""
+    m = re.search(r'"%s":\{([^}]*)\}' % name, html)
+    if not m:
+        return {}
+    body = m.group(1)
+    out = {}
+    sp = re.search(r'"scorePercent":"(\d+)%', body)
+    ar = re.search(r'"averageRating":"([0-9.]+)"', body)
+    if sp:
+        out["score"] = int(sp.group(1))
+    if ar:
+        out["avg"] = ar.group(1)
+    return out
+
+
 def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
-    """Puntuación Rotten Tomatoes cuando OMDb no la trae (solo la tiene para
+    """Ficha Rotten Tomatoes cuando OMDb no la trae (solo la tiene para
     media de títulos). RT no tiene API pública: queda raspar. El slug se
     deduce del título (las pelis llevan el año para desambiguar) y la
-    página se verifica por título antes de fiarse. Cacheado 7 días; si no
-    hay coincidencia, dict vacío y la ficha sale sin chip de RT."""
+    página se verifica por título antes de fiarse. Devuelve Tomatometer
+    (`score`), media de las críticas (`avg`, sobre 10), Palomimeter
+    (`aud`) y la `url` — de la que cuelgan las temporadas. Cacheado 7
+    días; si no hay coincidencia, dict vacío y la ficha sale sin chip."""
     ck = f"rt:{kind}:{tmdb_id}"
     hit = _cache_get(db, ck)
     if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
@@ -617,10 +636,43 @@ def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
         m = re.search(r"<title>([^<]*)", html)
         if not m or not _rt_norm(m.group(1)).startswith(want):
             continue                       # slug ocupado por otro título
-        m = re.search(r'"criticsScore":\{[^}]*?"scorePercent":"(\d+)%', html)
-        if m:
-            out = {"score": m.group(1) + "%", "url": url}
+        crit = _rt_obj(html, "criticsScore")
+        aud = _rt_obj(html, "audienceScore")
+        if crit.get("score"):
+            out = {"score": f"{crit['score']}%", "url": url}
+            if crit.get("avg"):
+                out["avg"] = crit["avg"]
+            if aud.get("score"):
+                out["aud"] = f"{aud['score']}%"
         break
+    kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
+    return out
+
+
+def rt_season(db, tmdb_id: int, series_url: str, season: int) -> dict:
+    """Tomatometer y Palomimeter de una temporada: cuelgan de la página de
+    la serie ({url}/s07). Como lo otro, verificación mínima y caché de una
+    semana; si RT no la tiene, vacío."""
+    ck = f"rt:tv:{tmdb_id}:s{season}"
+    hit = _cache_get(db, ck)
+    if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
+        return hit["data"]
+    out: dict = {}
+    try:
+        req = urllib.request.Request(f"{series_url}/s{season:02d}",
+                                     headers={"User-Agent": _UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            html = r.read().decode("utf-8", "replace")
+        crit = _rt_obj(html, "criticsScore")
+        aud = _rt_obj(html, "audienceScore")
+        if crit.get("score"):
+            out["tomato"] = crit["score"]
+        if crit.get("avg"):
+            out["avg"] = crit["avg"]
+        if aud.get("score"):
+            out["pop"] = aud["score"]
+    except Exception:
+        pass
     kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
     return out
 

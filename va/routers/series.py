@@ -275,3 +275,22 @@ def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
         raise
     except Exception as e:
         raise HTTPException(502, f"TMDB no respondió: {e}")
+
+
+@router.get("/tmdb/ratings/tv/{tmdb_id}/season/{season}")
+def tmdb_ratings_season(tmdb_id: int, season: int, lang: str = "en",
+                        user: User = Depends(require_user),
+                        db: Session = Depends(get_session)):
+    """Tomatometer y Palomimeter de una temporada (raspado de la página RT
+    de la serie; vacío si RT no la tiene)."""
+    _require_tmdb()
+    try:
+        d = metadata.tv_details(db, tmdb_id, lang)
+        rt = metadata.rt_rating(db, "tv", tmdb_id,
+                                 (d or {}).get("title") or "",
+                                 (d or {}).get("year"))
+        if not rt.get("url"):
+            return {}
+        return metadata.rt_season(db, tmdb_id, rt["url"], season)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
