@@ -8,6 +8,7 @@ import { seenFor, progressPct, bulkWatch, fileKey } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import ProviderBadge from '../components/ProviderBadge.vue'
 
 // La pantalla «Artistas» de MA, versión catálogo: rejilla de pósters con
 // buscador y el menú de opciones de siempre (selección múltiple, géneros,
@@ -89,6 +90,9 @@ function libName(id) {
   if (!l) return ''
   return l.server ? `${l.title} (${l.server})` : l.title
 }
+// chapa de origen por librería (PLEX / NFS / SMB / LOCAL… en cada póster)
+const libProv = computed(() =>
+  Object.fromEntries(libs.value.map((l) => [l.id, l.source_kind || 'other'])))
 
 // línea secundaria de cada tarjeta/fila: año · (duración en pelis) · géneros
 function subLine(it) {
@@ -506,6 +510,7 @@ onUnmounted(() => {
            class="poster-card" :class="{ 'is-selected': selected.has(keyOf(it)) }"
            @click="onCard(it)">
         <div class="poster-img">
+          <ProviderBadge :provider="libProv[it.library_id] || 'other'" />
           <img v-if="it.thumb && !broken.has(keyOf(it))"
                :src="imgUrl(it.library_id, it.thumb)" loading="lazy" :alt="it.title"
                @error="broken.add(keyOf(it))" />

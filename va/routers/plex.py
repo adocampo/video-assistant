@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
-from .. import config, fslib, plex
+from .. import config, darrvod, fslib, plex
 from ..auth import require_user
 from ..db import Library, Source, User, get_session
 
@@ -39,12 +39,16 @@ def _account_json(s: Source) -> dict:
             "username": cfg.get("username")}
 
 
-def _lib_json(lib: Library) -> dict:
+def _lib_json(lib: Library, db: Session) -> dict:
     from .. import preheat as ph
     cfg = json.loads(lib.config_json or "{}")
+    src = db.get(Source, lib.source_id) if lib.source_id else None
     return {"id": lib.id, "source_id": lib.source_id, "title": lib.title,
             "kind": lib.kind, "section_key": lib.source_key,
             "server": cfg.get("server"), "machine_id": cfg.get("machine_id"),
+            # plex | jellyfin | local | nfs | cifs…: los badges de proveedor
+            # de la SPA (rejillas, Discover) salen de aquí
+            "source_kind": (src.kind if src else "other"),
             "preheat": ph.ph_cfg(lib.config_json)}
 
 
@@ -185,7 +189,7 @@ async def add_libraries(payload: LibRefsIn, user: User = Depends(require_user),
         db.add(lib)
         db.commit()
         db.refresh(lib)
-        added.append(_lib_json(lib))
+        added.append(_lib_json(lib, db))
     return added
 
 
@@ -197,7 +201,11 @@ def my_libraries(user: User = Depends(require_user),
     # que al abrir la rejilla no se pague el paseo frío por el NAS
     for l in libs:
         fslib.prewarm(db, l.id)
-    return [_lib_json(l) for l in libs]
+    # VOD de Dispatcharr: dos librerías virtuales por fuente (pelis/series).
+    # Se re-mira la tabla: si acaban de nacer, esta respuesta ya debe verlas.
+    darrvod.ensure_libs(db)
+    libs = db.exec(select(Library)).all()
+    return [_lib_json(l, db) for l in libs]
 
 
 @router.delete("/libraries/{lib_id}")
@@ -225,6 +233,11 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.items, lib_id, start, size,
                                        sort, q, lang)
+    if darrvod.is_darr(db, lib):
+        try:
+            return await darrvod.items(db, lib, start, size, sort, q, lang)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
     base, tok = _lib_conn(lib)
     try:
         if q:
@@ -254,6 +267,8 @@ async def refresh_library(lib_id: int, user: User = Depends(require_user),
         raise HTTPException(404, "librería no encontrada")
     if fslib.is_fs(db, lib):
         return {"ok": True, "plex": False}   # ficheros: siempre live
+    if darrvod.is_darr(db, lib):
+        return {"ok": True, "plex": False}   # el refresco del VOD va por Dispatcharr
     base, tok = _lib_conn(lib)
     try:
         await plex.refresh_section(base, tok, client_id(), lib.source_key)
@@ -271,6 +286,8 @@ async def library_genres(lib_id: int, user: User = Depends(require_user),
         raise HTTPException(404, "librería no encontrada")
     if fslib.is_fs(db, lib):
         return []           # géneros solo vía TMDB en la ficha: sin filtro aquí
+    if darrvod.is_darr(db, lib):
+        return []           # el género del X-Tream llega en cada ítem, no de librería
     base, tok = _lib_conn(lib)
     try:
         return await plex.get_genres(base, tok, client_id(), lib.source_key)
@@ -288,6 +305,11 @@ async def library_leaves(lib_id: int, rating_key: str, lang: str = "es",
         raise HTTPException(404, "librería no encontrada")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.leaves, lib_id, rating_key, lang)
+    if darrvod.is_darr(db, lib):
+        try:
+            return await darrvod.leaves(db, lib, rating_key, lang)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
     base, tok = _lib_conn(lib)
     try:
         eps = await plex.get_all_leaves(base, tok, client_id(), rating_key)
@@ -307,6 +329,13 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
         raise HTTPException(404, "librería no encontrada")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.detail, lib_id, rating_key, lang)
+    if darrvod.is_darr(db, lib):
+        try:
+            return await darrvod.detail(db, lib, rating_key, lang)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
+        except ValueError as e:
+            raise HTTPException(404, str(e))
     base, tok = _lib_conn(lib)
     try:
         d = await plex.get_item(base, tok, client_id(), rating_key)
@@ -405,6 +434,11 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
         raise HTTPException(404, "librería no encontrada")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.children, lib_id, rating_key, lang)
+    if darrvod.is_darr(db, lib):
+        try:
+            return await darrvod.children(db, lib, rating_key, lang)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
     base, tok = _lib_conn(lib)
     try:
         kids = await plex.get_children(base, tok, client_id(), rating_key)
@@ -432,6 +466,11 @@ async def global_search(q: str, user: User = Depends(require_user),
                 d = await run_in_threadpool(fslib.items, lib.id, 0, 25,
                                             "title:sort", q, "es")
                 items = d["items"]
+            except Exception:
+                continue
+        elif darrvod.is_darr(db, lib):
+            try:
+                items = (await darrvod.items(db, lib, 0, 25, "", q, "es"))["items"]
             except Exception:
                 continue
         else:

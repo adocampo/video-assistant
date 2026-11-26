@@ -93,6 +93,11 @@ async def subs_cached(lib_id: int, rating_key: str,
         # ficheros: los subtítulos son pistas externas junto al vídeo, no
         # hay caché de extracción que consultar
         return {"cached": [], "partial": []}
+    from .. import darrvod
+    if darrvod.is_darr(db, lib):
+        # VOD de Dispatcharr: su caché de VS vive en darrvod (por uuid), no
+        # aquí; la ficha no tiene nada que marcar como "listo"
+        return {"cached": [], "partial": []}
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:

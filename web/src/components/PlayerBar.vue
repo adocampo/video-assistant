@@ -211,7 +211,9 @@ watch([expanded, active], async ([ex, ac]) => {
     fullDetail.value = fichaFromFile(playCtx.meta)
     return
   }
-  if (tg?.kind !== 'plex') { fullDetail.value = null; fullKey = ''; return }
+  // darr VOD comparte la ruta de detalle Plex (/api/libraries/{lib}/item/{rk}):
+  // la ficha enriquecida con TMDB sale igual de forma
+  if (tg?.kind !== 'plex' && tg?.kind !== 'darrvod') { fullDetail.value = null; fullKey = ''; return }
   const key = `${tg.lib_id}:${tg.rating_key}`
   if (fullKey === key) return
   fullKey = key

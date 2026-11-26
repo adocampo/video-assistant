@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from .. import config, dispatcharr, fsutil, playback, plex, remuxcache
+from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
 from ..auth import require_user
 from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
 from .. import players as players_mod
@@ -821,3 +821,240 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                 yield chunk
 
     return StreamingResponse(pad(pipe()), media_type="video/mp2t")
+
+
+async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
+                          aindex: int, sindex: int = -1, vh: int = 0,
+                          fmp4: int = 0, ac: int = 0, ab: str = "",
+                          venc: int = 0):
+    """Rama con horno del relay VOD: seek exacto (-ss antes del -i), pista de
+    audio posicional elegida (o la primera) re-codificada a AAC y, si piden
+    subtítulo, quemado a libass — lo que obliga a re-codificar el vídeo (copiado
+    a tope de resolución si no; escalado a vh si el aparato es pequeño, como en
+    el directo). Salida TS: el formato que el aparato ya digiere del directo.
+    `venc=1` fuerza la re-codificación a h264 aunque no haya VS que quemar:
+    es el horno seguro para códecs que el aparato no decodifica (HEVC etc.)."""
+    cfg = json.loads(s.config_json or "{}")
+    tok = cfg.get("token", "")
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
+            r = await c.get(url, headers={"Authorization": f"Bearer {tok}",
+                                          "Range": "bytes=0-0"})
+        if r.status_code == 401:
+            tok, cfg = await dispatcharr.refresh_token(cfg)
+            s.config_json = json.dumps(cfg)
+            db.commit()
+    except httpx.HTTPError:
+        pass
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+           # el índice del MKV está al final: sondeo generoso o no lo ve
+           "-probesize", "30M", "-analyzeduration", "30M"]
+    if start:
+        cmd += ["-ss", str(start)]
+    cmd += ["-headers", f"Authorization: Bearer {tok}\r\n",
+            "-i", url,
+            "-map", "0:v:0",
+            "-dn",     # los MKV X-Tream arrastran basura binaria que no hace falta
+            *(["-map", f"0:a:{aindex}"] if aindex >= 0 else ["-map", "0:a:0?"])]
+    burn_sub = None
+    if sindex >= 0:
+        # si la pista ya está extraída, se quema; si no, se arranca la
+        # extracción en segundo plano y esta vez se sirve sin VS (una peli
+        # tarda ~4 min en demuxeársele la pista: el aparato no puede esperar
+        # aquí, y al siguiente seek/resume ya estará lista)
+        burn_sub = darrvod.sub_cached(Path(url).name, sindex)
+        if not burn_sub:
+            darrvod.start_extract(s.id, url, Path(url).name, sindex, 0)
+    cmd += ["-sn"]
+    if burn_sub or venc:
+        vf = []
+        if burn_sub:
+            if start:
+                # tras un -ss de entrada los PTS arrancan a cero: hay que
+                # correr las marcas del ASS o los VS salen desincronizados
+                burn_sub = darrvod.shifted_ass(burn_sub, start)
+            vf.append(f"subtitles='{burn_sub}'")
+        if vh:
+            vf.append(f"scale=-2:'min({vh},ih)'")
+        cmd += ["-vf", ",".join(vf) or "null",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    else:
+        cmd += ["-c:v", "copy"]
+    # audio a AAC: el tope de canales (ac) y el bitrate (ab) los decide la
+    # resolución según el perfil del reproductor; aquí solo se aplican,
+    # validados — esta ruta la llama el aparato sin autenticación
+    cmd += ["-c:a", "aac",
+            "-b:a", ab if re.fullmatch(r"\d{1,6}k", ab or "") else "192k"]
+    if 0 < ac <= 8:
+        cmd += ["-ac", str(ac)]
+    if fmp4:
+        # para el navegador: fMP4 fragmentado, como el stream= de /files/
+        cmd += ["-f", "mp4", "-movflags",
+                "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
+        mime = "video/mp4"
+    else:
+        cmd += ["-f", "mpegts", "pipe:1"]
+        mime = "video/mp2t"
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+
+    async def pipe():
+        try:
+            while True:
+                chunk = await asyncio.to_thread(proc.stdout.read, 1 << 16)
+                if not chunk:
+                    return
+                yield chunk
+        finally:
+            _reap(proc)
+
+    return StreamingResponse(pipe(), media_type=mime)
+
+
+@router.get("/play/darrvod/{source_id}/{ctype}/{content_uuid}")
+async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
+                        request: Request, start: int = 0, dur: int = 0,
+                        aindex: int = -1, sindex: int = -1, vh: int = 0,
+                        norm: int = 0, oven: int = 0, fmp4: int = 0,
+                        ac: int = 0, ab: str = "", venc: int = 0,
+                        db: Session = Depends(get_session)):
+    """Relay del proxy VOD de Dispatcharr: el reproductor solo debe ver la
+    URL de VA; el JWT (que caduca) y el 302 del proxy corren de nuestra
+    cuenta. Con Range tal cual va directo (el navegador busca solo); sin él,
+    si piden start, pista de audio concreta o norm, pasa por ffmpeg: -ss
+    exacto, audio a AAC y vídeo copiado a TS — el formato que el aparato ya
+    digiere del directo y el navegador via mpegts.js."""
+    if ctype not in ("movie", "episode", "series"):
+        raise HTTPException(400, "tipo de VOD desconocido")
+    s = db.get(Source, source_id)
+    if not s or s.kind != "dispatcharr":
+        raise HTTPException(404, "fuente no encontrada")
+    cfg = json.loads(s.config_json or "{}")
+    url = f"{cfg['url']}/proxy/vod/{ctype}/{content_uuid}"
+
+    rng = request.headers.get("range") or ""
+    # «bytes=0-» no es un seek: es un aparato (Despacho incluido) pidiendo la
+    # peli desde el principio; si además trae start/aindex/sindex/norm/oven,
+    # manda el horno
+    seek_rng = rng and not rng.startswith("bytes=0-")
+    if not seek_rng and (start or aindex >= 0 or sindex >= 0 or norm or oven):
+        return await _darrvod_ffmpeg(db, s, url, start, aindex, sindex,
+                                      vh, fmp4, ac, ab, venc)
+    hdrs = {"Authorization": f"Bearer {cfg.get('token', '')}"}
+    if rng:
+        hdrs["Range"] = rng
+
+    upstream = None
+    client = None
+    for attempt in (1, 2):
+        client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, read=None),
+                                   follow_redirects=True)
+        try:
+            upstream = await client.send(
+                client.build_request("GET", url, headers=hdrs), stream=True)
+        except httpx.HTTPError:
+            await client.aclose()
+            raise HTTPException(502, "Dispatcharr no respondió")
+        if upstream.status_code != 401:
+            break
+        await upstream.aclose()
+        await client.aclose()
+        upstream = client = None
+        if attempt == 2:
+            break
+        try:   # JWT caducado con el reproductor mirando: refrescar y reintentar
+            with Session(engine) as d:
+                src2 = d.get(Source, source_id)
+                new_cfg = json.loads(src2.config_json)
+                tok, new_cfg = await dispatcharr.refresh_token(new_cfg)
+                src2.config_json = json.dumps(new_cfg)
+                d.commit()
+            hdrs["Authorization"] = f"Bearer {tok}"
+        except Exception:
+            raise HTTPException(502, "no se pudo refrescar el token de Dispatcharr")
+    if upstream is None:
+        raise HTTPException(502, "Dispatcharr no respondió")
+    if upstream.status_code not in (200, 206):
+        code = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(502, f"Dispatcharr respondió {code}")
+
+    out = {"Accept-Ranges": "bytes",
+           "Content-Type": upstream.headers.get("content-type",
+                                                "video/x-matroska")}
+    for k, v in upstream.headers.items():
+        if k.lower() in ("content-length", "content-range"):
+            out[k] = v
+
+    async def body():
+        try:
+            async for chunk in upstream.aiter_bytes(1 << 16):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(body(), status_code=upstream.status_code,
+                             headers=out)
+
+
+@api.get("/darrvod/{source_id}/subs/{ctype}/{content_uuid}")
+async def darrvod_subs_cached(source_id: int, ctype: str, content_uuid: str,
+                              user: User = Depends(require_user),
+                              db: Session = Depends(get_session)):
+    """Qué pistas de VS de la copia están ya extraídas (la ficha las marca
+    con ✓ como con Plex). La sonda dice cuántas hay; aquí solo se mira disco."""
+    if ctype not in ("movie", "episode", "series"):
+        raise HTTPException(400, "tipo de VOD desconocido")
+    s = db.get(Source, source_id)
+    if not s or s.kind != "dispatcharr":
+        raise HTTPException(404, "fuente no encontrada")
+    pr = await darrvod.probe(db, s, ctype, content_uuid)
+    if not pr:
+        return {"cached": [], "partial": []}
+    return {"cached": [str(x.get("id")) for i, x in enumerate(pr["subs"])
+                       if darrvod.sub_cached(content_uuid, i)],
+            "partial": []}
+
+
+@api.post("/darrvod/{source_id}/subs/{ctype}/{content_uuid}/{sindex}")
+async def darrvod_subs_prepare(source_id: int, ctype: str, content_uuid: str,
+                               sindex: int, dur: int = 0,
+                               user: User = Depends(require_user),
+                               db: Session = Depends(get_session)):
+    """Arranca (o reanuda) la extracción de una pista de VS de una copia VOD.
+    Leer la pista exige demuxear la peli entera desde el proveedor (~4 min),
+    así que va en segundo plano y la ficha pregunta por el progreso, igual
+    que con los subtítulos de Plex."""
+    if ctype not in ("movie", "episode", "series"):
+        raise HTTPException(400, "tipo de VOD desconocido")
+    s = db.get(Source, source_id)
+    if not s or s.kind != "dispatcharr":
+        raise HTTPException(404, "fuente no encontrada")
+    url = f"{json.loads(s.config_json or '{}')['url']}/proxy/vod/{ctype}/{content_uuid}"
+    key = darrvod.start_extract(source_id, url, content_uuid, sindex, dur)
+    return {"job": key, "state": darrvod.sub_status(key)["state"]}
+
+
+@api.get("/darrvod/subs/status/{key}")
+def darrvod_subs_status(key: str, user: User = Depends(require_user)):
+    """Progreso de una extracción VOD: {state: running|ready|error, pct}."""
+    return darrvod.sub_status(key)
+
+
+@api.get("/darrvod/{source_id}/subs/{ctype}/{content_uuid}/{sindex}/vtt")
+async def darrvod_subs_vtt(source_id: int, ctype: str, content_uuid: str,
+                           sindex: int, user: User = Depends(require_user),
+                           db: Session = Depends(get_session)):
+    """El WebVTT ya extraído, para el <track> del navegador. 404 si aún se
+    está extrayendo: la ficha espera al estado 'ready' antes de colgarlo."""
+    if ctype not in ("movie", "episode", "series"):
+        raise HTTPException(400, "tipo de VOD desconocido")
+    s = db.get(Source, source_id)
+    if not s or s.kind != "dispatcharr":
+        raise HTTPException(404, "fuente no encontrada")
+    vtt = Path(config.CACHE_DIR) / f"darrvod-{content_uuid}-{sindex}.vtt"
+    if not (vtt.exists() and vtt.stat().st_size):
+        raise HTTPException(404, "subtítulo en preparación")
+    return FileResponse(vtt, media_type="text/vtt")

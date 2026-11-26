@@ -5,6 +5,8 @@ import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { langName } from '../lib/langs'
 import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { srcProviders } from '../lib/providers'
+import ProviderBadge from './ProviderBadge.vue'
 
 // Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
 // reproducción con elección de reproductor. Con la clave de TMDB sin configurar
@@ -53,6 +55,8 @@ const subItems = computed(() => [
 
 const match = computed(() => meta.value?.match || null)
 const parsed = computed(() => meta.value?.parsed || null)
+// chapa de origen: el tipo de fuente del fichero (local | nfs | cifs)
+const prov = computed(() => srcProviders().value[props.file?.srcId] || 'other')
 
 const fileName = computed(() =>
   (props.file?.name || '').replace(/\.[a-z0-9]{2,5}$/i, ''))
@@ -230,7 +234,8 @@ refreshPlayers()
 
         <div class="detail-info">
           <div v-if="showTitle" class="text-subtitle-2 show-line">{{ showTitle }}</div>
-          <div class="text-h5 detail-title">{{ title }}
+          <div class="text-h5 detail-title">
+            <ProviderBadge text :provider="prov" />{{ title }}
             <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
                     class="ml-2" prepend-icon="mdi-check-circle">
               {{ t('watch.watched') }}

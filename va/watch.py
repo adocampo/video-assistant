@@ -276,23 +276,36 @@ def bulk_apply(db: Session, user_id: int, entries: list[dict],
 
 
 async def tick() -> None:
-    """Una pasada: avanzar y persistir la posición estimada de las sesiones
-    externas vivas; cerrar las que el aparato ya dejó (swipe, final, apagón)."""
-    from . import playback
+    """Una pasada: autoremplar los directos que el aparato rechazó, y avanzar
+    y persistir la posición estimada de las sesiones externas vivas; cerrar
+    las que el aparato ya dejó (swipe, final, apagón)."""
+    from . import autoheal, playback
     if not (config.HA_URL and config.HA_TOKEN):
         return
+    with Session(engine) as db:
+        any_live = db.exec(select(PlaybackSession.id).where(
+            PlaybackSession.state == "playing")).first()
+    if not any_live:
+        return
+    try:
+        states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
+    except ha.HAError:
+        return
+    st = {e["entity_id"]: (e.get("state", ""), e.get("attributes") or {},
+                           e.get("last_updated") or "")
+          for e in states}
+    # primero el remedio: si el aparato rebotó el directo, mejor relanzarlo
+    # ya en este mismo latido que esperar al siguiente
+    try:
+        await autoheal.tick(st)
+    except Exception:          # noqa: BLE001 — el remedio nunca debe tumbar el reloj
+        log.exception("autoheal falló")
     with Session(engine) as db:
         live = db.exec(select(PlaybackSession).where(
             PlaybackSession.state == "playing",
             PlaybackSession.item_key != "")).all()
     if not live:
         return
-    try:
-        states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
-    except ha.HAError:
-        return
-    st = {e["entity_id"]: (e.get("state", ""), e.get("attributes") or {})
-          for e in states}
     now = utcnow()
     with Session(engine) as db:
         for s in live:
@@ -303,9 +316,9 @@ async def tick() -> None:
             sensor = cfg.get("state_sensor") or cfg.get("media_player_entity")
             if not sensor:
                 continue
-            state, attrs = st.get(sensor, ("", {}))
+            state, attrs = st.get(sensor, ("", {}, ""))[:2]
             if cfg.get("title_sensor"):
-                title = st.get(cfg["title_sensor"], ("", {}))[0] or s.title
+                title = st.get(cfg["title_sensor"], ("", {}, ""))[0] or s.title
             else:
                 title = attrs.get("media_title") or s.title
             pos = playback._estimate_pos(p.id, state, title)

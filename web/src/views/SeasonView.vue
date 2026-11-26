@@ -8,6 +8,8 @@ import { toolbarCrumb, crumbs } from '../lib/toolbar'
 import { plexKey, fileKey, watchOf, seenFor, progressPct, resumeAt, bulkWatch, markSeen, markUnseen } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import ProviderBadge from '../components/ProviderBadge.vue'
+import { libProviders } from '../lib/providers'
 
 // La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
 // de TMDB, y los episodios con su still, duración, fecha y sinopsis. Botón
@@ -33,6 +35,8 @@ function epPct(e) {
 const libId = computed(() => Number(route.params.libId))
 const showKey = computed(() => String(route.params.showKey))
 const seasonKey = computed(() => String(route.params.seasonKey))
+// chapa de origen de la ficha (mapa compartido de la SPA)
+const prov = computed(() => libProviders().value[libId.value] || 'other')
 
 const show = ref(null)
 const seasons = ref([])
@@ -234,7 +238,8 @@ async function toggleEp(e) {
           </div>
         </div>
         <div class="album-info">
-          <h1 class="album-title">{{ season.title }}</h1>
+          <h1 class="album-title">
+            <ProviderBadge text :provider="prov" />{{ season.title }}</h1>
           <div class="album-sub album-link" :title="show?.title"
                @click="router.push(`/series/${libId}/${showKey}`)">
             {{ show?.title }}

@@ -9,6 +9,8 @@ import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from 
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
 import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
+import { libProviders } from '../lib/providers'
+import ProviderBadge from './ProviderBadge.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -69,6 +71,18 @@ const subLang = ref('')
 const playMsg = ref('')
 const playing = ref(false)
 const audioLangs = () => [...new Set(audios().map((a) => a.languageTag).filter(Boolean))]
+// VOD de Dispatcharr: el audio se elige por PISTA (las copias X-Tream casi
+// nunca traen idioma); el valor viaja como id de flujo, igual que los subs
+const audioItems = () => {
+  if (head()._darr)
+    return audios().length > 1
+      ? audios().map((a, i) => ({
+          title: `${a.languageTag ? langName(a.languageTag) : t('play.audioN', { n: i + 1 })}`
+                 + ` · ${(a.codec || '').toUpperCase()}`,
+          value: String(a.index) }))
+      : []
+  return audioLangs().map((l) => ({ title: langName(l), value: l }))
+}
 
 const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
 let cancelPrep = false
@@ -81,11 +95,15 @@ const partialSubs = ref(new Set())
 const anySubCached = () => subs().some((s) => cachedSubs.value.has(String(s.id)))
 const anySubPartial = () => subs().some((s) => partialSubs.value.has(String(s.id)))
 
-async function loadCachedSubs(libId, ratingKey) {
+async function loadCachedSubs(libId, ratingKey, darr = null) {
   cachedSubs.value = new Set()
   partialSubs.value = new Set()
   try {
-    const r = await api.get(`/api/subs/cached/${libId}/${ratingKey}`)
+    // en VOD de Dispatcharr la caché de VS vive por uuid, no por librería Plex
+    const url = darr
+      ? `/api/darrvod/${darr.src}/subs/${darr.ctype}/${darr.uuid}`
+      : `/api/subs/cached/${libId}/${ratingKey}`
+    const r = await api.get(url)
     cachedSubs.value = new Set(r.cached)
     partialSubs.value = new Set(r.partial || [])
   } catch { /* si falla, sin indicador */ }
@@ -137,6 +155,42 @@ async function prepareSubs() {
   }
 }
 
+// --- VS de un VOD de Dispatcharr: hay que demuxear la pista desde el MKV
+// remoto (varios minutos la primera vez, cacheada para siempre después);
+// mismo baile de progreso que prepareSubs ===
+const darrSubPos = () => subs().findIndex((x) => String(x.id) === String(subLang.value))
+const darrVttUrl = (pos) => {
+  const it = head()
+  return `/api/darrvod/${it._darr.src}/subs/${it._darr.ctype}/${it._darr.uuid}/${pos}/vtt`
+}
+async function prepareDarrSubs() {
+  const it = head()
+  const pos = darrSubPos()
+  if (pos < 0) return false
+  const dur = Math.round((it.duration || 0) / 1000)
+  const r = await api.post(`/api/darrvod/${it._darr.src}/subs/${it._darr.ctype}`
+    + `/${it._darr.uuid}/${pos}?dur=${dur}`)
+  if (r.state === 'ready') return true
+  subPrep.value = 0
+  cancelPrep = false
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 2000))
+    if (cancelPrep) return false
+    let s
+    try {
+      s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
+    } catch { return true }   // VA reinició: adelante, el relay re-extrae si hace falta
+    subPrep.value = s.pct || 0
+    if (s.state === 'ready') {
+      // el ✓ de la pista aparece sin reabrir la ficha
+      const id = String(subs()[pos]?.id)
+      if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
+      return true
+    }
+    if (s.state === 'error') return false
+  }
+}
+
 // con grupo en la barra, el botón principal reproduce directo al primario (+N)
 const groupTarget = computed(() => {
   const { primary } = groupInfo()
@@ -152,6 +206,11 @@ const groupTarget = computed(() => {
 // --- visionado: reanudar y marcar --------------------------------------------
 function playTarget() {
   const it = head()
+  if (it._darr)
+    return { kind: 'darrvod', src_id: it._darr.src, ctype: it._darr.ctype,
+             uuid: it._darr.uuid, title: it.title,
+             lib_id: frame().libId, rating_key: it.ratingKey, // la barra ampliada pide la ficha por aquí
+             dur: Math.round((it.duration || 0) / 1000) }
   return it._fs
     ? { kind: 'file', src_id: it._fs.src, path: partPath.value || it._fs.path }
     : { kind: 'plex', lib_id: frame().libId, rating_key: it.ratingKey }
@@ -204,9 +263,18 @@ async function playOnPlayer(p, start = null) {
   savePrefs(watchKey.value, audioLang.value, subLang.value)
   try {
     let subsWarn = false
-    if (subLang.value && !(await prepareSubs())) subsWarn = true
-    // metadatos para la barra: título, línea secundaria, póster y fanart
     const it = head()
+    let subsVtt = ''
+    if (subLang.value && it._darr) {
+      // VOD de Dispatcharr: la pista se extrae del MKV remoto (la primera vez
+      // tarda: hay que demuxear la peli entera); lista ya, en el navegador
+      // viaja de lado como <track> y en aparatos externos el relay la quema
+      if (await prepareDarrSubs()) {
+        const pos = darrSubPos()
+        if (pos >= 0 && p.kind === 'browser') subsVtt = darrVttUrl(pos)
+      } else subsWarn = true
+    } else if (subLang.value && !(await prepareSubs())) subsWarn = true
+    // metadatos para la barra: título, línea secundaria, póster y fanart
     const meta = {
       title: it.title,
       subtitle: it.grandparentTitle
@@ -215,6 +283,7 @@ async function playOnPlayer(p, start = null) {
       thumb: imgUrl(frame().libId, it.thumb),
       art: imgUrl(frame().libId, it.art),
       watchKind: watchKind.value,
+      subsVtt,
     }
     const r = await playOn(p.id, playTarget(),
       audioLang.value, subLang.value, meta, resume)
@@ -243,7 +312,7 @@ async function frameForItem(libId, ratingKey) {
                                   { lang: locale.value })
     return { type: 'show', libId, item: d, seasons }
   }
-  loadCachedSubs(libId, ratingKey)
+  loadCachedSubs(libId, ratingKey, d._darr || null)
   return { type: 'item', libId, item: d }
 }
 
@@ -266,7 +335,7 @@ async function openTarget() {
     if (!prefsReady()) await loadPrefs()
     const pr = playPrefs.value[watchKey.value]
     if (pr) {
-      if (pr.audio && audioLangs().includes(pr.audio)) audioLang.value = pr.audio
+      if (pr.audio && audioItems().some((x) => x.value === pr.audio)) audioLang.value = pr.audio
       if (pr.sub && subTracks().some((x) => String(x.value) === String(pr.sub)))
         subLang.value = pr.sub
     }
@@ -311,6 +380,8 @@ const head = () => {
   if (!f) return {}
   return f.type === 'season' ? f.season : f.item
 }
+// chapa de origen de la ficha: la librería del ítem (mapa compartido de la SPA)
+const prov = computed(() => libProviders().value[frame()?.libId] || 'other')
 
 // modo página sobre un episodio: miga Series → serie → temporada, navegable
 // (la ruta /movie/… no dice de qué serie viene: la dice el propio episodio)
@@ -352,15 +423,18 @@ const selIsPgs = () => isPgs(subs().find((x) => String(x.id) === String(subLang.
 // solo en el título de la pista ("Spanish Forced", "Forzados"...): vale igual
 const subForced = (s) => s.forced || /forc|forz/i.test(s.title || '')
 const subTracks = () => {
-  const list = subs().filter((s) => subUsable(s) && s.languageTag)
+  // las pistas sin idioma (típico en copias X-Tream) también entran: sin ellas
+  // la lista enseñaría pistas que el selector no ofrece
+  const list = subs().filter((s) => subUsable(s))
   const perLang = {}
-  for (const s of list) perLang[s.languageTag] = (perLang[s.languageTag] || 0) + 1
+  for (const s of list) perLang[s.languageTag || ''] = (perLang[s.languageTag || ''] || 0) + 1
   const seen = {}
   return list.map((s) => {
-    let label = langName(s.languageTag)
-    if (perLang[s.languageTag] > 1) {
-      seen[s.languageTag] = (seen[s.languageTag] || 0) + 1
-      label += ` ${seen[s.languageTag]}`
+    const tag = s.languageTag || ''
+    let label = tag ? langName(tag) : t('play.subUnknown')
+    if (perLang[tag] > 1) {
+      seen[tag] = (seen[tag] || 0) + 1
+      label += ` ${seen[tag]}`
     }
     if (subForced(s)) label += ` ${t('play.subForced')}`
     if (isPgs(s)) label += ` ${t('play.subPgs')}`
@@ -427,7 +501,8 @@ function goGenre(g) {
 
         <!-- info -->
         <div class="detail-info">
-          <div class="text-h5 detail-title">{{ head().title }}
+          <div class="text-h5 detail-title">
+            <ProviderBadge text :provider="prov" />{{ head().title }}
             <!-- el estado de visionado, también a la vista en la ficha -->
             <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
                     class="ml-2" prepend-icon="mdi-check-circle">
@@ -454,6 +529,10 @@ function goGenre(g) {
             </v-chip>
           </div>
           <p v-if="head().summary" class="text-body-2 detail-summary">{{ head().summary }}</p>
+          <p v-if="head().Roles?.length" class="text-caption detail-cast">
+            {{ t('detail.cast') }}:
+            {{ head().Roles.slice(0, 7).map((r) => r.role ? `${r.tag} (${r.role})` : r.tag).join(', ') }}
+          </p>
 
           <!-- corregir match (TMDB) en ficheros locales -->
           <template v-if="canFix">
@@ -508,11 +587,11 @@ function goGenre(g) {
                         :label="t('play.part')" density="compact" variant="outlined"
                         hide-details class="play-select"
                         :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
-              <v-select v-if="audioLangs().length" v-model="audioLang"
+              <v-select v-if="audioItems().length" v-model="audioLang"
                         :label="t('play.audioTrack')" density="compact" variant="outlined"
                         hide-details class="play-select"
                         :items="[{ title: t('play.default'), value: '' },
-                                 ...audioLangs().map((l) => ({ title: langName(l), value: l }))]" />
+                                 ...audioItems()]" />
               <v-select v-if="subTracks().length" v-model="subLang"
                         :label="t('play.subTrack')" density="compact" variant="outlined"
                         hide-details class="play-select"
@@ -712,10 +791,18 @@ function goGenre(g) {
 .movie-page { position: relative; }
 .page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
 .page-art { position: absolute; inset: 0 0 auto; height: 55vh; overflow: hidden; }
-.page-art img { width: 100%; height: 100%; object-fit: cover; }
+/* el fanart manda pero no grita: la imagen baja de brillo y un doble degradado
+   (horizontal desde la izquierda, donde vive el texto, y vertical hacia el
+   cuerpo de la página) la funde con el fondo, al modo de Plex */
+.page-art img { width: 100%; height: 100%; object-fit: cover;
+  filter: brightness(.55) saturate(.95); }
 .page-art::after {
   content: ''; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(24, 24, 24, .25) 0%, rgba(24, 24, 24, .7) 55%, #181818 100%);
+  background:
+    linear-gradient(90deg, rgba(24, 24, 24, .92) 0%, rgba(24, 24, 24, .7) 45%,
+                    rgba(24, 24, 24, .3) 80%, rgba(24, 24, 24, .15) 100%),
+    linear-gradient(180deg, rgba(24, 24, 24, .5) 0%, rgba(24, 24, 24, .1) 40%,
+                    rgba(24, 24, 24, .8) 92%, #181818 100%);
 }
 .page-card .detail-head, .page-card .detail-body { position: relative; }
 /* miga interna de la ficha-página (episodio): Series › serie › temporada */
@@ -748,8 +835,9 @@ function goGenre(g) {
 .detail-title { font-weight: 600; line-height: 1.2; }
 .detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
+.detail-cast { margin-top: 10px; color: #a9a9a9; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.play-select { max-width: 130px; }
+.play-select { max-width: 170px; }
 /* compact + label flotante: el hueco de la etiqueta estira el campo; sin
    ella (como aquí) el bloque mide menos que el botón de al lado */
 .play-select :deep(.v-field) { min-height: 40px; }

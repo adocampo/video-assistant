@@ -8,6 +8,7 @@ import { toolbarCrumb, crumbs } from '../lib/toolbar'
 import { plexKey, seenFor, resumeAt, bulkWatch } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import ProviderBadge from '../components/ProviderBadge.vue'
 
 // La ficha de artista de MA, versión Serie: cabecera con fanart, metadatos y
 // géneros; temporadas (como los álbumes); series relacionadas (TMDB); y al
@@ -252,7 +253,8 @@ async function openRelated(r) {
             </div>
           </div>
           <div class="hero-info">
-            <h1 class="hero-title">{{ show.title }}</h1>
+            <h1 class="hero-title">
+              <ProviderBadge text :provider="libInfo?.source_kind || 'other'" />{{ show.title }}</h1>
             <div class="hero-meta">{{ metaLine }}</div>
             <div class="hero-actions">
               <v-btn color="primary" variant="flat" prepend-icon="mdi-play"

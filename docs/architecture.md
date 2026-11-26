@@ -97,6 +97,44 @@ cese. Límite `MAX_SESSIONS=4` (devuelve 502 «proxy saturado» al excederse).
 | `MAX_SESSIONS` | 4 | concurrencia |
 | `SUBCACHE` | /subcache | ruta de caché de subs |
 
+## Decisión de directo, auto-remedio y minas (por qué «antes se veía y ahora no»)
+
+La promesa: **cualquier vídeo se ve en cualquier aparato**. Los ajustes por
+reproductor (calidad, canales) afinan; nunca condicionan que se vea. Para
+cumplirla hay tres capas, y ninguna depende de ajustes por película:
+
+1. **Decisión de directo con contenedor, bit-depth y minas.** No basta con
+   que el aparato decodifique los códecs: tiene que saber DESMONTAR el
+   contenedor. Un Xvid+AC-3 dentro de un AVI pasaba el filtro de códecs del
+   Show (mpeg4 y ac3 están en su lista) y moría en el aparato con «invalid
+   data found when processing input» o «there is no video in it» — el
+   reproductor TECHO5 solo desmonta MP4/MKV/TS. Cada perfil declara ahora
+   `direct_containers` (y el navegador los suyos: Chrome tampoco desmonta
+   AVI); un contenedor desconocido o ausente de la lista NUNCA va en directo.
+   Igual para bit-depth: un h264 de 10 bits (high10) tampoco pasa. La ruta
+   normalizada es la base garantizada: **h264 + AAC + MPEG-TS** para aparatos
+   (`/files/?stream=va&fmt=ts` o `/transcode`), fMP4 para el navegador. Si
+   ffprobe no puede sondear el fichero (NFS caído, formato exótico), un
+   aparato externo tampoco juega a la ruleta: va normalizado.
+
+2. **Auto-remedio (`va/autoheal.py`).** Los heurísticos fallan; el red de
+   seguridad no. El Show deja en su `error_sensor` de HA el motivo del
+   rechazo; el latido de `watch` (20 s) mira las sesiones vivas y si una en
+   directo estrena error —o nunca llegó a reproducir y hay error— relanza la
+   MISMA sesión ya normalizada (`force_proxy` en Plex, `stream=va` en
+   ficheros, horno `venc=1` en VOD de Dispatcharr). El sensor de error es
+   pegajoso y repite texto: el disparo exige error fresco (`last_updated`
+   posterior al arranque) o que el aparato nunca entrara en juego, para no
+   relanzar vídeos que el usuario paró a mano. Una reparación por sesión:
+   si el remedio también falla, el error se ve y ya.
+
+3. **Minas aprendidas (`va/landmines.py`).** Cada fallo remediado apunta la
+   combinación (kind de aparato + contenedor[+códec]) en KV; la próxima vez
+   esa combinación nace directamente normalizada y el aparato no pasa por el
+   error ni una vez. Un contenedor entero solo se quema tras fallar dos
+   códecs distintos dentro de él (una peli HEVC en MKV no envenena todos los
+   MKV). Se borra quitando la clave `landmines` de la BD.
+
 ## Límites conocidos
 
 - **PGS no se quema** (subtítulos bitmap de Blu-ray): solo texto

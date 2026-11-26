@@ -236,6 +236,7 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
   // navegador pero viven en vivo: seek = reiniciar el stream en el punto
   // pedido (start= en el servidor). Los ficheros crudos se seekan nativos
   liveStream = via === 'proxy' || (via === 'file' && url.includes('stream='))
+    || (via === 'darrvod' && url.includes('oven=1'))   // VOD re-codificado
   webPlayer.seekable = liveStream && duration > 0
   // arranque reanudado: en vivo se corta en el servidor (la URL base queda
   // limpia para los seeks siguientes); en nativo, salto al tener metadatos
@@ -262,10 +263,28 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
   // webPlayer.playing lo fijará el evento 'play' del elemento
 }
 
+let subTrack = null
+export function setSubTrack(url) {
+  // WebVTT lateral para el <video>: las VS incrustadas en el MKV de un VOD
+  // de Dispatcharr Chrome las ignora; un <track> y asunto arreglado.
+  if (subTrack) { subTrack.remove(); subTrack = null }
+  if (!video || !url) return
+  subTrack = document.createElement('track')
+  subTrack.kind = 'subtitles'
+  subTrack.srclang = 'es'
+  subTrack.label = 'VA'
+  subTrack.default = true
+  video.appendChild(subTrack)
+  subTrack.src = url
+  const t = video.textTracks[video.textTracks.length - 1]
+  if (t) t.mode = 'showing'
+}
+
 export function stopWeb() {
   clearTimeout(seekT)
   destroyTs()
   stopCacheWatch()
+  setSubTrack('')
   if (video) { video.removeAttribute('src'); video.load() }
   startAt = 0
   pendingSeek = 0

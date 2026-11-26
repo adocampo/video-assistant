@@ -356,9 +356,11 @@ class FsLibIn(BaseModel):
     kind: str = "movie"     # movie | show
 
 
-def _fslib_json(l: Library) -> dict:
+def _fslib_json(l: Library, db: Session) -> dict:
+    src = db.get(Source, l.source_id) if l.source_id else None
     return {"id": l.id, "title": l.title, "kind": l.kind,
-            "path": l.source_key, "source_id": l.source_id}
+            "path": l.source_key, "source_id": l.source_id,
+            "source_kind": (src.kind if src else "other")}
 
 
 @router.get("/fs/{source_id}/libraries")
@@ -369,7 +371,7 @@ def fs_libraries(source_id: int, user: User = Depends(require_user),
         raise HTTPException(400, "solo fuentes de ficheros")
     libs = db.exec(select(Library).where(Library.source_id == source_id)
                    .order_by(col(Library.id))).all()
-    return [_fslib_json(l) for l in libs]
+    return [_fslib_json(l, db) for l in libs]
 
 
 @router.post("/fs/{source_id}/libraries")
@@ -399,7 +401,7 @@ def add_fs_library(source_id: int, payload: FsLibIn,
     db.refresh(lib)
     from .. import fslib
     fslib.invalidate(lib.id)
-    return _fslib_json(lib)
+    return _fslib_json(lib, db)
 
 
 @router.get("/fs/{source_id}/ls")

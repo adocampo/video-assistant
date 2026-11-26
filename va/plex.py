@@ -218,6 +218,71 @@ async def list_items(base: str, token: str, client_id: str, section_key: str,
     }
 
 
+async def inprogress_items(base: str, token: str, client_id: str,
+                           section_key: str, size: int = 50) -> list[dict]:
+    """Lo empezado y no terminado de una sección de PELIS (`filter=inprogress=1`):
+    es lo que Plex guarda de ver FUERA de VA (la app de la tele, el móvil), que
+    aquí no tiene fila en watch_states. Ojo: httpx con `params` reemplaza la
+    query de la URL, no la fusiona — el filter viaja dentro de params
+    (Plex decodifica el `inprogress%3D1` sin más). El viewOffset suele venir
+    a nivel de Metadata, pero no siempre: si no, se rebusca en Media→Part."""
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.get(f"{base}/library/sections/{section_key}/all",
+                        params={"filter": "inprogress=1",
+                                "includeDetails": "1"},
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        mc = r.json()["MediaContainer"]
+    out = []
+    for m in mc.get("Metadata", []):
+        it = _item(m)
+        if not it["viewOffset"] or not it["duration"]:
+            for md in m.get("Media", []):
+                it["duration"] = it["duration"] or md.get("duration")
+                for pt in md.get("Part", []):
+                    it["viewOffset"] = it["viewOffset"] or pt.get("viewOffset")
+        out.append(it)
+    return out
+
+
+async def inprogress_shows(base: str, token: str, client_id: str,
+                           section_key: str) -> list[dict]:
+    """Series empezadas y no terminadas de una sección TV. Ojo: en secciones
+    de series el `filter=inprogress=1` a pelo devuelve TEMPORADAS de todas
+    las series en curso (incluidas las terminadas: hay que mirar la serie
+    entera), y `sort=`/tamaño de contenedor se ignora — pedimos los shows
+    (`type=2`) y ordenamos por lastViewedAt en casa."""
+    async with httpx.AsyncClient(timeout=45) as c:
+        r = await c.get(f"{base}/library/sections/{section_key}/all",
+                        params={"type": "2", "filter": "inprogress=1"},
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        mc = r.json()["MediaContainer"]
+    return [_item(m) for m in mc.get("Metadata", [])]
+
+
+async def show_episodes(base: str, token: str, client_id: str,
+                        show_key: str) -> list[dict]:
+    """Todos los episodios de una serie (allLeaves) con viewOffset y duración
+    rebuscados en Media→Part: es lo que necesita `watch` para elegir el
+    siguiente por ver, sin otro viaje."""
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.get(f"{base}/library/metadata/{show_key}/allLeaves",
+                        headers=headers(client_id, token))
+        r.raise_for_status()
+        mc = r.json()["MediaContainer"]
+    out = []
+    for m in mc.get("Metadata", []):
+        it = _item(m)
+        if not it["viewOffset"] or not it["duration"]:
+            for md in m.get("Media", []):
+                it["duration"] = it["duration"] or md.get("duration")
+                for pt in md.get("Part", []):
+                    it["viewOffset"] = it["viewOffset"] or pt.get("viewOffset")
+        out.append(it)
+    return out
+
+
 async def get_item(base: str, token: str, client_id: str, rating_key: str) -> dict:
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.get(f"{base}/library/metadata/{rating_key}",

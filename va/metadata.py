@@ -142,24 +142,33 @@ def _img(p: str, size: str) -> str:
     return f"{TMDB_IMG}/{size}{p}" if p else ""
 
 
+def _cast(d: dict) -> list:
+    """Reparto (los 12 con más pantalla) desde un detalle con credits
+    añadido vía append_to_response."""
+    return [{"name": c.get("name"), "role": c.get("character") or ""}
+            for c in ((d.get("credits") or {}).get("cast") or [])[:12]]
+
+
 def _movie_detail(id_: int, lang: str = "en") -> dict:
-    d = _tmdb(f"/movie/{id_}", {}, lang)
+    d = _tmdb(f"/movie/{id_}", {"append_to_response": "credits"}, lang)
     return {"type": "movie", "tmdb_id": id_, "title": d.get("title"),
             "year": (d.get("release_date") or "")[:4] or None,
             "genres": [g["name"] for g in (d.get("genres") or [])],
             "overview": d.get("overview") or "",
             "rating": d.get("vote_average"),
+            "cast": _cast(d),
             "poster": _img(d.get("poster_path"), "w500"),
             "backdrop": _img(d.get("backdrop_path"), "w1280")}
 
 
 def _tv_detail(id_: int, season=None, episode=None, lang: str = "en") -> dict:
-    d = _tmdb(f"/tv/{id_}", {}, lang)
+    d = _tmdb(f"/tv/{id_}", {"append_to_response": "credits"}, lang)
     out = {"type": "tv", "tmdb_id": id_, "title": d.get("name"),
            "year": (d.get("first_air_date") or "")[:4] or None,
            "genres": [g["name"] for g in (d.get("genres") or [])],
            "overview": d.get("overview") or "",
            "rating": d.get("vote_average"),
+           "cast": _cast(d),
            "poster": _img(d.get("poster_path"), "w500"),
            "backdrop": _img(d.get("backdrop_path"), "w1280")}
     if season is not None and episode is not None:
@@ -257,8 +266,22 @@ def _convincing(x: dict, p: dict) -> bool:
     return True
 
 
-def _lookup_fresh(p: dict, lang: str = "en") -> dict:
-    """TMDB en frío: primera pista razonable de la búsqueda."""
+def _tv_lookup(p: dict, lang: str) -> dict:
+    """Búsqueda directa en la parte de TV (series y miniseries)."""
+    tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
+    good = [x for x in tv
+            if max(_similar(p["title"], x.get("name") or ""),
+                   _similar(p["title"], x.get("original_name") or "")) >= 0.6]
+    if good:
+        best = max(good, key=lambda x: (_score(x, p["year"]),
+                                        x.get("popularity") or 0.0))
+        return {"match": _tv_detail(best["id"], lang=lang)}
+    return {"match": None}
+
+
+def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
+    """TMDB en frío: primera pista razonable de la búsqueda. `kind` ('movie'
+    o 'tv') estrecha el tiro cuando ya sabemos qué es (catálogo VOD)."""
     if p["season"] is not None:
         for q in _tv_candidates(p):
             res = (_tmdb("/search/tv", {"query": q}, lang) or {}).get("results") or []
@@ -268,6 +291,8 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
         return {"match": None}
     if not p["title"]:
         return {"match": None}
+    if kind == "tv":
+        return _tv_lookup(p, lang)
     # tandas de consulta: con el año del nombre, sin él (a veces es el de
     # emisión en el país), y pegadas por si el camelCase partió un título que
     # TMDB conoce junto («Hog Father» → «Hogfather»)
@@ -342,17 +367,11 @@ def _lookup_fresh(p: dict, lang: str = "en") -> dict:
                     return {"match": _movie_detail(best["id"], lang)}
             res = []
     # miniseries y especiales viven en la parte de TV (Going Postal…):
-    # sin esto se quedan sin póster aunque TMDB los tenga
-    tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
-    good = [x for x in tv
-            if max(_similar(p["title"], x.get("name") or ""),
-                   _similar(p["title"], x.get("original_name") or "")) >= 0.6]
-    if good:
-        best = max(good, key=lambda x: (_score(x, p["year"]),
-                                        x.get("popularity") or 0.0))
-        return {"match": _tv_detail(best["id"], lang=lang)}
-    # nada convincente: mejor sin póster que con el póster de otra
-    return {"match": None}
+    # sin esto se quedan sin póster aunque TMDB los tenga. Si ya sabíamos
+    # que era peli, no se intenta: homónimas de TV roban pósters
+    if kind == "movie":
+        return {"match": None}
+    return _tv_lookup(p, lang)
 
 
 def tmdb_configured() -> bool:
@@ -462,12 +481,14 @@ def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
     return out
 
 
-def lookup(db, path: str, key: str = "", lang: str = "en") -> dict:
+def lookup(db, path: str, key: str = "", lang: str = "en",
+           kind: str | None = None) -> dict:
     """{match: {...} | None} para la ruta; cacheado por ruta e idioma (la
     ficha en castellano no vale si mañana cambias la interfaz a inglés). El
     negativo también se cachea: si manana cae en TMDB otra vez, no lo
     machacamos. `key` permite cualificar la caché (src:4:peli.mkv) cuando la
-    ruta sola es ambigua."""
+    ruta sola es ambigua. `kind` ('movie'|'tv') estrecha la búsqueda cuando
+    el catálogo ya dice qué es."""
     if not (settings.current().get("tmdbApiKey") or ""):
         return {"match": None, "configured": False}
     lang = _lang_chain(lang)
@@ -489,7 +510,7 @@ def lookup(db, path: str, key: str = "", lang: str = "en") -> dict:
         except ValueError:
             pass
     try:
-        out = _lookup_fresh(parse_name(path), lang)
+        out = _lookup_fresh(parse_name(path), lang, kind)
     except Exception:
         return {"match": None}       # caída de TMDB: no cacheamos el error
     out["parsed"] = parse_name(path)

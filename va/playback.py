@@ -19,27 +19,34 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
-from . import config, dispatcharr, ha, players, plex, remuxcache, settings, watch
+from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch
 from .db import Library, PlaybackSession, Player, Source, utcnow
 
 # códecs que el navegador digiere nativamente (Chrome/Chromium de escritorio)
 BROWSER_SAFE_VIDEO = {"h264", "vp8", "vp9", "av1"}
 BROWSER_SAFE_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac", "alac",
                       "ac3", "eac3"}
+# …pero dentro de un MKV crudo el demuxer de Chrome ignora AC-3/E-AC3 (los
+# digiere en MP4/TS): una copia VOD con esas pistas en su MKV sale muda por
+# muy "seguro" que parezca el códec. Para el directo de VOD manda esta lista.
+MKV_BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 
 
 def probe_av(path) -> dict:
-    """Códecs + duración del fichero con ffprobe:
-    {video: str|None, audio: [str], width: int, duration: float}. Si ffprobe
-    falla devolvemos {} y asumimos directo (mejor que bloquear)."""
+    """Códecs + contenedor + duración del fichero con ffprobe:
+    {video: str|None, audio: [str], width: int, duration: float,
+     container: str, pix_fmt: str}. Si ffprobe falla devolvemos {} y asumimos
+     directo (mejor que bloquear)."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width:format=duration", "-of", "json", str(path)],
+             "stream=codec_type,codec_name,width,pix_fmt:format=format_name,duration",
+             "-of", "json", str(path)],
             capture_output=True, text=True, timeout=15)
         data = json.loads(r.stdout or "{}")
     except Exception:
         return {}
+    from .players import norm_container
     streams = data.get("streams", [])
     vstream = next((s for s in streams if s.get("codec_type") == "video"), {})
     auds = [s.get("codec_name") for s in streams if s.get("codec_type") == "audio"]
@@ -48,7 +55,9 @@ def probe_av(path) -> dict:
     except ValueError:
         dur = 0.0
     return {"video": vstream.get("codec_name"), "audio": [a for a in auds if a],
-            "width": vstream.get("width") or 0, "duration": dur}
+            "width": vstream.get("width") or 0, "duration": dur,
+            "container": norm_container(data.get("format", {}).get("format_name") or ""),
+            "pix_fmt": vstream.get("pix_fmt") or ""}
 
 
 def va_base(request=None) -> str:
@@ -120,7 +129,12 @@ async def _resolve_plex(db: Session, request, target: dict,
                           streams[0] if streams else None)
         acodec = (chosen or {}).get("codec")
         dur = (d.get("duration") or 0) / 1000
-        if vcodec in safe_v and (acodec is None or acodec in safe_a):
+        # el contenedor también manda: un h264 dentro de un AVI no lo desmonta
+        # Chrome de forma nativa (el remux a fMP4 sí lo digiere)
+        cont = players.norm_container(part.get("container") or "")
+        cont_ok = players.container_ok(player, cont) and \
+            not landmines.hit(player.kind, cont, vcodec or "")
+        if cont_ok and vcodec in safe_v and (acodec is None or acodec in safe_a):
             # directo puro: Plex selecciona la pista con audioStreamID
             url = src
             if chosen and chosen.get("id"):
@@ -174,7 +188,8 @@ async def _resolve_plex(db: Session, request, target: dict,
 
 async def _resolve_file(db: Session, request, target: dict, player: Player,
                         audio: str = "", subs: str = "",
-                        caps: dict | None = None) -> dict:
+                        caps: dict | None = None,
+                        force_norm: bool = False) -> dict:
     src = db.get(Source, int(target["src_id"]))
     if not src or src.kind not in ("local", "nfs", "cifs"):
         raise HTTPException(404, "fuente no encontrada")
@@ -248,28 +263,46 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             r["subsPending"] = True  # aún sin extraer: esta vez irán sin
         return r
     # externo (Show y compañía): si el perfil no digiere los códecs del
-    # fichero, normalizamos por /files/ — el mismo criterio que el proxy con
-    # Plex, pero sin proxy: va re-codifica vídeo a h264, aa solo el audio.
-    # En TS siempre: el fMP4 fragmentado no lo traga todo el hardware tonto
-    if player.kind != "browser" and av:
+    # fichero, o el contenedor no está en lo que el aparato sabe desmontar,
+    # normalizamos por /files/ — el mismo criterio que el proxy con Plex, pero
+    # sin proxy: va re-codifica vídeo a h264, aa solo el audio.
+    # En TS siempre: el fMP4 fragmentado no lo traga todo el hardware tonto.
+    # Sin sonda (ffprobe murió: NFS tosiendo, contenedor exótico) no se juega
+    # el directo: la base garantizada h264+AAC+TS es lo único que va siempre.
+    if player.kind != "browser":
         prof = players.profile_of(player)
-        v_bad = bool(av.get("video")) and \
-            av["video"] not in (prof.get("direct_video") or [])
-        a_bad = any(a not in (prof.get("direct_audio") or [])
-                    for a in av.get("audio", []))
-        wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
-        if v_bad or wide or a_bad:
-            mode = "va" if (v_bad or wide) else "aa"
-            url += f"?stream={mode}&fmt=ts"
-            return {"url": url, "title": title, "via": "file", "duration": dur}
-    # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…)
-    # pedimos al endpoint un stream normalizado (vídeo copiado o re-codificado)
+        if not av:
+            mode = "va"
+        else:
+            cont = av.get("container") or ""
+            c_bad = (not players.container_ok(player, cont)
+                     or landmines.hit(player.kind, cont, av.get("video") or ""))
+            v_bad = bool(av.get("video")) and \
+                av["video"] not in (prof.get("direct_video") or [])
+            deep = bool(av.get("pix_fmt")) and av["pix_fmt"] not in players.SAFE_PIXFMTS
+            a_bad = any(a not in (prof.get("direct_audio") or [])
+                        for a in av.get("audio", []))
+            wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
+            if not force_norm and not (v_bad or deep or c_bad or a_bad or wide):
+                return {"url": url, "title": title, "via": "file", "duration": dur}
+            # va = base garantizada (h264+AAC+TS); aa basta si lo único que
+            # falla es el audio (el vídeo copiado ya es seguro para el aparato)
+            mode = "aa" if (a_bad and not (v_bad or deep or c_bad or wide
+                                           or force_norm)) else "va"
+        url += f"?stream={mode}&fmt=ts"
+        return {"url": url, "title": title, "via": "file", "duration": dur}
+    # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…) o el
+    # contenedor no está entre los demuxers nativos (AVI, FLV…), pedimos al
+    # endpoint un stream normalizado (vídeo copiado o re-codificado)
     if player.kind == "browser" and av:
         safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
         safe_a = set((caps or {}).get("audio") or []) or BROWSER_SAFE_AUDIO
         v_bad = bool(av.get("video")) and av["video"] not in safe_v
         a_bad = any(a not in safe_a for a in av.get("audio", []))
-        mode = "va" if v_bad else ("aa" if a_bad else "")
+        cont = av.get("container") or ""
+        c_bad = (not players.container_ok(player, cont)
+                 or landmines.hit(player.kind, cont, av.get("video") or ""))
+        mode = "va" if (v_bad or force_norm) else ("aa" if (a_bad or c_bad) else "")
         if mode:
             url += f"?stream={mode}"
             return {"url": url, "title": title, "via": "file", "duration": dur,
@@ -315,18 +348,130 @@ async def _resolve_darr(db: Session, request, target: dict,
     return {"url": url, "title": ch["name"], "via": "darr"}
 
 
+async def _resolve_darr_vod(db: Session, request, target: dict,
+                            player: Player, audio: str = "",
+                            subs: str = "", force_norm: bool = False) -> dict:
+    """VOD de Dispatcharr: relay por VA (su proxy pide un JWT que caduca y el
+    reproductor solo debe ver nuestra URL de LAN). Direct play por defecto
+    (el MKV del proveedor tal cual); el relay mete el horno ffmpeg cuando
+    hace falta: seek de aparatos sin Range, pista de audio elegida, o audio
+    que el navegador no decodifica (E-AC3/DTS)."""
+    src = db.get(Source, int(target["src_id"]))
+    if not src or src.kind != "dispatcharr":
+        raise HTTPException(404, "fuente dispatcharr no encontrada")
+    ctype = target.get("ctype") or "movie"
+    if ctype not in ("movie", "episode", "series"):
+        raise HTTPException(400, "tipo de VOD desconocido")
+    url = (f"{stream_base(player, request)}/play/darrvod/{src.id}/"
+           f"{ctype}/{target['uuid']}")
+    pr = None
+    if ctype in ("movie", "episode"):
+        try:
+            pr = await darrvod.probe(db, src, ctype, target["uuid"])
+        except Exception:          # noqa: BLE001 — sin sonda: directo y rezo
+            pr = None
+    q = []
+    dur = int(target.get("dur") or 0) or (pr or {}).get("duration_s", 0)
+    if dur:
+        q.append(f"dur={dur}")
+    oven = False
+    apos = None
+    if audio and pr:
+        # la ficha manda índice de pista (darr) o idioma (Plex); ffmpeg mapa
+        # por posición. Si la pista elegida es la por defecto no hace falta
+        # el horno: el directo ya reproduce esa
+        apos = next((i for i, a in enumerate(pr["audio"])
+                     if str(a.get("index")) == str(audio)
+                     or a.get("languageTag") == audio), None)
+        if apos is not None and not pr["audio"][apos].get("default"):
+            q.append(f"aindex={apos}")
+            oven = True
+    if subs and pr and player.kind != "browser":
+        # en el navegador el subtítulo viaja de lado (<track> VTT, lo prepara
+        # la ficha); el aparato tonto lo recibe quemado: posición de pista +
+        # escala de normalización, porque quemar obliga a re-codificar el vídeo.
+        # La ficha manda el id de pista (como en Plex); se acepta también el
+        # idioma por si acaso
+        pos = next((i for i, x in enumerate(pr["subs"])
+                    if str(x.get("id")) == str(subs)
+                    or x.get("languageTag") == subs), None)
+        if pos is not None:
+            q.append(f"sindex={pos}")
+            q.append(f"vh={players.darr_norm_of(player).get('vh') or 540}")
+            oven = True
+    # vídeo que el aparato no decodifica (HEVC en el Show, VP9 en un media_player
+    # conservador…) o mina aprendida: horno seguro a h264 con la altura del
+    # perfil. Sin sonda no se decide: directo y rezo (autoheal recogerá el cuerpo)
+    if pr:
+        vinfo = pr.get("video") or {}
+        vcodec = vinfo.get("codec") or ""
+        prof = players.profile_of(player)
+        bad_v = bool(vcodec) and vcodec not in (prof.get("direct_video") or [])
+        deep = bool(vinfo.get("pix_fmt")) and \
+            vinfo["pix_fmt"] not in players.SAFE_PIXFMTS
+        mine = bool(vcodec) and landmines.hit(player.kind, "mkv", vcodec)
+        if bad_v or deep or mine or force_norm:
+            oven = True
+            q.append("venc=1")
+            if not any(x.startswith("vh=") for x in q):
+                vh = players.darr_norm_of(player).get("vh")
+                if vh:
+                    q.append(f"vh={vh}")
+    # la pista que va a sonar de verdad: la elegida, si no la por defecto,
+    # y si no la primera
+    eff = None
+    if pr and pr["audio"]:
+        eff = pr["audio"][apos] if apos is not None else \
+            next((a for a in pr["audio"] if a.get("default")), pr["audio"][0])
+    if player.kind == "browser" and eff and eff.get("codec") not in MKV_BROWSER_AUDIO:
+        q.append("norm=1")         # E-AC3/DTS (y AC-3 en MKV): horno o silencio
+        oven = True
+    if oven:
+        # el horno cambia el contenedor: el navegador recibe fMP4 y busca
+        # re-lanzando con start= (webplayer lo sabe por este marcador)
+        q.append("oven=1")
+        if player.kind == "browser":
+            q.append("fmp4=1")
+        # canales de audio: cada reproductor declara su tope en darr_norm
+        # (ac: 0 = tal cual). Solo se recorta si la fuente lo pasa, y el
+        # bitrate escala con los canales finales (ab es la base estéreo)
+        norm = players.darr_norm_of(player)
+        cap = int(norm.get("ac") or 0)
+        src_ch = int((eff or {}).get("channels") or 0)
+        eff_ch = min(cap, src_ch) if cap and src_ch else (src_ch or cap)
+        if cap and src_ch and eff_ch < src_ch:
+            q.append(f"ac={eff_ch}")
+        try:
+            base = int(str(norm.get("ab") or "192k").lower().rstrip("k"))
+        except ValueError:
+            base = 192
+        q.append(f"ab={base * max(1, -(-eff_ch // 2))}k")
+    if q:
+        url += "?" + "&".join(q)
+    # la sesión guarda esta duración: sin ella la barra del aparato no pinta
+    # el slider de seek (y el «quedan» del reanudar sale mudo)
+    return {"url": url, "title": target.get("title") or "VOD",
+            "via": "darrvod", "duration": dur}
+
+
 async def resolve(db: Session, request, target: dict, player: Player,
                   audio: str = "", subs: str = "",
                   caps: dict | None = None, force_proxy: bool = False) -> dict:
+    """URL jugable para un target en un reproductor. `force_proxy` es lo que
+    usa autoheal tras un fallo en directo: saltarse el directo y resolver ya
+    normalizado (proxy en Plex, stream=va en ficheros, horno en VOD)."""
     kind = target.get("kind")
     if kind == "plex":
         return await _resolve_plex(db, request, target, player, audio, subs,
                                    caps, force_proxy)
     if kind == "file":
         return await _resolve_file(db, request, target, player, audio, subs,
-                                   caps)
+                                   caps, force_norm=force_proxy)
     if kind == "darr":
         return await _resolve_darr(db, request, target, player)
+    if kind == "darrvod":
+        return await _resolve_darr_vod(db, request, target, player, audio,
+                                       subs, force_norm=force_proxy)
     raise HTTPException(400, f"target desconocido: {kind}")
 
 
@@ -352,6 +497,27 @@ def _raise_unsupported(err, verb: str):
     raise HTTPException(502, f"HA no pudo {verb}: {err}")
 
 
+async def _alive_check(label: str, *entities: str) -> None:
+    """¿Viven estas entities de HA? HA SE COME EN SILENCIO un play_media (o un
+    pause/volume) sobre una entity unavailable: sin esta comprobación el
+    usuario ve «todo OK» y el aparato ni se entera (nos pasó con el Panel: la
+    entity DLNA del Music Assistant llevaba días caída y VA fingía reproducir).
+    Con HA inaccesible no bloqueamos: el fallo real ya saldrá de la llamada."""
+    ents = [e for e in entities if e]
+    if not ents or not (config.HA_URL and config.HA_TOKEN):
+        return
+    try:
+        states = {e["entity_id"]: e.get("state", "")
+                  for e in await ha.get_states(config.HA_URL, config.HA_TOKEN)}
+    except ha.HAError:
+        return
+    dead = [e for e in ents if states.get(e) == "unavailable"]
+    if dead:
+        raise HTTPException(409, f"{label} está caído en Home Assistant "
+                            f"({', '.join(dead)}): revisa su integración o "
+                            "arranca el aparato antes de reproducir.")
+
+
 async def _launch_on_ha(m: Player, url: str, title: str) -> None:
     """Lanzar la reproducción en un reproductor externo vía HA.
 
@@ -359,6 +525,7 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
     TECHO5, reciben url+title) o media_player.play_media (genéricos)."""
     cfg = players.config_of(m)
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
+        await _alive_check(m.name, cfg["media_player_entity"])
         await ha.call_service(
             config.HA_URL, config.HA_TOKEN, "media_player", "play_media",
             {"entity_id": cfg["media_player_entity"],
@@ -366,6 +533,7 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
              "media_content_type": "video/mp4",
              "metadata": {"title": title}})
         return
+    await _alive_check(m.name, cfg.get("state_sensor") or "")
     domain, service = _split_service(cfg.get("play_service", ""))
     await ha.call_service(config.HA_URL, config.HA_TOKEN, domain, service,
                           {"url": url, "title": title})
@@ -606,6 +774,10 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
         raise HTTPException(400, f"{player.name} no soporta {verb}")
     if not (config.HA_URL and config.HA_TOKEN):
         raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    await _alive_check(player.name,
+                       *[players.config_of(m).get("media_player_entity")
+                         or players.config_of(m).get("state_sensor") or ""
+                         for m in targets])
 
     async def one(m: Player):
         cfg = players.config_of(m)
@@ -654,6 +826,7 @@ async def set_volume(db: Session, player_id: int, level: float,
         raise HTTPException(400, f"{player.name} no tiene entity de volumen")
     if not (config.HA_URL and config.HA_TOKEN):
         raise HTTPException(503, "falta VA_HA_URL/VA_HA_TOKEN para controlar reproductores")
+    await _alive_check(player.name, *[e for _, e in targets])
     level = min(max(float(level), 0.0), 1.0)
 
     async def one(ent: str):
@@ -767,10 +940,13 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
     if not s:
         raise HTTPException(400, "nada en reproducción")
     url = s.stream_url or ""
-    if "/play/darr" in url:
-        raise HTTPException(400, "la TV en directo no se puede buscar")
     downgraded = False
-    if "/transcode" in url:
+    if "/play/darrvod" in url:
+        # VOD de Dispatcharr: el relay hace el corte por su cuenta (-ss exacto)
+        new_url = _with_start(url, position)
+    elif "/play/darr" in url:
+        raise HTTPException(400, "la TV en directo no se puede buscar")
+    elif "/transcode" in url:
         new_url = _with_start(url, position)
     elif "/files/" in url:
         # fichero (local/NFS/CIFS): el corte lo pone el endpoint con -ss al
@@ -804,9 +980,6 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
     db.add(s)
     db.commit()
     prime_pos(m.id, s.title, position)
-    s.position_s = position
-    db.add(s)
-    db.commit()
     return downgraded
 
 

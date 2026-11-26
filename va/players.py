@@ -19,22 +19,31 @@ from .db import Player
 # traga los ~5 Mbps de un 1080p TDT y el audio renquea. ab: bitrate de
 # audio AAC. Cada reproductor puede sobreescribir esto (config_json) desde
 # la UI; los valores del perfil son solo el default del kind.
+#
+# direct_containers: contenedores que el aparato sabe DESMONTAR tal cual. No
+# basta con que el aparato decodifique los códecs: un Xvid dentro de un AVI le
+# da «invalid data» al Show aunque mpeg4 esté en su lista de vídeo directo —
+# el demuxer del trasto solo conoce MP4/MKV/TS/HLS. Sin esta comprobación,
+# cualquier contenedor raro (avi, wmv, flv, ogm…) pasa el filtro de códecs y
+# muere en el aparato. Vacío = nada en directo (genérico y grupos).
 PROFILES: dict[str, dict] = {
     "techo5": {
         "label": "TECHO5 Show",
         "direct_video": ["h264", "msmpeg4v3", "mpeg4", "mpeg2video"],
         "direct_audio": ["aac", "mp3", "ac3", "eac3"],
+        "direct_containers": ["mp4", "mov", "m4v", "mkv", "ts"],
         "max_width": 1920,
         "maxh": 720,          # el proxy escala a esta altura si hace falta
-        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k", "ac": 2},
     },
     "generic": {
         "label": "Genérico",
         "direct_video": [],   # todo por proxy
         "direct_audio": [],
+        "direct_containers": [],
         "max_width": 0,
         "maxh": 720,
-        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k", "ac": 2},
     },
     # la propia SPA: <video> nativo si encaja; si no, TS del proxy vía mpegts.js
     "browser": {
@@ -43,9 +52,12 @@ PROFILES: dict[str, dict] = {
         # ac3/eac3 los decodifica Chrome en escritorio (probado con ficheros DD)
         "direct_audio": ["aac", "mp3", "opus", "vorbis", "flac", "alac",
                          "ac3", "eac3"],
+        # demuxers nativos de Chrome/Chromium (el mkv lo traga con códecs
+        # web-native dentro; el ts NO: ese va por mpegts.js, nunca crudo)
+        "direct_containers": ["mp4", "mov", "m4v", "mkv", "webm"],
         "max_width": 3840,
         "maxh": 1080,
-        "darr_norm": {"vh": 0, "ab": "160k"},
+        "darr_norm": {"vh": 0, "ab": "160k", "ac": 0},
     },
     # media_player genérico de HA (descubierto): se le manda la URL con
     # media_player.play_media. Perfil conservador: solo h264+aac directo,
@@ -54,9 +66,10 @@ PROFILES: dict[str, dict] = {
         "label": "Home Assistant",
         "direct_video": ["h264"],
         "direct_audio": ["aac", "mp3"],
+        "direct_containers": ["mp4", "mov", "m4v", "mkv"],
         "max_width": 1920,
         "maxh": 720,
-        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k"},
+        "darr_norm": {"vh": 540, "vb": "2200k", "vmr": "2600k", "ab": "160k", "ac": 2},
     },
     # grupo de pantallas: no reproduce por sí mismo, hace de abanico hacia
     # sus miembros (cada uno resuelve con SU perfil)
@@ -64,11 +77,46 @@ PROFILES: dict[str, dict] = {
         "label": "Grupo",
         "direct_video": [],
         "direct_audio": [],
+        "direct_containers": [],
         "max_width": 0,
         "maxh": 720,
-        "darr_norm": {"vh": 540, "ab": "160k"},
+        "darr_norm": {"vh": 540, "ab": "160k", "ac": 2},
     },
 }
+
+# pix_fmts de 8 bits 4:2:0: lo único que decodifica cualquier hardware tonto.
+# Un h264 high10 (10 bits) pasa el filtro de códec y sale negro o a tirones.
+SAFE_PIXFMTS = {"yuv420p", "yuvj420p"}
+
+
+def norm_container(fmt: str) -> str:
+    """El nombre de contenedor canónico, sea de ffprobe («matroska,webm»,
+    «mov,mp4,m4a,3gp,3g2,mj2», «mpegts») o de Plex («mkv», «mp4», «avi»).
+    '' si no lo reconocemos: desconocido nunca va en directo."""
+    f = (fmt or "").strip().lower()
+    if not f or f in ("hls", "applehttp"):
+        return ""          # vacío o «el contenedor real es el de detrás»
+    if "matroska" in f or f == "mkv":
+        return "mkv"
+    if f == "webm":
+        return "webm"
+    if f in ("mov", "m4v"):
+        return f
+    if f == "mp4" or f.startswith("mov,mp4"):
+        return "mp4"
+    if f in ("ts", "mpegts", "tsv"):
+        return "ts"
+    return f               # avi, wmv, flv, m2ts…: tal cual, y fuera de listas
+
+
+def container_ok(p: Player, container: str) -> bool:
+    """¿El aparato desmonta este contenedor tal cual? Desconocido = no."""
+    prof = profile_of(p)
+    allowed = prof.get("direct_containers")
+    if allowed is None:      # perfiles viejos sin la clave: no bloquear
+        return True
+    c = norm_container(container)
+    return bool(c) and c in allowed
 
 # El Show del despacho: acciones ESPHome + sensores de estado (docs/ha-integration.md)
 BUILTIN_PLAYERS = [
@@ -108,6 +156,16 @@ def seed_builtin(db: Session) -> None:
             if changed:
                 exists.config_json = json.dumps(cfg)
                 db.add(exists)
+    # profile_json es solo la caché del perfil del kind (los overrides del
+    # usuario viven en config_json): si el perfil evoluciona, se sincroniza
+    # a TODOS los reproductores, builtin o creados a mano
+    for p in db.exec(select(Player)).all():
+        prof = PROFILES.get(p.kind)
+        if prof:
+            pj = json.dumps(prof)
+            if p.profile_json != pj:
+                p.profile_json = pj
+                db.add(p)
     db.commit()
 
 
@@ -149,12 +207,37 @@ def clean_darr_norm(raw: dict) -> dict:
             if not re.fullmatch(r"\d{1,6}k?", val):
                 raise ValueError(f"{key} ha de ser tipo 2200k")
             out[key] = val
+    ac = raw.get("ac")
+    if ac not in (None, ""):
+        try:
+            ac = int(ac)
+        except (TypeError, ValueError):
+            raise ValueError("ac debe ser un número")
+        if ac not in (0, 1, 2, 6, 8):
+            raise ValueError("ac ha de ser 0 (original), 1, 2, 6 u 8")
+        out["ac"] = ac
     return out
 
 
 def can_direct_play(p: Player, media: dict) -> bool:
-    """¿El reproductor traga este Media tal cual? (decisión a lo script HA)"""
+    """¿El reproductor traga este Media tal cual? (decisión a lo script HA,
+    más lo que el script no miraba y mordimos: contenedor, bit-depth y minas
+    aprendidas). Un códec en la lista no basta: si el demuxer del aparato no
+    conoce el contenedor, el directo muere en el aparato con «invalid data»."""
+    from . import landmines
     prof = profile_of(p)
+    part = (media.get("parts") or [{}])[0]
+    container = norm_container(part.get("container") or "")
+    allowed = prof.get("direct_containers")
+    # sin la clave en el perfil (caché vieja) no bloqueamos: seed_builtin la
+    # sincroniza al arrancar; si falta, comportamiento clásico
+    if allowed is not None and (not container or container not in allowed):
+        return False
+    vstreams = part.get("video_streams") or []
+    if vstreams and (vstreams[0].get("bitDepth") or 8) > 8:
+        return False       # h264 de 10 bits: el hardware tonto no lo traga
+    if landmines.hit(p.kind, container, media.get("videoCodec") or ""):
+        return False
     return (media.get("videoCodec") in prof["direct_video"]
             and media.get("audioCodec") in prof["direct_audio"]
             and (media.get("width") or 0) <= (prof["max_width"] or 0))

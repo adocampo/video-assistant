@@ -24,13 +24,65 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
   pistas de audio/subtítulos.
 - **F2 reproducción TECHO5**: registro de reproductores, direct-play vs proxy
   desde la web, control vía HA (`call_service` ESPHome), "reproduciendo ahora".
-- **F3 navegador-reproductor + resume**: perfil browser (fMP4, audio→AAC),
+- ✅ **F3 navegador-reproductor + resume**: perfil browser (fMP4, audio→AAC),
   `<video>` en la SPA, parámetro `start=` en el proxy, scrobble y resume points
-  vía `/:/timeline` de Plex, fila "Seguir viendo".
+  vía `/:/timeline` de Plex, fila "Seguir viendo". HECHO (2026-11-25):
+  `va/watch.py` (corazón web + estimación para aparatos tontos + scrobble a
+  Plex) y fila «Seguir viendo» en Discover (`GET /api/watch/resume`).
 - **F4**: reproductores gestionables por UI + descubrimiento HA, OAuth2 con HA,
   custom component (media_source para Assist), más fuentes.
 
 ## Corto plazo (lo siguiente natural)
+
+### Discover revamp — HECHO (2026-11-25)
+- Fuera el banner de bienvenida y la hoja de ruta vieja de la pestaña
+  (los `discover.f0..f4` de i18n ya no existen: el roadmap vive AQUÍ).
+- **Fila «Seguir viendo»**: todo lo quedado a medias, sea cual sea el origen
+  (pelis/series de Plex, ficheros local/NFS/CIFS, y lo que venga: YouTube,
+  Dispatcharr…). Carátula con la barra de progreso POR DEBAJO (cuánto queda de
+  un vistazo) y «quedan Xh Ym». Clic → ficha de siempre (ItemDetailDialog /
+  FileDetailDialog), que pregunta reanudar o empezar de cero.
+  Backend: `GET /api/watch/resume` sobre `watch_states` — plex resuelve
+  carátula/metas al vuelo, ficheros solo desde la caché TMDB (sin red), y
+  cualquier prefijo de `item_key` desconocido sale con el título guardado y
+  icono genérico: la fila no espera a ningún proveedor. Y ojo, que lo visto
+  FUERA de VA también cuenta: la fila fusiona el `filter=inprogress=1` de
+  Plex (`plex.inprogress_items`) — si VA tiene fila de esa copia, manda la
+  señal más reciente de las dos (un «visto» nuestro reciente aplasta un
+  viewOffset viejo, y un progreso nuevo de la tele sustituye al nuestro).
+- **Pendientes que vivían en ese roadmap y se quedan aquí como to-do**:
+  - **Autenticación con Home Assistant vía OAuth2**: hoy el login con HA es con
+    PAT personal (`auth/current_user`); falta el flujo OAuth2 para que entrar
+    sea tan fácil como «continuar con HA». (También lo menciona F4 arriba.)
+  - **Gestión de reproductores por UI + descubrimiento HA** (F4): reproductores
+    ya editables en Ajustes → Reproductores, pero sin descubrimiento automático
+    de `media_players` de HA.
+  - **Custom component de HA** (media_source para Assist): viaja a la sección
+    v1.0 de este mismo documento.
+
+### Dispatcharr VOD en Pelis y Series — HECHO (2026-11-25)
+- El proveedor de Dispatcharr también emite VOD (X-Tream: pelis y series).
+  Dispatcharr se lo come por su API REST (JWT) y **proxy propio de reproducción**
+  (`/proxy/vod/{movie|episode}/{uuid}`: en LAN no pide credenciales X-Tream,
+  o JWT o lista blanca de redes — igual que el directo de canales).
+- **Librerías virtuales** (`va/darrvod.py`): dos por fuente Dispatcharr
+  («Dispatcharr Pelis», «Dispatcharr Series», `source_key` `vod:movie`/`vod:tv`),
+  creadas al vuelo en `GET /api/libraries`. Sus ítems viajan disfrazados de
+  Plex (`_darr` como el `_fs` de ficheros), así que rejillas, fichas, ficha de
+  temporada, «todos los episodios», favoritos, buscador global y «visto»
+  funcionan sin tocar las vistas.
+- Endpoints `is_darr` en `routers/plex.py` (items/item/children/leaves/genres/
+  refresh/search). Los episodios los importa Dispatcharr perezosamente: si una
+  serie llega sin ellos, `children` dispara `provider-info?force_refresh` una
+  vez y los resuelve del proveedor.
+- **Reproducción**: target `darrvod` en `playback.resolve` + relay
+  `GET /play/darrvod/{src}/{ctype}/{uuid}` (JWT con refresco al caducar, 302
+  del proxy seguido, Range tal cual para el seek del navegador y `?start=&dur=`
+  → tope de bytes para aparatos sin seek). Direct play: el MKV del proveedor
+  pasa tal cual.
+- Badge `VOD` (verde azulado) en pósters y fichas para todo lo de Dispatcharr.
+- Pendiente: refresco programático del catálogo VOD (botón «Actualizar» hoy es
+  no-op; `POST /api/m3u/accounts/{id}/refresh-vod/` existe para cuando duela).
 
 ### F1 follow-up — TODO
 - ✅ **Fuentes por tipo** (hecho): «Ajustes → Fuentes de vídeo» es un hub

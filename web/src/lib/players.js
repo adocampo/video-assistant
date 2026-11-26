@@ -1,7 +1,7 @@
 // Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
 import { reactive, ref, watch } from 'vue'
 import { api } from './api'
-import { playWeb, stopWeb, webPlayer } from './webplayer'
+import { playWeb, stopWeb, setSubTrack, webPlayer } from './webplayer'
 import { browserCaps } from './caps'
 import { i18n } from '../i18n'
 import { reportWatch, resumeAt } from './watch'
@@ -159,7 +159,10 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {},
       members: withMembers(playerId), start: Math.round(start || 0),
       watch_kind: meta.watchKind || '' })
   if (playerId !== playCtx.playerId) playCtx.group = []   // cambiar de destino desagrupa
-  if (r.browser) playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0)
+  if (r.browser) {
+    playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0)
+    setSubTrack(meta.subsVtt || '')   // VS de VOD Dispatcharr: track VTT lateral
+  }
   else stopWeb()   // cambiar a un reproductor externo para el vídeo de esta pestaña
   playCtx.target = target
   playCtx.audio = audio

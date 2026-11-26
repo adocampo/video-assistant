@@ -31,7 +31,7 @@ const dialog = ref(false)
 const editing = ref(null)          // null = alta; player = edición avanzada
 const blank = () => ({ name: '', kind: 'generic', play_service: '',
                        stop_service: '', members: [],
-                       darr_norm: { vh: '', vb: '', vmr: '', ab: '' } })
+                       darr_norm: { vh: '', vb: '', vmr: '', ab: '', ac: '' } })
 const form = ref(blank())
 // candidatos a miembro: cualquier reproductor que no sea grupo
 const memberCandidates = () => players.value.filter((p) => p.kind !== 'group')
@@ -47,7 +47,7 @@ function openEdit(p) {
   form.value = { name: p.name, kind: p.kind, play_service: '', stop_service: '',
                  members: [...(p.members || [])],
                  darr_norm: { vh: n.vh ?? '', vb: n.vb || '', vmr: n.vmr || '',
-                              ab: n.ab || '' } }
+                              ab: n.ab || '', ac: n.ac ?? '' } }
   dialog.value = true
 }
 function toggleMember(id, on) {
@@ -267,6 +267,14 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
                   <v-text-field v-model="form.darr_norm.ab" :label="t('players.darrAb')"
                                 variant="outlined" density="compact" />
                 </div>
+                <!-- canales de audio al normalizar: cada aparato sabe lo que
+                     tiene (altavoz de mesita ≠ barra 7.1); vacío = tal cual -->
+                <v-select v-model="form.darr_norm.ac" :label="t('players.darrAc')"
+                          variant="outlined" density="compact" clearable
+                          :items="[{ title: t('players.darrAcOrig'), value: 0 },
+                                   { title: t('players.darrAcMono'), value: 1 },
+                                   { title: t('players.darrAcStereo'), value: 2 },
+                                   { title: '5.1', value: 6 }, { title: '7.1', value: 8 }]" />
               </v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
