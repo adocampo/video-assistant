@@ -135,7 +135,8 @@ const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
     <div v-for="p in players" :key="p.id" class="pl-row">
       <v-icon size="26" :color="stateOf(p).playing ? 'primary' : 'grey'">
         {{ p.kind === 'group' ? 'mdi-television-classic'
-           : p.kind === 'ha' ? 'mdi-home-automation' : 'mdi-television-play' }}
+           : p.kind === 'ha' || p.kind === 'techo5' ? 'mdi-home-automation'
+           : 'mdi-television-play' }}
       </v-icon>
       <div style="min-width: 0; flex: 1">
         <div class="d-flex align-center" style="gap: 8px">
