@@ -490,16 +490,27 @@ def tmdb_index(lib_id: int) -> dict:
             return {}
         src = _source(db, lib)
         entries = _entries(lib_id, _root(src, lib.source_key))
+    # el match cacheado es por idioma: probamos los dos (el pin manual se
+    # guarda igual en ambos, pero el auto-match no)
+    langs = ("es", "en")
+
+    def tid_of(rel: str) -> str:
+        for lg in langs:
+            tid = _cached_tmdb(lib_id, rel, lg)
+            if tid:
+                return tid
+        return ""
+
     out: dict = {}
     if lib.kind == "show":
         for show, eps in _shows(entries).items():
-            tid = _cached_tmdb(lib_id, _show_probe(show, eps), "es")
+            tid = tid_of(_show_probe(show, eps))
             if tid and tid not in out:
                 out[tid] = {"ratingKey": enc("d", show),
                             "title": _show_title(show, eps), "year": None}
     else:
         for r in _group_movies(entries):
-            tid = _cached_tmdb(lib_id, r["_rel"], "es")
+            tid = tid_of(r["_rel"])
             if tid and tid not in out:
                 out[tid] = {"ratingKey": enc("f", r["_rel"]),
                             "title": r.get("_t") or Path(r["_rel"]).stem,

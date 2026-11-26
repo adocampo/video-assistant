@@ -184,6 +184,20 @@ async function fetchPage(from) {
   }
 }
 
+// «en biblioteca»: un golpe de vista sobre qué hay detrás de cada tarjeta.
+// El índice tmdb→ítem lo pone el servidor (cacheado); aquí solo lo leemos
+// una vez y buscamos por el guid tmdb:// que ya trae cada tarjeta.
+const libIndex = ref({})
+const libKind = computed(() => (props.kind === 'show' ? 'tv' : 'movie'))
+function inLib(it) {
+  const g = (it.guids || []).find((x) => x.startsWith('tmdb://'))
+  return g ? libIndex.value[`${libKind.value}:${g.slice(7)}`] : null
+}
+async function loadLibIndex() {
+  try { libIndex.value = await api.get('/api/inlibrary', { all: 1 }) }
+  catch { libIndex.value = {} }
+}
+
 async function load() {
   const gen = ++loadGen
   loading.value = true
@@ -459,6 +473,7 @@ async function init() {
   // un género desde una ficha)
   await loadGenres()
   await loadFavorites()
+  loadLibIndex()   // los badges van encima una vez pintada la rejilla
   await load()
 }
 onMounted(async () => {
@@ -511,6 +526,8 @@ onUnmounted(() => {
            @click="onCard(it)">
         <div class="poster-img">
           <ProviderBadge :provider="libProv[it.library_id] || 'other'" />
+          <v-icon v-if="inLib(it)" size="18" class="lib-badge" color="success"
+                  :title="t('series.inLibrary')">mdi-check-circle</v-icon>
           <img v-if="it.thumb && !broken.has(keyOf(it))"
                :src="imgUrl(it.library_id, it.thumb)" loading="lazy" :alt="it.title"
                @error="broken.add(keyOf(it))" />
@@ -630,6 +647,10 @@ onUnmounted(() => {
 }
 .poster-card { cursor: pointer; min-width: 0; }
 .poster-card.is-selected .poster-img { outline: 2px solid #03a9f4; }
+.lib-badge {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+}
 .poster-img {
   position: relative;
   aspect-ratio: 2 / 3;

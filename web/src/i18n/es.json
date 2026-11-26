@@ -666,6 +666,8 @@
     "alreadyRequested": "Ya pedida",
     "requestFailed": "Seerr no ha aceptado la petición: {error}",
     "notInLibrary": "No está en tus bibliotecas",
-    "nextEp": "Próximo episodio: {ep} · {date}"
+    "nextEp": "Próximo episodio: {ep} · {date}",
+    "loadFailed": "TMDB no respondió.",
+    "retry": "Reintentar"
   }
 }

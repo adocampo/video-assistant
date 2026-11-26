@@ -14,10 +14,11 @@ import json
 import re
 import time as _time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 
-from .db import KV
+from .db import KV, kv_put
 from . import settings
 
 TMDB_API = "https://api.themoviedb.org/3"
@@ -157,8 +158,23 @@ def _tmdb(path: str, params: dict, lang: str = "en") -> dict:
                                 **params})
     req = urllib.request.Request(f"{TMDB_API}{path}?{q}",
                                  headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=12) as r:
-        return json.load(r)
+    # TMDB recorta a ráfagas (429) y a veces da un 503 de paso: una ficha
+    # externa dispara varias llamadas juntas y la primera visita fallaba
+    # dejando la pantalla vacía. Reintentos cortos antes de rendirse.
+    last: Exception | None = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=12) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code not in (429, 500, 502, 503, 504):
+                raise
+            _time.sleep(0.8 * (attempt + 1))
+        except OSError as e:  # timeouts y compañía
+            last = e
+            _time.sleep(0.8 * (attempt + 1))
+    raise last
 
 
 def _img(p: str, size: str) -> str:
@@ -413,8 +429,7 @@ def _cache_get(db, key: str):
 
 
 def _cache_put(db, key: str, obj) -> None:
-    db.add(KV(key=key, value=json.dumps(obj)))
-    db.commit()
+    kv_put(db, key, json.dumps(obj))
 
 
 def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
@@ -428,7 +443,11 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     hit = _cache_get(db, ck)
     if hit is not None:
         return hit
-    d = _tmdb(f"/tv/{tmdb_id}", {}, lang)
+    # imdb_id no viene en la cabecera de la serie: viaja en external_ids
+    # (append_to_response); lo necesitamos para IMDb/RT y para el enlace
+    d = _tmdb(f"/tv/{tmdb_id}", {"append_to_response": "external_ids"}, lang)
+    imdb = (d.get("imdb_id")
+            or (d.get("external_ids") or {}).get("imdb_id") or "")
     out = {
         "tmdb_id": tmdb_id,
         "title": d.get("name"),
@@ -438,7 +457,7 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
         "rating": d.get("vote_average"),
         "vote_count": d.get("vote_count"),
         "status": d.get("status"),
-        "imdb_id": d.get("imdb_id") or "",
+        "imdb_id": imdb,
         "creators": [c.get("name") for c in (d.get("created_by") or [])
                      if c.get("name")],
         "n_seasons": d.get("number_of_seasons"),
@@ -581,13 +600,7 @@ def external_ratings(db, imdb_id: str) -> dict:
                     out["rt"] = {"score": x.get("Value") or ""}
     except Exception:
         pass
-    r = db.get(KV, ck)
-    v = json.dumps({"fresh": _time.time(), "data": out})
-    if r:
-        r.value = v
-    else:
-        db.add(KV(key=ck, value=v))
-    db.commit()
+    kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
     return out
 
 
@@ -645,6 +658,5 @@ def lookup(db, path: str, key: str = "", lang: str = "en",
     except Exception:
         return {"match": None}       # caída de TMDB: no cacheamos el error
     out["parsed"] = parse_name(path)
-    db.add(KV(key=ck, value=json.dumps(out)))
-    db.commit()
+    kv_put(db, ck, json.dumps(out))
     return out

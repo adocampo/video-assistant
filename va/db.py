@@ -97,6 +97,18 @@ class KV(SQLModel, table=True):
     value: str = ""
 
 
+def kv_put(db: Session, key: str, value: str) -> None:
+    """Escribir en KV a prueba de concurrencia.
+
+    Dos peticiones que cachean la misma clave a la vez (una página en frío
+    que dispara varias llamadas TMDB juntas) chocaban con el INSERT y la
+    segunda petaba con UNIQUE constraint. El upsert de SQLite lo evita."""
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    db.execute(sqlite_insert(KV.__table__).values(key=key, value=value)
+               .on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+    db.commit()
+
+
 class PreheatItem(SQLModel, table=True):
     """Cola de precalentado de subtítulos: una fila por ítem/fichero visto.
 

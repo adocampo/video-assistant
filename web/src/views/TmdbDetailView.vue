@@ -9,6 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
+import BrandIcon from '../components/BrandIcon.vue'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -22,6 +23,7 @@ const ratings = ref({})
 const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes
 const seerr = ref({ configured: false, requested: false })
 const loading = ref(true)
+const failed = ref(false)   // la ficha no cargó (TMDB calló): error con reintento
 const reqBusy = ref(false)
 const reqDone = ref(false)
 const openSeason = ref(null)   // nº de temporada desplegada
@@ -59,15 +61,19 @@ const status = computed(() => {
 
 const ratingChips = computed(() => {
   const out = []
+  const id = d.value?.imdb_id
   if (d.value?.rating)
-    out.push({ icon: 'mdi-tmdb', label: 'TMDB',
+    out.push({ brand: 'tmdb', label: 'TMDB',
+               href: `https://www.themoviedb.org/${isTv.value ? 'tv' : 'movie'}/${tmdbId.value}`,
                score: Number(d.value.rating).toFixed(1),
                sub: d.value.vote_count ? t('tmdbd.votesN', { n: d.value.vote_count }) : '' })
   if (ratings.value.imdb)
-    out.push({ icon: 'mdi-imdb', label: 'IMDb', score: ratings.value.imdb.score,
-               sub: ratings.value.imdb.votes })
+    out.push({ brand: 'imdb', label: 'IMDb',
+               href: id ? `https://www.imdb.com/title/${id}/` : '',
+               score: ratings.value.imdb.score, sub: ratings.value.imdb.votes })
   if (ratings.value.rt)
-    out.push({ icon: 'mdi-rotten-tomatoes', label: 'Rotten Tomatoes',
+    out.push({ brand: 'rt', label: 'Rotten Tomatoes',
+               href: id ? `https://www.rottentomatoes.com/${isTv.value ? 'tv' : 'movie'}/${id}` : '',
                score: ratings.value.rt.score })
   return out
 })
@@ -86,10 +92,12 @@ function toggleSeason(n) {
 
 async function load() {
   loading.value = true
+  failed.value = false
   d.value = null
   ratings.value = {}
   inLib.value = null
   seerr.value = { configured: false, requested: false }
+  reqBusy.value = false
   reqDone.value = false
   openSeason.value = null
   seasonEps.value = {}
@@ -118,6 +126,7 @@ async function load() {
                     { title: det?.title || '' }]
   } catch {
     d.value = null
+    failed.value = true
   } finally {
     loading.value = false
   }
@@ -137,6 +146,12 @@ function openInLibrary() {
     ? `/series/${l.library_id}/${l.ratingKey}`
     : `/movie/${l.library_id}/${l.ratingKey}`
   router.push(base)
+}
+
+// los géneros llevan a la lista de la casa filtrada (los títulos de TMDB
+// encajan con los de Plex tal cual en la mayoría de los casos)
+function goGenre(g) {
+  router.push({ path: isTv.value ? '/series' : '/movies', query: { genre: g } })
 }
 
 async function askSeerr() {
@@ -177,12 +192,13 @@ async function askSeerr() {
             </h1>
             <div class="hero-meta">{{ metaLine }}</div>
             <div class="hero-ratings">
-              <span v-for="r in ratingChips" :key="r.label" class="rating-chip"
-                    :title="r.label">
-                <v-icon size="15">{{ r.icon }}</v-icon>
+              <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
+                 :href="r.href || undefined" target="_blank" rel="noopener"
+                 :title="r.label">
+                <BrandIcon :brand="r.brand" :style="{ fontSize: '15px' }" />
                 <b>{{ r.score }}</b>
                 <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
-              </span>
+              </a>
             </div>
             <div class="hero-actions">
               <v-btn v-if="inLib" color="primary" variant="flat"
@@ -201,7 +217,10 @@ async function askSeerr() {
               <span v-else class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
-              <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal">{{ g }}</v-chip>
+              <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
+                      class="genre-chip" :title="g" @click="goGenre(g)">
+                {{ g }}
+              </v-chip>
             </div>
             <p v-if="d.overview" class="hero-summary">{{ d.overview }}</p>
             <p v-if="status?.key === 'airing' && d.next_ep?.air_date" class="hero-note">
@@ -267,7 +286,15 @@ async function askSeerr() {
     </template>
 
     <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
-      {{ t('browse.empty') }}
+      <template v-if="failed">
+        {{ t('tmdbd.loadFailed') }}
+        <div class="mt-3">
+          <v-btn size="small" variant="tonal" color="primary" @click="load">
+            {{ t('tmdbd.retry') }}
+          </v-btn>
+        </div>
+      </template>
+      <template v-else>{{ t('browse.empty') }}</template>
     </div>
   </div>
 </template>
@@ -306,11 +333,15 @@ async function askSeerr() {
   display: inline-flex; align-items: center; gap: 6px;
   background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px; padding: 4px 10px; font-size: 13px;
+  color: inherit; text-decoration: none;
 }
+a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: #a0a0a0; font-size: 11.5px; }
 .hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
 .hero-note { font-size: 12.5px; color: #a0a0a0; }
+.genre-chip { cursor: pointer; }
+.genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
 
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }

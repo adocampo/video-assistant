@@ -66,11 +66,12 @@ onMounted(async () => {
     cutRegex: gsettings.value.cutRegex || '',
     junkRegex: gsettings.value.junkRegex || '',
   }
-  ext.value = extOrig.value = {
+  ext.value = {
     seerrUrl: gsettings.value.seerrUrl || '',
     seerrApiKey: gsettings.value.seerrApiKey || '',
     omdbApiKey: gsettings.value.omdbApiKey || '',
   }
+  extOrig.value = { ...ext.value }
   rxOrig.value = { ...rx.value }
   rxDflt.value = {
     partRegex: gsettings.value.partRegexDefault || '',

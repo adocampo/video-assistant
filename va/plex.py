@@ -196,6 +196,9 @@ async def list_items(base: str, token: str, client_id: str, section_key: str,
         "X-Plex-Container-Size": size,
         "sort": sort,
         "includeDetails": "1",
+        # los guías (tmdb://…) en la propia lista: los badges «en biblioteca»
+        # de la rejilla se resuelven con ellos, sin una consulta por tarjeta
+        "includeGuids": "1",
     }
     if item_type:
         params["type"] = item_type   # p.ej. "3" = todos los episodios sueltos
@@ -376,6 +379,8 @@ def _item(m: dict) -> dict:
         "viewedLeafCount": m.get("viewedLeafCount"),
         "lastViewedAt": m.get("lastViewedAt"),
         "originallyAvailableAt": m.get("originallyAvailableAt"),
+        # tmdb://… etc.: la rejilla los usa para el badge «en biblioteca»
+        "guids": [g.get("id") for g in (m.get("Guid") or []) if g.get("id")],
     }
 
 

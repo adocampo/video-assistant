@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 from .. import metadata
 from .. import watch
 from ..auth import require_user
-from ..db import Favorite, Library, User, get_session
+from ..db import Favorite, Library, User, get_session, kv_put
 
 router = APIRouter(prefix="/api", tags=["series"])
 
@@ -104,54 +104,53 @@ def _plex_tmdb_index(db: Session, lib: Library) -> dict:
                         "title": md.get("title") or "",
                         "year": md.get("year")}
     v = json.dumps({"fresh": time.time(), "data": out})
-    if hit:
-        hit.value = v
-    else:
-        db.add(KV(key=ck, value=v))
-    db.commit()
+    kv_put(db, ck, v)
     return out
 
 
 def _fs_tmdb_index(db: Session, lib: Library) -> dict:
     from ..db import KV
     ck = f"inlib:fs:{lib.id}"
+    fresh = 900
     hit = db.get(KV, ck)
     if hit:
         try:
             v = json.loads(hit.value)
-            if v.get("fresh", 0) > time.time() - 900:
+            # índice medio vacío = la librería aún se está resolviendo (las
+            # tarjetas pillan su TMDB de fondo): caducar pronto en vez de
+            # dejar los badges en blanco 15 minutos
+            if len(v.get("data") or {}) < 5:
+                fresh = 60
+            if v.get("fresh", 0) > time.time() - fresh:
                 return v["data"]
         except ValueError:
             pass
     from .. import fslib
     data = fslib.tmdb_index(lib.id)
-    v = json.dumps({"fresh": time.time(), "data": data})
-    if hit:
-        hit.value = v
-    else:
-        db.add(KV(key=ck, value=v))
-    db.commit()
+    kv_put(db, ck, json.dumps({"fresh": time.time(), "data": data}))
     return data
 
 
 @router.get("/inlibrary")
-def in_library(tv: str = "", movie: str = "",
+def in_library(tv: str = "", movie: str = "", all: bool = False,
                user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     """Dónde están (si están) estos tmdb_id en mis librerías. `tv`/`movie`
-    son listas separadas por comas. Respuesta: {"tv:123": {library_id,
-    ratingKey, title, year}} — la primera copia que aparezca."""
+    son listas separadas por comas; con `all=1` se responde con el índice
+    entero (la rejilla entera de golpe, sin una consulta por tarjeta).
+    Respuesta: {"tv:123": {library_id, ratingKey, title, year}} — la primera
+    copia que aparezca."""
     want: dict[str, set] = {}
     for kind, csv in (("tv", tv), ("movie", movie)):
         ids = {x.strip() for x in csv.split(",") if x.strip().isdigit()}
         if ids:
             want[kind] = ids
     out: dict = {}
-    if not want:
+    if not want and not all:
         return out
     for lib in db.exec(select(Library)).all():
         kind = "tv" if lib.kind == "show" else "movie"
-        if kind not in want:
+        if kind not in want and not all:
             continue
         from .. import darrvod, fslib
         if darrvod.is_darr(db, lib):
@@ -161,7 +160,7 @@ def in_library(tv: str = "", movie: str = "",
                    else _plex_tmdb_index(db, lib))
         except Exception:
             continue
-        for tid in want[kind]:
+        for tid in (want.get(kind) or idx.keys()):
             k = f"{kind}:{tid}"
             if k not in out and tid in idx:
                 out[k] = {"library_id": lib.id, **idx[tid]}
