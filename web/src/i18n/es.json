@@ -551,7 +551,14 @@
     "junkRegex": "Regex de basura extra",
     "junkRegexDesc": "Palabras extra a ignorar al casar con TMDB (grupos de release, calidades…). Vacío = ninguna.",
     "clearMatchCache": "Vaciar caché de coincidencias",
-    "clearMatchCacheDesc": "Vuelve a buscar los títulos de TMDB desde cero con los patrones actuales; las coincidencias manuales se conservan."
+    "clearMatchCacheDesc": "Vuelve a buscar los títulos de TMDB desde cero con los patrones actuales; las coincidencias manuales se conservan.",
+    "external": "Servicios externos",
+    "seerrUrl": "URL de Seerr / Overseerr",
+    "seerrUrlDesc": "Dirección completa de tu Seerr (p. ej. http://192.168.1.50:5055). Vacío = sin botón «pedir».",
+    "seerrApiKey": "Clave API de Seerr",
+    "seerrApiKeyDesc": "En Ajustes → General de Seerr. Solo se usa para pedir títulos que aún no tienes.",
+    "omdbApiKey": "Clave API de OMDb",
+    "omdbApiKeyDesc": "Gratis en omdbapi.com: añade las valoraciones de IMDb y Rotten Tomatoes a las fichas TMDB. Vacía = solo TMDB."
   },
   "about": {
     "title": "Acerca de",
@@ -642,5 +649,23 @@
   "watch": {
     "watched": "Visto",
     "inProgress": "En curso · {pct}%"
+  },
+  "tmdbd": {
+    "status": {
+      "canceled": "Cancelada",
+      "ended": "Finalizada",
+      "airing": "En emisión",
+      "waiting": "Esperando temporada",
+      "producing": "En producción"
+    },
+    "runtimeMin": "{n} min",
+    "votesN": "{n} votos",
+    "openInLibrary": "Abrir en tu biblioteca",
+    "request": "Pedir",
+    "requestedNow": "Pedida",
+    "alreadyRequested": "Ya pedida",
+    "requestFailed": "Seerr no ha aceptado la petición: {error}",
+    "notInLibrary": "No está en tus bibliotecas",
+    "nextEp": "Próximo episodio: {ep} · {date}"
   }
 }

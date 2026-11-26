@@ -22,6 +22,12 @@ default moderado de 30 sube solo si de verdad se mira lejos.
 "page" (default) = pantalla completa con el fanart de fondo, como la ficha
 de las series; "popup" = la ventana flotante de siempre.
 
+`seerrUrl`/`seerrApiKey`: tu Overseerr/Seerr para el botón «pedir» de las
+fichas TMDB (las series/pelis que aún no tienes). Vacíos = sin botón.
+
+`omdbApiKey`: clave de OMDb (gratis en omdbapi.com) para enseñar también la
+valoración de IMDb y Rotten Tomatoes en las fichas TMDB. Vacía = solo TMDB.
+
 `partRegex`/`cutRegex`/`junkRegex`: las tripas del emparejador de títulos,
 afinables por despliegue sin tocar código. La primera marca qué marcadores
 agrupan varios ficheros en una sola peli (pt1, CD2, Parte 1…); la segunda,
@@ -47,6 +53,7 @@ PART_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b"
 CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
+            "seerrUrl": "", "seerrApiKey": "", "omdbApiKey": "",
             "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,
             "junkRegex": ""}
 # márgenes de los ajustes numéricos (min, max) al guardar

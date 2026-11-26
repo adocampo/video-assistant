@@ -124,6 +124,7 @@ async function load() {
       tmdb.value = await api.get(`/api/tmdb/tv/${id}`, { lang }).catch(() => null)
       recs.value = (await api.get(`/api/tmdb/tv/${id}/recommendations`,
         { lang }).catch(() => [])) || []
+      checkInLib()
     }
   } catch {
     show.value = null
@@ -216,22 +217,24 @@ const norm = (s) => (s || '').toLowerCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
   .replace(/\s+/g, ' ').trim()
 
-// una recomendación de TMDB no es una serie nuestra: buscamos su título por
-// las librerías y saltamos SOLO si hay coincidencia exacta (comparando también
-// el título original, por si TMDB lo devuelve traducido). La búsqueda de Plex
-// es difusa: «V Wars» trae «Star Wars…» de primero, y fiarse del primer
-// resultado manda a fichas ajenas — mejor el aviso de «no la tienes».
-async function openRelated(r) {
+// badge «en tu biblioteca» de las relacionadas: preguntamos de golpe por
+// todos los tmdb_id (el servidor responde de su índice, sin buscar Plex por
+// título: coincidencia exacta por guid, no el dedazo difuso de antes)
+const inLib = ref({})
+async function checkInLib() {
+  if (!recs.value.length) return
   try {
-    const d = await api.get('/api/search', { q: r.title })
-    const target = norm(r.title)
-    const hits = (d.items || []).filter((i) => i.kind === 'show')
-    const hit = hits.find((i) =>
-      norm(i.title) === target || norm(i.originalTitle) === target)
-    if (hit) router.push(`/series/${hit.library_id}/${hit.ratingKey}`)
-    else window.dispatchEvent(new CustomEvent('va:toast',
-      { detail: t('series.notInLibrary', { title: r.title }) }))
-  } catch { /* qué hacer */ }
+    inLib.value = await api.get('/api/inlibrary',
+      { tv: recs.value.map((r) => r.tmdb_id).join(',') })
+  } catch { inLib.value = {} }
+}
+
+// relacionada que ya tienes → tu ficha; la que no → ficha TMDB (sinopsis,
+// temporadas, valoraciones y el botón de pedir por Seerr si lo tienes)
+function openRelated(r) {
+  const hit = inLib.value[`tv:${r.tmdb_id}`]
+  if (hit) router.push(`/series/${hit.library_id}/${hit.ratingKey}`)
+  else router.push(`/tmdb/tv/${r.tmdb_id}`)
 }
 </script>
 
@@ -324,7 +327,12 @@ async function openRelated(r) {
         <div class="section-sub">{{ t('series.relatedFrom') }}</div>
         <div class="rec-grid">
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card" @click="openRelated(r)">
-            <div class="rec-img"><img :src="r.poster" loading="lazy" :alt="r.title" /></div>
+            <div class="rec-img">
+              <img :src="r.poster" loading="lazy" :alt="r.title" />
+              <v-icon v-if="inLib[`tv:${r.tmdb_id}`]" size="18"
+                      class="rec-badge" color="success"
+                      :title="t('series.inLibrary')">mdi-check-circle</v-icon>
+            </div>
             <div class="rec-title text-truncate">{{ r.title }}</div>
             <div class="rec-year">{{ r.year || '' }}</div>
           </div>
@@ -423,8 +431,13 @@ async function openRelated(r) {
 }
 .rec-card { cursor: pointer; min-width: 0; }
 .rec-img {
+  position: relative;
   aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
   background: #232323; transition: transform 0.15s, box-shadow 0.15s;
+}
+.rec-badge {
+  position: absolute; top: 6px; right: 6px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
 }
 .rec-card:hover .rec-img {
   transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);

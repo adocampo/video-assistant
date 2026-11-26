@@ -11,6 +11,7 @@ import SourcesHubView from './views/SourcesHubView.vue'
 import SourceDetailView from './views/SourceDetailView.vue'
 import MediaListView from './views/MediaListView.vue'
 import MovieDetailView from './views/MovieDetailView.vue'
+import TmdbDetailView from './views/TmdbDetailView.vue'
 import SeriesDetailView from './views/SeriesDetailView.vue'
 import SeasonView from './views/SeasonView.vue'
 import BrowseView from './views/BrowseView.vue'
@@ -70,6 +71,9 @@ const routes = [
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
       { path: 'series/:libId/:showKey/season/:seasonKey', component: SeasonView, props: true,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      // ficha TMDB de lo que aún no tienes (relaciones → pedir por Seerr)
+      { path: 'tmdb/:kind/:tmdbId', component: TmdbDetailView,
+        meta: { icon: 'mdi-information-outline', lucide: 'info', titleKey: 'nav.discover' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
       { path: 'plugins/transcode', component: TranscodeView,

@@ -30,6 +30,9 @@ class SettingsIn(BaseModel):
     epgDays: int | None = None
     epgRefreshMins: int | None = None
     movieDetail: str | None = None
+    seerrUrl: str | None = None
+    seerrApiKey: str | None = None
+    omdbApiKey: str | None = None
     partRegex: str | None = None
     cutRegex: str | None = None
     junkRegex: str | None = None

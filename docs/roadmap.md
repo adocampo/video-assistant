@@ -34,6 +34,15 @@ es música-puro; robarle patrones — Apache-2.0 — y construir propio). Fases:
 
 ## Corto plazo (lo siguiente natural)
 
+### Usabilidad de los patrones de coincidencia (TODO)
+- Hoy `partRegex`/`cutRegex`/`junkRegex` (Ajustes → Sistema) son texto
+  libre: una regex mala la validas (400), pero una rara la cargas igual y
+  solo la entienden frikis e IAs. Idea: interfaz por tokens — el usuario
+  escribe marcadores sueltos («pt, cd, disco, parte») y VA monta la regex
+  (escaping incluido), con vista previa en vivo: una fila de nombres de
+  ejemplo («Zebraman.2004.CD2.DVDRip…») y se pinta en verde lo que la
+  regex agrupa/corta. Avanzado (plegable) sigue siendo regex cruda.
+
 ### Discover revamp — HECHO (2026-11-25)
 - Fuera el banner de bienvenida y la hoja de ruta vieja de la pestaña
   (los `discover.f0..f4` de i18n ya no existen: el roadmap vive AQUÍ).

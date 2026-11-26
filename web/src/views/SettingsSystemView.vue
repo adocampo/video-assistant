@@ -31,6 +31,14 @@ const epgMinsDirty = computed(() => epgMins.value !== epgMinsOrig.value)
 watch(epgMins, () => { epgMinsSaved.value = false })
 const movieDetail = ref('page')
 const movieDetailBusy = ref(false)
+// servicios externos: Seerr (pedir) y OMDb (valoraciones IMDb/RT)
+const ext = ref({ seerrUrl: '', seerrApiKey: '', omdbApiKey: '' })
+const extOrig = ref({ seerrUrl: '', seerrApiKey: '', omdbApiKey: '' })
+const extBusy = ref(false)
+const extSaved = ref(false)
+const extDirty = computed(() =>
+  Object.keys(ext.value).some((k) => ext.value[k] !== extOrig.value[k]))
+watch(ext, () => { extSaved.value = false }, { deep: true })
 // patrones del emparejador de títulos (Ajustes → Sistema)
 const rx = ref({ partRegex: '', cutRegex: '', junkRegex: '' })
 const rxOrig = ref({ partRegex: '', cutRegex: '', junkRegex: '' })
@@ -57,6 +65,11 @@ onMounted(async () => {
     partRegex: gsettings.value.partRegex || '',
     cutRegex: gsettings.value.cutRegex || '',
     junkRegex: gsettings.value.junkRegex || '',
+  }
+  ext.value = extOrig.value = {
+    seerrUrl: gsettings.value.seerrUrl || '',
+    seerrApiKey: gsettings.value.seerrApiKey || '',
+    omdbApiKey: gsettings.value.omdbApiKey || '',
   }
   rxOrig.value = { ...rx.value }
   rxDflt.value = {
@@ -127,6 +140,19 @@ async function saveRx() {
     rxSaved.value = true
   } catch (e) { rxErr.value = e.message || String(e) }
   finally { rxBusy.value = false }
+}
+
+async function saveExt() {
+  extBusy.value = true
+  try {
+    const e = { ...ext.value }
+    e.seerrUrl = e.seerrUrl.trim().replace(/\/+$/, '')
+    await saveSettings(e)
+    extOrig.value = { ...e }
+    ext.value = { ...e }
+    extSaved.value = true
+  } catch { /* el botón sigue activo */ }
+  finally { extBusy.value = false }
 }
 
 async function clearMatchCache() {
@@ -217,6 +243,27 @@ async function clearMatchCache() {
           </template>
         </v-list-item>
       </v-list>
+    </v-card>
+
+    <!-- servicios externos: Seerr y OMDb -->
+    <v-card variant="outlined" class="mt-4">
+      <v-card-title class="text-subtitle-2 pt-3">{{ t('system.external') }}</v-card-title>
+      <v-card-text>
+        <v-text-field v-model="ext.seerrUrl" density="compact" variant="outlined"
+                      :label="t('system.seerrUrl')" :hint="t('system.seerrUrlDesc')"
+                      persistent-hint placeholder="http://192.168.1.50:5055" class="mb-5" />
+        <v-text-field v-model="ext.seerrApiKey" density="compact" variant="outlined"
+                      :label="t('system.seerrApiKey')" :hint="t('system.seerrApiKeyDesc')"
+                      persistent-hint class="mb-5" />
+        <v-text-field v-model="ext.omdbApiKey" density="compact" variant="outlined"
+                      :label="t('system.omdbApiKey')" :hint="t('system.omdbApiKeyDesc')"
+                      persistent-hint class="mb-3" />
+        <div class="d-flex align-center" style="gap: 12px">
+          <v-btn color="primary" variant="flat" size="small" :loading="extBusy"
+                 :disabled="!extDirty" @click="saveExt">{{ t('common.save') }}</v-btn>
+          <v-icon v-if="extSaved && !extDirty" size="18" color="success">mdi-check-circle</v-icon>
+        </div>
+      </v-card-text>
     </v-card>
 
     <!-- coincidencia de títulos: patrones afinables por despliegue -->

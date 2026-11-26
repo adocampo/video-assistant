@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { crumbs } from '../lib/toolbar'
+import { crumbs, toolbarTitle, toolbarIcon } from '../lib/toolbar'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName, streamLang } from '../lib/langs'
@@ -398,7 +398,18 @@ const epCrumbs = computed(() => {
 })
 if (props.page) {
   watch(epCrumbs, (v) => { crumbs.value = v }, { immediate: true })
-  onUnmounted(() => { crumbs.value = [] })
+  // la ruta /movie/… también sirve episodios: el toolbar debe decir «Series»
+  // cuando lo que hay delante es un episodio o una serie
+  watch(() => head()?.kind, (k) => {
+    const shows = k === 'episode' || k === 'show'
+    toolbarTitle.value = shows ? t('nav.shows') : ''
+    toolbarIcon.value = shows ? 'tv-minimal' : ''
+  })
+  onUnmounted(() => {
+    crumbs.value = []
+    toolbarTitle.value = ''
+    toolbarIcon.value = ''
+  })
 }
 const parts0 = () => {
   const it = frame()?.type === 'item' ? frame().item : null

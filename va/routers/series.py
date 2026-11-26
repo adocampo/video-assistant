@@ -5,6 +5,10 @@ Plex; aquí va lo que no depende del proveedor: el corazón de favoritos y la
 ficha enriquecida de TMDB (sinopsis de temporadas, stills de episodios y
 series relacionadas).
 """
+import json
+import time
+
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -12,7 +16,7 @@ from sqlmodel import Session, select
 from .. import metadata
 from .. import watch
 from ..auth import require_user
-from ..db import Favorite, User, get_session
+from ..db import Favorite, Library, User, get_session
 
 router = APIRouter(prefix="/api", tags=["series"])
 
@@ -69,6 +73,130 @@ def del_favorite(item_key: str, kind: str = "", user: User = Depends(require_use
     return {"ok": True}
 
 
+# --- ¿está esto en mis librerías? (badge de recomendaciones TMDB) ---
+
+def _plex_tmdb_index(db: Session, lib: Library) -> dict:
+    """{tmdb_id: {ratingKey, title, year}} de una sección de Plex, cacheado
+    15 min: es un /all con includeGuids (pesado, pero un tiro por librería)."""
+    from ..db import KV
+    ck = f"inlib:plex:{lib.id}"
+    hit = db.get(KV, ck)
+    if hit:
+        try:
+            v = json.loads(hit.value)
+            if v.get("fresh", 0) > time.time() - 900:
+                return v["data"]
+        except ValueError:
+            pass
+    from ..routers.plex import _lib_conn, client_id
+    base, tok = _lib_conn(lib)
+    r = httpx.get(f"{base}/library/sections/{lib.source_key}/all",
+                  params={"includeGuids": 1},
+                  headers={"X-Plex-Token": tok, "X-Plex-Client-Identifier": client_id(),
+                           "Accept": "application/json"}, timeout=120)
+    r.raise_for_status()
+    out: dict = {}
+    for md in (r.json().get("MediaContainer") or {}).get("Metadata") or []:
+        tid = next((g["id"][7:] for g in (md.get("Guid") or [])
+                    if g.get("id", "").startswith("tmdb://")), "")
+        if tid and tid not in out:
+            out[tid] = {"ratingKey": str(md.get("ratingKey")),
+                        "title": md.get("title") or "",
+                        "year": md.get("year")}
+    v = json.dumps({"fresh": time.time(), "data": out})
+    if hit:
+        hit.value = v
+    else:
+        db.add(KV(key=ck, value=v))
+    db.commit()
+    return out
+
+
+def _fs_tmdb_index(db: Session, lib: Library) -> dict:
+    from ..db import KV
+    ck = f"inlib:fs:{lib.id}"
+    hit = db.get(KV, ck)
+    if hit:
+        try:
+            v = json.loads(hit.value)
+            if v.get("fresh", 0) > time.time() - 900:
+                return v["data"]
+        except ValueError:
+            pass
+    from .. import fslib
+    data = fslib.tmdb_index(lib.id)
+    v = json.dumps({"fresh": time.time(), "data": data})
+    if hit:
+        hit.value = v
+    else:
+        db.add(KV(key=ck, value=v))
+    db.commit()
+    return data
+
+
+@router.get("/inlibrary")
+def in_library(tv: str = "", movie: str = "",
+               user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    """Dónde están (si están) estos tmdb_id en mis librerías. `tv`/`movie`
+    son listas separadas por comas. Respuesta: {"tv:123": {library_id,
+    ratingKey, title, year}} — la primera copia que aparezca."""
+    want: dict[str, set] = {}
+    for kind, csv in (("tv", tv), ("movie", movie)):
+        ids = {x.strip() for x in csv.split(",") if x.strip().isdigit()}
+        if ids:
+            want[kind] = ids
+    out: dict = {}
+    if not want:
+        return out
+    for lib in db.exec(select(Library)).all():
+        kind = "tv" if lib.kind == "show" else "movie"
+        if kind not in want:
+            continue
+        from .. import darrvod, fslib
+        if darrvod.is_darr(db, lib):
+            continue
+        try:
+            idx = (fslib.tmdb_index(lib.id) if fslib.is_fs(db, lib)
+                   else _plex_tmdb_index(db, lib))
+        except Exception:
+            continue
+        for tid in want[kind]:
+            k = f"{kind}:{tid}"
+            if k not in out and tid in idx:
+                out[k] = {"library_id": lib.id, **idx[tid]}
+    return out
+
+
+# --- Seerr: pedir lo que aún no tienes ---
+
+class SeerrReqIn(BaseModel):
+    kind: str = "tv"           # tv | movie
+    tmdb_id: int
+
+
+@router.get("/seerr/status")
+def seerr_status(kind: str = "tv", tmdb_id: int = 0,
+                 user: User = Depends(require_user)):
+    from .. import seerr
+    if not seerr.configured() or not tmdb_id:
+        return {"configured": seerr.configured()}
+    return {"configured": True, **seerr.check(kind, tmdb_id)}
+
+
+@router.post("/seerr/request")
+def seerr_request(payload: SeerrReqIn, user: User = Depends(require_user)):
+    from .. import seerr
+    if not seerr.configured():
+        raise HTTPException(400, "Seerr sin configurar (Ajustes → Sistema)")
+    if payload.kind not in ("tv", "movie") or not payload.tmdb_id:
+        raise HTTPException(400, "kind/tmdb_id inválidos")
+    try:
+        return seerr.request(payload.kind, payload.tmdb_id)
+    except Exception as e:
+        raise HTTPException(502, str(e))
+
+
 # --- TMDB: ficha enriquecida de series ---
 
 def _require_tmdb() -> None:
@@ -105,5 +233,37 @@ def tmdb_tv_recs(tmdb_id: int, lang: str = "en",
     _require_tmdb()
     try:
         return metadata.tv_recommendations(db, tmdb_id, lang)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
+
+
+@router.get("/tmdb/movie/{tmdb_id}")
+def tmdb_movie(tmdb_id: int, lang: str = "en",
+               user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    _require_tmdb()
+    try:
+        return metadata.movie_details(db, tmdb_id, lang)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
+
+
+@router.get("/tmdb/ratings/{kind}/{tmdb_id}")
+def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
+                 user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    """IMDb y Rotten Tomatoes de una ficha (vía OMDb; vacío si no hay clave).
+    La ficha ya trae la valoración de TMDB: esto es el extra."""
+    _require_tmdb()
+    try:
+        if kind == "tv":
+            d = metadata.tv_details(db, tmdb_id, lang)
+        elif kind == "movie":
+            d = metadata.movie_details(db, tmdb_id, lang)
+        else:
+            raise HTTPException(400, "kind inválido")
+        return metadata.external_ratings(db, (d or {}).get("imdb_id") or "")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(502, f"TMDB no respondió: {e}")

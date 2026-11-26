@@ -1,0 +1,359 @@
+<script setup>
+// Ficha TMDB a pantalla completa (ruta /tmdb/:kind/:tmdbId): lo que se abre
+// al pinchar una recomendación que NO tienes en librerías. Sinopsis, estado
+// de la serie (en emisión / finalizada / cancelada / esperando temporada),
+// temporadas con episodios, valoraciones (TMDB siempre; IMDb y RT si hay
+// clave OMDb) y, con Seerr configurado, el botón de pedir.
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { api } from '../lib/api'
+import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
+
+const { t, locale } = useI18n()
+const route = useRoute()
+const router = useRouter()
+
+const kind = computed(() => (route.params.kind === 'movie' ? 'movie' : 'tv'))
+const tmdbId = computed(() => Number(route.params.tmdbId))
+
+const d = ref(null)
+const ratings = ref({})
+const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes
+const seerr = ref({ configured: false, requested: false })
+const loading = ref(true)
+const reqBusy = ref(false)
+const reqDone = ref(false)
+const openSeason = ref(null)   // nº de temporada desplegada
+const seasonEps = ref({})      // n → episodios TMDB
+
+const isTv = computed(() => kind.value === 'tv')
+const heroBg = computed(() => d.value?.backdrop || '')
+const metaLine = computed(() => {
+  const x = d.value || {}
+  const bits = []
+  if (x.year) bits.push(x.year)
+  if (isTv.value) {
+    if (x.n_seasons) bits.push(t('series.seasonsN', { n: x.n_seasons }))
+    if (x.n_episodes) bits.push(t('series.episodesN', { n: x.n_episodes }))
+  }
+  if (x.runtime) bits.push(t('tmdbd.runtimeMin', { n: x.runtime }))
+  if (x.creators?.length) bits.push(x.creators.join(', '))
+  else if (x.director) bits.push(x.director)
+  return bits.filter(Boolean).join(' · ')
+})
+
+// estado de la serie: TMDB dice «Returning Series» tanto de las vivas como
+// de las renovadas-pero-sin-fecha; la pista extra es el episodio próximo
+const status = computed(() => {
+  const s = d.value?.status || ''
+  if (!isTv.value) return null
+  if (s === 'Canceled') return { key: 'canceled', color: 'error', icon: 'mdi-close-octagon' }
+  if (s === 'Ended') return { key: 'ended', color: 'grey', icon: 'mdi-check-decagram' }
+  if (s === 'Planned' || s === 'In Production')
+    return { key: 'producing', color: 'blue', icon: 'mdi-hammer-wrench' }
+  if (d.value?.next_ep) return { key: 'airing', color: 'success', icon: 'mdi-broadcast' }
+  if (d.value?.last_ep) return { key: 'waiting', color: 'amber', icon: 'mdi-hourglass-top' }
+  return null
+})
+
+const ratingChips = computed(() => {
+  const out = []
+  if (d.value?.rating)
+    out.push({ icon: 'mdi-tmdb', label: 'TMDB',
+               score: Number(d.value.rating).toFixed(1),
+               sub: d.value.vote_count ? t('tmdbd.votesN', { n: d.value.vote_count }) : '' })
+  if (ratings.value.imdb)
+    out.push({ icon: 'mdi-imdb', label: 'IMDb', score: ratings.value.imdb.score,
+               sub: ratings.value.imdb.votes })
+  if (ratings.value.rt)
+    out.push({ icon: 'mdi-rotten-tomatoes', label: 'Rotten Tomatoes',
+               score: ratings.value.rt.score })
+  return out
+})
+
+async function loadSeason(n) {
+  if (seasonEps.value[n]) return
+  try {
+    seasonEps.value[n] = await api.get(`/api/tmdb/tv/${tmdbId.value}/season/${n}`,
+                                       { lang: locale.value })
+  } catch { seasonEps.value[n] = { episodes: [] } }
+}
+function toggleSeason(n) {
+  openSeason.value = openSeason.value === n ? null : n
+  if (openSeason.value === n) loadSeason(n)
+}
+
+async function load() {
+  loading.value = true
+  d.value = null
+  ratings.value = {}
+  inLib.value = null
+  seerr.value = { configured: false, requested: false }
+  reqDone.value = false
+  openSeason.value = null
+  seasonEps.value = {}
+  const lang = locale.value
+  try {
+    const path = isTv.value ? `/api/tmdb/tv/${tmdbId.value}`
+                            : `/api/tmdb/movie/${tmdbId.value}`
+    const [det, rat, libs, se] = await Promise.all([
+      api.get(path, { lang }),
+      api.get(`/api/tmdb/ratings/${kind.value}/${tmdbId.value}`,
+              { lang }).catch(() => ({})),
+      api.get('/api/inlibrary',
+              isTv.value ? { tv: tmdbId.value } : { movie: tmdbId.value })
+        .catch(() => ({})),
+      api.get('/api/seerr/status',
+              { kind: kind.value, tmdb_id: tmdbId.value }).catch(() => ({})),
+    ])
+    d.value = det
+    ratings.value = rat || {}
+    inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
+    seerr.value = se || { configured: false }
+    toolbarTitle.value = t(isTv.value ? 'nav.shows' : 'nav.movies')
+    toolbarIcon.value = isTv.value ? 'tv-minimal' : 'clapperboard'
+    crumbs.value = [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
+                      to: isTv.value ? '/series' : '/movies' },
+                    { title: det?.title || '' }]
+  } catch {
+    d.value = null
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+watch(() => [route.params.kind, route.params.tmdbId], load)
+onUnmounted(() => {
+  toolbarTitle.value = ''
+  toolbarIcon.value = ''
+  crumbs.value = []
+})
+
+function openInLibrary() {
+  const l = inLib.value
+  if (!l) return
+  const base = l.library_id !== undefined && isTv.value
+    ? `/series/${l.library_id}/${l.ratingKey}`
+    : `/movie/${l.library_id}/${l.ratingKey}`
+  router.push(base)
+}
+
+async function askSeerr() {
+  reqBusy.value = true
+  try {
+    await api.post('/api/seerr/request',
+                   { kind: kind.value, tmdb_id: tmdbId.value })
+    seerr.value = { ...seerr.value, requested: true }
+    reqDone.value = true
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('va:toast',
+      { detail: t('tmdbd.requestFailed', { error: e.message }) }))
+  } finally { reqBusy.value = false }
+}
+</script>
+
+<template>
+  <div>
+    <v-progress-linear v-if="loading" indeterminate color="primary" />
+
+    <template v-if="d">
+      <div class="hero">
+        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
+        <div class="hero-fade" />
+        <div class="hero-body">
+          <div class="hero-poster">
+            <img v-if="d.poster" :src="d.poster" :alt="d.title" />
+            <div v-else class="poster-fallback"><v-icon size="40">mdi-image-outline</v-icon></div>
+          </div>
+          <div class="hero-info">
+            <h1 class="hero-title">
+              {{ d.title }}
+              <v-chip v-if="status" size="small" variant="flat" :color="status.color"
+                      class="status-chip" :title="d.status">
+                <v-icon size="14" class="me-1">{{ status.icon }}</v-icon>
+                {{ t('tmdbd.status.' + status.key) }}
+              </v-chip>
+            </h1>
+            <div class="hero-meta">{{ metaLine }}</div>
+            <div class="hero-ratings">
+              <span v-for="r in ratingChips" :key="r.label" class="rating-chip"
+                    :title="r.label">
+                <v-icon size="15">{{ r.icon }}</v-icon>
+                <b>{{ r.score }}</b>
+                <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+              </span>
+            </div>
+            <div class="hero-actions">
+              <v-btn v-if="inLib" color="primary" variant="flat"
+                     prepend-icon="mdi-folder-open" @click="openInLibrary">
+                {{ t('tmdbd.openInLibrary') }}
+              </v-btn>
+              <template v-else-if="seerr.configured">
+                <v-btn v-if="!seerr.requested" color="primary" variant="flat"
+                       prepend-icon="mdi-download" :loading="reqBusy" @click="askSeerr">
+                  {{ t('tmdbd.request') }}
+                </v-btn>
+                <v-chip v-else color="success" variant="tonal" prepend-icon="mdi-bell-check">
+                  {{ t(reqDone ? 'tmdbd.requestedNow' : 'tmdbd.alreadyRequested') }}
+                </v-chip>
+              </template>
+              <span v-else class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
+            </div>
+            <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
+              <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal">{{ g }}</v-chip>
+            </div>
+            <p v-if="d.overview" class="hero-summary">{{ d.overview }}</p>
+            <p v-if="status?.key === 'airing' && d.next_ep?.air_date" class="hero-note">
+              {{ t('tmdbd.nextEp', { ep: `T${d.next_ep.season} · E${d.next_ep.episode}`,
+                                    date: d.next_ep.air_date }) }}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- temporadas TMDB (expandibles con sus episodios) -->
+      <template v-if="isTv && d.seasons?.length">
+        <div class="section-head">{{ t('series.seasons') }}</div>
+        <div v-for="s in d.seasons.filter(x => (x.season || 0) > 0)" :key="s.season">
+          <div class="season-row" @click="toggleSeason(s.season)">
+            <div class="season-cover">
+              <img v-if="s.poster" :src="s.poster" loading="lazy" :alt="s.title" />
+              <div v-else class="poster-fallback"><v-icon size="22">mdi-television-classic</v-icon></div>
+            </div>
+            <div class="season-main">
+              <div class="season-title">{{ s.title || t('series.seasonN', { n: s.season }) }}</div>
+              <div class="season-sub">
+                {{ [s.air_date?.slice(0, 4),
+                    s.episode_count ? t('series.episodesN', { n: s.episode_count }) : ''
+                ].filter(Boolean).join(' · ') }}
+              </div>
+              <div v-if="s.overview" class="season-overview text-truncate-2">{{ s.overview }}</div>
+            </div>
+            <v-icon size="16">{{ openSeason === s.season ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          </div>
+          <div v-if="openSeason === s.season" class="ep-list">
+            <v-progress-linear v-if="!seasonEps[s.season]" indeterminate density="compact" />
+            <div v-for="e in seasonEps[s.season]?.episodes || []" :key="e.episode"
+                 class="ep-row">
+              <div class="ep-still">
+                <img v-if="e.still" :src="e.still" loading="lazy" :alt="e.title" />
+                <div v-else class="poster-fallback"><v-icon size="18">mdi-image-outline</v-icon></div>
+              </div>
+              <div class="ep-main">
+                <div class="ep-title">
+                  <span class="ep-num">E{{ e.episode }}</span> {{ e.title }}
+                  <span v-if="e.air_date" class="ep-date">{{ e.air_date }}</span>
+                </div>
+                <div v-if="e.overview" class="ep-overview">{{ e.overview }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- colección: las otras pelis de la saga -->
+      <template v-if="!isTv && d.collection?.parts?.length">
+        <div class="section-head">{{ d.collection.name }}</div>
+        <div class="rec-grid">
+          <div v-for="p in d.collection.parts" :key="p.tmdb_id" class="rec-card"
+               @click="router.push(`/tmdb/movie/${p.tmdb_id}`)">
+            <div class="rec-img"><img :src="p.poster" loading="lazy" :alt="p.title" /></div>
+            <div class="rec-title text-truncate">{{ p.title }}</div>
+            <div class="rec-year">{{ p.year || '' }}</div>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
+      {{ t('browse.empty') }}
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.hero {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #232323;
+  min-height: 280px;
+}
+.hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center 20%; }
+.hero-fade {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
+    rgba(24, 24, 24, 0.82) 70%, #181818 100%);
+}
+.hero-body { position: relative; display: flex; gap: 26px; align-items: flex-end; padding: 28px; }
+.hero-poster {
+  flex: none; width: 170px; aspect-ratio: 2 / 3;
+  border-radius: 10px; overflow: hidden; background: #181818;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+.hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center; color: #4d4d4d;
+}
+.hero-info { min-width: 0; padding-bottom: 4px; }
+.hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
+.status-chip { vertical-align: 6px; margin-left: 10px; font-weight: 600; }
+.hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
+.hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.rating-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 4px 10px; font-size: 13px;
+}
+.rating-chip b { font-size: 14px; }
+.rating-sub { color: #a0a0a0; font-size: 11.5px; }
+.hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.hero-note { font-size: 12.5px; color: #a0a0a0; }
+.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
+
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }
+.season-row { display: flex; align-items: center; gap: 14px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.season-row:hover { background: rgba(255, 255, 255, 0.06); }
+.season-cover { width: 56px; height: 84px; flex: none; border-radius: 6px; overflow: hidden; background: #232323; }
+.season-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.season-main { flex: 1; min-width: 0; }
+.season-title { font-size: 14.5px; }
+.season-sub { font-size: 12.5px; color: #a0a0a0; }
+.season-overview { font-size: 12px; color: #8f8f8f; margin-top: 2px; }
+.text-truncate-2 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ep-list { padding: 0 8px 10px 78px; }
+.ep-row { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid #262626; }
+.ep-row:last-child { border-bottom: none; }
+.ep-still { width: 92px; aspect-ratio: 16 / 9; flex: none; border-radius: 6px; overflow: hidden; background: #232323; }
+.ep-still img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-main { min-width: 0; }
+.ep-title { font-size: 13.5px; }
+.ep-num { color: #03a9f4; font-weight: 600; margin-right: 4px; }
+.ep-date { color: #8f8f8f; font-size: 11.5px; margin-left: 8px; }
+.ep-overview { font-size: 12.5px; color: #a0a0a0; margin-top: 2px; }
+
+.rec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
+  gap: 18px 14px;
+}
+.rec-card { cursor: pointer; min-width: 0; }
+.rec-img {
+  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
+  background: #232323; transition: transform 0.15s, box-shadow 0.15s;
+}
+.rec-card:hover .rec-img { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rec-title { margin-top: 8px; font-size: 13.5px; }
+.rec-year { font-size: 12px; color: #a0a0a0; }
+
+@media (max-width: 700px) {
+  .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
+  .hero-poster { width: 130px; }
+  .ep-list { padding-left: 8px; }
+}
+</style>

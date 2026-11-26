@@ -8,7 +8,8 @@ import {
   House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
-import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
+import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs,
+         toolbarTitle, toolbarIcon as toolbarIconOverride } from '../lib/toolbar'
 import { startNowPolling } from '../lib/players'
 import { loadWatch, loadPrefs } from '../lib/watch'
 import { loadSettings } from '../lib/settings'
@@ -111,7 +112,8 @@ const sections = [
   },
 ]
 
-const toolbarIcon = computed(() => icons[route.meta.lucide])
+const toolbarIcon = computed(() =>
+  icons[toolbarIconOverride.value || route.meta.lucide])
 
 // barra inferior de móvil: los destinos principales (como MA en móvil)
 const mobileNav = computed(() => [
@@ -332,7 +334,7 @@ function applyRename() {
                :title="t('nav.menu')" @click="drawer = true" />
         <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
         <div class="va-toolbar-heading">
-          <span class="va-toolbar-title">{{ t($route.meta.titleKey || 'app.name') }}</span>
+          <span class="va-toolbar-title">{{ toolbarTitle || t($route.meta.titleKey || 'app.name') }}</span>
           <!-- miga de pan navegable (Series → Nombre → Temporada) -->
           <span v-if="crumbs.length" class="va-toolbar-sub va-crumbs">
             <template v-for="(cr, i) in crumbs" :key="i">

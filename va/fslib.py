@@ -480,6 +480,33 @@ def _group_movies(entries) -> list[dict]:
     return recs
 
 
+def tmdb_index(lib_id: int) -> dict:
+    """{tmdb_id: {ratingKey, title, year}} de las tarjetas de esta librería
+    de ficheros, sin tocar la red: solo vale lo que la caché TMDB ya resuelve
+    (los pines manuales incluidos, que viven en la misma caché)."""
+    with Session(engine) as db:
+        lib = db.get(Library, lib_id)
+        if not lib:
+            return {}
+        src = _source(db, lib)
+        entries = _entries(lib_id, _root(src, lib.source_key))
+    out: dict = {}
+    if lib.kind == "show":
+        for show, eps in _shows(entries).items():
+            tid = _cached_tmdb(lib_id, _show_probe(show, eps), "es")
+            if tid and tid not in out:
+                out[tid] = {"ratingKey": enc("d", show),
+                            "title": _show_title(show, eps), "year": None}
+    else:
+        for r in _group_movies(entries):
+            tid = _cached_tmdb(lib_id, r["_rel"], "es")
+            if tid and tid not in out:
+                out[tid] = {"ratingKey": enc("f", r["_rel"]),
+                            "title": r.get("_t") or Path(r["_rel"]).stem,
+                            "year": None}
+    return out
+
+
 def items(lib_id: int, start: int, size: int, sort: str,
           q: str | None, lang: str) -> dict:
     with Session(engine) as db:

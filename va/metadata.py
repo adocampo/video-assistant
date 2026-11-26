@@ -12,6 +12,7 @@ CDN sin autenticación. IMDB no tiene API pública; TVDB exige cuenta.
 """
 import json
 import re
+import time as _time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -422,7 +423,8 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
-    ck = f"tmdb:tv:{tmdb_id}:{lang}"
+    # tv2: la ficha ganó estado, imdb_id y episodios próximo/anterior
+    ck = f"tmdb:tv2:{tmdb_id}:{lang}"
     hit = _cache_get(db, ck)
     if hit is not None:
         return hit
@@ -434,9 +436,20 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
         "genres": [g["name"] for g in (d.get("genres") or [])],
         "overview": d.get("overview") or "",
         "rating": d.get("vote_average"),
+        "vote_count": d.get("vote_count"),
         "status": d.get("status"),
+        "imdb_id": d.get("imdb_id") or "",
         "creators": [c.get("name") for c in (d.get("created_by") or [])
                      if c.get("name")],
+        "n_seasons": d.get("number_of_seasons"),
+        "n_episodes": d.get("number_of_episodes"),
+        "runtime": next(iter(d.get("episode_run_time") or []), None),
+        "lang": (d.get("original_language") or "").upper(),
+        "country": (d.get("origin_country") or [""])[0],
+        # con esto la UI distingue «en emisión» de «esperando temporada»:
+        # serie viva sin próxima fecha = renovada pero aún sin estrenar
+        "next_ep": _ep_brief(d.get("next_episode_to_air")),
+        "last_ep": _ep_brief(d.get("last_episode_to_air")),
         "poster": _img(d.get("poster_path"), "w500"),
         "backdrop": _img(d.get("backdrop_path"), "w1280"),
         "seasons": [
@@ -480,6 +493,101 @@ def tv_season(db, tmdb_id: int, season: int, lang: str = "en") -> dict | None:
         ],
     }
     _cache_put(db, ck, out)
+    return out
+
+
+def _ep_brief(e: dict | None) -> dict | None:
+    """Lo justo de un episodio próximo/anterior para el estado de la serie."""
+    if not e:
+        return None
+    return {"season": e.get("season_number"), "episode": e.get("episode_number"),
+            "name": e.get("name") or "", "air_date": e.get("air_date") or ""}
+
+
+def movie_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
+    """Ficha TMDB de una peli (la que abre una recomendación que no tienes):
+    ficha normal + las películas de su colección si la tiene."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    ck = f"tmdb:mov:{tmdb_id}:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    d = _tmdb(f"/movie/{tmdb_id}", {"append_to_response": "credits"}, lang)
+    out = {
+        "tmdb_id": tmdb_id,
+        "title": d.get("title"),
+        "original": d.get("original_title"),
+        "year": (d.get("release_date") or "")[:4] or None,
+        "genres": [g["name"] for g in (d.get("genres") or [])],
+        "overview": d.get("overview") or "",
+        "rating": d.get("vote_average"),
+        "vote_count": d.get("vote_count"),
+        "status": d.get("status"),
+        "imdb_id": d.get("imdb_id") or "",
+        "runtime": d.get("runtime"),
+        "lang": (d.get("original_language") or "").upper(),
+        "country": (d.get("production_countries") or [{}])[0].get(
+            "production_country_iso_2", "") if d.get("production_countries") else "",
+        "director": next((c.get("name") for c in (d.get("credits") or {}).get(
+            "director") or [] if c.get("name")), ""),
+        "cast": _cast(d),
+        "poster": _img(d.get("poster_path"), "w500"),
+        "backdrop": _img(d.get("backdrop_path"), "w1280"),
+        "collection": None,
+    }
+    coll = d.get("belongs_to_collection") or {}
+    if coll.get("id"):
+        try:
+            c = _tmdb(f"/collection/{coll['id']}", {}, lang)
+            out["collection"] = {
+                "name": c.get("name") or coll.get("name"),
+                "parts": [{"tmdb_id": p["id"], "title": p.get("title"),
+                           "year": (p.get("release_date") or "")[:4] or None,
+                           "poster": _img(p.get("poster_path"), "w342")}
+                          for p in (c.get("parts") or []) if p.get("poster_path")],
+            }
+        except Exception:
+            out["collection"] = {"name": coll.get("name"), "parts": []}
+    _cache_put(db, ck, out)
+    return out
+
+
+def external_ratings(db, imdb_id: str) -> dict:
+    """Valoraciones de IMDb y Rotten Tomatoes vía OMDb (la API pública de
+    TMDB no las da). Sin clave de OMDb o sin imdb_id, solo TMDB: la UI se
+    apaña con lo que haya. Cacheado 7 días: OMDb es de 1000 llamadas/día."""
+    out: dict = {}
+    key = (settings.current().get("omdbApiKey") or "").strip()
+    if not (key and imdb_id):
+        return out
+    ck = f"omdb:{imdb_id}"
+    hit = _cache_get(db, ck)
+    if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
+        return hit["data"]
+    try:
+        import json as _json
+        import urllib.request
+        url = (f"https://www.omdbapi.com/?i={imdb_id}&apikey={key}")
+        with urllib.request.urlopen(url, timeout=10) as r:
+            d = _json.loads(r.read().decode())
+        if d.get("Response") == "True":
+            if d.get("imdbRating") not in (None, "N/A", "not found"):
+                out["imdb"] = {"score": d["imdbRating"],
+                               "votes": d.get("imdbVotes") or ""}
+            for x in d.get("Ratings") or []:
+                if x.get("Source") == "Rotten Tomatoes":
+                    out["rt"] = {"score": x.get("Value") or ""}
+    except Exception:
+        pass
+    r = db.get(KV, ck)
+    v = json.dumps({"fresh": _time.time(), "data": out})
+    if r:
+        r.value = v
+    else:
+        db.add(KV(key=ck, value=v))
+    db.commit()
     return out
 
 
