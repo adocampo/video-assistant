@@ -3,11 +3,12 @@
 // al pinchar una recomendación que NO tienes en librerías. Sinopsis, estado
 // de la serie (en emisión / finalizada / cancelada / esperando temporada),
 // temporadas con episodios, valoraciones (TMDB siempre; IMDb y RT si hay
-// clave OMDb) y, con Seerr configurado, el botón de pedir.
+// clave OMDb) y, con Seerr configurado, un salto a su ficha en Seerr.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
+import { gsettings } from '../lib/settings'
 import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
 import BrandIcon from '../components/BrandIcon.vue'
 
@@ -15,7 +16,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const kind = computed(() => (route.params.kind === 'movie' ? 'movie' : 'tv'))
+const kind = computed(() => route.params.kind === 'movie' ? 'movie' : 'tv')
 const tmdbId = computed(() => Number(route.params.tmdbId))
 
 const d = ref(null)
@@ -24,12 +25,22 @@ const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes
 const seerr = ref({ configured: false, requested: false })
 const loading = ref(true)
 const failed = ref(false)   // la ficha no cargó (TMDB calló): error con reintento
-const reqBusy = ref(false)
-const reqDone = ref(false)
 const openSeason = ref(null)   // nº de temporada desplegada
 const seasonEps = ref({})      // n → episodios TMDB
 
 const isTv = computed(() => kind.value === 'tv')
+// ficha de este título en Seerr: pedir desde allí, que sabe qué calidad
+// pedirte y con quién hablar; aquí solo llevamos al usuario hasta la puerta
+const seerrHref = computed(() => {
+  const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
+  if (!base || !seerr.value.configured) return ''
+  return `${base}/${isTv.value ? 'tv' : 'movies'}/${tmdbId.value}`
+})
+function goBack() {
+  // la flecha de siempre: si hay historial, atrás; si no, a la lista
+  if (window.history.state?.back) router.back()
+  else router.push(isTv.value ? '/series' : '/movies')
+}
 const heroBg = computed(() => d.value?.backdrop || '')
 const metaLine = computed(() => {
   const x = d.value || {}
@@ -97,8 +108,6 @@ async function load() {
   ratings.value = {}
   inLib.value = null
   seerr.value = { configured: false, requested: false }
-  reqBusy.value = false
-  reqDone.value = false
   openSeason.value = null
   seasonEps.value = {}
   const lang = locale.value
@@ -115,7 +124,8 @@ async function load() {
       api.get('/api/seerr/status',
               { kind: kind.value, tmdb_id: tmdbId.value }).catch(() => ({})),
     ])
-    d.value = det
+    if (!det) throw new Error('ficha vacía')   // 200 con cuerpo vacío: no es
+    d.value = det                              // un «no existe», es un fallo
     ratings.value = rat || {}
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
@@ -153,19 +163,6 @@ function openInLibrary() {
 function goGenre(g) {
   router.push({ path: isTv.value ? '/series' : '/movies', query: { genre: g } })
 }
-
-async function askSeerr() {
-  reqBusy.value = true
-  try {
-    await api.post('/api/seerr/request',
-                   { kind: kind.value, tmdb_id: tmdbId.value })
-    seerr.value = { ...seerr.value, requested: true }
-    reqDone.value = true
-  } catch (e) {
-    window.dispatchEvent(new CustomEvent('va:toast',
-      { detail: t('tmdbd.requestFailed', { error: e.message }) }))
-  } finally { reqBusy.value = false }
-}
 </script>
 
 <template>
@@ -176,6 +173,9 @@ async function askSeerr() {
       <div class="hero">
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
+        <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
+          <v-icon size="22">mdi-arrow-left</v-icon>
+        </div>
         <div class="hero-body">
           <div class="hero-poster">
             <img v-if="d.poster" :src="d.poster" :alt="d.title" />
@@ -195,9 +195,15 @@ async function askSeerr() {
               <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
                  :href="r.href || undefined" target="_blank" rel="noopener"
                  :title="r.label">
-                <BrandIcon :brand="r.brand" :style="{ fontSize: '15px' }" />
+                <BrandIcon :brand="r.brand" :size="15" />
                 <b>{{ r.score }}</b>
                 <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+              </a>
+              <a v-if="seerrHref" class="rating-chip" :href="seerrHref"
+                 target="_blank" rel="noopener"
+                 :title="t(seerr.requested ? 'tmdbd.alreadyRequested' : 'tmdbd.openInSeerr')">
+                <BrandIcon brand="seerr" :size="17" />
+                <v-icon v-if="seerr.requested" size="13" color="success">mdi-check</v-icon>
               </a>
             </div>
             <div class="hero-actions">
@@ -205,16 +211,7 @@ async function askSeerr() {
                      prepend-icon="mdi-folder-open" @click="openInLibrary">
                 {{ t('tmdbd.openInLibrary') }}
               </v-btn>
-              <template v-else-if="seerr.configured">
-                <v-btn v-if="!seerr.requested" color="primary" variant="flat"
-                       prepend-icon="mdi-download" :loading="reqBusy" @click="askSeerr">
-                  {{ t('tmdbd.request') }}
-                </v-btn>
-                <v-chip v-else color="success" variant="tonal" prepend-icon="mdi-bell-check">
-                  {{ t(reqDone ? 'tmdbd.requestedNow' : 'tmdbd.alreadyRequested') }}
-                </v-chip>
-              </template>
-              <span v-else class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
+              <span v-else-if="!seerrHref" class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
@@ -340,6 +337,15 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-sub { color: #a0a0a0; font-size: 11.5px; }
 .hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
 .hero-note { font-size: 12.5px; color: #a0a0a0; }
+.back-btn {
+  position: absolute; top: 14px; left: 14px; z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: background 0.15s;
+}
+.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }

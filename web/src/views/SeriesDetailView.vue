@@ -327,11 +327,13 @@ function openRelated(r) {
         <div class="section-sub">{{ t('series.relatedFrom') }}</div>
         <div class="rec-grid">
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card" @click="openRelated(r)">
-            <div class="rec-img">
+            <div class="rec-img" :class="{ owned: inLib[`tv:${r.tmdb_id}`] }">
               <img :src="r.poster" loading="lazy" :alt="r.title" />
-              <v-icon v-if="inLib[`tv:${r.tmdb_id}`]" size="18"
-                      class="rec-badge" color="success"
-                      :title="t('series.inLibrary')">mdi-check-circle</v-icon>
+              <!-- un golpe de ojo: lo que ya tienes se ve sin entrar -->
+              <div v-if="inLib[`tv:${r.tmdb_id}`]" class="rec-owned">
+                <v-icon size="13">mdi-check-circle</v-icon>
+                {{ t('series.inLibrary') }}
+              </div>
             </div>
             <div class="rec-title text-truncate">{{ r.title }}</div>
             <div class="rec-year">{{ r.year || '' }}</div>
@@ -435,9 +437,12 @@ function openRelated(r) {
   aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
   background: #232323; transition: transform 0.15s, box-shadow 0.15s;
 }
-.rec-badge {
-  position: absolute; top: 6px; right: 6px;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+.rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+.rec-owned {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 6px; font-size: 11px; font-weight: 600; color: #fff;
+  background: rgba(46, 125, 50, 0.92);
 }
 .rec-card:hover .rec-img {
   transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);

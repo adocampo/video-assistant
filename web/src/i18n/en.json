@@ -668,6 +668,8 @@
     "notInLibrary": "Not in your libraries",
     "nextEp": "Next episode: {ep} · {date}",
     "loadFailed": "TMDB could not be reached.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "back": "Back",
+    "openInSeerr": "Open in Seerr"
   }
 }
