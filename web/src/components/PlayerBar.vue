@@ -19,6 +19,7 @@ import {
 import VolumePopup from './VolumePopup.vue'
 import PlayersPopup from './PlayersPopup.vue'
 import GroupPopup from './GroupPopup.vue'
+import BrandIcon from './BrandIcon.vue'
 
 const { t } = useI18n()
 const videoEl = ref(null)
@@ -244,24 +245,39 @@ const fichaMeta = computed(() => {
     fmtDuration(d.duration),
   ].filter(Boolean)
 })
-// enlaces desde los GUIDs de Plex (imdb://, tmdb://); Rotten Tomatoes no
-// tiene id en Plex → enlace de búsqueda con título y año
-const fichaLinks = computed(() => {
+// enlaces desde los GUIDs de Plex (imdb://, tmdb://) con su puntuación:
+// los mismos chips con logo que en las fichas (TMDB manda la nota que ya
+// trae el ítem; IMDb y RT llegan de OMDb/RT vía el tmdb_id)
+const fichaRatings = ref({})
+watch(fullDetail, async (d) => {
+  fichaRatings.value = {}
+  const g = (d?.guids || []).find((x) => x.startsWith('tmdb://'))
+  if (!g) return
+  const kind = d.kind === 'episode' || d.kind === 'show' ? 'tv' : 'movie'
+  try {
+    fichaRatings.value = await api.get(`/api/tmdb/ratings/${kind}/${g.slice(7)}`)
+  } catch { /* sin valoraciones externas */ }
+})
+const fichaChips = computed(() => {
   const d = fullDetail.value
   if (!d) return []
   const g = d.guids || []
+  const r = fichaRatings.value
   const out = []
-  const imdb = g.find((x) => x.startsWith('imdb://'))
-  if (imdb) out.push({ href: `https://www.imdb.com/title/${imdb.slice(7)}/`, label: 'IMDb', icon: 'mdi-imdb' })
   const tmdb = g.find((x) => x.startsWith('tmdb://'))
-  if (tmdb) out.push({
-    href: `https://www.themoviedb.org/${d.kind === 'episode' ? 'tv' : 'movie'}/${tmdb.slice(7)}`,
-    label: 'TMDB', icon: 'mdi-theater',
-  })
-  out.push({
-    href: `https://www.rottentomatoes.com/search?search=${encodeURIComponent(`${d.title} ${d.year || ''}`.trim())}`,
-    label: 'Rotten T.', icon: 'mdi-popcorn',
-  })
+  if (tmdb && d.rating)
+    out.push({ brand: 'tmdb', label: 'TMDB',
+               href: `https://www.themoviedb.org/${d.kind === 'episode' ? 'tv' : 'movie'}/${tmdb.slice(7)}`,
+               score: Number(d.rating).toFixed(1) })
+  if (r.imdb) {
+    const imdb = g.find((x) => x.startsWith('imdb://'))
+    out.push({ brand: 'imdb', label: 'IMDb',
+               href: imdb ? `https://www.imdb.com/title/${imdb.slice(7)}/` : '',
+               score: r.imdb.score, sub: r.imdb.votes })
+  }
+  if (r.rt)
+    out.push({ brand: 'rt', label: 'Rotten Tomatoes', href: r.rt.url || '',
+               score: r.rt.score, sub: r.rt.avg ? r.rt.avg + '/10' : '' })
   return out
 })
 // las miniaturas del reparto vienen o como ruta Plex (/library/threads/…,
@@ -695,10 +711,13 @@ onUnmounted(() => {
             <div v-if="trackChips.length" class="wp-ficha-tracks">
               <span v-for="c in trackChips" :key="c" class="wp-ficha-chip">{{ c }}</span>
             </div>
-            <div v-if="fichaLinks.length" class="wp-ficha-links">
-              <a v-for="l in fichaLinks" :key="l.href" :href="l.href"
-                 target="_blank" rel="noopener" class="wp-ficha-link">
-                <v-icon size="15">{{ l.icon }}</v-icon> {{ l.label }}
+            <div v-if="fichaChips.length" class="wp-ficha-links">
+              <a v-for="c in fichaChips" :key="c.label" class="rating-chip"
+                 :href="c.href || undefined" target="_blank" rel="noopener"
+                 :title="c.label">
+                <BrandIcon :brand="c.brand" :size="15" />
+                <b>{{ c.score }}</b>
+                <span v-if="c.sub" class="rating-sub">{{ c.sub }}</span>
               </a>
             </div>
             <div v-if="(fullDetail.cast || []).length" class="wp-ficha-cast">
@@ -1130,6 +1149,15 @@ onUnmounted(() => {
   padding: 2px 8px;
 }
 .wp-ficha-links { display: flex; gap: 12px; flex-wrap: wrap; }
+.rating-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 4px 10px; font-size: 13px;
+  color: inherit; text-decoration: none;
+}
+a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
+.rating-chip b { font-size: 14px; }
+.rating-sub { color: #a0a0a0; font-size: 11.5px; }
 .wp-ficha-link {
   display: inline-flex;
   align-items: center;

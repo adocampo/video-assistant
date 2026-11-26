@@ -670,6 +670,7 @@
     "loadFailed": "TMDB no respondió.",
     "retry": "Reintentar",
     "back": "Atrás",
-    "openInSeerr": "Abrir en Seerr"
+    "openInSeerr": "Abrir en Seerr",
+    "related": "Títulos similares"
   }
 }

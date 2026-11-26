@@ -461,6 +461,28 @@ function goGenre(g) {
   emit('update:open', false)
   router.push({ path: base, query: { genre: g } })
 }
+
+// --- relacionadas: en modo página, las pelis también tienen las suyas -----
+const recs = ref([])
+const recsIn = ref({})
+const movieTmdbId = computed(() => {
+  const g = (head()?.guids || []).find((x) => x.startsWith('tmdb://'))
+  return g ? Number(g.slice(7)) : null
+})
+watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
+  recs.value = []
+  recsIn.value = {}
+  if (!on || !id) return
+  try {
+    const r = await api.get(`/api/tmdb/movie/${id}/recommendations`,
+                            { lang: locale.value })
+    recs.value = r || []
+    if (recs.value.length)   // cuáles ya tienes (banda verde)
+      api.get('/api/inlibrary',
+              { movie: recs.value.map((x) => x.tmdb_id).join(',') })
+        .then((m) => { recsIn.value = m || {} }).catch(() => {})
+  } catch { /* TMDB caído: ficha sin relacionadas */ }
+}, { immediate: true })
 </script>
 
 <template>
@@ -773,6 +795,25 @@ function goGenre(g) {
           </template>
         </div>
       </div>
+
+      <!-- relacionadas: las pelis también (solo en modo página) -->
+      <div v-if="page && recs.length" class="page-body rec-section">
+        <div class="stream-head">{{ t('tmdbd.related') }}</div>
+        <div class="rec-grid">
+          <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
+               @click="router.push(`/tmdb/movie/${r.tmdb_id}`)">
+            <div class="rec-img" :class="{ owned: recsIn[`movie:${r.tmdb_id}`] }">
+              <img :src="r.poster" loading="lazy" :alt="r.title" />
+              <div v-if="recsIn[`movie:${r.tmdb_id}`]" class="rec-owned">
+                <v-icon size="13">mdi-check-circle</v-icon>
+                {{ t('series.inLibrary') }}
+              </div>
+            </div>
+            <div class="rec-title text-truncate">{{ r.title }}</div>
+            <div class="rec-year">{{ r.year || '' }}</div>
+          </div>
+        </div>
+      </div>
     </v-card>
   <!-- ¿continuar por donde íbamos? (la pregunta sale al pulsar play con punto
        guardado; cambiar de reproductor desde la barra no pregunta: reanuda) -->
@@ -929,4 +970,30 @@ function goGenre(g) {
 }
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
+
+.rec-section { padding-top: 8px; }
+.rec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
+  gap: 18px 14px; margin-top: 14px;
+}
+.rec-card { cursor: pointer; min-width: 0; }
+.rec-img {
+  position: relative;
+  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
+  background: #232323; transition: transform 0.15s, box-shadow 0.15s;
+}
+.rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+.rec-owned {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 6px; font-size: 11px; font-weight: 600; color: #fff;
+  background: rgba(46, 125, 50, 0.92);
+}
+.rec-card:hover .rec-img {
+  transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rec-title { margin-top: 8px; font-size: 13.5px; }
+.rec-year { font-size: 12px; color: #a0a0a0; }
 </style>

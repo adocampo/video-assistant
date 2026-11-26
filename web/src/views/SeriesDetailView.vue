@@ -9,6 +9,7 @@ import { plexKey, seenFor, resumeAt, bulkWatch } from '../lib/watch'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
+import BrandIcon from '../components/BrandIcon.vue'
 
 // La ficha de artista de MA, versión Serie: cabecera con fanart, metadatos y
 // géneros; temporadas (como los álbumes); series relacionadas (TMDB); y al
@@ -74,8 +75,54 @@ const seasonRows = computed(() =>
     return { ...s, n, ts: tmdb.value?.seasons?.find((x) => x.season === n) }
   }))
 
-const providerRows = computed(() => {
-  const rows = []
+// --- valoraciones externas: mismos chips que en la ficha TMDB ---
+const ratings = ref({})
+const ratingChips = computed(() => {
+  const out = []
+  const id = tmdb.value?.imdb_id
+  if (tmdb.value?.rating)
+    out.push({ brand: 'tmdb', label: 'TMDB',
+               href: `https://www.themoviedb.org/tv/${tmdbId.value}`,
+               score: Number(tmdb.value.rating).toFixed(1),
+               sub: tmdb.value.vote_count
+                 ? t('tmdbd.votesN', { n: tmdb.value.vote_count }) : '' })
+  if (ratings.value.imdb)
+    out.push({ brand: 'imdb', label: 'IMDb',
+               href: id ? `https://www.imdb.com/title/${id}/` : '',
+               score: ratings.value.imdb.score, sub: ratings.value.imdb.votes })
+  if (ratings.value.rt)
+    out.push({ brand: 'rt', label: 'Rotten Tomatoes',
+               href: ratings.value.rt.url || '',
+               score: ratings.value.rt.score,
+               sub: ratings.value.rt.avg ? ratings.value.rt.avg + '/10' : '' })
+  return out
+})
+
+// Tomatometer y Palomimeter por temporada, en tandas de tres (igual que en
+// la ficha externa): cada fila se rellena al llegar
+const rtS = ref({})
+async function loadRtSeasons() {
+  rtS.value = {}
+  if (!tmdbId.value || !ratings.value.rt?.url) return
+  const queue = seasonRows.value.map((s) => s.n).filter((n) => n > 0)
+  async function worker() {
+    while (queue.length) {
+      const n = queue.shift()
+      try {
+        const r = await api.get(`/api/tmdb/ratings/tv/${tmdbId.value}/season/${n}`)
+        if (r && (r.tomato || r.pop)) rtS.value = { ...rtS.value, [n]: r }
+      } catch { /* sin RT para esa temporada */ }
+    }
+  }
+  await Promise.all(Array.from({ length: 3 }, worker))
+}
+
+function goBack() {
+  if (window.history.state?.back) router.back()
+  else router.push('/series')
+}
+
+const providerRows = computed(() => {  const rows = []
   const l = libInfo.value
   if (l) {
     rows.push({
@@ -125,6 +172,9 @@ async function load() {
       recs.value = (await api.get(`/api/tmdb/tv/${id}/recommendations`,
         { lang }).catch(() => [])) || []
       checkInLib()
+      ratings.value = await api.get('/api/tmdb/ratings/tv/' + id, { lang })
+        .catch(() => ({}))
+      loadRtSeasons()   // los badges de temporada van llegando solos
     }
   } catch {
     show.value = null
@@ -247,6 +297,9 @@ function openRelated(r) {
       <div class="hero">
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
+        <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
+          <v-icon size="22">mdi-arrow-left</v-icon>
+        </div>
         <div class="hero-body">
           <div class="hero-poster">
             <img v-if="poster" :src="poster" :alt="show.title"
@@ -259,6 +312,15 @@ function openRelated(r) {
             <h1 class="hero-title">
               <ProviderBadge text :provider="libInfo?.source_kind || 'other'" />{{ show.title }}</h1>
             <div class="hero-meta">{{ metaLine }}</div>
+            <div v-if="ratingChips.length" class="hero-ratings">
+              <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
+                 :href="r.href || undefined" target="_blank" rel="noopener"
+                 :title="r.label">
+                <BrandIcon :brand="r.brand" :size="15" />
+                <b>{{ r.score }}</b>
+                <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+              </a>
+            </div>
             <div class="hero-actions">
               <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
                      :loading="playBusy" @click="playFirst">
@@ -309,6 +371,14 @@ function openRelated(r) {
                 s.leafCount ? t('series.episodesN', { n: s.leafCount })
                   : (s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : ''),
             ].filter(Boolean).join(' · ') }}
+            <span v-if="rtS[s.n]?.tomato" class="rt-badge"
+                  :title="`Tomatometer${rtS[s.n].avg ? ' · ' + rtS[s.n].avg + '/10' : ''}`">
+              <BrandIcon brand="rt" :size="12" /> {{ rtS[s.n].tomato }}%
+            </span>
+            <span v-if="rtS[s.n]?.pop" class="rt-badge" title="Popcornmeter">
+              <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
+              {{ rtS[s.n].pop }}%
+            </span>
           </div>
         </div>
         <v-btn icon size="small" variant="text"
@@ -468,5 +538,30 @@ a.provider-uri:hover { color: #03a9f4; }
 @media (max-width: 700px) {
   .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
   .hero-poster { width: 130px; }
+}
+
+.hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.rating-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 4px 10px; font-size: 13px;
+  color: inherit; text-decoration: none;
+}
+a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
+.rating-chip b { font-size: 14px; }
+.rating-sub { color: #a0a0a0; font-size: 11.5px; }
+.back-btn {
+  position: absolute; top: 14px; left: 14px; z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: background 0.15s;
+}
+.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
+.rt-badge {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
+  font-size: 12px; font-weight: 600; color: #e8e8e8;
+  background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
 }
 </style>

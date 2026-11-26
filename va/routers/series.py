@@ -247,6 +247,17 @@ def tmdb_movie(tmdb_id: int, lang: str = "en",
         raise HTTPException(502, f"TMDB no respondió: {e}")
 
 
+@router.get("/tmdb/movie/{tmdb_id}/recommendations")
+def tmdb_movie_recs(tmdb_id: int, lang: str = "en",
+                    user: User = Depends(require_user),
+                    db: Session = Depends(get_session)):
+    _require_tmdb()
+    try:
+        return metadata.movie_recommendations(db, tmdb_id, lang)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
+
+
 @router.get("/tmdb/ratings/{kind}/{tmdb_id}")
 def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
                  user: User = Depends(require_user),

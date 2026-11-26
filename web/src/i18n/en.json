@@ -670,6 +670,7 @@
     "loadFailed": "TMDB could not be reached.",
     "retry": "Try again",
     "back": "Back",
-    "openInSeerr": "Open in Seerr"
+    "openInSeerr": "Open in Seerr",
+    "related": "More like this"
   }
 }

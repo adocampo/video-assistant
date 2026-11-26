@@ -27,6 +27,8 @@ const loading = ref(true)
 const failed = ref(false)   // la ficha no cargó (TMDB calló): error con reintento
 const openSeason = ref(null)   // nº de temporada desplegada
 const seasonEps = ref({})      // n → episodios TMDB
+const recs = ref([])           // relacionadas (TMDB)
+const recsIn = ref({})         // tmdb_id → copia en biblioteca
 
 const isTv = computed(() => kind.value === 'tv')
 // ficha de este título en Seerr: pedir desde allí, que sabe qué calidad
@@ -131,11 +133,13 @@ async function load() {
   seerr.value = { configured: false, requested: false }
   openSeason.value = null
   seasonEps.value = {}
+  recs.value = []
+  recsIn.value = {}
   const lang = locale.value
   try {
     const path = isTv.value ? `/api/tmdb/tv/${tmdbId.value}`
                             : `/api/tmdb/movie/${tmdbId.value}`
-    const [det, rat, libs, se] = await Promise.all([
+    const [det, rat, libs, se, rec] = await Promise.all([
       api.get(path, { lang }),
       api.get(`/api/tmdb/ratings/${kind.value}/${tmdbId.value}`,
               { lang }).catch(() => ({})),
@@ -144,12 +148,20 @@ async function load() {
         .catch(() => ({})),
       api.get('/api/seerr/status',
               { kind: kind.value, tmdb_id: tmdbId.value }).catch(() => ({})),
+      api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/recommendations`,
+              { lang }).catch(() => []),
     ])
     if (!det) throw new Error('ficha vacía')   // 200 con cuerpo vacío: no es
     d.value = det                              // un «no existe», es un fallo
     ratings.value = rat || {}
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
+    recs.value = rec || []
+    if (recs.value.length)   // cuáles de las relacionadas ya tienes (banda verde)
+      api.get('/api/inlibrary',
+              isTv.value ? { tv: recs.value.map((r) => r.tmdb_id).join(',') }
+                         : { movie: recs.value.map((r) => r.tmdb_id).join(',') })
+        .then((m) => { recsIn.value = m || {} }).catch(() => {})
     toolbarTitle.value = t(isTv.value ? 'nav.shows' : 'nav.movies')
     toolbarIcon.value = isTv.value ? 'tv-minimal' : 'clapperboard'
     crumbs.value = [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
@@ -311,6 +323,24 @@ function goGenre(g) {
           </div>
         </div>
       </template>
+      <!-- relacionadas: lo mismo que en las fichas de serie propias -->
+      <template v-if="recs.length">
+        <div class="section-head">{{ t('tmdbd.related') }}</div>
+        <div class="rec-grid">
+          <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
+               @click="router.push(`/tmdb/${kind}/${r.tmdb_id}`)">
+            <div class="rec-img" :class="{ owned: recsIn[`${kind}:${r.tmdb_id}`] }">
+              <img :src="r.poster" loading="lazy" :alt="r.title" />
+              <div v-if="recsIn[`${kind}:${r.tmdb_id}`]" class="rec-owned">
+                <v-icon size="13">mdi-check-circle</v-icon>
+                {{ t('series.inLibrary') }}
+              </div>
+            </div>
+            <div class="rec-title text-truncate">{{ r.title }}</div>
+            <div class="rec-year">{{ r.year || '' }}</div>
+          </div>
+        </div>
+      </template>
     </template>
 
     <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
@@ -383,6 +413,13 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
   font-size: 12px; font-weight: 600; color: #e8e8e8;
   background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
+}
+.rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+.rec-owned {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 6px; font-size: 11px; font-weight: 600; color: #fff;
+  background: rgba(46, 125, 50, 0.92);
 }
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
 

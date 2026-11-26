@@ -331,11 +331,21 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
         return await run_in_threadpool(fslib.detail, lib_id, rating_key, lang)
     if darrvod.is_darr(db, lib):
         try:
-            return await darrvod.detail(db, lib, rating_key, lang)
+            d = await darrvod.detail(db, lib, rating_key, lang)
         except httpx.HTTPError as e:
             raise HTTPException(502, f"Dispatcharr no respondió: {e}")
         except ValueError as e:
             raise HTTPException(404, str(e))
+        # forma Plex para la ficha del reproductor: reparto en `cast` y el
+        # guid tmdb:// para que las chips de valoración sepan de qué hablar
+        if d.get("Roles") and not d.get("cast"):
+            d["cast"] = [{"name": r.get("tag"), "role": r.get("role")}
+                         for r in d["Roles"]]
+        if not d.get("guids"):
+            m = darrvod.meta_get(db, (d.get("_darr") or {}).get("uuid") or "")
+            if m and m.get("tmdb_id"):
+                d["guids"] = [f"tmdb://{m['tmdb_id']}"]
+        return d
     base, tok = _lib_conn(lib)
     try:
         d = await plex.get_item(base, tok, client_id(), rating_key)

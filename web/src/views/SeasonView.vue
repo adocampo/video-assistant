@@ -9,6 +9,7 @@ import { plexKey, fileKey, watchOf, seenFor, progressPct, resumeAt, bulkWatch, m
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
+import BrandIcon from '../components/BrandIcon.vue'
 import { libProviders } from '../lib/providers'
 
 // La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
@@ -55,6 +56,13 @@ const tmdbId = computed(() => {
   return g ? Number(g.slice(7)) : null
 })
 const seasonNum = computed(() => season.value?.index ?? 1)
+
+// Tomatometer y Palomimeter de esta temporada (RT, cacheado en el servidor)
+const rtS = ref({})
+function goBack() {
+  if (window.history.state?.back) router.back()
+  else router.push(`/series/${libId.value}/${showKey.value}`)
+}
 
 // episodios TMDB indexados por número: still + sinopsis + fecha buena
 const epMap = computed(() =>
@@ -146,6 +154,9 @@ async function load() {
       tmdbSeason.value = await api.get(
         `/api/tmdb/tv/${Number(g.slice(7))}/season/${season.value?.index ?? 1}`,
         { lang: locale.value }).catch(() => null)
+      rtS.value = {}
+      api.get(`/api/tmdb/ratings/tv/${Number(g.slice(7))}/season/${season.value?.index ?? 1}`)
+        .then((r) => { rtS.value = r || {} }).catch(() => {})
     }
   } catch {
     season.value = null
@@ -238,13 +249,27 @@ async function toggleEp(e) {
           </div>
         </div>
         <div class="album-info">
+          <v-btn icon variant="text" size="small" class="mb-1"
+                 :title="t('tmdbd.back')" @click="goBack">
+            <v-icon>mdi-arrow-left</v-icon>
+          </v-btn>
           <h1 class="album-title">
             <ProviderBadge text :provider="prov" />{{ season.title }}</h1>
           <div class="album-sub album-link" :title="show?.title"
                @click="router.push(`/series/${libId}/${showKey}`)">
             {{ show?.title }}
           </div>
-          <div class="album-meta">{{ metaLine }}</div>
+          <div class="album-meta">
+            {{ metaLine }}
+            <span v-if="rtS.tomato" class="rt-badge"
+                  :title="`Tomatometer${rtS.avg ? ' · ' + rtS.avg + '/10' : ''}`">
+              <BrandIcon brand="rt" :size="12" /> {{ rtS.tomato }}%
+            </span>
+            <span v-if="rtS.pop" class="rt-badge" title="Popcornmeter">
+              <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
+              {{ rtS.pop }}%
+            </span>
+          </div>
           <div class="album-actions">
             <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
                    :loading="playBusy" @click="playSeason">
@@ -400,5 +425,11 @@ async function toggleEp(e) {
   .album-poster { width: 130px; }
   .ep-still { width: 110px; }
   .ep-summary { display: none; }
+}
+
+.rt-badge {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
+  font-size: 12px; font-weight: 600; color: #e8e8e8;
+  background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
 }
 </style>

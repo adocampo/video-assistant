@@ -729,6 +729,27 @@ def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
     return out
 
 
+def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
+    """«Películas relacionadas» de la ficha, igual que en las series."""
+    if not tmdb_configured():
+        return []
+    lang = _lang_chain(lang)
+    ck = f"tmdb:movie:{tmdb_id}:recs:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    d = _tmdb(f"/movie/{tmdb_id}/recommendations", {}, lang)
+    out = [
+        {"tmdb_id": r["id"], "title": r.get("title"),
+         "year": (r.get("release_date") or "")[:4] or None,
+         "poster": _img(r.get("poster_path"), "w342"),
+         "rating": r.get("vote_average")}
+        for r in (d.get("results") or []) if r.get("poster_path")
+    ][:16]
+    _cache_put(db, ck, out)
+    return out
+
+
 def lookup(db, path: str, key: str = "", lang: str = "en",
            kind: str | None = None) -> dict:
     """{match: {...} | None} para la ruta; cacheado por ruta e idioma (la
