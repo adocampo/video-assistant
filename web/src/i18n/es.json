@@ -542,7 +542,16 @@
     "movieDetail": "Ficha de película",
     "movieDetailDesc": "Cómo se abre la ficha al pinchar una carátula",
     "movieDetailPage": "Pantalla completa",
-    "movieDetailPopup": "Ventana emergente"
+    "movieDetailPopup": "Ventana emergente",
+    "matchTitle": "Coincidencia de títulos",
+    "partRegex": "Regex de marcador de parte",
+    "partRegexDesc": "Marcadores que agrupan varios ficheros en una sola peli (pt1, CD2, Parte 1…). Vacío restaura el patrón interno.",
+    "cutRegex": "Corte por basura de edición",
+    "cutRegexDesc": "De este marcador hasta el final del nombre todo es basura de release («X.CD2.DVDRip…» se busca como «X»). Vacío restaura el patrón interno.",
+    "junkRegex": "Regex de basura extra",
+    "junkRegexDesc": "Palabras extra a ignorar al casar con TMDB (grupos de release, calidades…). Vacío = ninguna.",
+    "clearMatchCache": "Vaciar caché de coincidencias",
+    "clearMatchCacheDesc": "Vuelve a buscar los títulos de TMDB desde cero con los patrones actuales; las coincidencias manuales se conservan."
   },
   "about": {
     "title": "Acerca de",

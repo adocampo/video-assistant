@@ -75,6 +75,25 @@ def _strip_year(s: str) -> str:
                      else m.group(0), s)
 
 
+_UJ_CACHE: dict = {}
+
+
+def _user_junk_rx():
+    """Basura extra de Ajustes (grupos de release, calidades…) que cada
+    despliegue añade sin tocar código; vacía o rota = nada."""
+    pat = (settings.current().get("junkRegex") or "").strip()
+    if not pat:
+        return None
+    rx = _UJ_CACHE.get(pat, False)
+    if rx is False:
+        try:
+            rx = re.compile(pat, re.I)
+        except re.error:
+            rx = None
+        _UJ_CACHE[pat] = rx
+    return rx
+
+
 def _clean(s: str) -> str:
     """Del nombre sucio a la consulta TMDB: fuera año, grupos entre
     paréntesis/corchetes, basura de release y restos de temporada."""
@@ -82,6 +101,9 @@ def _clean(s: str) -> str:
     s = _BRACKET.sub(" ", s)
     s = _AT.sub(" ", s)
     s = _JUNK.sub(" ", s)
+    uj = _user_junk_rx()
+    if uj:
+        s = uj.sub(" ", s)
     s = _SEASON_TOKEN.sub(" ", s)
     # «RedadaAsesina10980»: fuera colas de cifras pegadas a letras y separo
     # camelCase de títulos pegados («Redada Asesina»)
@@ -215,7 +237,8 @@ def _norm(s: str) -> str:
 # («Leyendas de Pasión» no es «Leyendas de Hidros» por compartir «de»)
 _STOP = {"el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "de",
          "del", "al", "en", "y", "o", "a", "que", "for", "the", "of", "and",
-         "in", "on", "at", "le", "les", "des", "du", "der", "den", "das"}
+         "in", "on", "at", "le", "les", "des", "du", "der", "den", "das",
+         "by", "con", "with"}
 
 
 def _similar(q: str, t: str) -> float:
@@ -294,41 +317,44 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
     if kind == "tv":
         return _tv_lookup(p, lang)
     # tandas de consulta: con el año del nombre, sin él (a veces es el de
-    # emisión en el país), y pegadas por si el camelCase partió un título que
+    # emisión en el país), sin vacías gramaticales («Irreversible by» no lo
+    # encuentra ni TMDB) y pegadas por si el camelCase partió un título que
     # TMDB conoce junto («Hog Father» → «Hogfather»)
     tries = [p["title"]]
+    sw = " ".join(w for w in p["title"].split()
+                  if w.lower() not in _STOP)
+    if sw and sw != p["title"]:
+        tries.append(sw)
     if " " in p["title"]:
         tries.append(p["title"].replace(" ", ""))
-    res = []
+    res: list = []
     for t in tries:
+        res = []
         if p["year"]:
             res = (_tmdb("/search/movie", {"query": t, "year": p["year"]},
                          lang) or {}).get("results") or []
-            if res:
-                break
-        res = (_tmdb("/search/movie", {"query": t}, lang) or {}).get("results") or []
-        if res:
-            break
-    if res:
-        # el primero no siempre es el bueno: homónimas sin póster y años
-        # torcidos ganan candidatas peores. Cruzamos con el otro idioma
-        # (castellano↔inglés) y mezclamos las pistas: un fichero «Leyendas de
-        # Pasión» visto en inglés jamás parecerá «Legends of the Fall», «Nadie»
-        # solo se parece a «Nobody» en español, y la coreana «A tale of two
-        # sisters» solo existe en inglés (su original es «장화, 홍련»). Entre
-        # las que convencen puntúan póster, año y — para homónimas — popularidad
+        if not res:
+            res = (_tmdb("/search/movie", {"query": t}, lang) or {}).get("results") or []
+        if not res:
+            continue
+        # el primero no siempre es el bueno, ni siquiera el primero de la
+        # tanda: TMDB responde basura a «Irreversible by» y hay que seguir
+        # probando variantes. Cruzamos con el otro idioma (castellano↔inglés)
+        # y mezclamos las pistas: un fichero «Leyendas de Pasión» visto en
+        # inglés jamás parecerá «Legends of the Fall», «Nadie» solo se parece
+        # a «Nobody» en español, y la coreana «A tale of two sisters» solo
+        # existe en inglés (su original es «장화, 홍련»). Entre las que
+        # convencen puntúan póster, año y — para homónimas — popularidad
         other = "en" if _lang_chain(lang) == "es" else "es"
         extra = []
         if p["year"]:
-            extra = (_tmdb("/search/movie", {"query": p["title"],
-                                             "year": p["year"]},
+            extra = (_tmdb("/search/movie", {"query": t, "year": p["year"]},
                            other) or {}).get("results") or []
         if not extra:
-            extra = (_tmdb("/search/movie", {"query": p["title"]},
+            extra = (_tmdb("/search/movie", {"query": t},
                            other) or {}).get("results") or []
-        cands = list(res) + extra
         good: dict = {}
-        for x in cands:
+        for x in list(res) + extra:
             if _convincing(x, p):
                 good[x["id"]] = x
         if good:
@@ -336,36 +362,33 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
                        key=lambda x: (_score(x, p["year"]),
                                       x.get("popularity") or 0.0))
             return {"match": _movie_detail(best["id"], lang)}
-        res = []          # nada convincente: probamos por el lado de TV
-    if not res:
-        # queda basura que la limpieza no conoce: recortar el título por la
-        # derecha (palabra a palabra) y exigir parecido para no casar torcido.
-        # Nunca hasta dejar una sola palabra: «Terry» casaría con cualquier
-        # peli que se llame «Terry»
-        toks = p["title"].split()
-        for i in range(len(toks) - 1, 1, -1):
-            q2 = " ".join(toks[:i])
-            if len(q2) < 4:
-                break
-            res = (_tmdb("/search/movie", {"query": q2}, lang) or {}).get("results") or []
-            other = "en" if _lang_chain(lang) == "es" else "es"
-            res += (_tmdb("/search/movie", {"query": q2},
-                          other) or {}).get("results") or []
-            # el parecido se mide también contra el título original: en
-            # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
-            # y contra el traducido nunca parecería
-            good: dict = {}
-            for x in res:
-                if _convincing(x, dict(p, title=q2)):
-                    good[x["id"]] = x
-            if good:
-                best = max(good.values(),
-                           key=lambda x: (_score(x, p["year"]),
-                                          x.get("popularity") or 0.0))
-                ry = (best.get("release_date") or "")[:4]
-                if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
-                    return {"match": _movie_detail(best["id"], lang)}
-            res = []
+    # queda basura que la limpieza no conoce: recortar el título por la
+    # derecha (palabra a palabra) y exigir parecido para no casar torcido.
+    # Nunca hasta dejar una sola palabra: «Terry» casaría con cualquier
+    # peli que se llame «Terry»
+    toks = p["title"].split()
+    for i in range(len(toks) - 1, 1, -1):
+        q2 = " ".join(toks[:i])
+        if len(q2) < 4:
+            break
+        res = (_tmdb("/search/movie", {"query": q2}, lang) or {}).get("results") or []
+        other = "en" if _lang_chain(lang) == "es" else "es"
+        res += (_tmdb("/search/movie", {"query": q2},
+                      other) or {}).get("results") or []
+        # el parecido se mide también contra el título original: en
+        # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
+        # y contra el traducido nunca parecería
+        good: dict = {}
+        for x in res:
+            if _convincing(x, dict(p, title=q2)):
+                good[x["id"]] = x
+        if good:
+            best = max(good.values(),
+                       key=lambda x: (_score(x, p["year"]),
+                                      x.get("popularity") or 0.0))
+            ry = (best.get("release_date") or "")[:4]
+            if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
+                return {"match": _movie_detail(best["id"], lang)}
     # miniseries y especiales viven en la parte de TV (Going Postal…):
     # sin esto se quedan sin póster aunque TMDB los tenga. Si ya sabíamos
     # que era peli, no se intenta: homónimas de TV roban pósters

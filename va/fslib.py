@@ -25,7 +25,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlmodel import Session
 
-from . import fsutil
+from . import fsutil, settings
 from .contentscan import _EP_RE, _SEASON_DIR_RE, _movie_title
 from .db import KV, Library, Source, engine
 from .metadata import lookup as meta_lookup
@@ -376,12 +376,31 @@ def _sort(recs: list[dict], sort: str) -> None:
 # en el árbol viven en el mismo carpeta y al limpiar el título coinciden.
 # Agrupamos y mostramos una sola tarjeta que reproduce la primera parte;
 # las demás quedan en `_fs.parts` para poder elegirlas en la ficha.
-_PART = re.compile(r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b", re.I)
-# marcador de parte de edición (no «parte/part», que en «Sinsajo Parte 2» es
-# título oficial): de ahí hasta el final del nombre solo queda basura de
-# release («Zebraman.2004.CD2.DVDRip.XviD-PoD.(divxserwis)» → «Zebraman.2004»)
-_JUNKPART = re.compile(r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$",
-                       re.I | re.S)
+# Marcadores de parte: los que agrupan ficheros de una misma peli y los que
+# cortan el nombre de cara a TMDB. Editables en Ajustes → Sistema
+# (partRegex/cutRegex); vacío o roto, se usa el patrón interno de aquí abajo.
+_RX_CACHE: dict = {}
+
+
+def _rx(setting: str, default: str, flags: int) -> re.Pattern:
+    pat = (settings.current().get(setting) or "").strip() or default
+    key = (setting, pat)
+    rx = _RX_CACHE.get(key)
+    if rx is None:
+        try:
+            rx = re.compile(pat, flags)
+        except re.error:
+            rx = re.compile(default, flags)
+        _RX_CACHE[key] = rx
+    return rx
+
+
+def _part_rx() -> re.Pattern:
+    return _rx("partRegex", settings.PART_RX_DEFAULT, re.I)
+
+
+def _cut_rx() -> re.Pattern:
+    return _rx("cutRegex", settings.CUT_RX_DEFAULT, re.I | re.S)
 
 
 def _is_sample(rel: str) -> bool:
@@ -400,7 +419,7 @@ def _movierec(rel: str, mt: float, parts: list | None = None) -> dict:
     # solo «Movie» (el marcador no siempre es basura: «Sinsajo Parte 2» es
     # el título oficial tal cual, así que «parte/part» no se toca)
     stem = Path(rel).stem
-    cut = _JUNKPART.sub("", stem).strip(" ._-")
+    cut = _cut_rx().sub("", stem).strip(" ._-")
     if len(cut) >= 3:
         r["_matchpath"] = str(Path(rel).parent / cut)
     if parts:
@@ -412,15 +431,18 @@ def _group_key(rel: str) -> tuple:
     """(carpeta, título limpio sin marcador de parte): dos ficheros con la
     misma clave son la misma peli (partes o multicopias de una carpeta)."""
     from .metadata import _clean
-    m = _PART.search(Path(rel).stem)
-    stem = _PART.sub(" ", Path(rel).stem) if m else Path(rel).stem
+    prx = _part_rx()
+    m = prx.search(Path(rel).stem)
+    stem = prx.sub(" ", Path(rel).stem) if m else Path(rel).stem
     title = _clean(stem) or Path(rel).stem.lower()
     return (str(Path(rel).parent), title.lower())
 
 
 def _group_sort(rel: str, sz: int) -> tuple:
-    m = _PART.search(Path(rel).stem)
-    return (int(m.group(1)) if m else 0, -sz, rel)
+    m = _part_rx().search(Path(rel).stem)
+    # el número de parte es el primer grupo capturado; si la regex del
+    # usuario no trae grupos, todas cuentan como parte 0
+    return (int(m.group(1)) if m and m.lastindex else 0, -sz, rel)
 
 
 def _parts_of(entries, rel: str) -> list:
@@ -669,7 +691,7 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
             # buscar cortando por el marcador de edición («X pt1» → «X»,
             # «X.CD2.DVDRip…» → «X»); «parte/part» no se toca (título oficial)
             stem = Path(payload).stem
-            cut = _JUNKPART.sub("", stem).strip(" ._-")
+            cut = _cut_rx().sub("", stem).strip(" ._-")
             probe = (str(Path(payload).parent / cut)
                      if len(cut) >= 3 else payload)
             m = _match_cached(lib_id, payload, lang, probe)

@@ -542,7 +542,16 @@
     "movieDetail": "Movie detail view",
     "movieDetailDesc": "How the detail opens when clicking a poster",
     "movieDetailPage": "Full screen",
-    "movieDetailPopup": "Popup window"
+    "movieDetailPopup": "Popup window",
+    "matchTitle": "Title matching",
+    "partRegex": "Part marker regex",
+    "partRegexDesc": "Markers that group several files into one movie (pt1, CD2, Parte 1…). Empty restores the built-in pattern.",
+    "cutRegex": "Edition junk cut",
+    "cutRegexDesc": "From this marker to the end of the name it is all release junk («X.CD2.DVDRip…» is searched as «X»). Empty restores the built-in pattern.",
+    "junkRegex": "Extra junk regex",
+    "junkRegexDesc": "Extra words to ignore when matching against TMDB (release groups, quality…). Empty = none.",
+    "clearMatchCache": "Clear match cache",
+    "clearMatchCacheDesc": "Re-searches TMDB titles from scratch with the current patterns; manual matches are kept."
   },
   "about": {
     "title": "About",

@@ -21,8 +21,17 @@ default moderado de 30 sube solo si de verdad se mira lejos.
 `movieDetail`: cómo se abre la ficha de una película al pinchar su carátula.
 "page" (default) = pantalla completa con el fanart de fondo, como la ficha
 de las series; "popup" = la ventana flotante de siempre.
+
+`partRegex`/`cutRegex`/`junkRegex`: las tripas del emparejador de títulos,
+afinables por despliegue sin tocar código. La primera marca qué marcadores
+agrupan varios ficheros en una sola peli (pt1, CD2, Parte 1…); la segunda,
+dónde empieza la basura de release al buscar en TMDB («X.CD2.DVDRip…» se
+busca como «X»); la tercera añade basura extra a la lista interna. Vacías
+cada una, se usa su patrón interno. Se aplican en caliente a las búsquedas
+nuevas (Ajustes → Sistema).
 """
 import json
+import re
 
 from sqlmodel import Session
 
@@ -30,10 +39,21 @@ from .db import KV
 from .transcode import core as tcore
 
 KEY = "setti…obal"
+# marcadores de parte que agrupan ficheros de una misma peli («parte/part»
+# incluida: en «Sinsajo Parte 2» es el título oficial tal cual)
+PART_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b"
+# corte del nombre de cara a TMDB: de aquí al final solo queda basura de
+# release; «parte» NO entra (puede ser título oficial)
+CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
-            "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page"}
+            "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
+            "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,
+            "junkRegex": ""}
 # márgenes de los ajustes numéricos (min, max) al guardar
 INT_RANGES = {"epgDays": (1, 365), "epgRefreshMins": (5, 1440)}
+# ajustes que deben compilar como expresión regular
+REGEX_KEYS = {"partRegex": "marcador de parte", "cutRegex": "corte de basura",
+              "junkRegex": "basura extra"}
 
 _cur = dict(DEFAULTS)
 
@@ -81,6 +101,12 @@ def save(db: Session, patch: dict) -> dict:
                 cfg[k] = str(val or "")
     if cfg.get("movieDetail") not in ("page", "popup"):
         cfg["movieDetail"] = DEFAULTS["movieDetail"]
+    for k, que in REGEX_KEYS.items():
+        if cfg.get(k):
+            try:
+                re.compile(cfg[k])
+            except re.error as e:
+                raise ValueError(f"regex de {que} inválida: {e}")
     v = json.dumps(cfg)
     r = db.get(KV, KEY)
     if r:

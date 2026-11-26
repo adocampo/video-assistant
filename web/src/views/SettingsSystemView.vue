@@ -31,6 +31,17 @@ const epgMinsDirty = computed(() => epgMins.value !== epgMinsOrig.value)
 watch(epgMins, () => { epgMinsSaved.value = false })
 const movieDetail = ref('page')
 const movieDetailBusy = ref(false)
+// patrones del emparejador de títulos (Ajustes → Sistema)
+const rx = ref({ partRegex: '', cutRegex: '', junkRegex: '' })
+const rxOrig = ref({ partRegex: '', cutRegex: '', junkRegex: '' })
+const rxBusy = ref(false)
+const rxSaved = ref(false)
+const rxErr = ref('')
+const rxDflt = ref({ partRegex: '', cutRegex: '' })
+const clrBusy = ref(false)
+const rxDirty = computed(() =>
+  Object.keys(rx.value).some((k) => rx.value[k] !== rxOrig.value[k]))
+watch(rx, () => { rxSaved.value = false; rxErr.value = '' }, { deep: true })
 
 onMounted(async () => {
   sys.value = await api.get('/api/system').catch(() => null)
@@ -42,6 +53,16 @@ onMounted(async () => {
   epgDays.value = epgDaysOrig.value = Number(gsettings.value.epgDays) || 30
   epgMins.value = epgMinsOrig.value = Number(gsettings.value.epgRefreshMins) || 30
   movieDetail.value = gsettings.value.movieDetail || 'page'
+  rx.value = {
+    partRegex: gsettings.value.partRegex || '',
+    cutRegex: gsettings.value.cutRegex || '',
+    junkRegex: gsettings.value.junkRegex || '',
+  }
+  rxOrig.value = { ...rx.value }
+  rxDflt.value = {
+    partRegex: gsettings.value.partRegexDefault || '',
+    cutRegex: gsettings.value.cutRegexDefault || '',
+  }
 })
 
 async function saveMovieDetail(v) {
@@ -95,6 +116,24 @@ async function saveEpgMins() {
     epgMinsSaved.value = true
   } catch { /* el botón sigue activo */ }
   finally { epgMinsBusy.value = false }
+}
+
+async function saveRx() {
+  rxBusy.value = true
+  rxErr.value = ''
+  try {
+    await saveSettings({ ...rx.value })
+    rxOrig.value = { ...rx.value }
+    rxSaved.value = true
+  } catch (e) { rxErr.value = e.message || String(e) }
+  finally { rxBusy.value = false }
+}
+
+async function clearMatchCache() {
+  clrBusy.value = true
+  try { await api.post('/api/settings/clear_match_cache', {}) }
+  catch { /* sin drama: la próxima recarga lo intentará otra vez */ }
+  finally { clrBusy.value = false }
 }
 </script>
 
@@ -179,10 +218,41 @@ async function saveEpgMins() {
         </v-list-item>
       </v-list>
     </v-card>
+
+    <!-- coincidencia de títulos: patrones afinables por despliegue -->
+    <v-card variant="outlined" class="mt-4">
+      <v-card-title class="text-subtitle-2 pt-3">{{ t('system.matchTitle') }}</v-card-title>
+      <v-card-text>
+        <v-text-field v-model="rx.partRegex" density="compact" variant="outlined"
+                      :label="t('system.partRegex')" :hint="t('system.partRegexDesc')"
+                      :placeholder="rxDflt.partRegex"
+                      persistent-hint class="mb-5 rx-field" />
+        <v-text-field v-model="rx.cutRegex" density="compact" variant="outlined"
+                      :label="t('system.cutRegex')" :hint="t('system.cutRegexDesc')"
+                      :placeholder="rxDflt.cutRegex"
+                      persistent-hint class="mb-5 rx-field" />
+        <v-text-field v-model="rx.junkRegex" density="compact" variant="outlined"
+                      :label="t('system.junkRegex')" :hint="t('system.junkRegexDesc')"
+                      persistent-hint class="mb-3 rx-field" />
+        <div v-if="rxErr" class="text-caption mb-2"
+             style="color: rgb(var(--v-theme-error))">{{ rxErr }}</div>
+        <div class="d-flex align-center flex-wrap" style="gap: 12px">
+          <v-btn color="primary" variant="flat" size="small" :loading="rxBusy"
+                 :disabled="!rxDirty" @click="saveRx">{{ t('common.save') }}</v-btn>
+          <v-icon v-if="rxSaved && !rxDirty" size="18" color="success">mdi-check-circle</v-icon>
+          <v-btn variant="text" size="small" :loading="clrBusy"
+                 @click="clearMatchCache">{{ t('system.clearMatchCache') }}</v-btn>
+        </div>
+        <div class="text-caption text-medium-emphasis mt-2">
+          {{ t('system.clearMatchCacheDesc') }}
+        </div>
+      </v-card-text>
+    </v-card>
   </div>
 </template>
 
 <style scoped>
 .tmdb-row { display: flex; align-items: center; gap: 8px; max-width: 340px; }
 .tmdb-row .v-field { min-height: 36px; }
+.rx-field input { font-family: monospace; font-size: 12.5px; }
 </style>
