@@ -239,7 +239,8 @@ class VideoAssistantPlayer(CoordinatorEntity[VACoordinator], MediaPlayerEntity):
                  | MediaPlayerEntityFeature.SEARCH_MEDIA
                  | MediaPlayerEntityFeature.STOP)
         if d.get("supports_pause"):
-            feats |= MediaPlayerEntityFeature.PAUSE
+            # en los Show, pausa y reanudar van siempre en pareja
+            feats |= MediaPlayerEntityFeature.PAUSE | MediaPlayerEntityFeature.PLAY
         if d.get("supports_seek"):
             feats |= MediaPlayerEntityFeature.SEEK
         if d.get("supports_volume"):
