@@ -74,6 +74,23 @@ a sí misma como reproductor nuevo (bucle entidad→player→entidad).
    `conversation/process` con `text: "pon la película 12 monos en el panel"`
    y el `agent_id` de la subentrada.
 
+## Nomenclatura recomendada (para usuarios, incluido este)
+
+Un aparato con pantalla es dos cosas a la vez: altavoz (MA) y pantalla (VA).
+La intent nativa resuelve «en el X» **por nombre**, y si dos entidades válidas
+se llaman igual falla por ambigüedad — también para agentes LLM (el LLM elige
+el skill por contexto, pero el aparato viaja como nombre y lo resuelve el
+matcher). Recomendación canónica: nombrar por **rol**, no por trasto:
+
+- entidades de VA → «Pantalla Despacho», «Pantalla Comedor»…
+- entidades de MA → «Altavoz Despacho», «Altavoz Habitación»…
+
+Así «pon la película X en la pantalla del despacho» resuelve determinista,
+sin depender de que el LLM adivine. El nombre de la entidad sale del nombre
+del player en VA (renombrar allí **antes** del alta; después, renombrar
+también la entidad en HA). Los media_player crudos del ESPHome (speakers)
+conviene desexponerlos a Assist para no sumar candidatos.
+
 ## Rarezas verificadas (2026-11-27, HA 2026.11)
 
 - **`search_media` es un servicio `return_response`**: por websocket responde
