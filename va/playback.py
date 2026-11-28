@@ -96,6 +96,16 @@ async def _resolve_plex(db: Session, request, target: dict,
         raise HTTPException(500, "librería sin conexión guardada")
     from .routers.plex import client_id
     d = await plex.get_item(base, tok, client_id(), str(target["rating_key"]))
+    if d.get("kind") == "show":
+        # «pon la serie X» por voz: la serie no tiene media propia — resolver
+        # al próximo episodio sin ver (orden cronológico de allLeaves), y si
+        # ya lo viste todo, al primero
+        leaves = await plex.get_all_leaves(base, tok, client_id(),
+                                           str(target["rating_key"]))
+        if not leaves:
+            raise HTTPException(404, "la serie no tiene episodios en Plex")
+        ep = next((e for e in leaves if not e["viewCount"]), leaves[0])
+        d = await plex.get_item(base, tok, client_id(), str(ep["ratingKey"]))
     medias = d.get("media") or []
     if not medias:
         raise HTTPException(404, "el ítem no tiene medios")
