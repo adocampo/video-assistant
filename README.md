@@ -28,6 +28,10 @@ voz / HA script ──► Plex API ──► transcode-proxy (samael:8098) ─�
 - **Integración HA** — `script.plex_a_despacho` (repo `home-assistant`,
   `config/scripts.yaml`): elige peli de Plex (directa o vía proxy) y la manda al
   Show. Expuesto a Assist: se usa por voz con Mephisto.
+- **Integración custom de HA** — [adocampo/video-assistant-integration](https://github.com/adocampo/video-assistant-integration):
+  repo aparte, como Music Assistant (servidor e integración viven separados). Una
+  `media_player` por reproductor de VA con `SEARCH_MEDIA` → la intent nativa de
+  voz `HassMediaSearchAndPlay` («pon la película X en el panel»).
 - **Verificado en vivo**: HEVC+Opus con subs es quemados, V.O. subtitulada,
   cambio de pista de audio en caliente, caché de subs, NVENC a varias sesiones.
 
@@ -81,8 +85,6 @@ video-assistant/
 │   ├── routers/auth.py       ← /api/auth: setup, login, login/ha, me, logout
 │   └── transcode/            ← el proxy v0.1 absorbido como módulo (core + router)
 ├── web/                      ← SPA Vue 3 + Vuetify (build → va/static)
-├── custom_components/
-│   └── video_assistant/      ← integración HA (media_player + SEARCH_MEDIA → Assist)
 ├── transcode-proxy/          ← el servicio v0.1 desplegado (se retira al activar la v0.2)
 ├── Dockerfile                ← imagen única: SPA + FastAPI + ffmpeg
 ├── docker-compose.yml        ← despliegue en samael (host network + GPU)
@@ -90,7 +92,6 @@ video-assistant/
     ├── architecture.md       ← endpoints, diseño, decisiones técnicas
     ├── plex-api.md           ← todo lo que duele de la API de Plex 1.43 (lecciones duras)
     ├── ha-integration.md     ← script.plex_a_despacho, Assist/Mephisto, rarezas HA 2026.x
-    ├── ha-component.md       ← el custom component: HassMediaSearchAndPlay, media_id va:*, despliegue
     ├── operations.md         ← despliegue en samael, caché, troubleshooting, incidente OOM
     └── roadmap.md            ← fases pendientes (B dashcast, D YouTube) y v0.2/v1.0
 ```
