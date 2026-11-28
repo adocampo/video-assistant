@@ -315,9 +315,23 @@ video-assistant/
 
 ## v1.0 — integración custom de HA (el sueño MA-style)
 
-- Custom component que registra un **media_source** propio: «Video Assistant»
-  aparece en el Media browser con sus fuentes por proveedor (como hace Music
-  Assistant), navegable también en modo streamed del Show.
+- ✅ **Custom component `custom_components/video_assistant/`** (2026-11-27):
+  una entidad `media_player` por reproductor de VA con **`SEARCH_MEDIA`** —
+  la intent nativa `HassMediaSearchAndPlay` de HA 2026.x («pon la película X
+  en el panel») busca en VA (`/api/search`) y lanza el primer resultado por
+  `/api/play` (directo vs proxy decidido por perfil, como siempre). Sin
+  abrir la web de VA. Ver `ha-component.md` (arquitectura, media_id `va:*`,
+  anti-bucle en hadiscover, rarezas verificadas y puesta en marcha).
+  Probado e2e en HA 2026.11 de pruebas (container local): flow, 4 entidades,
+  search «12 monos» → movie+serie rankeadas.
+- 🔜 **Pendiente del e2e real**: desplegar VA v0.2 en samael, instalar el
+  componente en el HA de casa, token `vat_`, desexponer a Assist los
+  media_player crudos del ESPHome (ambigüedad de nombres) y probar con
+  Mephisto.
+- 🔜 **`media_source` propio**: «Video Assistant» en el Media browser con sus
+  fuentes por proveedor (como hace Music Assistant), navegable también en
+  modo streamed del Show. El `async_get_browse_image` (pósters vía proxy de
+  VA) ya existe para los resultados de búsqueda.
 - Posible `media_player` virtual «Despacho Cine» que envuelva play/stop del ESPHome.
 - Instalar vía **Marketplace como repo personalizado** (HACS no existe en 2026.x;
   websocket `marketplace/repositories/add` + `marketplace/repository/install`).

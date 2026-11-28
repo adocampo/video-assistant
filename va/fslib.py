@@ -640,13 +640,14 @@ def leaves(lib_id: int, key: str, lang: str) -> list[dict]:
 # --- ffprobe para la ficha (importamos preheat in situ: se tira de él
 #     perezosamente y así evitamos el ciclo preheat↔fslib) ---
 
-_probe_cache: dict[str, tuple[float, list, list]] = {}
+_probe_cache: dict[str, tuple[float, list, list, dict]] = {}
 
 
 def _media_for(root, rel: str) -> list:
-    """Pistas de audio/subtítulo del fichero, en formato Plex, para que la
-    ficha las liste y se puedan elegir al reproducir. Caché por (ruta, mtime):
-    abrir la ficha no debe re-sondear el NAS cada vez."""
+    """Pistas de audio/subtítulo e info del media (códec, resolución, tamaño,
+    bitrate) en formato Plex, para que la ficha las liste y se puedan elegir
+    al reproducir. Caché por (ruta, mtime): abrir la ficha no debe re-sondear
+    el NAS cada vez."""
     try:
         real = Path(root) / rel
         mt = real.stat().st_mtime
@@ -655,19 +656,20 @@ def _media_for(root, rel: str) -> list:
     key = str(real)
     hit = _probe_cache.get(key)
     if hit and hit[0] == mt:
-        auds, subs = hit[1], hit[2]
+        auds, subs, minfo = hit[1], hit[2], hit[3]
     else:
         try:
-            from .preheat import _probe_auds, _probe_subs
-            auds = _probe_auds(key)
-            subs = _probe_subs(key)["subs"]
+            from .preheat import probe_all
+            auds, subs, minfo = probe_all(key)
         except Exception:
             return []
         if len(_probe_cache) > 500:
             _probe_cache.clear()
-        _probe_cache[key] = (mt, auds, subs)
-    return [{"parts": [{"file": key, "audio_streams": auds,
-                        "subtitle_streams": subs}]}]
+        _probe_cache[key] = (mt, auds, subs, minfo)
+    return [{**minfo,
+             "parts": [{"file": key, "size": minfo.get("size"),
+                        "container": minfo.get("container"),
+                        "audio_streams": auds, "subtitle_streams": subs}]}]
 
 
 def detail(lib_id: int, key: str, lang: str) -> dict:

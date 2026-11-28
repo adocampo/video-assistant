@@ -58,10 +58,10 @@ def authenticate_local(db: Session, username: str, password: str) -> User | None
 
 async def authenticate_ha(db: Session, pat: str) -> User:
     """Login con PAT de HA. Lanza HTTPException(401) si HA lo rechaza."""
-    if not config.HA_URL:
+    if not ha.ha_url():
         raise HTTPException(503, "login con HA no configurado (VA_HA_URL)")
     try:
-        cu = await ha.current_user(config.HA_URL, pat)
+        cu = await ha.current_user(ha.ha_url(), pat)
     except ha.HAAuthError:
         raise HTTPException(401, "el PAT ha sido rechazado por Home Assistant")
     except ha.HAError as e:

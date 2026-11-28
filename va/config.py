@@ -6,6 +6,15 @@ SUBCACHE) se mantienen intactos para no tocar el despliegue de samael.
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+# Config local: .env en la raíz del repo, si existe. Así las claves (HA y
+# compañía) no dependen del shell que arrancó el servidor: script de dev,
+# uvicorn a mano o systemd, siempre se cargan. Las variables de entorno
+# reales tienen siempre prioridad sobre el fichero (nada de lo desplegado
+# cambia: donde las variables ya vienen puestas, mandan ellas).
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
 # --- transcode (compat v0.1) ---
 PORT = int(os.environ.get("PORT", "8098"))
 DEF_MAXH = int(os.environ.get("MAXH", "720"))

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from .. import config
+from .. import config, ha
 from ..auth import (authenticate_ha, authenticate_local, create_session,
                     hash_password, require_user, user_public, verify_password)
 from ..db import ApiToken, AuthSession, User, get_session, utcnow
@@ -64,22 +64,26 @@ def _start_session(request: Request, response: Response, db: Session,
     return user_public(user)
 
 
+def _has_admin(db: Session) -> bool:
+    """Con al menos un admin el setup ya hizo su función: se despublica."""
+    return db.exec(select(User).where(User.role == "admin")).first() is not None
+
+
 @router.get("/status")
 def status(db: Session = Depends(get_session)):
-    has_users = db.exec(select(User)).first() is not None
     return {
-        "needs_setup": not has_users,
-        "ha_login": bool(config.HA_URL),
-        "ha_url": config.HA_URL or None,
+        "needs_setup": not _has_admin(db),
+        "ha_login": bool(ha.ha_url()),
+        "ha_url": ha.ha_url() or None,
     }
 
 
 @router.post("/setup")
 def setup(payload: LoginIn, request: Request, response: Response,
           db: Session = Depends(get_session)):
-    """Crea el primer admin. Solo funciona si no hay usuarios todavía."""
-    if db.exec(select(User)).first() is not None:
-        raise HTTPException(403, "ya hay usuarios: el setup está cerrado")
+    """Crea el primer admin. Se despublica en cuanto existe un admin."""
+    if _has_admin(db):
+        raise HTTPException(403, "el setup está cerrado: ya hay administrador")
     user = User(username=payload.username,
                 password_hash=hash_password(payload.password), role="admin")
     db.add(user)

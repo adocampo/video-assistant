@@ -37,6 +37,13 @@ def item_key_of(target: dict) -> str:
     k = target.get("kind")
     if k == "plex":
         return f"plex:{target.get('lib_id')}:{target.get('rating_key')}"
+    if k == "darrvod":
+        # el VOD de Dispatcharr cuelga de una librería virtual (es una Library
+        # más): el visionado vive bajo plex:{lib}:{id}, la misma clave con la
+        # que la ficha reanuda y marca visto — si el play escribiera otra, la
+        # fila «Seguir viendo» nunca se enteraría de lo visto en VOD
+        if target.get("lib_id") and target.get("rating_key"):
+            return f"plex:{target['lib_id']}:{target['rating_key']}"
     if k == "file":
         return f"file:{target.get('src_id')}:{target.get('path')}"
     return ""
@@ -280,7 +287,7 @@ async def tick() -> None:
     y persistir la posición estimada de las sesiones externas vivas; cerrar
     las que el aparato ya dejó (swipe, final, apagón)."""
     from . import autoheal, playback
-    if not (config.HA_URL and config.HA_TOKEN):
+    if not (ha.ha_url() and ha.ha_token()):
         return
     with Session(engine) as db:
         any_live = db.exec(select(PlaybackSession.id).where(
@@ -288,7 +295,7 @@ async def tick() -> None:
     if not any_live:
         return
     try:
-        states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
+        states = await ha.get_states(ha.ha_url(), ha.ha_token())
     except ha.HAError:
         return
     st = {e["entity_id"]: (e.get("state", ""), e.get("attributes") or {},

@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
-import { watchMap } from '../lib/watch'
+import { watchMap, markSeen } from '../lib/watch'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import FileDetailDialog from '../components/FileDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -77,6 +77,27 @@ function onCard(it) {
     window.dispatchEvent(new CustomEvent('va:toast',
       { detail: t('discover.notResumable') }))
 }
+function toast(msg) {
+  window.dispatchEvent(new CustomEvent('va:toast', { detail: msg }))
+}
+// Marcar visto desde la propia tarjeta (vale Plex, VOD, ficheros…): el
+// backend propaga el visto a Plex si el ítem es de Plex, y la fila la refresca
+// el debounce de watchMap; la quitamos ya para que no parpadee
+async function doSeen(it) {
+  try {
+    await markSeen({ itemKey: it.item_key, kind: it.kind,
+                     title: it.title, duration: it.duration })
+    items.value = items.value.filter((x) => x.item_key !== it.item_key)
+  } catch { toast(t('discover.actionFailed')) }
+}
+// Quitar de la fila sin marcar visto y sin tocar Plex: vuelve solo si hay
+// progreso nuevo (véase POST /watch/hide)
+async function doHide(it) {
+  try {
+    await api.post('/api/watch/hide', { item_key: it.item_key })
+    items.value = items.value.filter((x) => x.item_key !== it.item_key)
+  } catch { toast(t('discover.actionFailed')) }
+}
 </script>
 
 <template>
@@ -92,6 +113,16 @@ function onCard(it) {
         <div v-for="it in items" :key="it.item_key" class="cw-card" @click="onCard(it)">
           <div class="cw-poster">
             <ProviderBadge :provider="it.provider || 'other'" />
+            <div class="cw-actions">
+              <v-btn icon size="x-small" variant="tonal" color="success"
+                     :title="t('play.markSeen')" @click.stop="doSeen(it)">
+                <v-icon size="15">mdi-check</v-icon>
+              </v-btn>
+              <v-btn icon size="x-small" variant="tonal"
+                     :title="t('discover.hideFromRow')" @click.stop="doHide(it)">
+                <v-icon size="15">mdi-close</v-icon>
+              </v-btn>
+            </div>
             <img v-if="poster(it)" :src="poster(it)" loading="lazy" :alt="it.title"
                  @error="broken.add(it.item_key)" />
             <div v-else class="cw-fallback">
@@ -142,6 +173,12 @@ function onCard(it) {
 }
 .cw-card:hover .cw-poster { transform: translateY(-2px); box-shadow: 0 6px 18px #00000080; }
 .cw-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cw-actions {
+  position: absolute; top: 6px; right: 6px; z-index: 3;
+  display: flex; gap: 4px; opacity: 0; transition: opacity .15s;
+}
+.cw-card:hover .cw-actions { opacity: 1; }
+@media (hover: none) { .cw-actions { opacity: 1; } }
 .cw-fallback {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;

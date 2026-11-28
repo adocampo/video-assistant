@@ -100,12 +100,17 @@ watch(search, (q) => {
     finally { if (seq === searchSeq) searching.value = false }
   }, 350)
 })
-function jumpTo(p) {
-  // centramos la emisión en la ventana para verla en su contexto
-  anchor.value = Math.max(0, Math.floor(
-    (new Date(p.start).getTime() / 1000 - 2 * 3600) / 3600) * 3600)
-  search.value = ''
-  results.value = null
+function openProg(c, p) {
+  // la ficha a pantalla completa, como las pelis y las series
+  router.push(`/airing/${srcId.value}/${c.id}/${Math.floor(new Date(p.start).getTime() / 1000)}`)
+}
+function te(p) {
+  if (p.season && p.episode) return `T${p.season} · E${p.episode}`
+  return p.season ? `T${p.season}` : (p.episode ? `E${p.episode}` : '')
+}
+function tipFor(p) {
+  return [p.title + (p.sub_title ? ` — ${p.sub_title}` : ''), te(p),
+          `${hm(p.start)}–${hm(p.end)}`].filter(Boolean).join(' · ')
 }
 const fmtDayTime = (iso) => {
   const d = new Date(iso)
@@ -162,15 +167,23 @@ watch(anchor, load)
         {{ t('guide.searchEmpty') }}
       </div>
       <div v-for="(p, i) in results" :key="i" class="result d-flex align-center"
-           @click="jumpTo(p)">
+           @click="openProg({ id: p.channel_id }, p)">
         <div class="res-logo">
           <img v-if="p.logo_id" :src="logoUrl(p)" loading="lazy" :alt="p.channel" />
           <v-icon v-else size="20" color="#6d6d6d">mdi-television-classic</v-icon>
         </div>
         <div class="res-when text-no-wrap">{{ fmtDayTime(p.start) }}</div>
         <div class="text-truncate" style="flex: 1 1 auto">
-          <div class="text-body-2 text-truncate">{{ p.title }}</div>
-          <div class="text-caption text-medium-emphasis">{{ p.channel }}</div>
+          <div class="text-body-2 text-truncate">
+            {{ p.title }}<span v-if="p.sub_title"
+                               class="text-caption text-medium-emphasis"> — {{ p.sub_title }}</span>
+          </div>
+          <div class="text-caption text-medium-emphasis">
+            {{ [p.channel, te(p)].filter(Boolean).join(' · ') }}
+          </div>
+          <div v-if="p.description" class="text-caption text-medium-emphasis res-desc">
+            {{ p.description }}
+          </div>
         </div>
       </div>
     </v-card>
@@ -203,10 +216,10 @@ watch(anchor, load)
           <div class="lane" :style="{ width: winPx + 'px' }">
             <div v-for="(p, i) in c.programs" :key="i" class="prog"
                  :class="{ live: airingNow(p) }" :style="boxFor(p)"
-                 :title="`${p.title} · ${hm(p.start)}–${hm(p.end)}`"
-                 @click="detail = c">
-              <span class="prog-time">{{ hm(p.start) }}</span>
+                 :title="tipFor(p)" @click="openProg(c, p)">
+              <span class="prog-time">{{ hm(p.start) }}{{ te(p) ? ` · ${te(p)}` : '' }}</span>
               <span class="prog-title">{{ p.title }}</span>
+              <span v-if="p.sub_title" class="prog-sub">{{ p.sub_title }}</span>
             </div>
           </div>
         </template>
@@ -250,7 +263,7 @@ watch(anchor, load)
 }
 .ch-row {
   display: flex; align-items: center; gap: 8px;
-  height: 56px; padding: 0 8px; cursor: pointer;
+  height: 76px; padding: 0 8px; cursor: pointer;
 }
 .ch-row:hover { background: rgba(255, 255, 255, 0.06); }
 .ch-logo {
@@ -261,7 +274,7 @@ watch(anchor, load)
 .ch-name { min-width: 0; }
 
 .lane {
-  position: relative; height: 56px;
+  position: relative; height: 76px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   background-image: linear-gradient(to right,
     rgba(255, 255, 255, 0.07) 1px, transparent 1px);
@@ -269,7 +282,7 @@ watch(anchor, load)
 }
 .prog {
   position: absolute; top: 4px; bottom: 4px;
-  padding: 5px 8px;
+  padding: 6px 10px;
   border-radius: 6px;
   background: #2c2c2c;
   overflow: hidden;
@@ -281,6 +294,10 @@ watch(anchor, load)
 .prog-time { font-size: 11px; color: #9e9e9e; }
 .prog-title {
   font-size: 12.5px; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.prog-sub {
+  font-size: 11px; color: #8f8f8f; line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .now-line {
@@ -296,4 +313,8 @@ watch(anchor, load)
 }
 .res-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .res-when { font-size: 12.5px; color: #90caf9; min-width: 110px; }
+.res-desc {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; margin-top: 2px;
+}
 </style>

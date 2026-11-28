@@ -13,6 +13,7 @@ import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs,
 import { startNowPolling } from '../lib/players'
 import { loadWatch, loadPrefs } from '../lib/watch'
 import { loadSettings } from '../lib/settings'
+import { loadLibraries, libraryOf } from '../lib/libraries'
 import PlayerBar from '../components/PlayerBar.vue'
 import VaLogo from '../components/VaLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
@@ -62,6 +63,7 @@ onMounted(async () => {
   loadWatch()
   loadPrefs()      // pistas de audio/subs elegidas por ítem
   loadSettings()   // p.ej. movieDetail decide si la peli abre a página o popup
+  loadLibraries().catch(() => {})   // el toolbar quiere nombre de librería ya
   // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
   window.addEventListener('va:me', () => refreshMe().catch(() => {}))
   window.addEventListener('va:toast', onVaToast)
@@ -112,8 +114,28 @@ const sections = [
   },
 ]
 
+// librería a la que pertenece la ruta actual (si tiene libId): el toolbar
+// muestra su CATEGORÍA («Series»/«Películas», traducida) desde el primer
+// fotograma — el nombre de la fuente va en el badge y los detalles, no aquí.
+// Así un episodio bajo /movie/… dice «Series» ya, sin esperar a la ficha.
+// Si la librería aún no está en la caché (recién creada, carga fría), se
+// refresca
+const routeLib = computed(() => {
+  void route.fullPath
+  return libraryOf(route.params.libId)
+})
+const routeLibTitle = computed(() =>
+  routeLib.value ? t(routeLib.value.kind === 'show' ? 'nav.shows' : 'nav.movies') : '')
+watch(() => route.params.libId, (id) => {
+  if (id && !libraryOf(id)) loadLibraries(true).catch(() => {})
+}, { immediate: true })
+
 const toolbarIcon = computed(() =>
-  icons[toolbarIconOverride.value || route.meta.lucide])
+  icons[toolbarIconOverride.value
+        || (routeLib.value
+            ? (routeLib.value.kind === 'show' ? 'tv-minimal' : 'clapperboard')
+            : '')
+        || route.meta.lucide])
 
 // barra inferior de móvil: los destinos principales (como MA en móvil)
 const mobileNav = computed(() => [
@@ -334,7 +356,7 @@ function applyRename() {
                :title="t('nav.menu')" @click="drawer = true" />
         <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
         <div class="va-toolbar-heading">
-          <span class="va-toolbar-title">{{ toolbarTitle || t($route.meta.titleKey || 'app.name') }}</span>
+          <span class="va-toolbar-title">{{ toolbarTitle || routeLibTitle || t($route.meta.titleKey || 'app.name') }}</span>
           <!-- miga de pan navegable (Series → Nombre → Temporada) -->
           <span v-if="crumbs.length" class="va-toolbar-sub va-crumbs">
             <template v-for="(cr, i) in crumbs" :key="i">

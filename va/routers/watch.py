@@ -35,8 +35,9 @@ async def resume_row(lang: str = "es", user: User = Depends(require_user),
     primero. Dos fuentes: lo que VA apunta por su cuenta (reproductor Web y
     aparatos tontos) y lo que Plex tiene empezado de ver FUERA de VA —si no,
     ver algo en la tele con la app de Plex no aparecería aquí jamás—. Vale
-    para CUALQUIER origen: plex y file resuelven carátula y línea secundaria;
-    los prefijos que aún no existen (YouTube, Dispatcharr, lo que venga) salen
+    para CUALQUIER origen: plex y file resuelven carátula y línea secundaria
+    (el VOD de Dispatcharr es una librería «plex» virtual: resuelve por su
+    catálogo); los prefijos que aún no existen (YouTube, lo que venga) salen
     con el título guardado y sin carátula — la fila no espera a nadie."""
     rows = db.exec(select(WatchState)
                    .where(WatchState.user_id == user.id,
@@ -49,6 +50,11 @@ async def resume_row(lang: str = "es", user: User = Depends(require_user),
             if not (w.duration_s and w.position_s >= w.duration_s - 120)]
     entries = list(await asyncio.gather(*(_resume_entry(db, w, lang) for w in rows)))
     entries = await _merge_inprogress(db, user.id, entries, lang)
+    # los «quitados de la fila» a mano (POST /watch/hide) no vuelven hasta que
+    # haya progreso MÁS nuevo que el momento de quitarlos
+    hidden = _hidden_map(db, user.id)
+    entries = [e for e in entries
+               if _iso_ts(e["updated"]) > hidden.get(e["item_key"], -1)]
     entries.sort(key=lambda e: _iso_ts(e["updated"]), reverse=True)
     return {"items": entries}
 
@@ -60,6 +66,15 @@ def _iso_ts(iso: str) -> float:
         return 0.0
 
 
+def _hidden_map(db: Session, user_id: int) -> dict[str, int]:
+    """item_key → época de cuando se quitó de la fila (POST /watch/hide)."""
+    r = db.get(KV, f"cwhide:{user_id}")
+    try:
+        return json.loads(r.value) if r else {}
+    except ValueError:
+        return {}
+
+
 def _server_of(db: Session, lib_id: int) -> str:
     """base del servidor de una librería ('' si ya no existe / sin conexión)."""
     lib = db.get(Library, lib_id)
@@ -69,16 +84,18 @@ def _server_of(db: Session, lib_id: int) -> str:
 
 async def _merge_inprogress(db: Session, user_id: int,
                             entries: list[dict], lang: str) -> list[dict]:
-    """Suma lo «en progreso» que VA no apunta por su cuenta, con la semántica
-    del «Seguir viendo» de Plex en tres frentes:
-    - pelis Plex: `filter=inprogress=1` de la sección (lo visto en la app de
-      la tele, el móvil…);
-    - series Plex: por cada serie en curso (top 12 por lastViewedAt), el
-      episodio a medias o, si no, el primer sin ver —The Ark: visto E12 →
-      sale E13 aunque no lo hayas tocado—;
-    - series locales (local/NFS/CIFS): misma semántica con nuestros
-      watch_states (claves file:).
-    En los tres, la carátula es la del SHOW, no la del episodio (capturas
+    """Suma lo «en progreso» que VA no apunta por su cuenta (lo visto en la app
+    de la tele, el móvil…) usando el `/library/onDeck` de Plex: la MISMA lista
+    que la app de Plex enseña en su «Seguir viendo» —pelis a medias y, por
+    serie en curso, el episodio a reanudar o el siguiente sin ver (The Ark:
+    visto E12 → sale E13 aunque no lo hayas tocado)—. Antes se preguntaba por
+    `filter=inprogress=1` sección a sección, pero ese filtro en TV devuelve
+    casi la librería entera (cualquier serie con episodios sin ver cuenta como
+    «en progreso») y la fila se llenaba de documentales y anime nunca
+    empezados. Una sola llamada por servidor cubre todas sus secciones; las
+    secciones que VA no tiene añadidas se descartan. Series locales
+    (local/NFS/CIFS): misma semántica con nuestros watch_states (claves
+    file:). En todos, la carátula es la del SHOW, no la del episodio (capturas
     chungas). Si VA tiene fila de esa misma copia, manda la señal más
     reciente: un progreso nuevo de la tele sustituye al nuestro; un «visto»
     nuestro reciente aplasta un viewOffset viejo."""
@@ -93,11 +110,9 @@ async def _merge_inprogress(db: Session, user_id: int,
             base = _server_of(db, int(p[1]))
             if base:
                 va_ts[(base, p[2])] = (w.updated_at.timestamp(), w.item_key)
-    extra: list[dict] = []
-    drop: set[str] = set()         # item_keys de filas VA sustituidas (quedarían dobles)
-    done: set[tuple[str, str]] = set()   # (base, rk) ya colocados (mismas copias en 2 librerías)
-    # una pasada por sección Plex (misma fuente+sección no dos veces)
-    jobs, seen = [], set()
+    # un onDeck por servidor (abarca todas sus secciones); sección → librería
+    # para atribuir cada ítem y tirar las secciones que VA no tiene añadidas
+    servers: dict[str, tuple[str, dict[str, Library]]] = {}
     for lib in db.exec(select(Library)).all():
         try:
             if fslib.is_fs(db, lib):
@@ -106,119 +121,49 @@ async def _merge_inprogress(db: Session, user_id: int,
             continue
         cfg = json.loads(lib.config_json or "{}")
         base, tok = cfg.get("base"), cfg.get("access_token")
-        if not (base and tok) or (base, lib.source_key) in seen:
+        if not (base and tok):
             continue
-        seen.add((base, lib.source_key))
-        jobs.append((lib, base, tok))
-    for lib, base, tok in jobs:
+        servers.setdefault(base, (tok, {}))[1][str(lib.source_key or "")] = lib
+    extra: list[dict] = []
+    drop: set[str] = set()         # item_keys de filas VA sustituidas (quedarían dobles)
+    done: set[tuple[str, str]] = set()   # (base, rk) ya colocados (mismas copias en 2 librerías)
+    for base, (tok, by_key) in servers.items():
         try:
-            if lib.kind == "show":
-                extra += await _plex_tv(lib, base, tok, client_id, va_ts, done, drop)
-            else:
-                extra += await _plex_movies(lib, base, tok, client_id, va_ts, done, drop)
+            deck = await plex.on_deck(base, tok, client_id())
         except Exception:          # noqa: BLE001 — servidor caído: la fila sale con lo de VA
             continue
+        for m in deck:
+            lib = by_key.get(str(m.get("librarySectionID") or ""))
+            rk = str(m.get("ratingKey") or "")
+            ts = int(m.get("lastViewedAt") or 0)
+            if not lib or not rk or (base, rk) in done:
+                continue           # sección no añadida / sin ratingKey / repetida
+            done.add((base, rk))
+            if (base, rk) in va_ts and va_ts[(base, rk)][0] >= ts:
+                continue           # VA lo apunta igual de reciente o más: manda VA
+            if (base, rk) in va_ts:
+                drop.add(va_ts[(base, rk)][1])
+            ep = m.get("kind") == "episode"
+            extra.append({
+                "item_key": f"plex:{lib.id}:{rk}", "source": "plex", "provider": "plex",
+                "kind": "episode" if ep else "movie",
+                "title": m.get("title") or "",
+                # en episodios, carátula del SHOW (el thumb de Plex es un fotograma)
+                "thumb": (m.get("grandparentThumb") if ep else "") or m.get("thumb") or "",
+                "lib_id": lib.id, "rating_key": rk, "src_id": None, "path": "",
+                "show": m.get("grandparentTitle") or "",
+                "season": m.get("parentIndex"), "ep": m.get("index"),
+                "year": str(m.get("year") or "")[:4],
+                "position": int(m.get("viewOffset") or 0) // 1000,
+                "duration": int(m.get("duration") or 0) // 1000,
+                "updated": _epoch_iso(ts),
+            })
     try:
         extra += _fs_inprogress(db, all_rows, lang, drop)
     except Exception:              # noqa: BLE001 — NAS sin montar: lo local, esta vez, nada
         pass
     keep = [e for e in entries if e["item_key"] not in drop]
     return keep + extra
-
-
-async def _plex_movies(lib, base, tok, client_id, va_ts, done, drop) -> list[dict]:
-    got = await plex.inprogress_items(base, tok, client_id(), lib.source_key)
-    got.sort(key=lambda m: -(int(m.get("lastViewedAt") or 0)))
-    out = []
-    for m in got[:15]:
-        rk = str(m.get("ratingKey") or "")
-        off = int(m.get("viewOffset") or 0)
-        dur = int(m.get("duration") or 0)
-        ts = int(m.get("lastViewedAt") or 0)
-        if not rk or (base, rk) in done or off < 30_000:
-            continue
-        if dur and off >= dur - 120_000:
-            continue               # a menos de 2 min del final, cuenta como visto
-        done.add((base, rk))
-        if (base, rk) in va_ts and va_ts[(base, rk)][0] >= ts:
-            continue               # VA lo apunta igual de reciente o más: manda VA
-        if (base, rk) in va_ts:
-            drop.add(va_ts[(base, rk)][1])
-        out.append({
-            "item_key": f"plex:{lib.id}:{rk}", "source": "plex", "provider": "plex",
-            "kind": "movie",
-            "title": m.get("title") or "", "thumb": m.get("thumb") or "",
-            "lib_id": lib.id, "rating_key": rk, "src_id": None, "path": "",
-            "show": "", "season": None, "ep": None,
-            "year": str(m.get("year") or "")[:4],
-            "position": off // 1000, "duration": dur // 1000,
-            "updated": _epoch_iso(ts),
-        })
-    return out
-
-
-_TV_TOP = 12          # series en curso que se inspeccionan por sección TV
-
-
-async def _plex_tv(lib, base, tok, client_id, va_ts, done, drop) -> list[dict]:
-    shows = await plex.inprogress_shows(base, tok, client_id(), lib.source_key)
-    shows.sort(key=lambda s: -(int(s.get("lastViewedAt") or 0)))
-    top = [s for s in shows[:_TV_TOP] if s.get("ratingKey")]
-    eps = await asyncio.gather(
-        *(plex.show_episodes(base, tok, client_id(), str(s["ratingKey"]))
-          for s in top), return_exceptions=True)
-    out = []
-    for show, res in zip(top, eps):
-        if isinstance(res, Exception):
-            continue
-        ep, mode = _next_episode(res)
-        if not ep:
-            continue
-        rk = str(ep.get("ratingKey") or "")
-        off = int(ep.get("viewOffset") or 0)
-        dur = int(ep.get("duration") or 0)
-        ts = int(show.get("lastViewedAt") or 0)
-        if not rk or (base, rk) in done:
-            continue
-        done.add((base, rk))
-        if mode == "resume":
-            if (base, rk) in va_ts and va_ts[(base, rk)][0] >= ts:
-                continue           # manda VA: nuestra fila ya lo cuenta mejor
-            if (base, rk) in va_ts:
-                drop.add(va_ts[(base, rk)][1])
-            pos = off // 1000
-        else:                       # "next": primer sin ver — si VA lo conoce, ya sale por su lado
-            if (base, rk) in va_ts:
-                continue
-            pos = 0
-        out.append({
-            "item_key": f"plex:{lib.id}:{rk}", "source": "plex", "provider": "plex",
-            "kind": "episode",
-            "title": ep.get("title") or "", "thumb": show.get("thumb") or "",
-            "lib_id": lib.id, "rating_key": rk, "src_id": None, "path": "",
-            "show": show.get("title") or "",
-            "season": ep.get("parentIndex"), "ep": ep.get("index"), "year": "",
-            "position": pos, "duration": dur // 1000,
-            "updated": _epoch_iso(ts),
-        })
-    return out
-
-
-def _next_episode(eps: list[dict]) -> tuple[dict | None, str]:
-    """Semántica «Seguir viendo» de Plex sobre los episodios de una serie:
-    manda el que esté a medias (reanudar); si no, el primero sin ver. Se
-    saltan especiales (E0): la estantería de Plex también los ignora y
-    ordenan siempre delante, ensuciando la fila."""
-    eps = sorted((e for e in eps if (e.get("index") or 0) >= 1),
-                 key=lambda e: (e.get("parentIndex") or 0, e.get("index") or 0))
-    for e in eps:
-        off, dur = int(e.get("viewOffset") or 0), int(e.get("duration") or 0)
-        if off >= 30_000 and not (dur and off >= dur - 120_000):
-            return e, "resume"
-    for e in eps:
-        if not e.get("viewCount") and not (e.get("viewOffset") or 0):
-            return e, "next"
-    return None, ""
 
 
 def _fs_inprogress(db: Session, all_rows: list[WatchState], lang: str,
@@ -305,9 +250,22 @@ async def _resume_entry(db: Session, w: WatchState, lang: str) -> dict:
         e["lib_id"], e["rating_key"] = lib_id, rk
         lib = db.get(Library, lib_id)
         # librería virtual de Dispatcharr VOD: misma ficha (fuente «plex»),
-        # pero el badge debe decir la verdad del origen
+        # pero el badge debe decir la verdad del origen y la carátula sale
+        # del catálogo de Dispatcharr + la caché TMDB, no de un Plex inexistente
         if darrvod.is_darr(db, lib):
             e["provider"] = "dispatcharr"
+            try:
+                d = await darrvod.resume_info(db, lib, rk)
+                e["title"] = d.get("title") or w.title
+                e["thumb"] = d.get("thumb") or ""
+                e["show"] = d.get("grandparentTitle") or ""
+                e["season"], e["ep"] = d.get("parentIndex"), d.get("index")
+                e["year"] = str(d.get("year") or "")[:4]
+                if not e["duration"] and d.get("duration"):
+                    e["duration"] = int(d["duration"]) // 1000
+            except Exception:      # noqa: BLE001 — Dispatcharr caído: título guardado y a otra
+                pass
+            return e
         cfg = json.loads((lib.config_json if lib else None) or "{}")
         base, tok = cfg.get("base"), cfg.get("access_token")
         if base and tok:
@@ -424,6 +382,36 @@ def clear_watch(item_key: str, user: User = Depends(require_user),
     """Marcar como no vista: queda un "no vista" expreso (gana sobre el
     viewCount de Plex, y borra el punto de reanudación)."""
     watch_mod.mark_unwatched(db, user.id, item_key)
+    return {"ok": True}
+
+
+class HideIn(BaseModel):
+    item_key: str
+
+
+@api.post("/watch/hide")
+def hide_resume(payload: HideIn, user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    """Quitar de «Seguir viendo» SIN marcar visto y sin tocar Plex: se apunta
+    el momento del quite y la fila ignora el ítem hasta que aparezca progreso
+    MÁS nuevo que ese momento (en cualquier aparato: Plex mueve su
+    lastViewedAt, VA sus watch_states). Así se limpia la fila de lo que uno ya
+    no va a retomar sin mentirle a nadie sobre si se vio o no. Quien lo quite
+    y luego le dé al play, lo recupera de donde lo dejó."""
+    if not payload.item_key:
+        raise HTTPException(400, "item_key vacío")
+    key = f"cwhide:{user.id}"
+    now = int(datetime.now(timezone.utc).timestamp())
+    hidden = {k: v for k, v in _hidden_map(db, user.id).items()
+              if now - v < 90 * 86400}      # los quites viejos se podan solos
+    hidden[payload.item_key] = now
+    r = db.get(KV, key)
+    v = json.dumps(hidden)
+    if r:
+        r.value = v
+    else:
+        db.add(KV(key=key, value=v))
+    db.commit()
     return {"ok": True}
 
 

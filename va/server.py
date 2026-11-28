@@ -6,6 +6,7 @@ Rutas:
   /*                      — SPA Vue servida desde va/static (si está construido)
 """
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
+from . import ha as ha_mod
 from . import preheat as preheat_mod
 from . import settings as settings_mod
 from .db import engine, init_db
@@ -42,6 +44,12 @@ async def lifespan(app: FastAPI):
     with Session(engine) as db:
         players_mod.seed_builtin(db)
         settings_mod.load(db)
+    # aviso temprano: sin URL ni PAT de servicio el envío a reproductores HA
+    # está muerto (mejor verlo en el log que descubrirlo a mitad de una peli)
+    if not (ha_mod.ha_url() and ha_mod.ha_token()):
+        logging.getLogger("va.ha").warning(
+            "Home Assistant sin configurar (Ajustes → Home Assistant o "
+            "VA_HA_URL/VA_HA_TOKEN): el envío a reproductores HA no funcionará")
     core.probe_gpu()
     _remount_sources()
     await preheat_mod.start()
@@ -96,7 +104,7 @@ def create_app() -> FastAPI:
             "version": __version__,
             "gpu": core.GPU,
             "transcode_sessions": core.session_count(),
-            "ha": {"configured": bool(config.HA_URL and config.HA_TOKEN)},
+            "ha": {"configured": bool(ha_mod.ha_url() and ha_mod.ha_token())},
         }
 
     if STATIC_DIR.is_dir():

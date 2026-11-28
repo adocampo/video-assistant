@@ -10,6 +10,7 @@ import time
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -75,11 +76,11 @@ def del_favorite(item_key: str, kind: str = "", user: User = Depends(require_use
 
 # --- ¿está esto en mis librerías? (badge de recomendaciones TMDB) ---
 
-def _plex_tmdb_index(db: Session, lib: Library) -> dict:
+def _plex_section_index(db: Session, base: str, tok: str,
+                        section_key: str, ck: str) -> dict:
     """{tmdb_id: {ratingKey, title, year}} de una sección de Plex, cacheado
-    15 min: es un /all con includeGuids (pesado, pero un tiro por librería)."""
+    15 min: es un /all con includeGuids (pesado, pero un tiro por sección)."""
     from ..db import KV
-    ck = f"inlib:plex:{lib.id}"
     hit = db.get(KV, ck)
     if hit:
         try:
@@ -88,9 +89,8 @@ def _plex_tmdb_index(db: Session, lib: Library) -> dict:
                 return v["data"]
         except ValueError:
             pass
-    from ..routers.plex import _lib_conn, client_id
-    base, tok = _lib_conn(lib)
-    r = httpx.get(f"{base}/library/sections/{lib.source_key}/all",
+    from ..routers.plex import client_id
+    r = httpx.get(f"{base}/library/sections/{section_key}/all",
                   params={"includeGuids": 1},
                   headers={"X-Plex-Token": tok, "X-Plex-Client-Identifier": client_id(),
                            "Accept": "application/json"}, timeout=120)
@@ -106,6 +106,13 @@ def _plex_tmdb_index(db: Session, lib: Library) -> dict:
     v = json.dumps({"fresh": time.time(), "data": out})
     kv_put(db, ck, v)
     return out
+
+
+def _plex_tmdb_index(db: Session, lib: Library) -> dict:
+    from ..routers.plex import _lib_conn
+    base, tok = _lib_conn(lib)
+    return _plex_section_index(db, base, tok, lib.source_key,
+                               f"inlib:plex:{lib.id}")
 
 
 def _fs_tmdb_index(db: Session, lib: Library) -> dict:
@@ -131,26 +138,12 @@ def _fs_tmdb_index(db: Session, lib: Library) -> dict:
     return data
 
 
-@router.get("/inlibrary")
-def in_library(tv: str = "", movie: str = "", all: bool = False,
-               user: User = Depends(require_user),
-               db: Session = Depends(get_session)):
-    """Dónde están (si están) estos tmdb_id en mis librerías. `tv`/`movie`
-    son listas separadas por comas; con `all=1` se responde con el índice
-    entero (la rejilla entera de golpe, sin una consulta por tarjeta).
-    Respuesta: {"tv:123": {library_id, ratingKey, title, year}} — la primera
-    copia que aparezca."""
-    want: dict[str, set] = {}
-    for kind, csv in (("tv", tv), ("movie", movie)):
-        ids = {x.strip() for x in csv.split(",") if x.strip().isdigit()}
-        if ids:
-            want[kind] = ids
+def _inlibrary_added(db: Session, want: dict, all_: bool) -> dict:
+    """Coincidencias dentro de las librerías ya dadas de alta en VA."""
     out: dict = {}
-    if not want and not all:
-        return out
     for lib in db.exec(select(Library)).all():
         kind = "tv" if lib.kind == "show" else "movie"
-        if kind not in want and not all:
+        if kind not in want and not all_:
             continue
         from .. import darrvod, fslib
         if darrvod.is_darr(db, lib):
@@ -167,11 +160,80 @@ def in_library(tv: str = "", movie: str = "", all: bool = False,
     return out
 
 
+async def _unadded_sections(db: Session) -> list[dict]:
+    """Secciones de Plex (pelis/series) NO dadas de alta en VA: la verdad
+    sobre «¿la tengo?» llega más allá de las paredes de VA. Cacheado 5 min:
+    enumerarlas cuesta un viaje a plex.tv."""
+    from ..db import KV
+    ck = "inlib:plexsections"
+    hit = db.get(KV, ck)
+    if hit:
+        try:
+            v = json.loads(hit.value)
+            if v.get("fresh", 0) > time.time() - 300:
+                return v["data"]
+        except ValueError:
+            pass
+    from .plex import _live_libraries
+    try:
+        live = await _live_libraries(db)
+    except Exception:
+        return []
+    out = [{k: r[k] for k in ("account_id", "machine_id", "server", "key",
+                              "title", "kind", "base", "access_token")}
+           for r in live if not r["added"]]
+    kv_put(db, ck, json.dumps({"fresh": time.time(), "data": out}))
+    return out
+
+
+@router.get("/inlibrary")
+async def in_library(tv: str = "", movie: str = "", all: bool = False,
+                     user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    """Dónde están (si están) estos tmdb_id en mis librerías. `tv`/`movie`
+    son listas separadas por comas; con `all=1` se responde con el índice
+    entero (la rejilla entera de golpe, sin una consulta por tarjeta).
+    Respuesta: {"tv:123": {library_id, ratingKey, title, year}} — la primera
+    copia que aparezca. Si el título vive en una sección de Plex no dada de
+    alta en VA se responde library_id: null con not_added: true y la sección:
+    la tienes, pero para reproducirla hay que añadir esa librería (la UI
+    ofrece el clic)."""
+    want: dict[str, set] = {}
+    for kind, csv in (("tv", tv), ("movie", movie)):
+        ids = {x.strip() for x in csv.split(",") if x.strip().isdigit()}
+        if ids:
+            want[kind] = ids
+    if not want and not all:
+        return {}
+    out = await run_in_threadpool(_inlibrary_added, db, want, all)
+    if want:   # la rejilla entera (all=1) no necesita el resto del servidor
+        for sec in await _unadded_sections(db):
+            kind = "tv" if sec["kind"] == "show" else "movie"
+            if kind not in want:
+                continue
+            try:
+                idx = await run_in_threadpool(
+                    _plex_section_index, db, sec["base"], sec["access_token"],
+                    sec["key"], f"inlib:plex:{sec['machine_id']}:{sec['key']}")
+            except Exception:
+                continue
+            for tid in want[kind]:
+                k = f"{kind}:{tid}"
+                if k not in out and tid in idx:
+                    out[k] = {"library_id": None, "not_added": True,
+                              "ref": (f"{sec['account_id']}:{sec['machine_id']}"
+                                      f":{sec['key']}"),
+                              "section": sec["title"], "server": sec["server"],
+                              **idx[tid]}
+    return out
+
+
 # --- Seerr: pedir lo que aún no tienes ---
 
 class SeerrReqIn(BaseModel):
     kind: str = "tv"           # tv | movie
     tmdb_id: int
+    seasons: list[int] | None = None   # series: pedir solo estas temporadas
 
 
 @router.get("/seerr/status")
@@ -191,7 +253,7 @@ def seerr_request(payload: SeerrReqIn, user: User = Depends(require_user)):
     if payload.kind not in ("tv", "movie") or not payload.tmdb_id:
         raise HTTPException(400, "kind/tmdb_id inválidos")
     try:
-        return seerr.request(payload.kind, payload.tmdb_id)
+        return seerr.request(payload.kind, payload.tmdb_id, payload.seasons)
     except Exception as e:
         raise HTTPException(502, str(e))
 

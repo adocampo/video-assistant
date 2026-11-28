@@ -323,7 +323,7 @@ async def process_lib(it: PreheatItem, cfg: dict) -> tuple[str, str]:
 
 
 def _probe_streams(path: str) -> dict:
-    """ffprobe en crudo → {duration, streams} parseado en JSON."""
+    """ffprobe en crudo → {duration, streams, format} parseado en JSON."""
     r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json",
                         "-show_streams", "-show_format", path],
                        capture_output=True, text=True, timeout=180)
@@ -331,15 +331,14 @@ def _probe_streams(path: str) -> dict:
         raise RuntimeError("ffprobe falló")
     d = json.loads(r.stdout or "{}")
     return {"duration": float((d.get("format") or {}).get("duration") or 0),
-            "streams": d.get("streams") or []}
+            "streams": d.get("streams") or [],
+            "format": d.get("format") or {}}
 
 
-def _probe_auds(path: str) -> list:
-    """Pistas de audio de un fichero: `aindex` es el índice RELATIVO entre las
-    de audio (el que entiende `-map 0:a:N`), `index` el absoluto de ffprobe."""
+def _auds_of(d: dict) -> list:
     out = []
     rel = 0
-    for s in _probe_streams(path)["streams"]:
+    for s in d["streams"]:
         if s.get("codec_type") != "audio":
             continue
         tag = ((s.get("tags") or {}).get("language") or "")[:3]
@@ -354,12 +353,7 @@ def _probe_auds(path: str) -> list:
     return out
 
 
-def _probe_subs(path: str) -> dict:
-    """ffprobe → duración + pistas de subtítulo de texto con id sintético.
-
-    El id sintético ("f"+sha1 de ruta:índice) es lo que usa la caché de subs
-    para ficheros que no tienen id de Plex; es estable mientras la ruta lo sea."""
-    d = _probe_streams(path)
+def _subs_of(path: str, d: dict) -> list:
     subs = []
     for s in d["streams"]:
         if s.get("codec_type") != "subtitle":
@@ -374,7 +368,42 @@ def _probe_subs(path: str) -> dict:
                      "languageCode": tag,
                      "codec": s.get("codec_name"),
                      "forced": (s.get("disposition") or {}).get("forced", 0)})
-    return {"duration": d["duration"], "subs": subs}
+    return subs
+
+
+def probe_all(path: str) -> tuple[list, list, dict]:
+    """Un solo ffprobe → (audio, subtítulos, info del media) para la ficha
+    de ficheros locales: códec de vídeo, resolución, tamaño, bitrate…"""
+    d = _probe_streams(path)
+    f = d.get("format") or {}
+    v = next((s for s in d["streams"] if s.get("codec_type") == "video"), {})
+    num = lambda x: int(x) if str(x or "").isdigit() else None
+    br = num(f.get("bit_rate"))
+    media = {
+        "videoCodec": v.get("codec_name"),
+        "width": v.get("width"), "height": v.get("height"),
+        "bitDepth": v.get("bit_depth"),
+        "hdr": 1 if (v.get("transfer_characteristics") or "").lower() in ("pq", "smpte2084") else 0,
+        "bitrate": br // 1000 if br else None,      # kbps, como Plex
+        "size": num(f.get("size")),
+        "container": ((f.get("format_name") or "").split(",") or [""])[0],
+    }
+    return _auds_of(d), _subs_of(path, d), media
+
+
+def _probe_auds(path: str) -> list:
+    """Pistas de audio de un fichero: `aindex` es el índice RELATIVO entre las
+    de audio (el que entiende `-map 0:a:N`), `index` el absoluto de ffprobe."""
+    return _auds_of(_probe_streams(path))
+
+
+def _probe_subs(path: str) -> dict:
+    """ffprobe → duración + pistas de subtítulo de texto con id sintético.
+
+    El id sintético ("f"+sha1 de ruta:índice) es lo que usa la caché de subs
+    para ficheros que no tienen id de Plex; es estable mientras la ruta lo sea."""
+    d = _probe_streams(path)
+    return {"duration": d["duration"], "subs": _subs_of(path, d)}
 
 
 def _src_root(s: Source) -> str | None:

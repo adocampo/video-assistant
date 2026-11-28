@@ -79,6 +79,20 @@ Ejemplo real (Sense and Sensibility): vídeo hevc `index 0`, audios opus
   → conflicto estructural sin arreglo limpio. Y aunque funcionara: no permite
   elegir pista por URL ni transcodifica a demanda. **No reintentar esta vía.**
 
+## «Seguir viendo»: `onDeck`, no `filter=inprogress=1`
+
+- `filter=inprogress=1` sobre una sección TV devuelve **casi la librería
+  entera**: cualquier serie con episodios sin ver cuenta como «en progreso»
+  (incluidas nunca empezadas, `lastViewedAt=null`). La fila de Discover se
+  llenaba de documentales y anime que nadie había tocado.
+- `/library/onDeck` es la lista **curada** que enseña la app de Plex: pelis a
+  medias + por serie en curso el episodio a reanudar o el siguiente sin ver.
+  Una llamada cubre todas las secciones; cada ítem trae `librarySectionID`
+  (ojo: `librarySectionKey` viene null) y en episodios `grandparentThumb` es
+  el póster del show (el `thumb` del episodio es un fotograma). Los
+  «siguiente sin ver» vienen con `lastViewedAt` null → caen al final de la
+  fila al ordenar por fecha. Ver `plex.on_deck()`.
+
 ## Librerías (keys actuales)
 
 | key | librería | tipo |

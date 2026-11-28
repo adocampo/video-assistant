@@ -221,18 +221,21 @@ async def list_items(base: str, token: str, client_id: str, section_key: str,
     }
 
 
-async def inprogress_items(base: str, token: str, client_id: str,
-                           section_key: str, size: int = 50) -> list[dict]:
-    """Lo empezado y no terminado de una sección de PELIS (`filter=inprogress=1`):
-    es lo que Plex guarda de ver FUERA de VA (la app de la tele, el móvil), que
-    aquí no tiene fila en watch_states. Ojo: httpx con `params` reemplaza la
-    query de la URL, no la fusiona — el filter viaja dentro de params
-    (Plex decodifica el `inprogress%3D1` sin más). El viewOffset suele venir
-    a nivel de Metadata, pero no siempre: si no, se rebusca en Media→Part."""
+async def on_deck(base: str, token: str, client_id: str) -> list[dict]:
+    """La lista que la propia app de Plex enseña en su «Seguir viendo»
+    (`/library/onDeck`): la cura Plex mismo para todas las secciones a la vez
+    —pelis a medias y, por cada serie en curso, el episodio a reanudar o el
+    siguiente sin ver si ninguno está empezado—. No confundir con
+    `filter=inprogress=1`, que en secciones TV devuelve casi la librería
+    entera (cualquier serie con episodios sin ver cuenta como «en progreso»)
+    y llenaría la fila de documentales y anime que nadie ha tocado. El
+    viewOffset suele venir a nivel de Metadata, pero no siempre: si no, se
+    rebusca en Media→Part. Añadimos `librarySectionID` (la sección a la que
+    pertenece cada ítem) y `grandparentThumb` (el póster del show en los
+    episodios: el thumb del episodio es un fotograma)."""
     async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.get(f"{base}/library/sections/{section_key}/all",
-                        params={"filter": "inprogress=1",
-                                "includeDetails": "1"},
+        r = await c.get(f"{base}/library/onDeck",
+                        params={"includeDetails": "1"},
                         headers=headers(client_id, token))
         r.raise_for_status()
         mc = r.json()["MediaContainer"]
@@ -244,44 +247,8 @@ async def inprogress_items(base: str, token: str, client_id: str,
                 it["duration"] = it["duration"] or md.get("duration")
                 for pt in md.get("Part", []):
                     it["viewOffset"] = it["viewOffset"] or pt.get("viewOffset")
-        out.append(it)
-    return out
-
-
-async def inprogress_shows(base: str, token: str, client_id: str,
-                           section_key: str) -> list[dict]:
-    """Series empezadas y no terminadas de una sección TV. Ojo: en secciones
-    de series el `filter=inprogress=1` a pelo devuelve TEMPORADAS de todas
-    las series en curso (incluidas las terminadas: hay que mirar la serie
-    entera), y `sort=`/tamaño de contenedor se ignora — pedimos los shows
-    (`type=2`) y ordenamos por lastViewedAt en casa."""
-    async with httpx.AsyncClient(timeout=45) as c:
-        r = await c.get(f"{base}/library/sections/{section_key}/all",
-                        params={"type": "2", "filter": "inprogress=1"},
-                        headers=headers(client_id, token))
-        r.raise_for_status()
-        mc = r.json()["MediaContainer"]
-    return [_item(m) for m in mc.get("Metadata", [])]
-
-
-async def show_episodes(base: str, token: str, client_id: str,
-                        show_key: str) -> list[dict]:
-    """Todos los episodios de una serie (allLeaves) con viewOffset y duración
-    rebuscados en Media→Part: es lo que necesita `watch` para elegir el
-    siguiente por ver, sin otro viaje."""
-    async with httpx.AsyncClient(timeout=60) as c:
-        r = await c.get(f"{base}/library/metadata/{show_key}/allLeaves",
-                        headers=headers(client_id, token))
-        r.raise_for_status()
-        mc = r.json()["MediaContainer"]
-    out = []
-    for m in mc.get("Metadata", []):
-        it = _item(m)
-        if not it["viewOffset"] or not it["duration"]:
-            for md in m.get("Media", []):
-                it["duration"] = it["duration"] or md.get("duration")
-                for pt in md.get("Part", []):
-                    it["viewOffset"] = it["viewOffset"] or pt.get("viewOffset")
+        it["librarySectionID"] = m.get("librarySectionID")
+        it["grandparentThumb"] = m.get("grandparentThumb")
         out.append(it)
     return out
 
@@ -418,6 +385,10 @@ def _detail(m: dict) -> dict:
             "width": media.get("width"),
             "height": media.get("height"),
             "bitrate": media.get("bitrate"),
+            # para la sección «media details» de la ficha: proporción de
+            # pantalla y nº de canales del audio por defecto
+            "aspectRatio": media.get("aspectRatio"),
+            "audioChannels": media.get("audioChannels"),
             "parts": parts,
         })
     d["media"] = medias
@@ -437,4 +408,8 @@ def _stream(s: dict) -> dict:
         "forced": bool(s.get("forced")),
         "bitDepth": s.get("bitDepth"),
         "channels": s.get("channels"),
+        # para «media details»: proporción y fps en pistas de vídeo, HDR
+        "displayAspectRatio": s.get("displayAspectRatio"),
+        "frameRate": s.get("frameRate"),
+        "hdr": s.get("hdr"),
     }

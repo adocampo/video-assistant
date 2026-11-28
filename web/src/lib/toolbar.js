@@ -15,10 +15,11 @@ export const toolbarMenu = shallowRef(null)
 // Subtítulo dinámico del toolbar (p. ej. la miga de pan del explorador)
 export const toolbarCrumb = ref('')
 
-// Título e icono del toolbar que una vista puede secuestrar: la ficha de un
-// episodio vive bajo /movie/… (cuyo meta dice «Películas»), pero lo que
-// estás viendo es una serie. La vista los fija al conocer el ítem y los
-// limpia al desmontar; vacío = lo que diga la ruta.
+// Título e icono del toolbar que una vista puede secuestrar (guía, ficha
+// TMDB…). Para las rutas con libId (/movie/…, /series/…) ya no hace falta:
+// el caparazón resuelve la CATEGORÍA de la librería (Series/Películas) desde
+// la caché de librerías y la muestra desde el primer fotograma. Vacío = lo
+// que diga la ruta o su librería.
 export const toolbarTitle = ref('')
 export const toolbarIcon = ref('')
 

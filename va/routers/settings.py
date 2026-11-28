@@ -33,6 +33,8 @@ class SettingsIn(BaseModel):
     seerrUrl: str | None = None
     seerrApiKey: str | None = None
     omdbApiKey: str | None = None
+    haUrl: str | None = None
+    haToken: str | None = None
     partRegex: str | None = None
     cutRegex: str | None = None
     junkRegex: str | None = None

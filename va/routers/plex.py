@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
-from .. import config, darrvod, fslib, plex
+from .. import config, darrvod, epg, fslib, plex
 from ..auth import require_user
 from ..db import Library, Source, User, get_session
 
@@ -501,6 +501,13 @@ async def global_search(q: str, user: User = Depends(require_user),
             it["library_id"] = lib.id
             it["library_title"] = lib.title
             out.append(it)
+    # emisiones IPTV: la guía almacenada también sale en el buscador (con
+    # kind="airing" para que el frontend la dibuje y abra como tal). Si
+    # Dispatcharr está caído, la búsqueda de librerías sigue igual.
+    try:
+        out.extend(await epg.search(db, q, limit=25))
+    except Exception:  # noqa: BLE001
+        pass
     return {"query": q, "items": out}
 
 

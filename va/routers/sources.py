@@ -611,36 +611,21 @@ async def darr_epg_search(source_id: int, q: str,
     """«¿Cuándo dan X?» — busca en lo almacenado (futuro + últimos 7 días).
 
     `days=0` (el default) = todo lo que guarda el refresco (ajuste epgDays)."""
-    from ..settings import current as cur_settings
     s = _get_source(db, source_id, "dispatcharr")
-    q = q.strip()
-    if len(q) < 2:
-        return {"results": []}
-    if days <= 0:
-        days = int(cur_settings().get("epgDays", 30))
-    like = f"%{q}%"
-    now = time.time()
-    rows = db.exec(select(Airing).where(
-        Airing.source_id == s.id, col(Airing.title).ilike(like),
-        Airing.end > now - epg._KEEP_DAYS * 86400,
-        Airing.start < now + days * 86400
-    ).order_by(Airing.start).limit(100)).all()
-    base, tok = await _darr(s)
-    try:
-        chans = await dispatcharr.list_channels(base, tok)
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code != 401:
-            raise
-        chans = await dispatcharr.list_channels(base, await _darr_refresh(db, s))
-    chans = {c["id"]: c for c in chans}
-    out = []
-    for a in rows:
-        c = chans.get(a.channel_id, {})
-        out.append(epg.slim(a) | {"channel_id": a.channel_id,
-                                   "channel": c.get("name", ""),
-                                   "number": c.get("number"),
-                                   "logo_id": c.get("logo_id")})
-    return {"results": out}
+    return {"results": await epg.search(db, q, source_id=s.id, days=days)}
+
+@router.get("/darr/{source_id}/epg/program")
+async def darr_epg_program(source_id: int, channel_id: int, start: float,
+                           lang: str = "es",
+                           user: User = Depends(require_user),
+                           db: Session = Depends(get_session)):
+    """Ficha de una emisión (ruta /airing/…): programa + canal + match TMDB
+    (+ ficha del episodio si la EPG lo identifica)."""
+    s = _get_source(db, source_id, "dispatcharr")
+    d = await epg.program_detail(db, s, channel_id, start, lang)
+    if not d:
+        raise HTTPException(404, "emisión no encontrada en la guía")
+    return d
 
 @router.get("/darr/{source_id}/epg/{channel_id}")
 async def darr_epg_schedule(source_id: int, channel_id: int,

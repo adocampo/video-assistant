@@ -11,6 +11,22 @@ from websockets.asyncio.client import connect
 from . import config
 
 
+def ha_url() -> str:
+    """URL de servicio de HA: manda lo guardado en Ajustes → Home Assistant;
+    si está vacío, la variable de entorno VA_HA_URL (despliegues antiguos)."""
+    from . import settings as settings_mod
+    return ((settings_mod.current().get("haUrl") or "").strip().rstrip("/")
+            or config.HA_URL)
+
+
+def ha_token() -> str:
+    """PAT de servicio (el que controla reproductores, no el de login):
+    manda lo guardado en Ajustes; si no, la variable VA_HA_TOKEN."""
+    from . import settings as settings_mod
+    return ((settings_mod.current().get("haToken") or "").strip()
+            or config.HA_TOKEN)
+
+
 class HAError(Exception):
     pass
 
@@ -91,10 +107,10 @@ async def get_device_registry(url: str, token: str) -> list:
 
 async def ha_alive() -> dict:
     """Estado de la conexión global VA→HA (la del PAT de config)."""
-    if not (config.HA_URL and config.HA_TOKEN):
+    if not (ha_url() and ha_token()):
         return {"configured": False, "ok": False}
     try:
-        me = await current_user(config.HA_URL, config.HA_TOKEN)
+        me = await current_user(ha_url(), ha_token())
         return {"configured": True, "ok": True, "as": me.get("name")}
     except HAError as e:
         return {"configured": True, "ok": False, "error": str(e)}

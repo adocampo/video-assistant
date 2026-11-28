@@ -39,8 +39,9 @@
     }
   },
   "search": {
-    "placeholder": "Search all libraries…",
-    "hint": "Type to search across your added libraries."
+    "placeholder": "Search series, movies, broadcasts…",
+    "hint": "Type to search your libraries and the TV guide.",
+    "tv": "TV"
   },
   "sources": {
     "accounts": "Plex accounts",
@@ -107,8 +108,12 @@
     "viewGrid": "Thumbnail view",
     "viewCompact": "Compact thumbnail view",
     "seasons": "Seasons",
+    "viewSeason": "View season",
     "episodes": "Episodes",
     "inLibrary": "In your library",
+    "missingBadge": "Not in your library",
+    "missingOf": "{have} of {total} seasons in your library",
+    "requestSeason": "Request this season in Seerr",
     "seasonN": "Season {n}",
     "episodesN": "{n} episode | {n} episodes",
     "seasonsN": "{n} season | {n} seasons",
@@ -159,6 +164,7 @@
   },
   "detail": {
     "close": "Close",
+    "mediaDetails": "Media details",
     "audio": "Audio streams",
     "subtitles": "Subtitle streams",
     "season": "Season",
@@ -187,6 +193,11 @@
     "noEpg": "This channel has no programme guide in Dispatcharr.",
     "live": "Live",
     "endsAt": "ends at {time}"
+  },
+  "airing": {
+    "notFound": "This broadcast is no longer in the stored guide.",
+    "inMin": "Starts in {n} min",
+    "inHour": "Starts in {h} h {m} min"
   },
   "guide": {
     "title": "TV guide",
@@ -450,7 +461,9 @@
     "empty": "Nothing halfway through right now. Press play on anything — movies, shows, files — and it will show up here.",
     "remaining": "{time} left",
     "epLabel": "S{s} · E{e}",
-    "notResumable": "This item can't be resumed from here."
+    "notResumable": "This item can't be resumed from here.",
+    "hideFromRow": "Remove from row (comes back on new progress)",
+    "actionFailed": "Couldn't do that — try again."
   },
   "transcode": {
     "title": "Transcoding",
@@ -467,8 +480,13 @@
     "notConfigured": "Not configured",
     "connectedAs": "Connected as {name}",
     "error": "Error: {error}",
-    "notConfiguredText": "Set VA_HA_URL and VA_HA_TOKEN so Video Assistant can control players and offer PAT sign-in.",
-    "note": "The service token (VA_HA_TOKEN) drives players from F2 on; user sign-in with personal PATs works with VA_HA_URL alone."
+    "notConfiguredText": "Fill in the URL and service token below (or set VA_HA_URL and VA_HA_TOKEN) so Video Assistant can control players and offer PAT sign-in.",
+    "note": "The service token drives the players; user sign-in with personal PATs works with the URL alone. What you save here takes precedence over environment variables.",
+    "conn": "Connection",
+    "url": "Home Assistant URL",
+    "token": "Service token (long-lived PAT)",
+    "save": "Save connection",
+    "saved": "Home Assistant connection saved"
   },
   "settings": {
     "title": "Settings",
@@ -661,6 +679,9 @@
     "runtimeMin": "{n} min",
     "votesN": "{n} votes",
     "openInLibrary": "Open in your library",
+    "play": "Play",
+    "inPlexNotAdded": "It's in your Plex (“{section}”), but that library isn't added to VA",
+    "addSection": "Add to VA",
     "request": "Request",
     "requestedNow": "Requested",
     "alreadyRequested": "Already requested",
@@ -671,6 +692,7 @@
     "retry": "Try again",
     "back": "Back",
     "openInSeerr": "Open in Seerr",
-    "related": "More like this"
+    "related": "More like this",
+    "cast": "Cast"
   }
 }

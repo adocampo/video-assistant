@@ -19,6 +19,7 @@ import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
 import GuideView from './views/GuideView.vue'
 import SearchView from './views/SearchView.vue'
+import AiringDetailView from './views/AiringDetailView.vue'
 import PlayersView from './views/PlayersView.vue'
 import LibrariesView from './views/LibrariesView.vue'
 import ProfileView from './views/ProfileView.vue'
@@ -74,6 +75,9 @@ const routes = [
       // ficha TMDB de lo que aún no tienes (relaciones → pedir por Seerr)
       { path: 'tmdb/:kind/:tmdbId', component: TmdbDetailView,
         meta: { icon: 'mdi-information-outline', lucide: 'info', titleKey: 'nav.discover' } },
+      // ficha de una emisión de la guía (canal + cuándo + TMDB si lo conoce)
+      { path: 'airing/:srcId/:channelId/:start', component: AiringDetailView,
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
       { path: 'plugins/transcode', component: TranscodeView,
@@ -117,6 +121,8 @@ router.beforeEach(async (to) => {
     return true // backend caído: no bloqueamos la navegación
   }
   if (status.needs_setup) return to.path === '/setup' ? true : '/setup'
+  // /setup ya hizo su función: se despublica, quien lo pida va al login
+  if (to.path === '/setup') return '/login'
   if (to.meta.public) {
     if (to.path === '/login') {
       try {

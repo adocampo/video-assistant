@@ -30,7 +30,7 @@ from datetime import datetime
 import anyio
 from sqlmodel import Session, select
 
-from . import config, landmines, players, playback
+from . import ha, landmines, players, playback
 from .db import Library, PlaybackSession, Player, Source, engine
 
 log = logging.getLogger("va.autoheal")
@@ -88,7 +88,7 @@ async def _signature(db: Session, target: dict) -> tuple[str, str]:
 async def tick(states: dict) -> None:
     """states: entity_id → (state, attributes, last_updated), como arma watch.
     """
-    if not (config.HA_URL and config.HA_TOKEN):
+    if not (ha.ha_url() and ha.ha_token()):
         return
     with Session(engine) as db:
         live = db.exec(select(PlaybackSession).where(

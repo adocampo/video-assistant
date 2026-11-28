@@ -2,7 +2,7 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx, defaultPlayer } from '../lib/players'
+import ChannelPlayButton from './ChannelPlayButton.vue'
 
 // Ficha de un canal de TV: logo, lo que se está emitiendo (con progreso
 // hasta el final) y la programación que viene, todo del EPG de Dispatcharr.
@@ -18,8 +18,6 @@ const { t, locale } = useI18n()
 const loading = ref(false)
 const progs = ref([])
 const brokenLogo = ref(false)
-const playing = ref(false)
-const playMsg = ref('')
 const now = ref(Date.now())
 let ticker = null
 
@@ -42,7 +40,6 @@ const progress = computed(() => {
 
 watch(() => [props.open, props.channel], async ([on, ch]) => {
   progs.value = []
-  playMsg.value = ''
   brokenLogo.value = false
   clearInterval(ticker)
   ticker = null
@@ -57,42 +54,7 @@ watch(() => [props.open, props.channel], async ([on, ch]) => {
 }, { immediate: true })
 onUnmounted(() => clearInterval(ticker))
 
-// mismo reparto que la lista: con grupo elegido, el botón principal va al
-// primario (+N); si no, a elegir pantalla
-const groupTarget = computed(() => {
-  const { primary } = groupInfo()
-  if (!primary) return null
-  if (primary.kind === 'group') {
-    const n = (primary.members || []).length
-    return { primary, label: n > 1 ? `${primary.name} +${n - 1}` : primary.name }
-  }
-  const extra = (playCtx.group || []).length
-  return extra ? { primary, label: `${primary.name} +${extra}` } : null
-})
-const mainPlayer = computed(() =>
-  players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer())
-
-async function playOnPlayer(p) {
-  playing.value = true
-  playMsg.value = ''
-  try {
-    const r = await playOn(p.id,
-      { kind: 'darr', src_id: props.srcId, channel_id: props.channel.id },
-      '', '', { title: props.channel.name, subtitle: cur.value?.title || '',
-                thumb: logoUrl.value })
-    emit('update:open', false)
-    window.dispatchEvent(new CustomEvent('va:toast', {
-      detail: t('play.started', { title: r.title, player: r.player }),
-    }))
-  } catch (e) {
-    playMsg.value = e.message || String(e)
-  } finally {
-    playing.value = false
-  }
-}
-
 function close() { emit('update:open', false) }
-refreshPlayers()
 </script>
 
 <template>
@@ -152,58 +114,20 @@ refreshPlayers()
           <div class="ch-sched">
             <div v-for="(p, i) in upcoming" :key="i" class="ch-sched-row">
               <span class="ch-time">{{ hm(p.start) }}</span>
-              <span class="text-truncate">{{ p.title }}</span>
+              <span class="text-truncate">
+                {{ p.title }}<span v-if="p.sub_title"
+                                   class="text-caption text-medium-emphasis"> — {{ p.sub_title }}</span>
+              </span>
             </div>
           </div>
         </template>
 
-        <div class="play-bar mt-4">
-          <template v-if="players.length">
-            <div v-if="groupTarget" class="split-btn">
-              <v-btn color="primary" variant="flat" :loading="playing"
-                     height="40" class="split-main"
-                     @click="playOnPlayer(groupTarget.primary)">
-                <v-icon size="18" class="mr-1">mdi-play</v-icon>
-                {{ groupTarget.label }}
-              </v-btn>
-              <v-menu :offset="4" location="bottom end">
-                <template #activator="{ props: cprops }">
-                  <v-btn v-bind="cprops" color="primary" variant="flat"
-                         height="40" class="split-chev" :loading="playing"
-                         icon="mdi-chevron-down" />
-                </template>
-                <v-list density="compact" min-width="200" class="py-1">
-                  <v-list-item v-for="p in players" :key="p.id"
-                               :prepend-icon="playerIcon(p)"
-                               @click="playOnPlayer(p)">
-                    <v-list-item-title>{{ p.name }}</v-list-item-title>
-                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
-            </div>
-            <v-menu v-else :offset="8" location="bottom start">
-              <template #activator="{ props: mprops }">
-                <v-btn v-bind="mprops" color="primary" variant="flat"
-                       prepend-icon="mdi-play" :loading="playing">
-                  {{ t('play.playOn') }}
-                </v-btn>
-              </template>
-              <v-list density="compact" min-width="200" class="py-1">
-                <v-list-item v-for="p in players" :key="p.id"
-                             :prepend-icon="playerIcon(p)"
-                             @click="playOnPlayer(p)">
-                  <v-list-item-title>{{ p.name }}</v-list-item-title>
-                  <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                </v-list-item>
-              </v-list>
-            </v-menu>
-          </template>
-          <span v-else class="text-caption text-medium-emphasis">
-            {{ t('play.noPlayers') }}
-          </span>
+        <div class="mt-4">
+          <ChannelPlayButton :src-id="srcId" :channel-id="channel?.id"
+                             :channel-name="channel?.name"
+                             :subtitle="cur?.title || ''" :thumb="logoUrl"
+                             @played="close" />
         </div>
-        <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
       </div>
     </v-card>
   </v-dialog>
@@ -257,15 +181,4 @@ refreshPlayers()
   min-width: 0;
 }
 .ch-time { flex: none; color: #a0a0a0; font-variant-numeric: tabular-nums; }
-.play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-/* botón partido estilo MA: play + chevron pegados, un solo bloque */
-.split-btn { display: inline-flex; align-items: center; height: 40px; }
-.split-btn .v-btn { border-radius: 0; min-width: 0; }
-.split-btn .split-main { border-radius: 8px 0 0 8px; }
-.split-btn .split-chev {
-  border-radius: 0 8px 8px 0;
-  border-left: 1px solid rgba(0, 0, 0, 0.28);
-  width: 40px;
-}
-.play-msg { color: #8fd19e; }
 </style>

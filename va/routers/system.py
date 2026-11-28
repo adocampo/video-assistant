@@ -21,8 +21,8 @@ def system_info(user: User = Depends(require_user)):
         "max_sessions": config.MAX_SESSIONS,
         "default_maxh": config.DEF_MAXH,
         "bitrate": config.VB,
-        "ha": {"configured": bool(config.HA_URL and config.HA_TOKEN),
-               "url": config.HA_URL or None},
+        "ha": {"configured": bool(ha.ha_url() and ha.ha_token()),
+               "url": ha.ha_url() or None},
     }
 
 

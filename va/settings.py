@@ -28,6 +28,11 @@ fichas TMDB (las series/pelis que aún no tienes). Vacíos = sin botón.
 `omdbApiKey`: clave de OMDb (gratis en omdbapi.com) para enseñar también la
 valoración de IMDb y Rotten Tomatoes en las fichas TMDB. Vacía = solo TMDB.
 
+`haUrl`/`haToken`: URL y PAT de servicio de Home Assistant (el que controla
+reproductores; no el PAT personal de cada login). Se rellenan en
+Ajustes → Home Assistant y mandan sobre las variables VA_HA_URL/VA_HA_TOKEN,
+que quedan de respaldo para despliegues antiguos.
+
 `partRegex`/`cutRegex`/`junkRegex`: las tripas del emparejador de títulos,
 afinables por despliegue sin tocar código. La primera marca qué marcadores
 agrupan varios ficheros en una sola peli (pt1, CD2, Parte 1…); la segunda,
@@ -54,6 +59,7 @@ CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
             "seerrUrl": "", "seerrApiKey": "", "omdbApiKey": "",
+            "haUrl": "", "haToken": "",
             "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,
             "junkRegex": ""}
 # márgenes de los ajustes numéricos (min, max) al guardar

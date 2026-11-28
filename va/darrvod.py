@@ -190,6 +190,10 @@ def merge_meta(d: dict, m: dict | None) -> None:
     if m.get("cast"):
         d["Roles"] = [{"tag": c["name"], "role": c.get("role") or ""}
                       for c in m["cast"]]
+        # y en la forma Plex (cast con thumb) para que la ficha luzca el
+        # reparto igual que en las pelis de Plex
+        d["cast"] = [{"name": c["name"], "role": c.get("role") or "",
+                      "thumb": c.get("thumb") or ""} for c in m["cast"]]
 
 
 async def ep_tmdb_map(db: Session, show_meta: dict | None, eps: list[dict],
@@ -621,6 +625,33 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
 
 
 _EP_PREFIX = re.compile(r"^.*?\bS\d{1,2}\s*E\d{1,3}\s*[-–]\s*", re.IGNORECASE)
+
+
+async def resume_info(db: Session, lib: Library, rk: str) -> dict:
+    """Lo justo para la fila «Seguir viendo» de una copia VOD: título, carátula
+    y temporada/episodio a partir del id de catálogo que guarda la clave de
+    visionado. Un solo HTTP al catálogo (hace falta el uuid para la ficha
+    TMDB), y la ficha solo se lee de la caché: sin ffprobe ni TMDB en vivo,
+    que la fila no se queda esperando."""
+    src = _src_of(db, lib)
+    if _ctype(lib) == "movie":
+        d = _movie_item(await _vod_get(db, src, f"/api/vod/movies/{rk}/"), src.id)
+        merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
+        return d
+    try:
+        e = await _vod_get(db, src, f"/api/vod/episodes/{rk}/")
+    except httpx.HTTPStatusError:
+        e = None
+    if e and e.get("series"):
+        show = e["series"]
+        d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
+        m = meta_get(db, show.get("uuid") or "")
+        if m and m.get("poster"):
+            d["thumb"] = m["poster"]   # la del show, como hace la fila con Plex
+        return d
+    d = _series_item(await _vod_get(db, src, f"/api/vod/series/{rk}/"), src.id)
+    merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
+    return d
 
 
 def _ep_item(e: dict, src_id: int, show_title: str, poster: str) -> dict:

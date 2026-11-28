@@ -23,7 +23,7 @@ import time
 
 from sqlmodel import Session, select
 
-from . import config, ha
+from . import ha
 from .db import KV, Player, engine
 
 log = logging.getLogger("va.hadiscover")
@@ -140,17 +140,23 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
 
 
 def _media_players(states: list, show_slugs: tuple[str, ...] = (),
-                   ent_dev: dict | None = None) -> list[dict]:
+                   ent_dev: dict | None = None,
+                   ent_platform: dict | None = None) -> list[dict]:
     """media_player disponibles, uno por nombre (gana el de más capacidades:
     el master gana a las sub-entidades assistant/speaker). No filtramos por
     el flag play_media: HA moderno reporta features poco de fiar y si un
     aparato no traga la URL, el error llega al reproducir y el usuario lo
     borra (y dismiss lo recuerda). Las entidades de un Show ya descubierto
-    (media_player.<slug>…) se saltan: serían duplicados del techo5."""
+    (media_player.<slug>…) se saltan: serían duplicados del techo5. Las del
+    propio custom component de VA también: son la foto en HA de un player
+    que ya existe aquí — redescubrirlas sería un bucle (entidad → player →
+    entidad…)."""
     best: dict[str, tuple[int, dict]] = {}
     for s in states:
         eid = s.get("entity_id", "")
         if not eid.startswith("media_player.") or s.get("state") == "unavailable":
+            continue
+        if (ent_platform or {}).get(eid) == "video_assistant":
             continue
         if any(eid.startswith(f"media_player.{slug}") for slug in show_slugs):
             continue
@@ -178,19 +184,21 @@ async def discover(db: Session) -> int:
     mejoras ha→techo5 cuentan también). Refresca además los nombres que HA
     cambió: el player sigue el renombrado salvo que el usuario lo hubiera
     personalizado en VA (name ≠ ha_name registrado → intocable)."""
-    if not (config.HA_URL and config.HA_TOKEN):
+    if not (ha.ha_url() and ha.ha_token()):
         return 0
-    states = await ha.get_states(config.HA_URL, config.HA_TOKEN)
-    services = await ha.get_services(config.HA_URL, config.HA_TOKEN)
+    states = await ha.get_states(ha.ha_url(), ha.ha_token())
+    services = await ha.get_services(ha.ha_url(), ha.ha_token())
     try:    # los registros casan candidatos con players por dispositivo:
             # renombrar en HA no cambia el device_id y evita duplicados
+        registry = await ha.get_entity_registry(ha.ha_url(), ha.ha_token())
         ent_dev = {e["entity_id"]: e.get("device_id")
-                   for e in await ha.get_entity_registry(config.HA_URL, config.HA_TOKEN)
-                   if e.get("device_id")}
+                   for e in registry if e.get("device_id")}
+        ent_platform = {e["entity_id"]: (e.get("platform") or "")
+                        for e in registry if e.get("entity_id")}
         dev_name = {d["id"]: (d.get("name_by_user") or d.get("name") or "")
-                    for d in await ha.get_device_registry(config.HA_URL, config.HA_TOKEN)}
+                    for d in await ha.get_device_registry(ha.ha_url(), ha.ha_token())}
     except ha.HAError:
-        ent_dev, dev_name = {}, {}
+        ent_dev, dev_name, ent_platform = {}, {}, {}
     used_ents, _ = _referenced(db)
     dismissed = set(json.loads(_kv(db, _DISMISS_KEY, "[]")))
     players = db.exec(select(Player)).all()
@@ -221,7 +229,7 @@ async def discover(db: Session) -> int:
     # la misma caja por otra puerta: duplicado)
     slugs = tuple(s["config"]["play_service"].split(".")[1][:-len("_play_video")]
                   for s in shows if s["config"].get("play_service"))
-    for cand in shows + _media_players(states, slugs, ent_dev):
+    for cand in shows + _media_players(states, slugs, ent_dev, ent_platform):
         cfg_c = cand["config"]
         key = cfg_c.get("media_player_entity") or cfg_c.get("play_service", "")
         if key in dismissed:

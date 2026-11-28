@@ -183,8 +183,9 @@ def _img(p: str, size: str) -> str:
 
 def _cast(d: dict) -> list:
     """Reparto (los 12 con más pantalla) desde un detalle con credits
-    añadido vía append_to_response."""
-    return [{"name": c.get("name"), "role": c.get("character") or ""}
+    añadido vía append_to_response; con su foto para lucirlo en la ficha."""
+    return [{"name": c.get("name"), "role": c.get("character") or "",
+             "thumb": _img(c.get("profile_path"), "w185")}
             for c in ((d.get("credits") or {}).get("cast") or [])[:12]]
 
 
@@ -438,14 +439,17 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
-    # tv2: la ficha ganó estado, imdb_id y episodios próximo/anterior
-    ck = f"tmdb:tv2:{tmdb_id}:{lang}"
+    # tv3: la ficha ganó estado, imdb_id y episodios próximo/anterior; la v3
+    # añade el reparto (para que la ficha de la emisión se vea igual que la
+    # de las series propias)
+    ck = f"tmdb:tv3:{tmdb_id}:{lang}"
     hit = _cache_get(db, ck)
     if hit is not None:
         return hit
     # imdb_id no viene en la cabecera de la serie: viaja en external_ids
     # (append_to_response); lo necesitamos para IMDb/RT y para el enlace
-    d = _tmdb(f"/tv/{tmdb_id}", {"append_to_response": "external_ids"}, lang)
+    d = _tmdb(f"/tv/{tmdb_id}",
+              {"append_to_response": "external_ids,credits"}, lang)
     imdb = (d.get("imdb_id")
             or (d.get("external_ids") or {}).get("imdb_id") or "")
     out = {
@@ -458,6 +462,7 @@ def tv_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
         "vote_count": d.get("vote_count"),
         "status": d.get("status"),
         "imdb_id": imdb,
+        "cast": _cast(d),
         "creators": [c.get("name") for c in (d.get("created_by") or [])
                      if c.get("name")],
         "n_seasons": d.get("number_of_seasons"),
@@ -521,6 +526,30 @@ def _ep_brief(e: dict | None) -> dict | None:
         return None
     return {"season": e.get("season_number"), "episode": e.get("episode_number"),
             "name": e.get("name") or "", "air_date": e.get("air_date") or ""}
+
+
+def tv_episode(db, tmdb_id: int, season: int, episode: int,
+               lang: str = "en") -> dict | None:
+    """Episodio TMDB (título, sinopsis, still) cacheado: la ficha de la
+    emisión lo pide una vez por episodio y no vuelve a preguntar."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    ck = f"tmdb:ep:{tmdb_id}:s{season}e{episode}:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit
+    try:
+        e = _tmdb(f"/tv/{tmdb_id}/season/{season}/episode/{episode}", {}, lang)
+    except Exception:
+        return None               # TMDB no lo tiene (o cayó): no se cachea
+    out = {"season": season, "episode": episode,
+           "title": e.get("name") or "", "overview": e.get("overview") or "",
+           "still": _img(e.get("still_path"), "w780"),
+           "air_date": e.get("air_date") or "",
+           "rating": e.get("vote_average")}
+    _cache_put(db, ck, out)
+    return out
 
 
 def movie_details(db, tmdb_id: int, lang: str = "en") -> dict | None:

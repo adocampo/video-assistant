@@ -53,10 +53,16 @@ Endpoints, parámetros y respuestas: [`docs/architecture.md`](docs/architecture.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e .
 (cd web && npm install && npm run build)          # SPA → va/static
-VA_DATA_DIR=/tmp/va SUBCACHE=/tmp/va/subcache \
+VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
   .venv/bin/python -m uvicorn va.server:app --port 8099
 # → http://localhost:8099 (first-run: crea el admin)
+# añade --host 0.0.0.0 para escuchar en todas las interfaces (LAN)
 ```
+
+`VA_DATA_DIR` es donde vive la BD (`video-assistant.db`): apunta a `data/` del
+proyecto para reutilizar tus datos de pruebas anteriores; si apuntas a un
+directorio nuevo (p. ej. `/tmp/va`) arrancará vacío y volverá a pedir la
+creación del admin (first-run).
 
 `VA_HA_URL` + `VA_HA_TOKEN` activan el login con PAT de HA y el control de
 reproductores. La API vive en `/api/*` (OpenAPI en `/docs`); `/transcode` y
@@ -75,6 +81,8 @@ video-assistant/
 │   ├── routers/auth.py       ← /api/auth: setup, login, login/ha, me, logout
 │   └── transcode/            ← el proxy v0.1 absorbido como módulo (core + router)
 ├── web/                      ← SPA Vue 3 + Vuetify (build → va/static)
+├── custom_components/
+│   └── video_assistant/      ← integración HA (media_player + SEARCH_MEDIA → Assist)
 ├── transcode-proxy/          ← el servicio v0.1 desplegado (se retira al activar la v0.2)
 ├── Dockerfile                ← imagen única: SPA + FastAPI + ffmpeg
 ├── docker-compose.yml        ← despliegue en samael (host network + GPU)
@@ -82,6 +90,7 @@ video-assistant/
     ├── architecture.md       ← endpoints, diseño, decisiones técnicas
     ├── plex-api.md           ← todo lo que duele de la API de Plex 1.43 (lecciones duras)
     ├── ha-integration.md     ← script.plex_a_despacho, Assist/Mephisto, rarezas HA 2026.x
+    ├── ha-component.md       ← el custom component: HassMediaSearchAndPlay, media_id va:*, despliegue
     ├── operations.md         ← despliegue en samael, caché, troubleshooting, incidente OOM
     └── roadmap.md            ← fases pendientes (B dashcast, D YouTube) y v0.2/v1.0
 ```

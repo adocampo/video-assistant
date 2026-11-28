@@ -4,13 +4,17 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
-import { crumbs, toolbarTitle, toolbarIcon } from '../lib/toolbar'
-import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
+import { crumbs } from '../lib/toolbar'
+import { refreshPlayers, playOn } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
-import { langName, streamLang } from '../lib/langs'
+import { langName } from '../lib/langs'
 import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
 import { libProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
+import PlayButton from './PlayButton.vue'
+import BrandIcon from './BrandIcon.vue'
+import CastRow from './CastRow.vue'
+import MediaDetails from './MediaDetails.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -92,8 +96,6 @@ let cancelPrep = false
 // "partial" = cacheada pero con pocos cues (créditos/forzada): no da servicio
 const cachedSubs = ref(new Set())
 const partialSubs = ref(new Set())
-const anySubCached = () => subs().some((s) => cachedSubs.value.has(String(s.id)))
-const anySubPartial = () => subs().some((s) => partialSubs.value.has(String(s.id)))
 
 async function loadCachedSubs(libId, ratingKey, darr = null) {
   cachedSubs.value = new Set()
@@ -191,17 +193,9 @@ async function prepareDarrSubs() {
   }
 }
 
-// con grupo en la barra, el botón principal reproduce directo al primario (+N)
-const groupTarget = computed(() => {
-  const { primary } = groupInfo()
-  if (!primary) return null
-  if (primary.kind === 'group') {
-    const n = (primary.members || []).length
-    return { primary, label: n > 1 ? `${primary.name} +${n - 1}` : primary.name }
-  }
-  const extra = (playCtx.group || []).length
-  return extra ? { primary, label: `${primary.name} +${extra}` } : null
-})
+// con grupo en la barra, el botón principal reproduce directo al primario
+// (+N): esa lógica vive ahora en PlayButton, compartido con la ficha a
+// pantalla completa
 
 // --- visionado: reanudar y marcar --------------------------------------------
 function playTarget() {
@@ -331,6 +325,12 @@ async function openTarget() {
     stack.value = [await frameForItem(props.target.libId, props.target.ratingKey)]
     // si está partida, empezar por la primera parte
     partPath.value = stack.value[0]?.item?._fs?.parts?.[0]?.path || ''
+    if (props.page) {   // la ficha a pantalla completa también da favorito
+      api.get('/api/favorites').then((f) => { favorites.value = f }).catch(() => {})
+      api.get('/api/libraries').then((ls) => {
+        libInfo.value = ls.find((x) => x.id === props.target.libId) || null
+      }).catch(() => {})
+    }
     // pistas de la vez anterior: idioma de audio y subtítulo precargados
     if (!prefsReady()) await loadPrefs()
     const pr = playPrefs.value[watchKey.value]
@@ -380,6 +380,12 @@ const head = () => {
   if (!f) return {}
   return f.type === 'season' ? f.season : f.item
 }
+// reparto: `cast` es la forma Plex (con foto); `Roles` la de los ficheros
+// sin match fresco — la ficha las pinta igual, sin foto si no hay
+const castList = computed(() => {
+  const h = head()
+  return h.cast?.length ? h.cast : h.Roles || []
+})
 // chapa de origen de la ficha: la librería del ítem (mapa compartido de la SPA)
 const prov = computed(() => libProviders().value[frame()?.libId] || 'other')
 
@@ -397,19 +403,11 @@ const epCrumbs = computed(() => {
   ]
 })
 if (props.page) {
-  watch(epCrumbs, (v) => { crumbs.value = v }, { immediate: true })
-  // la ruta /movie/… también sirve episodios: el toolbar debe decir «Series»
-  // cuando lo que hay delante es un episodio o una serie
-  watch(() => head()?.kind, (k) => {
-    const shows = k === 'episode' || k === 'show'
-    toolbarTitle.value = shows ? t('nav.shows') : ''
-    toolbarIcon.value = shows ? 'tv-minimal' : ''
-  })
-  onUnmounted(() => {
-    crumbs.value = []
-    toolbarTitle.value = ''
-    toolbarIcon.value = ''
-  })
+  let myCrumbs = []
+  watch(epCrumbs, (v) => { myCrumbs = v; crumbs.value = v }, { immediate: true })
+  // (título e icono los decide ya el caparazón: la ruta /movie/… lleva
+  // libId y el toolbar muestra la categoría desde el primer fotograma)
+  onUnmounted(() => { if (crumbs.value === myCrumbs) crumbs.value = [] })
 }
 const parts0 = () => {
   const it = frame()?.type === 'item' ? frame().item : null
@@ -483,6 +481,99 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
         .then((m) => { recsIn.value = m || {} }).catch(() => {})
   } catch { /* TMDB caído: ficha sin relacionadas */ }
 }, { immediate: true })
+
+// --- ficha a pantalla completa: lo mismo que luce la ficha de serie ---------
+// favorito, valoraciones externas, fanart de respaldo y «de dónde sale cada
+// dato»; todo ello en el mismo orden de filas para que las dos fichas hermanas
+// se vean igual
+const favorites = ref([])
+const favKey = computed(() => {
+  const f = frame()
+  const it = head()
+  return f && it ? `plex:${f.libId}:${it.ratingKey}` : ''
+})
+const isFav = computed(() => favorites.value.some((x) => x.item_key === favKey.value))
+async function toggleFav() {
+  const it = head()
+  if (!it || !favKey.value) return
+  try {
+    if (isFav.value)
+      await api.delete(`/api/favorites?item_key=${encodeURIComponent(favKey.value)}`)
+    else
+      await api.post('/api/favorites', { item_key: favKey.value,
+        kind: it.kind === 'episode' ? 'episode' : 'movie',
+        title: it.title, year: it.year, thumb: it.thumb })
+    favorites.value = await api.get('/api/favorites').catch(() => favorites.value)
+  } catch { /* qué hacer */ }
+}
+// los dos iconos de la ficha de serie: marcar y desmarcar, cada uno al suyo
+async function setSeen(w) { if (w !== seen.value) await toggleSeen() }
+
+const tmdb = ref(null)
+const ratings = ref({})
+const libInfo = ref(null)
+const heroBg = computed(() => {
+  const f = frame()
+  const it = head()
+  if (f && it?.art) return imgUrl(f.libId, it.art)
+  return tmdb.value?.backdrop || ''
+})
+const metaLine = computed(() => {
+  const it = head()
+  const bits = []
+  if (it.parentIndex && frame()?.type === 'item')
+    bits.push(`${t('detail.season')} ${it.parentIndex} · E${it.index}`)
+  else if (it.year) bits.push(it.year)
+  if (it.duration) bits.push(fmtDuration(it.duration))
+  if (it.contentRating) bits.push(it.contentRating)
+  return bits.filter(Boolean).join(' · ')
+})
+const ratingChips = computed(() => {
+  const out = []
+  const id = tmdb.value?.imdb_id
+  if (tmdb.value?.rating)
+    out.push({ brand: 'tmdb', label: 'TMDB',
+               href: `https://www.themoviedb.org/movie/${movieTmdbId.value}`,
+               score: Number(tmdb.value.rating).toFixed(1),
+               sub: tmdb.value.vote_count
+                 ? t('tmdbd.votesN', { n: tmdb.value.vote_count }) : '' })
+  if (ratings.value.imdb)
+    out.push({ brand: 'imdb', label: 'IMDb',
+               href: id ? `https://www.imdb.com/title/${id}/` : '',
+               score: ratings.value.imdb.score, sub: ratings.value.imdb.votes })
+  if (ratings.value.rt)
+    out.push({ brand: 'rt', label: 'Rotten Tomatoes',
+               href: ratings.value.rt.url || '',
+               score: ratings.value.rt.score,
+               sub: ratings.value.rt.avg ? ratings.value.rt.avg + '/10' : '' })
+  return out
+})
+const providerRows = computed(() => {
+  const rows = []
+  const l = libInfo.value
+  const it = head()
+  if (l && l.source_kind === 'plex' && it?.ratingKey)
+    rows.push({ icon: 'mdi-plex',
+      title: `Plex Media Server Library (${l.server || l.title})`,
+      badge: t('series.libraryBadge'),
+      uri: `plex://${l.machine_id || '?'}/library/metadata/${it.ratingKey}` })
+  rows.push({ icon: 'mdi-database', title: t('series.vaLibrary'),
+              uri: `library://movies/${it?.ratingKey || ''}` })
+  if (movieTmdbId.value)
+    rows.push({ icon: 'mdi-tmdb', title: 'TMDB',
+                uri: `https://www.themoviedb.org/movie/${movieTmdbId.value}`,
+                link: true })
+  return rows
+})
+watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
+  tmdb.value = null
+  ratings.value = {}
+  if (!on || !id) return
+  const lang = locale.value
+  tmdb.value = await api.get(`/api/tmdb/movie/${id}`, { lang }).catch(() => null)
+  ratings.value = await api.get(`/api/tmdb/ratings/movie/${id}`, { lang })
+    .catch(() => ({}))
+}, { immediate: true })
 </script>
 
 <template>
@@ -493,38 +584,126 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
                            : { modelValue: open, maxWidth: 860, class: 'va-dialog-fluid' }"
              @update:model-value="close">
     <v-card variant="flat" color="grey-darken-4" :class="['detail-card', page && 'page-card']">
-      <!-- modo página: el fanart hace de héroe tras la ficha -->
-      <div v-if="page && head() && head().art" class="page-art">
-        <img :src="imgUrl(frame().libId, head().art)" alt="" />
-      </div>
-      <div class="detail-head">
-        <v-btn v-if="page" icon variant="text" size="small"
-               :title="t('common.back')" @click="close">
-          <v-icon>mdi-arrow-left</v-icon>
-        </v-btn>
-        <!-- dentro de la ficha-página de un episodio: Series › serie › temporada -->
-        <div v-if="page && epCrumbs.length" class="page-crumbs">
-          <template v-for="(cr, i) in epCrumbs" :key="i">
-            <span v-if="i" class="pcrumb-sep">›</span>
-            <span class="pcrumb" @click="router.push(cr.to)">{{ cr.title }}</span>
-          </template>
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
+
+      <!-- modo página: la misma cabecera que la ficha de serie — fanart con
+           fundido, atrás redondo, póster, título, valoraciones y botones -->
+      <div v-if="page && frame()" class="hero">
+        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
+        <div class="hero-fade" />
+        <div class="back-btn" :title="t('common.back')" @click="close">
+          <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
-        <v-btn v-if="!page && stack.length > 1" icon variant="text" size="small"
+        <div class="hero-body">
+          <div class="hero-poster">
+            <img v-if="head().thumb && !broken.has(String(head().ratingKey))"
+                 :src="imgUrl(frame().libId, head().thumb)" loading="lazy"
+                 :alt="head().title"
+                 @error="broken.add(String(head().ratingKey))" />
+            <div v-else class="poster-fallback"><v-icon size="40">mdi-filmstrip</v-icon></div>
+          </div>
+          <div class="hero-info">
+            <!-- dentro de la ficha-página de un episodio: Series › serie › temporada -->
+            <div v-if="epCrumbs.length" class="page-crumbs">
+              <template v-for="(cr, i) in epCrumbs" :key="i">
+                <span v-if="i" class="pcrumb-sep">›</span>
+                <span class="pcrumb" @click="router.push(cr.to)">{{ cr.title }}</span>
+              </template>
+            </div>
+            <h1 class="hero-title">
+              <ProviderBadge text :provider="prov" />{{ head().title }}
+              <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
+                      class="ml-2" prepend-icon="mdi-check-circle">
+                {{ t('watch.watched') }}
+              </v-chip>
+              <v-chip v-else-if="watchPct" size="x-small" color="primary" variant="tonal"
+                      class="ml-2" prepend-icon="mdi-bookmark">
+                {{ t('watch.inProgress', { pct: watchPct }) }}
+              </v-chip>
+            </h1>
+            <div class="hero-meta">{{ metaLine }}</div>
+            <div v-if="ratingChips.length" class="hero-ratings">
+              <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
+                 :href="r.href || undefined" target="_blank" rel="noopener"
+                 :title="r.label">
+                <BrandIcon :brand="r.brand" :size="15" />
+                <b>{{ r.score }}</b>
+                <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+              </a>
+            </div>
+            <div v-if="frame().type === 'item'" class="hero-actions">
+              <!-- las pistas viajan junto al botón: parte (si hay varias),
+                   audio y subtítulos, y a reproducir -->
+              <v-select v-if="parts().length > 1" v-model="partPath"
+                        :label="t('play.part')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
+              <v-select v-if="audioItems().length" v-model="audioLang"
+                        :label="t('play.audioTrack')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="[{ title: t('play.default'), value: '' },
+                                 ...audioItems()]" />
+              <v-select v-if="subTracks().length" v-model="subLang"
+                        :label="t('play.subTrack')" density="compact" variant="outlined"
+                        hide-details class="play-select"
+                        :items="[{ title: t('play.subOff'), value: '' },
+                                 ...subTracks()]" />
+              <PlayButton :playing="playing" @play="playOnPlayer($event)" />
+              <v-btn icon variant="text" :color="isFav ? 'error' : undefined"
+                     :title="t('series.favoritesOnly')" @click="toggleFav">
+                <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+              </v-btn>
+              <v-btn icon variant="text" :title="t('play.markSeen')"
+                     @click="setSeen(true)">
+                <v-icon>mdi-check-circle-outline</v-icon>
+              </v-btn>
+              <v-btn icon variant="text" :title="t('play.markUnseen')"
+                     @click="setSeen(false)">
+                <v-icon>mdi-eye-off-outline</v-icon>
+              </v-btn>
+            </div>
+            <div v-if="head().genre?.length" class="d-flex flex-wrap ga-1 mt-3">
+              <v-chip v-for="g in head().genre" :key="g" size="small" variant="tonal"
+                      class="genre-chip" :title="g" @click="goGenre(g)">
+                {{ g }}
+              </v-chip>
+            </div>
+            <p v-if="head().summary" class="hero-summary">{{ head().summary }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- reparto a pantalla completa: mismo look que la ficha TMDB -->
+      <template v-if="page && castList.length">
+        <div class="section-head">{{ t('detail.cast') }}</div>
+        <CastRow :cast="castList" />
+      </template>
+
+      <!-- media details: info del fichero + pistas, debajo del reparto -->
+      <template v-if="page && frame()?.type === 'item'">
+        <div class="section-head">{{ t('detail.mediaDetails') }}</div>
+        <MediaDetails :media="frame().item.media || []"
+                      :audios="audios()" :subs="subs()"
+                      :cached-subs="cachedSubs" :partial-subs="partialSubs"
+                      :subs-busy="subsBusy" @reprocess="reprocessSubs" />
+      </template>
+
+      <!-- modo diálogo: la cabecera de siempre -->
+      <div v-if="!page" class="detail-head">
+        <v-btn v-if="stack.length > 1" icon variant="text" size="small"
                :title="t('common.back')" @click="back">
           <v-icon>mdi-arrow-left</v-icon>
         </v-btn>
         <v-spacer />
-        <v-btn v-if="!page" icon variant="text" size="small"
+        <v-btn icon variant="text" size="small"
                :title="t('detail.close')" @click="close">
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </div>
 
-      <v-progress-linear v-if="loading" indeterminate color="primary" />
-
       <div v-if="frame()" :class="['detail-body', page && 'page-body']">
-        <!-- póster -->
-        <div class="detail-poster">
+        <!-- póster (en modo página viaja dentro del héroe) -->
+        <div v-if="!page" class="detail-poster">
           <img v-if="head().thumb && !broken.has(String(head().ratingKey))"
                :src="imgUrl(frame().libId, head().thumb)" loading="lazy"
                :alt="head().title"
@@ -534,6 +713,8 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 
         <!-- info -->
         <div class="detail-info">
+          <!-- título, metadatos y sinopsis: en modo página viven en el héroe -->
+          <template v-if="!page">
           <div class="text-h5 detail-title">
             <ProviderBadge text :provider="prov" />{{ head().title }}
             <!-- el estado de visionado, también a la vista en la ficha -->
@@ -562,10 +743,11 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
             </v-chip>
           </div>
           <p v-if="head().summary" class="text-body-2 detail-summary">{{ head().summary }}</p>
-          <p v-if="head().Roles?.length" class="text-caption detail-cast">
-            {{ t('detail.cast') }}:
-            {{ head().Roles.slice(0, 7).map((r) => r.role ? `${r.tag} (${r.role})` : r.tag).join(', ') }}
-          </p>
+          <template v-if="castList.length">
+            <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
+            <CastRow :cast="castList" class="mt-1" />
+          </template>
+          </template>
 
           <!-- corregir match (TMDB) en ficheros locales -->
           <template v-if="canFix">
@@ -613,9 +795,10 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
             </v-card>
           </template>
 
-          <!-- controles de reproducción (solo ítems jugables) -->
+          <!-- controles de reproducción (solo ítems jugables): en modo
+               página la selección de pistas y el play viven en el héroe -->
           <template v-if="frame().type === 'item'">
-            <div class="play-bar mt-4">
+            <div v-if="!page" class="play-bar mt-4">
               <v-select v-if="parts().length > 1" v-model="partPath"
                         :label="t('play.part')" density="compact" variant="outlined"
                         hide-details class="play-select"
@@ -630,63 +813,17 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
                         hide-details class="play-select"
                         :items="[{ title: t('play.subOff'), value: '' },
                                  ...subTracks()]" />
-              <div v-if="selIsPgs()" class="pgs-note">
-                <v-icon size="14">mdi-information-outline</v-icon>
-                <span>{{ t('play.subPgsNote') }}</span>
-              </div>
-              <template v-if="players.length">
-                <!-- botón partido estilo MA: play + chevron pegados, un solo
-                     bloque, misma altura que los selects de audio/subs -->
-                <div v-if="groupTarget" class="split-btn">
-                  <v-btn color="primary" variant="flat" :loading="playing"
-                         height="40" class="split-main"
-                         @click="playOnPlayer(groupTarget.primary)">
-                    <v-icon size="18" class="mr-1">mdi-play</v-icon>
-                    {{ groupTarget.label }}
-                  </v-btn>
-                  <v-menu :offset="4" location="bottom end">
-                    <template #activator="{ props: cprops }">
-                      <v-btn v-bind="cprops" color="primary" variant="flat"
-                             height="40" class="split-chev" :loading="playing"
-                             icon="mdi-chevron-down" />
-                    </template>
-                    <v-list density="compact" min-width="200" class="py-1">
-                      <v-list-item v-for="p in players" :key="p.id"
-                                   :prepend-icon="playerIcon(p)"
-                                   @click="playOnPlayer(p)">
-                        <v-list-item-title>{{ p.name }}</v-list-item-title>
-                        <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                      </v-list-item>
-                    </v-list>
-                  </v-menu>
-                </div>
-                <!-- sin grupo: elegir pantalla al reproducir (como MA) -->
-                <v-menu v-else :offset="8" location="bottom start">
-                  <template #activator="{ props: mprops }">
-                    <v-btn v-bind="mprops" color="primary" variant="flat"
-                           prepend-icon="mdi-play" :loading="playing">
-                      {{ t('play.playOn') }}
-                    </v-btn>
-                  </template>
-                  <v-list density="compact" min-width="200" class="py-1">
-                    <v-list-item v-for="p in players" :key="p.id"
-                                 :prepend-icon="playerIcon(p)"
-                                 @click="playOnPlayer(p)">
-                      <v-list-item-title>{{ p.name }}</v-list-item-title>
-                      <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                    </v-list-item>
-                  </v-list>
-                </v-menu>
-              </template>
-              <span v-else class="text-caption text-medium-emphasis">
-                {{ t('play.noPlayers') }}
-              </span>
+              <PlayButton :playing="playing" @play="playOnPlayer($event)" />
               <v-btn variant="text" size="small" class="ml-1"
                      :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
                      :color="seen ? 'success' : undefined"
                      @click="toggleSeen">
                 {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
               </v-btn>
+            </div>
+            <div v-if="selIsPgs()" class="pgs-note">
+              <v-icon size="14">mdi-information-outline</v-icon>
+              <span>{{ t('play.subPgsNote') }}</span>
             </div>
             <div v-if="subPrep >= 0" class="mt-2">
               <div class="text-caption text-medium-emphasis">
@@ -700,72 +837,13 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
             <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
           </template>
 
-          <!-- pistas de audio / subtítulos -->
-          <template v-if="frame().type === 'item'">
-            <template v-if="audios().length">
-              <div class="stream-head">{{ t('detail.audio') }}</div>
-              <div v-for="(a, i) in audios()" :key="'a' + i" class="stream-row">
-                <span class="stream-lang">{{ streamLang(a) }}</span>
-                <span class="stream-codec">{{ (a.codec || '').toUpperCase() }}</span>
-                <span v-if="a.channels" class="stream-ch">
-                  {{ a.channels - (a.channels >= 6 ? 1 : 0) }}.{{ a.channels >= 6 ? 1 : 0 }}
-                </span>
-                <span class="stream-title text-truncate">{{ a.title }}</span>
-                <v-chip v-if="a.selected" size="x-small" color="primary" variant="tonal">
-                  {{ t('detail.selected') }}
-                </v-chip>
-                <v-chip v-else-if="a.default" size="x-small" variant="outlined">
-                  {{ t('detail.default') }}
-                </v-chip>
-              </div>
-            </template>
-            <template v-if="subs().length">
-              <div class="stream-head">
-                {{ t('detail.subtitles') }}
-                <v-chip v-if="anySubCached()" size="x-small" color="success"
-                        variant="tonal" prepend-icon="mdi-check" class="ms-2">
-                  {{ t('detail.subsReady') }}
-                </v-chip>
-                <v-chip v-else-if="anySubPartial()" size="x-small" color="warning"
-                        variant="tonal" prepend-icon="mdi-alert-outline" class="ms-2">
-                  {{ t('detail.subsPartial') }}
-                </v-chip>
-                <v-spacer />
-                <v-btn icon size="x-small" variant="text"
-                       :title="t('detail.subsReprocess')"
-                       :disabled="subsBusy" @click="reprocessSubs">
-                  <v-icon size="15" :class="{ 'spin': subsBusy }">mdi-refresh</v-icon>
-                </v-btn>
-              </div>
-              <div v-for="(s, i) in subs()" :key="'s' + i" class="stream-row">
-                <span class="stream-lang">{{ streamLang(s) }}</span>
-                <span class="stream-codec">{{ (s.codec || '').toUpperCase() }}</span>
-                <span class="stream-title text-truncate">{{ s.title }}</span>
-                <v-icon v-if="cachedSubs.has(String(s.id))" size="15"
-                        color="success" :title="t('detail.subsReady')">
-                  mdi-check-circle
-                </v-icon>
-                <v-icon v-else-if="partialSubs.has(String(s.id))" size="15"
-                        color="warning" :title="t('detail.subsPartial')">
-                  mdi-alert-outline
-                </v-icon>
-                <v-chip v-if="isPgs(s) && gsettings.pgsSubs" size="x-small"
-                        color="info" variant="tonal" :title="t('detail.subPgsBurn')">
-                  {{ t('play.subPgs') }}
-                </v-chip>
-                <v-chip v-if="subForced(s)" size="x-small" variant="outlined">
-                  {{ t('detail.forced') }}
-                </v-chip>
-                <v-chip v-if="s.selected" size="x-small" color="primary" variant="tonal">
-                  {{ t('detail.selected') }}
-                </v-chip>
-              </div>
-            </template>
-            <div v-if="!audios().length && !subs().length"
-                 class="text-body-2 text-medium-emphasis mt-4">
-              {{ t('detail.noStreams') }}
-            </div>
-          </template>
+          <!-- pistas e info del fichero: en modo diálogo aquí; en modo
+               página viajan debajo del reparto («media details») -->
+          <MediaDetails v-if="!page && frame().type === 'item'"
+                        :media="frame().item.media || []"
+                        :audios="audios()" :subs="subs()"
+                        :cached-subs="cachedSubs" :partial-subs="partialSubs"
+                        :subs-busy="subsBusy" @reprocess="reprocessSubs" />
 
           <!-- temporadas de una serie -->
           <template v-if="frame().type === 'show'">
@@ -798,7 +876,8 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 
       <!-- relacionadas: las pelis también (solo en modo página) -->
       <div v-if="page && recs.length" class="page-body rec-section">
-        <div class="stream-head">{{ t('tmdbd.related') }}</div>
+        <div class="section-head">{{ t('tmdbd.related') }}</div>
+        <div class="section-sub">{{ t('series.relatedFrom') }}</div>
         <div class="rec-grid">
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
                @click="router.push(`/tmdb/movie/${r.tmdb_id}`)">
@@ -811,6 +890,27 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
             </div>
             <div class="rec-title text-truncate">{{ r.title }}</div>
             <div class="rec-year">{{ r.year || '' }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- de dónde viene cada dato (modo página, como en la ficha de serie) -->
+      <div v-if="page" class="page-body provider-section">
+        <div class="section-head">{{ t('series.providerDetails') }}</div>
+        <div class="provider-list">
+          <div v-for="(p, i) in providerRows" :key="i" class="provider-row">
+            <v-icon size="22" class="provider-icon">{{ p.icon }}</v-icon>
+            <div class="provider-main">
+              <div class="provider-title">
+                {{ p.title }}
+                <v-chip v-if="p.badge" size="x-small" variant="outlined" class="ms-2">
+                  {{ p.badge }}
+                </v-chip>
+              </div>
+              <a v-if="p.link" :href="p.uri" target="_blank" rel="noopener"
+                 class="provider-uri">{{ p.uri }}</a>
+              <div v-else class="provider-uri">{{ p.uri }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -838,35 +938,71 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 <style scoped>
 .detail-card { border-radius: 12px !important; overflow: hidden; }
 /* modo página (ruta /movie/…): vista normal dentro del área de contenido de
-   la shell — nada de overlays: sidebar y toolbar siguen a la vista. El fanart
-   hace de héroe y la ficha flota encima, con la misma lógica del diálogo */
+   la shell — nada de overlays: sidebar y toolbar siguen a la vista. Mismo
+   layout que la ficha de serie: héroe a todo el ancho con el fanart y
+   secciones a todo el ancho debajo */
 .movie-page { position: relative; }
 .page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
-.page-art { position: absolute; inset: 0 0 auto; height: 55vh; overflow: hidden; }
-/* el fanart manda pero no grita: la imagen baja de brillo y un doble degradado
-   (horizontal desde la izquierda, donde vive el texto, y vertical hacia el
-   cuerpo de la página) la funde con el fondo, al modo de Plex */
-.page-art img { width: 100%; height: 100%; object-fit: cover;
-  filter: brightness(.55) saturate(.95); }
-.page-art::after {
-  content: ''; position: absolute; inset: 0;
-  background:
-    linear-gradient(90deg, rgba(24, 24, 24, .92) 0%, rgba(24, 24, 24, .7) 45%,
-                    rgba(24, 24, 24, .3) 80%, rgba(24, 24, 24, .15) 100%),
-    linear-gradient(180deg, rgba(24, 24, 24, .5) 0%, rgba(24, 24, 24, .1) 40%,
-                    rgba(24, 24, 24, .8) 92%, #181818 100%);
-}
-.page-card .detail-head, .page-card .detail-body { position: relative; }
 /* miga interna de la ficha-página (episodio): Series › serie › temporada */
 .page-crumbs { display: flex; align-items: center; flex-wrap: wrap;
-  font-size: 13px; color: #b8b8b8; margin-left: 8px; min-width: 0; }
+  font-size: 13px; color: #b8b8b8; margin-bottom: 6px; min-width: 0; }
 .pcrumb { cursor: pointer; white-space: nowrap; }
 .pcrumb:hover { color: #fff; text-decoration: underline; }
 .pcrumb-sep { margin: 0 6px; opacity: 0.45; }
-.page-body { max-width: 1080px; margin: 0 auto; padding: 24px 32px 48px; gap: 40px; }
-.page-body .detail-poster { width: 260px; box-shadow: 0 12px 40px rgb(0 0 0 / .65); }
-.page-body .detail-title { font-size: 34px; line-height: 1.15; }
-.page-body .detail-meta { font-size: 15px; }
+.page-body { padding: 0; }
+
+/* héroe: calco de la ficha de serie (ancho, banner, póster, botones) */
+.hero { position: relative; border-radius: 12px; overflow: hidden;
+  background: #232323; min-height: 280px; }
+.hero-bg { position: absolute; inset: 0;
+  background-size: cover; background-position: center 20%; }
+.hero-fade { position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
+    rgba(24, 24, 24, 0.82) 70%, #181818 100%); }
+.hero-body { position: relative; display: flex; gap: 26px;
+  align-items: flex-end; padding: 28px; }
+.hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;
+  border-radius: 10px; overflow: hidden; background: #181818;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero-info { min-width: 0; padding-bottom: 4px; }
+.hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
+.hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
+.hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.rating-chip { display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 4px 10px; font-size: 13px;
+  color: inherit; text-decoration: none; }
+a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
+.rating-chip b { font-size: 14px; }
+.rating-sub { color: #a0a0a0; font-size: 11.5px; }
+.hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
+.back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
+
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
+.section-sub { font-size: 12px; color: #a0a0a0; margin-bottom: 10px; }
+
+.provider-list { border-top: 1px solid #2d2d2d; }
+.provider-row { display: flex; gap: 16px; align-items: flex-start;
+  padding: 14px 8px; border-bottom: 1px solid #2d2d2d; }
+.provider-icon { color: #a0a0a0; margin-top: 2px; }
+.provider-main { min-width: 0; }
+.provider-title { font-size: 14px; }
+.provider-uri { font-size: 12.5px; color: #a0a0a0; word-break: break-all;
+  text-decoration: none; }
+a.provider-uri:hover { color: #03a9f4; }
+
+@media (max-width: 700px) {
+  .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
+  .hero-poster { width: 130px; }
+}
+
 .detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
 .detail-body { display: flex; gap: 24px; padding: 8px 24px 24px; }
 .detail-poster {
@@ -887,21 +1023,12 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 .detail-title { font-weight: 600; line-height: 1.2; }
 .detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
-.detail-cast { margin-top: 10px; color: #a9a9a9; }
+.detail-cast-head { margin-top: 12px; color: #a9a9a9; text-transform: uppercase; letter-spacing: 0.4px; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .play-select { max-width: 170px; }
 /* compact + label flotante: el hueco de la etiqueta estira el campo; sin
    ella (como aquí) el bloque mide menos que el botón de al lado */
 .play-select :deep(.v-field) { min-height: 40px; }
-/* botón partido estilo MA: play + chevron pegados, un solo bloque */
-.split-btn { display: inline-flex; align-items: center; height: 40px; }
-.split-btn .v-btn { border-radius: 0; min-width: 0; }
-.split-btn .split-main { border-radius: 8px 0 0 8px; }
-.split-btn .split-chev {
-  border-radius: 0 8px 8px 0;
-  border-left: 1px solid rgba(0, 0, 0, 0.28);
-  width: 40px;
-}
 .pgs-note {
   display: flex;
   align-items: flex-start;
@@ -922,17 +1049,6 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   display: flex;
   align-items: center;
 }
-.spin { animation: va-spin 1s linear infinite; }
-@keyframes va-spin { to { transform: rotate(360deg); } }
-.stream-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-.stream-row:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
 
 /* panel «corregir match»: resultados apilados con mini-póster */
 .fix-panel { border-radius: 10px; }
@@ -948,11 +1064,6 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 }
 .fix-noposter { display: flex; align-items: center; justify-content: center;
                 color: rgba(255, 255, 255, 0.3); }
-.stream-lang { font-weight: 600; width: 84px; min-width: 84px; flex: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stream-codec { color: #a0a0a0; width: 52px; flex: none; }
-.stream-ch { color: #a0a0a0; width: 34px; flex: none; }
-.stream-title { color: #c9c9c9; flex: 1; min-width: 0; }
 .row-click {
   display: flex;
   align-items: center;

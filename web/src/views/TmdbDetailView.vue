@@ -4,6 +4,8 @@
 // de la serie (en emisión / finalizada / cancelada / esperando temporada),
 // temporadas con episodios, valoraciones (TMDB siempre; IMDb y RT si hay
 // clave OMDb) y, con Seerr configurado, un salto a su ficha en Seerr.
+// También sirve, con props, de cuerpo de la ficha de una emisión (AiringView):
+// entonces la ruta es /airing/… y arriba va la banda del canal con su botón.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -11,17 +13,29 @@ import { api } from '../lib/api'
 import { gsettings } from '../lib/settings'
 import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
 import BrandIcon from '../components/BrandIcon.vue'
+import ChannelPlayButton from '../components/ChannelPlayButton.vue'
+import CastRow from '../components/CastRow.vue'
+
+const props = defineProps({
+  kind: String,               // 'movie' | 'tv'; sin props mandan los params
+  tmdbId: [String, Number],
+  airing: Object,             // emisión (program + canal): banda + botón poner
+  episode: Object,            // ficha TMDB del episodio si la EPG lo identifica
+})
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const kind = computed(() => route.params.kind === 'movie' ? 'movie' : 'tv')
-const tmdbId = computed(() => Number(route.params.tmdbId))
+const kind = computed(() => (props.kind || route.params.kind) === 'movie'
+  ? 'movie' : 'tv')
+const tmdbId = computed(() => Number(props.tmdbId ?? route.params.tmdbId))
 
 const d = ref(null)
 const ratings = ref({})
-const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes
+const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes;
+                               // library_id null si está en Plex sin dar de alta
+const addingLib = ref(false)
 const seerr = ref({ configured: false, requested: false })
 const loading = ref(true)
 const failed = ref(false)   // la ficha no cargó (TMDB calló): error con reintento
@@ -31,18 +45,75 @@ const recs = ref([])           // relacionadas (TMDB)
 const recsIn = ref({})         // tmdb_id → copia en biblioteca
 
 const isTv = computed(() => kind.value === 'tv')
+// título e icono desde el primer fotograma: el meta de la ruta /tmdb/… dice
+// «Discover», pero lo que se va a ver es una serie o una peli (o la banda de
+// una emisión). Ojo: Vue corre el `unmounted` de la vista vieja DESPUÉS del
+// setup de la nueva (es un efecto post-render), así que la limpieza solo
+// borra lo que sigue siendo suyo: si no, barrería el título que la nueva
+// vista acaba de fijar y el meta (Discover) volvería a asomar
+let myTitle = ''
+let myIcon = ''
+let myCrumbs = []
+watch([kind, () => props.airing], () => {
+  myTitle = toolbarTitle.value = props.airing ? t('guide.title')
+                                : t(isTv.value ? 'nav.shows' : 'nav.movies')
+  myIcon = toolbarIcon.value = props.airing || isTv.value ? 'tv-minimal' : 'clapperboard'
+}, { immediate: true })
 // ficha de este título en Seerr: pedir desde allí, que sabe qué calidad
 // pedirte y con quién hablar; aquí solo llevamos al usuario hasta la puerta
 const seerrHref = computed(() => {
   const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
   if (!base || !seerr.value.configured) return ''
-  return `${base}/${isTv.value ? 'tv' : 'movies'}/${tmdbId.value}`
+  return `${base}/${isTv.value ? 'tv' : 'movie'}/${tmdbId.value}`
 })
 function goBack() {
   // la flecha de siempre: si hay historial, atrás; si no, a la lista
   if (window.history.state?.back) router.back()
+  else if (props.airing) router.push(guideTo)
   else router.push(isTv.value ? '/series' : '/movies')
 }
+const guideTo = `/browse/darr/${props.airing?.src_id}/guide`
+// reloj vivo para el directo y la cuenta atrás de la banda de emisión
+const nowT = ref(Date.now())
+let tickT = null
+// banda de la emisión: cuándo, directo y botón de poner
+const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale.value,
+  { hour: '2-digit', minute: '2-digit' }) : '')
+const airWhen = computed(() => {
+  const a = props.airing
+  if (!a) return ''
+  const d = new Date(a.start).toLocaleDateString(locale.value,
+    { weekday: 'short', day: 'numeric', month: 'short' })
+  return `${d} · ${hm(a.start)} – ${hm(a.end)}`
+})
+const airLive = computed(() => {
+  const a = props.airing
+  if (!a) return false
+  const n = nowT.value
+  return new Date(a.start).getTime() <= n && n < new Date(a.end).getTime()
+})
+// cuenta atrás: el botón de poner solo tiene sentido en directo; mientras
+// queda, un aviso de cuánto falta (el DVR para grabar es un TODO)
+const airStartsIn = computed(() => {
+  const a = props.airing
+  if (!a) return ''
+  const mins = Math.round((new Date(a.start).getTime() - nowT.value) / 60000)
+  if (mins <= 0 || mins >= 24 * 60) return ''
+  return mins < 60
+    ? t('airing.inMin', { n: mins })
+    : t('airing.inHour', { h: Math.floor(mins / 60), m: mins % 60 })
+})
+const airTE = computed(() => {
+  const a = props.airing
+  if (!a) return ''
+  if (a.season && a.episode) return `T${a.season} · E${a.episode}`
+  return a.season ? `T${a.season}` : (a.episode ? `E${a.episode}` : '')
+})
+// nombre del capítulo: el TMDB si lo hay (más limpio), si no el de la EPG
+const epTitle = computed(() => props.episode?.title || props.airing?.sub_title || '')
+// sinopsis: manda la del episodio (TMDB o EPG); la de la serie se ve por TMDB
+const epOverview = computed(() =>
+  props.episode?.overview || props.airing?.description || '')
 const heroBg = computed(() => d.value?.backdrop || '')
 const metaLine = computed(() => {
   const x = d.value || {}
@@ -162,11 +233,12 @@ async function load() {
               isTv.value ? { tv: recs.value.map((r) => r.tmdb_id).join(',') }
                          : { movie: recs.value.map((r) => r.tmdb_id).join(',') })
         .then((m) => { recsIn.value = m || {} }).catch(() => {})
-    toolbarTitle.value = t(isTv.value ? 'nav.shows' : 'nav.movies')
-    toolbarIcon.value = isTv.value ? 'tv-minimal' : 'clapperboard'
-    crumbs.value = [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
-                      to: isTv.value ? '/series' : '/movies' },
-                    { title: det?.title || '' }]
+    // (título e icono ya los fijó el watch de arriba, al montar)
+    myCrumbs = props.airing
+      ? [{ title: t('guide.title'), to: guideTo }, { title: det?.title || '' }]
+      : [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
+          to: isTv.value ? '/series' : '/movies' }, { title: det?.title || '' }]
+    crumbs.value = myCrumbs
     loadRtSeasons()   // los badges de temporada van llegando solos
   } catch {
     d.value = null
@@ -175,12 +247,19 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
-watch(() => [route.params.kind, route.params.tmdbId], load)
+onMounted(() => {
+  load()
+  if (props.airing)
+    tickT = setInterval(() => { nowT.value = Date.now() }, 30000)
+})
+watch([kind, tmdbId], load)
 onUnmounted(() => {
-  toolbarTitle.value = ''
-  toolbarIcon.value = ''
-  crumbs.value = []
+  clearInterval(tickT)
+  // solo borro lo que sigue siendo mío (ver el watch del título): la limpieza
+  // llega tarde por naturaleza y no debe tumbar lo que fijó la vista entrante
+  if (toolbarTitle.value === myTitle) toolbarTitle.value = ''
+  if (toolbarIcon.value === myIcon) toolbarIcon.value = ''
+  if (crumbs.value === myCrumbs) crumbs.value = []
 })
 
 function openInLibrary() {
@@ -190,6 +269,20 @@ function openInLibrary() {
     ? `/series/${l.library_id}/${l.ratingKey}`
     : `/movie/${l.library_id}/${l.ratingKey}`
   router.push(base)
+}
+
+// está en el Plex pero en una sección que VA no tiene dada de alta:
+// un clic la añade y la ficha se recoloca sola (botón de reproducir ya)
+const inLibHere = computed(() => !!(inLib.value && inLib.value.library_id != null))
+const inLibPlex = computed(() => !!(inLib.value && inLib.value.library_id == null))
+async function addSection() {
+  if (!inLib.value?.ref) return
+  addingLib.value = true
+  try {
+    await api.post('/api/plex/libraries', { refs: [inLib.value.ref] })
+    await load()
+  } catch { /* que el siguiente load lo cuente */ }
+  finally { addingLib.value = false }
 }
 
 // los géneros llevan a la lista de la casa filtrada (los títulos de TMDB
@@ -210,6 +303,30 @@ function goGenre(g) {
         <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
+        <!-- banda de la emisión: canal, cuándo y botón de poner (compacta,
+             a la derecha de la flecha de atrás; la carátula va en el hero) -->
+        <div v-if="airing" class="air-bar">
+          <div class="air-when">
+            <b class="air-ch-name">
+              {{ [airing.channel,
+                  airing.number != null ? String(airing.number) : null
+              ].filter(Boolean).join(' · ') }}
+            </b>
+            <span>{{ airWhen }}</span>
+            <span v-if="airTE" class="air-te">{{ airTE }}</span>
+            <span v-if="airLive" class="air-live">{{ t('tv.live') }}</span>
+          </div>
+          <v-spacer />
+          <!-- en directo: a poner el canal. Si aún queda: cuánto falta
+               (grabación por DVR: TODO). Si ya salió: nada -->
+          <ChannelPlayButton v-if="airLive" :src-id="airing.src_id"
+                             :channel-id="airing.channel_id"
+                             :channel-name="airing.channel" :subtitle="airing.title" />
+          <span v-else-if="airStartsIn" class="air-soon" :title="airWhen">
+            <v-icon size="14" class="me-1">mdi-clock-outline</v-icon>
+            {{ airStartsIn }}
+          </span>
+        </div>
         <div class="hero-body">
           <div class="hero-poster">
             <img v-if="d.poster" :src="d.poster" :alt="d.title" />
@@ -224,6 +341,7 @@ function goGenre(g) {
                 {{ t('tmdbd.status.' + status.key) }}
               </v-chip>
             </h1>
+            <div v-if="epTitle" class="hero-ep">{{ epTitle }}</div>
             <div class="hero-meta">{{ metaLine }}</div>
             <div class="hero-ratings">
               <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
@@ -241,11 +359,21 @@ function goGenre(g) {
               </a>
             </div>
             <div class="hero-actions">
-              <v-btn v-if="inLib" color="primary" variant="flat"
-                     prepend-icon="mdi-folder-open" @click="openInLibrary">
-                {{ t('tmdbd.openInLibrary') }}
+              <v-btn v-if="inLibHere" color="primary" variant="flat"
+                     prepend-icon="mdi-play" @click="openInLibrary">
+                {{ t(isTv ? 'tmdbd.openInLibrary' : 'tmdbd.play') }}
               </v-btn>
-              <span v-else-if="!seerrHref" class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
+              <template v-else-if="inLibPlex">
+                <v-icon color="success" size="17">mdi-check-circle</v-icon>
+                <span class="hero-note">
+                  {{ t('tmdbd.inPlexNotAdded', { section: inLib.section }) }}
+                </span>
+                <v-btn size="small" variant="tonal" color="success"
+                       :loading="addingLib" @click="addSection">
+                  {{ t('tmdbd.addSection') }}
+                </v-btn>
+              </template>
+              <span v-else class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
@@ -253,7 +381,8 @@ function goGenre(g) {
                 {{ g }}
               </v-chip>
             </div>
-            <p v-if="d.overview" class="hero-summary">{{ d.overview }}</p>
+            <p v-if="epOverview" class="hero-summary">{{ epOverview }}</p>
+            <p v-else-if="d.overview" class="hero-summary">{{ d.overview }}</p>
             <p v-if="status?.key === 'airing' && d.next_ep?.air_date" class="hero-note">
               {{ t('tmdbd.nextEp', { ep: `T${d.next_ep.season} · E${d.next_ep.episode}`,
                                     date: d.next_ep.air_date }) }}
@@ -261,6 +390,12 @@ function goGenre(g) {
           </div>
         </div>
       </div>
+
+      <!-- reparto (créditos TMDB), como en las fichas de las pelis propias -->
+      <template v-if="d.cast?.length">
+        <div class="section-head">{{ t('tmdbd.cast') }}</div>
+        <CastRow :cast="d.cast" />
+      </template>
 
       <!-- temporadas TMDB (expandibles con sus episodios) -->
       <template v-if="isTv && d.seasons?.length">
@@ -372,6 +507,29 @@ function goGenre(g) {
     rgba(24, 24, 24, 0.82) 70%, #181818 100%);
 }
 .hero-body { position: relative; display: flex; gap: 26px; align-items: flex-end; padding: 28px; }
+/* banda de emisión (ficha de un programa de la guía): compacta y despejada
+   de la flecha de atrás */
+.air-bar {
+  position: relative; z-index: 2;
+  display: flex; align-items: center; gap: 14px;
+  padding: 16px 28px 0 64px;
+}
+.air-when {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  font-size: 13px; color: #c9c9c9; min-width: 0;
+}
+.air-ch-name { color: #fff; font-size: 14px; }
+.air-te { color: #90caf9; font-weight: 600; }
+.air-live {
+  color: #ff8a80; font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.4px;
+}
+.air-soon {
+  display: inline-flex; align-items: center;
+  font-size: 12.5px; color: #90caf9; cursor: default;
+  background: rgba(0, 0, 0, 0.4); border-radius: 8px; padding: 5px 12px;
+}
+.hero-ep { margin-top: 6px; font-size: 14.5px; color: #e8e8e8; }
 .hero-poster {
   flex: none; width: 170px; aspect-ratio: 2 / 3;
   border-radius: 10px; overflow: hidden; background: #181818;
@@ -465,5 +623,6 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
   .hero-poster { width: 130px; }
   .ep-list { padding-left: 8px; }
+  .air-bar { padding: 14px 20px 0 60px; flex-wrap: wrap; }
 }
 </style>

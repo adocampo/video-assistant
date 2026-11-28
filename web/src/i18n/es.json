@@ -39,8 +39,9 @@
     }
   },
   "search": {
-    "placeholder": "Buscar en todas las librerías…",
-    "hint": "Escribe para buscar en tus librerías añadidas."
+    "placeholder": "Buscar series, películas, emisiones…",
+    "hint": "Escribe para buscar en tus librerías y en la guía de programación.",
+    "tv": "TV"
   },
   "sources": {
     "accounts": "Cuentas Plex",
@@ -107,8 +108,12 @@
     "viewGrid": "Vista de miniaturas",
     "viewCompact": "Vista compacta de miniaturas",
     "seasons": "Temporadas",
+    "viewSeason": "Ver temporada",
     "episodes": "Episodios",
     "inLibrary": "En tu biblioteca",
+    "missingBadge": "No en tu biblioteca",
+    "missingOf": "{have} de {total} temporadas en tu biblioteca",
+    "requestSeason": "Pedir esta temporada en Seerr",
     "seasonN": "Temporada {n}",
     "episodesN": "{n} episodio | {n} episodios",
     "seasonsN": "{n} temporada | {n} temporadas",
@@ -159,6 +164,7 @@
   },
   "detail": {
     "close": "Cerrar",
+    "mediaDetails": "Detalles del archivo",
     "audio": "Pistas de audio",
     "subtitles": "Pistas de subtítulos",
     "season": "Temporada",
@@ -187,6 +193,11 @@
     "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
     "live": "En directo",
     "endsAt": "termina a las {time}"
+  },
+  "airing": {
+    "notFound": "Esta emisión ya no está en la guía almacenada.",
+    "inMin": "Empieza en {n} min",
+    "inHour": "Empieza en {h} h {m} min"
   },
   "guide": {
     "title": "Guía de programación",
@@ -450,7 +461,9 @@
     "empty": "No tienes nada a medias. Dale al play a cualquier cosa —pelis, series, ficheros— y aparecerá aquí.",
     "remaining": "quedan {time}",
     "epLabel": "T{s} · E{e}",
-    "notResumable": "Esto no se puede reanudar desde aquí."
+    "notResumable": "Esto no se puede reanudar desde aquí.",
+    "hideFromRow": "Quitar de la fila (vuelve si hay progreso nuevo)",
+    "actionFailed": "No lo he podido hacer, inténtalo otra vez."
   },
   "transcode": {
     "title": "Transcodificación",
@@ -467,8 +480,13 @@
     "notConfigured": "Sin configurar",
     "connectedAs": "Conectado como {name}",
     "error": "Error: {error}",
-    "notConfiguredText": "Define VA_HA_URL y VA_HA_TOKEN para que Video Assistant controle reproductores y ofrezca login con PAT.",
-    "note": "El token de servicio (VA_HA_TOKEN) manejará reproductores a partir de F2; el login de usuarios con PAT personales funciona solo con VA_HA_URL."
+    "notConfiguredText": "Rellena abajo la URL y el token de servicio (o define VA_HA_URL y VA_HA_TOKEN) para que Video Assistant controle reproductores y ofrezca login con PAT.",
+    "note": "El token de servicio controla los reproductores; el login de usuarios con PAT personales funciona solo con la URL. Lo guardado aquí manda sobre las variables de entorno.",
+    "conn": "Conexión",
+    "url": "URL de Home Assistant",
+    "token": "Token de servicio (PAT largo)",
+    "save": "Guardar conexión",
+    "saved": "Conexión con Home Assistant guardada"
   },
   "settings": {
     "title": "Ajustes",
@@ -661,6 +679,9 @@
     "runtimeMin": "{n} min",
     "votesN": "{n} votos",
     "openInLibrary": "Abrir en tu biblioteca",
+    "play": "Reproducir",
+    "inPlexNotAdded": "La tienes en tu Plex («{section}»), pero esa librería no está dada de alta en VA",
+    "addSection": "Añadir a VA",
     "request": "Pedir",
     "requestedNow": "Pedida",
     "alreadyRequested": "Ya pedida",
@@ -671,6 +692,7 @@
     "retry": "Reintentar",
     "back": "Atrás",
     "openInSeerr": "Abrir en Seerr",
-    "related": "Títulos similares"
+    "related": "Títulos similares",
+    "cast": "Reparto"
   }
 }

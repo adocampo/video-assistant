@@ -18,6 +18,8 @@ async function submit() {
     await api.post('/api/auth/setup', form.value)
     router.push('/')
   } catch (e) {
+    // el setup se cerró mientras estábamos aquí (otro admin creado): al login
+    if (e.status === 403) { router.replace('/login'); return }
     error.value = e.message
   } finally {
     busy.value = false
