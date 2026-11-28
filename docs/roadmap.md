@@ -326,10 +326,14 @@ video-assistant/
   verificadas y puesta en marcha: `docs/architecture.md` allí). Probado e2e
   en HA 2026.11 de pruebas (container local): flow, 4 entidades, search
   «12 monos» → movie+serie rankeadas.
-- 🔜 **Pendiente del e2e real**: desplegar VA v0.2 en samael, instalar el
-  componente en el HA de casa, token `vat_`, desexponer a Assist los
-  media_player crudos del ESPHome (ambigüedad de nombres) y probar con
-  Mephisto.
+- ✅ **E2E real verificado** (2026-11-28): componente instalado en el HA de
+  casa (copia directa a `/data/.docker/home-assistant/config`), alta con URL
+  + token `vat_`, 4 entidades «Pantalla X», speakers crudos y DLNA
+  desexpuestos a Assist, y la cadena de voz entera con Mephisto funcionando
+  («pon la película 12 monos en la pantalla del despacho» → Show
+  reproduciendo). **Ojo**: la entrada de HA apunta hoy al VA de desarrollo
+  (`malevolo:8099`); al desplegar VA v0.2 en samael se cambia la URL en la
+  config entry (renombrar los players en VA antes del alta).
 - 🔜 **`media_source` propio**: «Video Assistant» en el Media browser con sus
   fuentes por proveedor (como hace Music Assistant), navegable también en
   modo streamed del Show. El `async_get_browse_image` (pósters vía proxy de
