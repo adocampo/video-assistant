@@ -92,6 +92,48 @@ Lo que el aparato manda a VA, tal cual sale hoy de `va/routers/plex.py` y
    por perfil) → reproduce. Sin toque, a los 75 s la lista se cierra sola y no
    suena nada.
 
+## Auto-provisión: cero config a mano en el aparato (2026-11-29)
+
+Pregunta del usuario con toda la razón: si el aparato ya está casado con HA,
+¿por qué escribir URL/token/player_id a mano? Respuesta: no hace falta — VA
+ya descubre los Shows (`hadiscover`) y les habla por ESPHome; solo faltaba
+el camino inverso. **Implementado en VA** (`va/vapick.py`, enganchado al
+bucle de descubrimiento, cada 2 min):
+
+VA llama, por el mismo canal que `play_video`:
+
+```
+esphome.<slug>_set_va_config
+  {"url": "<VA_PUBLIC_URL>", "token": "vat_…", "player_id": <n>}
+```
+
+- **Token por aparato**: VA cuaja un ApiToken dedicado (`picker:<nombre>`,
+  revocable desde Ajustes → tokens) la primera vez y lo reenvía siempre del
+  config del player. No se usa el token del usuario.
+- Reintento una vez por hora si falla (Show apagado, firmware viejo); cuando
+  el aparato responde ok, no se vuelve a molestar.
+- La página de setup sigue existiendo como **fallback y override manual**
+  (y para cuando `VA_PUBLIC_URL` no esté).
+
+**Lo que le toca a firmware (rama `video-search-pick`)**: una acción ESPHome
+nueva por Show, `<slug>_set_va_config`, con args `url` (string), `token`
+(string) y `player_id` (number). Debe:
+
+1. Persistir los tres en los mismos ajustes que lee la página de setup
+   (Screen → Video → Video Assistant), marcándolos como *auto-provisionados*
+   para que la página los muestre rellenos (con un aviso de «puesto por
+   Home Assistant» y poder sobrescribirlos a mano).
+2. Contestar ok (la acción no necesita respuesta).
+3. Si `Play videos` está apagado, guardar igualmente: la config no depende
+   de que el vídeo esté activo.
+
+Verificado del lado VA (2026-11-29, servidor dev): los tres Shows reciben el
+intento en el ciclo de descubrimiento y cada uno guarda su token propio;
+con la firmware actual el `service_not_found` se traga en silencio (log a
+Debug) y reintenta a la hora. En cuanto exista la acción, el e2e es:
+encender el Show → en ~2 min aparece la config sola → «busca Dune en el
+panel» → lista → toque → reproduce.
+
 ## Referencias
 
 - Plan completo (lado techo5): techo5 `docs/video-search-pick-plan.md`.

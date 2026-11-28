@@ -23,7 +23,7 @@ import time
 
 from sqlmodel import Session, select
 
-from . import ha
+from . import ha, vapick
 from .db import KV, Player, engine
 
 log = logging.getLogger("va.hadiscover")
@@ -314,6 +314,7 @@ async def _loop():
         try:
             with Session(engine) as db:
                 await discover(db)
+                await vapick.provision_needing(db)
         except Exception as e:      # noqa: BLE001 — HA caído no es noticia cada 2 min
             log.debug("descubrimiento HA: %s", e)
         await asyncio.sleep(_INTERVAL)
