@@ -124,6 +124,16 @@ async def _resolve_plex(db: Session, request, target: dict,
     if d.get("kind") == "episode":
         title = f"{d.get('grandparentTitle', '')} {d.get('parentTitle', '')} " \
                 f"E{d.get('index')}: {d.get('title')}".strip()
+    # ficha para la UI de HA: tipo, serie, episodio y carátula (en episodios
+    # manda la del SHOW: el thumb de Plex es un fotograma suelto)
+    ep = d.get("kind") == "episode"
+    meta = {"watch_kind": d.get("kind") or "",
+            "show": (d.get("grandparentTitle") or "") if ep else "",
+            "season": d.get("parentIndex") if ep else None,
+            "ep": d.get("index") if ep else None,
+            "thumb": ((d.get("grandparentThumb") if ep else "")
+                      or d.get("thumb") or ""),
+            "lib_id": lib.id, "rating_key": str(d.get("ratingKey") or "")}
     # navegador sin subs quemadas: evitar el transcode siempre que podamos
     if player.kind == "browser" and not subs:
         prof = players.profile_of(player)
@@ -149,13 +159,15 @@ async def _resolve_plex(db: Session, request, target: dict,
             url = src
             if chosen and chosen.get("id"):
                 url += f"&audioStreamID={chosen['id']}"
-            return {"url": url, "title": title, "via": "direct", "duration": dur}
+            return {"url": url, "title": title, "via": "direct", "duration": dur,
+                    "meta": meta}
         if vcodec in safe_v:
             # el vídeo vale pero el navegador no digiere el audio: remux
             # (vídeo copiado + audio AAC), barato y sin saltos
             url = (f"{stream_base(player, request)}/play/plex/{lib.id}/{d.get('ratingKey')}"
                    f"?audio={audio}")
             return {"url": url, "title": title, "via": "remux", "duration": dur,
+                    "meta": meta,
                     "cacheKey": remuxcache.key_for(f"plex:{lib.id}:{d.get('ratingKey')}:{audio}")}
     if want_proxy:
         prof = players.profile_of(player)
@@ -189,11 +201,11 @@ async def _resolve_plex(db: Session, request, target: dict,
             if pick and not ready:
                 return {"url": url, "title": title, "via": via,
                         "duration": (d.get("duration") or 0) / 1000,
-                        "subsPending": True}
+                        "meta": meta, "subsPending": True}
     else:
         url, via = src, "direct"
     return {"url": url, "title": title, "via": via,
-            "duration": (d.get("duration") or 0) / 1000}
+            "duration": (d.get("duration") or 0) / 1000, "meta": meta}
 
 
 async def _resolve_file(db: Session, request, target: dict, player: Player,
@@ -712,6 +724,12 @@ async def play(db: Session, request, user_id: int, player_id: int,
                            title=r["title"], via_proxy=r["via"] == "proxy",
                            stream_url=r["url"],
                            duration_s=int(r.get("duration") or 0))
+    if m := r.get("meta"):
+        sess.watch_kind = m.get("watch_kind") or ""
+        sess.show = m.get("show") or ""
+        sess.season = m.get("season")
+        sess.ep = m.get("ep")
+        sess.thumb = m.get("thumb") or ""
     if start > 0:
         sess.position_s = int(start)
     db.add(sess)
@@ -1085,6 +1103,16 @@ async def now_playing(db: Session) -> list[dict]:
              "position": pos, "duration": dur or None,
              "playing": state in ("playing", "buffering"),
              "paused": state == "paused"}
+        if live:
+            # ficha de lo suena ahora (la dejó play()): la UI de HA pinta
+            # con ella tipo de contenido, serie/episodio y carátula
+            e.update(watch_kind=live.watch_kind or "", show=live.show or "",
+                     season=live.season, ep=live.ep, thumb=live.thumb or "")
+            if live.item_key.startswith("plex:"):
+                _, _, librk = live.item_key.partition(":")
+                lib_id, _, rk = librk.partition(":")
+                e["lib_id"] = int(lib_id) if lib_id.isdigit() else None
+                e["rating_key"] = rk
         entries[p.id] = e
         out.append(e)
     # los grupos no tienen sensor propio: su estado es el de sus miembros

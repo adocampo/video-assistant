@@ -46,6 +46,11 @@ def _migrate() -> None:
         "ALTER TABLE libraries ADD COLUMN config_json TEXT DEFAULT '{}'",
         "ALTER TABLE playback_sessions ADD COLUMN duration_s INTEGER DEFAULT 0",
         "ALTER TABLE playback_sessions ADD COLUMN item_key TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN watch_kind TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN show TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN season INTEGER",
+        "ALTER TABLE playback_sessions ADD COLUMN ep INTEGER",
+        "ALTER TABLE playback_sessions ADD COLUMN thumb TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -216,6 +221,13 @@ class PlaybackSession(SQLModel, table=True):
     # que indexa WatchState; vacío en TV en directo, que no se reanuda
     item_key: str = ""
     title: str = ""
+    # ficha del ítem tal como la resolvió play(): la pide la UI de HA para
+    # pintar «qué está sonando» (tipo, serie, episodio, póster) sin re-consultar Plex
+    watch_kind: str = ""      # movie | episode
+    show: str = ""            # nombre de la serie (episodes)
+    season: int | None = None
+    ep: int | None = None
+    thumb: str = ""           # ruta de carátula en Plex (/library/…)
     started_at: datetime = Field(default_factory=utcnow)
     state: str = "playing"  # playing | stopped | done
     via_proxy: bool = False
