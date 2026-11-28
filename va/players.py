@@ -253,6 +253,12 @@ def player_json(p: Player) -> dict:
            # seek en externos = stop + relanzar con start= vía play_service;
            # el navegador se maneja solo en la SPA
            "supports_seek": p.kind != "browser" and bool(cfg.get("play_service"))}
+    # picker táctil (feature/vapick de techo5): el servicio hermano del de
+    # jugar — esphome.panel_play_video → esphome.panel_show_pick
+    ps = str(cfg.get("play_service") or "")
+    if ps.endswith("_play_video"):
+        out["pick_service"] = ps[:-len("_play_video")] + "_show_pick"
+        out["supports_pick"] = True
     if p.kind == "group":
         out["members"] = cfg.get("members", [])
     return out

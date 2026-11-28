@@ -470,8 +470,10 @@ async def global_search(q: str, user: User = Depends(require_user),
     como librerías haya añadidas del mismo servidor."""
     out = []
     seen = set()
-    for lib in db.exec(select(Library)).all():
+    cands: list[tuple[int, int, dict]] = []   # (rango, orden, ítem)
+    for li, lib in enumerate(db.exec(select(Library)).all()):
         if fslib.is_fs(db, lib):
+            rank = 2
             try:
                 d = await run_in_threadpool(fslib.items, lib.id, 0, 25,
                                             "title:sort", q, "es")
@@ -479,11 +481,13 @@ async def global_search(q: str, user: User = Depends(require_user),
             except Exception:
                 continue
         elif darrvod.is_darr(db, lib):
+            rank = 1
             try:
                 items = (await darrvod.items(db, lib, 0, 25, "", q, "es"))["items"]
             except Exception:
                 continue
         else:
+            rank = 0
             base, tok = _lib_conn(lib)
             try:
                 items = await plex.search_items(base, tok, client_id(),
@@ -500,7 +504,19 @@ async def global_search(q: str, user: User = Depends(require_user),
             seen.add(key)
             it["library_id"] = lib.id
             it["library_title"] = lib.title
-            out.append(it)
+            cands.append((rank, len(cands), it))
+    # dedupe entre FUENTES: la misma peli en Plex y en la librería de
+    # ficheros salía dos veces en el picker (y en el buscador web). Gana
+    # Plex (ficha, póster y visionado completos), luego darr-VOD, luego
+    # ficheros. Clave conservadora: tipo + título sin puntuación + año.
+    best: dict[tuple, tuple[int, int, dict]] = {}
+    for rank, idx, it in cands:
+        k = (it.get("kind"),
+             "".join(c for c in str(it.get("title") or "").lower() if c.isalnum()),
+             str(it.get("year") or "").strip())
+        if k not in best or rank < best[k][0]:
+            best[k] = (rank, idx, it)
+    out.extend(it for _, _, it in sorted(best.values(), key=lambda t: t[1]))
     # emisiones IPTV: la guía almacenada también sale en el buscador (con
     # kind="airing" para que el frontend la dibuje y abra como tal). Si
     # Dispatcharr está caído, la búsqueda de librerías sigue igual.
