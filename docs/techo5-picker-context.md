@@ -61,6 +61,18 @@ Lo que el aparato manda a VA, tal cual sale hoy de `va/routers/plex.py` y
 
 ## Lo que le toca hacer a VA (la lista)
 
+0. **La búsqueda es lenta a plazos** (medido 2026-11-30 desde el propio
+   servidor: `GET /api/search?q=dune` tardó **9,2 s** de repente, cuando
+   antes valía ~1 s; el health lo cuenta bien). El aparato corta a los 15 s
+   desde hoy, pero un pico peor mata el picker y el LLM cae al «lo reproduzco
+   yo» — que es lo que vio el usuario como «el asistente habla y no sale la
+   lista». Sospechas: el `/library/search` de Plex rebuscando en todas las
+   secciones (el comentario de `plex.py` ya avisa de que filtra a mano),
+   llamadas síncronas al media server dentro del evento async, y el hilo de
+   sondeo NVENC que el propio health reporta roto (`hread with error: Invalid
+   argument`). Cronometrar el tramo Plex vs el tramo propio y acotar lo
+   síncrono.
+
 1. **Publicar el servicio del picker por player.** El disparador desde HA tiene
    que saber a qué servicio llamar. Decisión del plan: que VA exponga el nombre
    en el JSON del player. Concretamente:

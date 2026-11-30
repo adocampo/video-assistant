@@ -515,6 +515,62 @@ async def _darr_refresh(db: Session, s: Source) -> str:
     return tok
 
 
+@router.get("/tv/channels")
+async def tv_channels(q: str = "", user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
+    """Canales IPTV por nombre, para la voz («pon la 1», «antena 3»).
+
+    Caché de un minuto por fuente: list_channels pagina contra Dispatcharr
+    y la voz repite consultas en segundos. Matching tolerante: «la 1» casa
+    con «La 1», «tele5» con «Telecinco» no — pero «telecinco» sí; el LLM
+    reintentará con el nombre de la lista que devolvemos vacía."""
+    import unicodedata
+
+    def norm(t: str) -> str:
+        t = unicodedata.normalize("NFKD", str(t).lower())
+        return " ".join("".join(c if c.isalnum() else " "
+                                for c in t).split())
+
+    hits = []
+    for s in db.exec(select(Source).where(Source.kind == "dispatcharr",
+                                          Source.enabled == True)).all():  # noqa: E712
+        try:
+            chans = _ch_cache.get(s.id, (0, []))[1]
+            if time.time() - _ch_cache.get(s.id, (0, []))[0] > 60:
+                cfg = json.loads(s.config_json or "{}")
+                chans = await dispatcharr.list_channels(cfg["url"], cfg["token"])
+                _ch_cache[s.id] = (time.time(), chans)
+        except (httpx.HTTPError, KeyError, httpx.HTTPStatusError):
+            continue
+        for ch in chans:
+            if not ch.get("uuid"):
+                continue
+            name = norm(ch["name"])
+            score = 0
+            if q:
+                nq = norm(q)
+                if nq == name:
+                    score = 3
+                elif nq in name or name in nq:
+                    score = 2
+                elif set(nq.split()) and set(nq.split()) <= set(name.split()):
+                    score = 1
+            else:
+                score = 1
+            if score:
+                hits.append({"score": score, "kind": "channel",
+                             "title": ch["name"], "number": ch.get("number"),
+                             "group": ch.get("group"), "src_id": s.id,
+                             "channel_id": ch["id"]})
+    hits.sort(key=lambda h: (-h["score"], str(h["title"])))
+    for h in hits:
+        h.pop("score", None)
+    return {"query": q, "items": hits}
+
+
+_ch_cache: dict[int, tuple[float, list]] = {}
+
+
 @router.get("/darr/{source_id}/channels")
 async def darr_channels(source_id: int, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
