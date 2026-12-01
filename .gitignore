@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+subcache/
+.venv/
+*.egg-info/
+web/node_modules/
+web/dist/
+va/static/
+data/
+*.db
+
+.env
+
+# apuntes locales (servidores, operaciones, planes personales) — nunca se publica
+local/

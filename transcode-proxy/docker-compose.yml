@@ -1,0 +1,26 @@
+---
+# Example deployment (host network + reserved GPU). Adjust paths to your server.
+services:
+    transcode-proxy:
+        container_name: transcode-proxy
+        build: .
+        image: local/transcode-proxy:latest
+        network_mode: host
+        restart: always
+        environment:
+            - PORT=8098
+            - TZ=UTC
+        volumes:
+            - /etc/localtime:/etc/localtime:ro
+            # mirror Plex's mounts (read-only): the `file` paths Plex returns
+            # are then valid as-is inside this container
+            - /mnt/media/movies:/data/movies:ro
+            - /mnt/media/tvshows:/data/tvshows:ro
+            - ./subcache:/subcache
+        deploy:
+            resources:
+                reservations:
+                    devices:
+                        - driver: nvidia
+                          count: all
+                          capabilities: [gpu, video, compute, utility]

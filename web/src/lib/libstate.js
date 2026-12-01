@@ -1,0 +1,30 @@
+import { ref } from 'vue'
+import { api } from './api'
+
+// Estado de posesión de una tanda de series, calculado en el servidor en
+// UN solo viaje (/api/libstate): cruza las temporadas locales (campo
+// `seasons` de /api/inlibrary) con la ficha TMDB (total y estado).
+// states[tmdb_id] = { state, complete, total, have } con:
+//   state 'ended'   → terminó/canceló: ya no crecerá (borde rojo)
+//   state 'partial' → en emisión pero faltan temporadas (borde lila)
+//   state 'complete'→ las tienes todas y sigue viva (verde plano)
+//   sin estado      → sin datos: se queda el badge verde de siempre
+export function useSeriesState() {
+  const states = ref({})
+  const seen = new Set()
+  async function check(pairs) {   // [[tmdb_id, temporadas_locales], ...]
+    const todo = []
+    for (const [id, have] of pairs) {
+      const k = String(id || '')
+      if (!k || !have || seen.has(k)) continue
+      seen.add(k)
+      todo.push(`${k}:${have}`)
+    }
+    if (!todo.length) return
+    try {
+      const r = await api.get('/api/libstate', { tv: todo.join(',') })
+      Object.assign(states.value, r || {})
+    } catch { /* sin datos TMDB: verde de siempre */ }
+  }
+  return { states, check }
+}

@@ -1,0 +1,157 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { api } from './lib/api'
+import ShellView from './views/ShellView.vue'
+import DiscoverView from './views/DiscoverView.vue'
+import LoginView from './views/LoginView.vue'
+import SetupView from './views/SetupView.vue'
+import PlaceholderView from './views/PlaceholderView.vue'
+import SettingsHubView from './views/SettingsHubView.vue'
+import SourcesView from './views/SourcesView.vue'
+import SourcesHubView from './views/SourcesHubView.vue'
+import SourceDetailView from './views/SourceDetailView.vue'
+import MediaListView from './views/MediaListView.vue'
+import MovieDetailView from './views/MovieDetailView.vue'
+import TmdbDetailView from './views/TmdbDetailView.vue'
+import SeriesDetailView from './views/SeriesDetailView.vue'
+import SeasonView from './views/SeasonView.vue'
+import BrowseView from './views/BrowseView.vue'
+import FsBrowseView from './views/FsBrowseView.vue'
+import DarrBrowseView from './views/DarrBrowseView.vue'
+import GuideView from './views/GuideView.vue'
+import SearchView from './views/SearchView.vue'
+import AiringDetailView from './views/AiringDetailView.vue'
+import PlayersView from './views/PlayersView.vue'
+import LibrariesView from './views/LibrariesView.vue'
+import ProfileView from './views/ProfileView.vue'
+import SettingsInterfaceView from './views/SettingsInterfaceView.vue'
+import SettingsSystemView from './views/SettingsSystemView.vue'
+import SettingsPlaybackView from './views/SettingsPlaybackView.vue'
+import SettingsTvView from './views/SettingsTvView.vue'
+import SettingsExternalView from './views/SettingsExternalView.vue'
+import SettingsMatchingView from './views/SettingsMatchingView.vue'
+import SettingsUsersView from './views/SettingsUsersView.vue'
+import SettingsAboutView from './views/SettingsAboutView.vue'
+import TranscodeView from './views/TranscodeView.vue'
+import HaStatusView from './views/HaStatusView.vue'
+
+const routes = [
+  { path: '/login', component: LoginView, meta: { public: true } },
+  { path: '/setup', component: SetupView, meta: { public: true } },
+  {
+    path: '/',
+    component: ShellView,
+    children: [
+      { path: '', component: DiscoverView,
+        meta: { icon: 'mdi-compass-outline', lucide: 'compass', titleKey: 'nav.discover' } },
+      { path: 'search', component: SearchView,
+        meta: { icon: 'mdi-magnify', lucide: 'search', titleKey: 'nav.search' } },
+      { path: 'browse', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/fs/:srcId', component: FsBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/fs/:srcId/:rest*', component: FsBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/darr/:srcId', component: DarrBrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/darr/:srcId/guide', component: GuideView,
+        meta: { icon: 'mdi-calendar-clock', lucide: 'folder', titleKey: 'guide.title' } },
+      { path: 'browse/:libId', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/:libId/:key', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/:libId/:key/:key2', component: BrowseView,
+        meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      // Catálogo estilo MA: Películas (ficha en diálogo) y Series
+      // (lista → ficha → temporada)
+      { path: 'library/movies', redirect: '/movies' },
+      { path: 'movies', component: MediaListView, props: { kind: 'movie' },
+        meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
+      // ficha de peli a pantalla completa (ajuste global movieDetail)
+      { path: 'movie/:libId/:ratingKey', component: MovieDetailView,
+        meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
+      { path: 'library/shows', redirect: '/series' },
+      { path: 'series', component: MediaListView, props: { kind: 'show' },
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      { path: 'series/:libId/:showKey', component: SeriesDetailView, props: true,
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      { path: 'series/:libId/:showKey/season/:seasonKey', component: SeasonView, props: true,
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      // ficha TMDB de lo que aún no tienes (relaciones → pedir por Seerr)
+      { path: 'tmdb/:kind/:tmdbId', component: TmdbDetailView,
+        meta: { icon: 'mdi-information-outline', lucide: 'info', titleKey: 'nav.discover' } },
+      // ficha de una emisión de la guía (canal + cuándo + TMDB si lo conoce)
+      { path: 'airing/:srcId/:channelId/:start', component: AiringDetailView,
+        meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
+      { path: 'library/libraries', component: LibrariesView,
+        meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
+      { path: 'plugins/transcode', component: TranscodeView,
+        meta: { icon: 'mdi-memory', lucide: 'cpu', titleKey: 'settings.transcoding.title' } },
+      { path: 'plugins/homeassistant', component: HaStatusView,
+        meta: { icon: 'mdi-home-automation', lucide: 'house', titleKey: 'settings.homeassistant.title' } },
+      { path: 'settings', component: SettingsHubView,
+        meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title' } },
+      { path: 'profile', component: ProfileView,
+        meta: { icon: 'mdi-cog-outline', lucide: 'settings', titleKey: 'settings.title', subKey: 'profile.title' } },
+      { path: 'settings/sources', component: SourcesHubView,
+        meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
+      { path: 'settings/sources/plex', component: SourcesView,
+        meta: { icon: 'mdi-plex', lucide: 'database', titleKey: 'settings.sources.title', subKey: 'sourcesHub.kinds.plex' } },
+      { path: 'settings/sources/:srcId', component: SourceDetailView,
+        meta: { icon: 'mdi-database-import', lucide: 'database', titleKey: 'settings.sources.title' } },
+      { path: 'settings/players', component: PlayersView,
+        meta: { icon: 'mdi-tune', lucide: 'tv-minimal', titleKey: 'settings.players.title' } },
+      { path: 'settings/interface', component: SettingsInterfaceView,
+        meta: { icon: 'mdi-palette', lucide: 'palette', titleKey: 'settings.interface.title' } },
+      { path: 'settings/users', component: SettingsUsersView,
+        meta: { icon: 'mdi-account-group', lucide: 'users', titleKey: 'settings.users.title' } },
+      { path: 'settings/system', component: SettingsSystemView,
+        meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
+      { path: 'settings/system/playback', component: SettingsPlaybackView,
+        meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
+      { path: 'settings/system/tv', component: SettingsTvView,
+        meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
+      { path: 'settings/system/external', component: SettingsExternalView,
+        meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
+      { path: 'settings/system/matching', component: SettingsMatchingView,
+        meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
+      { path: 'settings/about', component: SettingsAboutView,
+        meta: { icon: 'mdi-information', lucide: 'info', titleKey: 'settings.about.title' } },
+    ],
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach(async (to) => {
+  let status
+  try {
+    status = await api.get('/api/auth/status')
+  } catch {
+    return true // backend caído: no bloqueamos la navegación
+  }
+  if (status.needs_setup) return to.path === '/setup' ? true : '/setup'
+  // /setup ya hizo su función: se despublica, quien lo pida va al login
+  if (to.path === '/setup') return '/login'
+  if (to.meta.public) {
+    if (to.path === '/login') {
+      try {
+        await api.get('/api/auth/me')
+        return '/'
+      } catch {
+        return true
+      }
+    }
+    return true
+  }
+  try {
+    await api.get('/api/auth/me')
+    return true
+  } catch {
+    return '/login'
+  }
+})
+
+export default router
