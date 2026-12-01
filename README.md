@@ -6,6 +6,8 @@
 > subtitles, compatible codec and resolution) before the player ever sees it
 > — then launches it on the device through Home Assistant.
 
+![Video Assistant — Discover](docs/screenshots/discover.webp)
+
 Voice in, video on the right screen, no app per device:
 
 ```
@@ -119,6 +121,59 @@ VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
   players, sources, EPG, watch list — what the HA integration is built on.
   Token auth (`Authorization: Bearer vat_…`).
 
+## Gallery
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/movies.webp" alt="Movies library" width="480"></td>
+    <td><img src="docs/screenshots/tv-shows.webp" alt="TV shows library" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub>Movies, every source in one grid</sub></td>
+    <td><sub>TV shows, seasons and watched state included</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/show-detail.webp" alt="Show detail" width="480"></td>
+    <td><img src="docs/screenshots/episode-detail.webp" alt="Episode detail" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub>A show: seasons in the library, ratings, related series</sub></td>
+    <td><sub>An episode: audio and subtitle streams, per source</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/play-on.webp" alt="Play on" width="480"></td>
+    <td><img src="docs/screenshots/now-playing.webp" alt="Web player" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub><em>Play on</em>: any player, from any screen</sub></td>
+    <td><sub>VA's own web player</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/players.webp" alt="Players" width="480"></td>
+    <td><img src="docs/screenshots/group.webp" alt="Group playback" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub>Players, discovered from Home Assistant, and recent playback</sub></td>
+    <td><sub>A group: several screens played at once</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sources.webp" alt="Sources" width="480"></td>
+    <td><img src="docs/screenshots/add-source.webp" alt="Add source" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub>The library's sources: Plex, files, IPTV</sub></td>
+    <td><sub>A new source: Plex, disk, NFS, CIFS, Dispatcharr</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/resume.webp" alt="Resume" width="480"></td>
+    <td><img src="docs/screenshots/settings.webp" alt="Settings" width="480"></td>
+  </tr>
+  <tr>
+    <td><sub>Resume, wherever the item lives and whatever played it last</sub></td>
+    <td><sub>Settings</sub></td>
+  </tr>
+</table>
+
 ## Repository layout
 
 ```
@@ -135,7 +190,8 @@ video-assistant/
 ├── Dockerfile / docker-compose.yml
 └── docs/
     ├── architecture.md  ← endpoints and design decisions
-    └── plex-api.md      ← everything that hurts about the Plex 1.43 API
+    ├── plex-api.md      ← everything that hurts about the Plex 1.43 API
+    └── screenshots/     ← the gallery above
 ```
 
 ## Status
