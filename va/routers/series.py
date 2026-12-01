@@ -244,11 +244,13 @@ async def lib_state(tv: str = "",
 
       {state, complete, total, have}
 
-    · state 'ended'    → la serie terminó o canceló: ya no crecerá (rojo).
-                         Manda aunque esté a medias: lo que falta quizá no
-                         salga nunca (p. ej. The Recruit, 1 de 2 y cancelada).
+    · state 'complete' → las tienes todas, siga en emisión o haya terminado
+                         (verde). Manda sobre 'ended': una serie cancelada
+                         que ya tienes entera es el mejor caso, no un aviso.
+    · state 'ended'    → terminó o canceló Y te faltan temporadas: lo que
+                         falta quizá no salga nunca (rojo; p. ej. The Recruit,
+                         1 de 2 y cancelada).
     · state 'partial'  → en emisión pero te faltan temporadas (lila).
-    · state 'complete' → las tienes todas y sigue viva (verde).
     · complete         → si tienes todas las temporadas: la UI dice «En tu
                          biblioteca» o «Parcialmente descargada» según esto.
 
@@ -275,7 +277,10 @@ async def lib_state(tv: str = "",
         dead = str(d.get("status") or "").lower() in ("ended", "canceled",
                                                       "cancelled")
         complete = have >= total
-        state = "ended" if dead else ("complete" if complete else "partial")
+        # complete manda: una serie terminada que ya tienes entera es verde,
+        # no un aviso; rojo sólo si está muerta A MEDIAS (lo que falta quizá
+        # no salga nunca).
+        state = "complete" if complete else ("ended" if dead else "partial")
         return tid, {"state": state, "complete": complete,
                      "total": total, "have": have}
 

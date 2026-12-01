@@ -5,9 +5,10 @@ import { api } from './api'
 // UN solo viaje (/api/libstate): cruza las temporadas locales (campo
 // `seasons` de /api/inlibrary) con la ficha TMDB (total y estado).
 // states[tmdb_id] = { state, complete, total, have } con:
-//   state 'ended'   → terminó/canceló: ya no crecerá (borde rojo)
+//   state 'complete'→ las tienes todas, siga viva o haya terminado (verde)
+//   state 'ended'   → cancelada Y con temporadas fuera: quizá no salgan
+//                     nunca las que faltan (borde rojo)
 //   state 'partial' → en emisión pero faltan temporadas (borde lila)
-//   state 'complete'→ las tienes todas y sigue viva (verde plano)
 //   sin estado      → sin datos: se queda el badge verde de siempre
 // Ojo: `states` es reactive (no ref) a propósito — lo devolvemos dentro de
 // un objeto plano y Vue sólo desenvuelve refs en el nivel raíz del setup;
