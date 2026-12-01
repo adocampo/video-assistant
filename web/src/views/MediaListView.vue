@@ -212,13 +212,15 @@ watch([shown, libIndex], ([list]) => {
 })
 function libBadge(it) {
   const st = libState.states[tmdbOf(it)]
-  if (st?.state === 'ended')
-    return { color: '#ef5350',
-             title: st.complete === false ? 'series.partiallyDownloaded'
-                                          : 'series.inLibrary' }
-  if (st?.state === 'partial')
-    return { color: '#7c4dff', title: 'series.partiallyDownloaded' }
-  return { color: 'success', title: 'series.inLibrary' }
+  if (!st) return { color: 'success', title: 'series.inLibrary' }
+  if (st.state === 'canceled')
+    return st.complete ? { color: '#ff9800', title: 'series.inLibrary' }
+                       : { color: '#ef5350', title: 'series.partiallyDownloaded' }
+  if (st.state === 'airing')
+    return st.complete ? { color: '#2196f3', title: 'series.inLibrary' }
+                       : { color: '#7c4dff', title: 'series.partiallyDownloaded' }
+  return st.complete ? { color: 'success', title: 'series.inLibrary' }
+                     : { color: '#7c4dff', title: 'series.partiallyDownloaded' }
 }
 
 async function load() {

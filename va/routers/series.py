@@ -244,15 +244,17 @@ async def lib_state(tv: str = "",
 
       {state, complete, total, have}
 
-    · state 'complete' → las tienes todas, siga en emisión o haya terminado
-                         (verde). Manda sobre 'ended': una serie cancelada
-                         que ya tienes entera es el mejor caso, no un aviso.
-    · state 'ended'    → terminó o canceló Y te faltan temporadas: lo que
-                         falta quizá no salga nunca (rojo; p. ej. The Recruit,
-                         1 de 2 y cancelada).
-    · state 'partial'  → en emisión pero te faltan temporadas (lila).
-    · complete         → si tienes todas las temporadas: la UI dice «En tu
-                         biblioteca» o «Parcialmente descargada» según esto.
+    `state` es el pulso de la serie (TMDB distingue «Ended» de «Canceled») y
+    `complete` si tienes todas las temporadas; la UI pinta cinco colores con
+    la pareja:
+
+    · airing + completa   → azul: al día, esperando temporada nueva.
+    · airing + a medias   → lila: en emisión y te faltan temporadas.
+    · ended + completa    → verde: finalizada y entera, el mejor caso.
+    · ended + a medias    → lila: las temporadas existen, sólo faltan.
+    · canceled + completa → naranja: cancelada y aun así la tienes entera.
+    · canceled + a medias → rojo: lo que falta quizá no salga nunca
+                            (p. ej. The Recruit, 1 de 2 y cancelada).
 
     La ficha TMDB viaja cacheada en KV, así que sólo la primera rejilla paga
     la red; las siguientes son lecturas locales. Las fichas sin cachar se
@@ -274,14 +276,11 @@ async def lib_state(tv: str = "",
         if not total:
             return tid, None
         # TMDB escribe «Canceled» (una L); toleramos las dos grafías
-        dead = str(d.get("status") or "").lower() in ("ended", "canceled",
-                                                      "cancelled")
+        status = str(d.get("status") or "").lower()
+        kind = ("canceled" if status in ("canceled", "cancelled")
+                else "ended" if status == "ended" else "airing")
         complete = have >= total
-        # complete manda: una serie terminada que ya tienes entera es verde,
-        # no un aviso; rojo sólo si está muerta A MEDIAS (lo que falta quizá
-        # no salga nunca).
-        state = "complete" if complete else ("ended" if dead else "partial")
-        return tid, {"state": state, "complete": complete,
+        return tid, {"state": kind, "complete": complete,
                      "total": total, "have": have}
 
     def work():

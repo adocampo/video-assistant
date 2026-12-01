@@ -49,6 +49,16 @@ const libState = useSeriesState()
 // ¿la tienes… pero a medias? La banda entonces dice «Parcialmente
 // descargada» en vez de «En tu biblioteca» (el marco ya lo dice a gritos)
 const halfOwned = (id) => libState.states[id]?.complete === false
+// El color del marco de un golpe de ojo: azul al día (esperando temporada),
+// lila si faltan, verde si está finalizada y entera, naranja si la cancelaron
+// teniéndola entera, rojo si la cancelaron con temporadas que quizá no salgan
+function frameClass(id) {
+  const st = libState.states[id]
+  if (!st) return {}
+  if (st.state === 'canceled') return { canceled: st.complete, 'dead-partial': !st.complete }
+  if (st.state === 'airing') return { ongoing: st.complete, partial: !st.complete }
+  return { partial: !st.complete }   // ended: entera es el verde de siempre
+}
 const recs = ref([])           // relacionadas (TMDB)
 const recsIn = ref({})         // tmdb_id → copia en biblioteca
 
@@ -520,8 +530,7 @@ function goGenre(g) {
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
                @click="router.push(`/tmdb/${kind}/${r.tmdb_id}`)">
             <div class="rec-img" :class="{ owned: recsIn[`${kind}:${r.tmdb_id}`],
-                  partial: isTv && libState.states[r.tmdb_id]?.state === 'partial',
-                  ended: isTv && libState.states[r.tmdb_id]?.state === 'ended' }">
+                  ...frameClass(r.tmdb_id) }">
               <img :src="r.poster" loading="lazy" :alt="r.title" />
               <div v-if="recsIn[`${kind}:${r.tmdb_id}`]" class="rec-owned">
                 <v-icon size="13">{{ halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle' }}</v-icon>
@@ -674,8 +683,10 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rec-card:hover .rec-img { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
 /* marcos de posesión: lila = la tienes a medias (faltan temporadas),
    rojo = la serie terminó o canceló: ya no va a crecer más */
+.rec-img.ongoing { outline-color: #2196f3; }
 .rec-img.partial { outline-color: #7c4dff; }
-.rec-img.ended { outline-color: #ef5350; }
+.rec-img.canceled { outline-color: #ff9800; }
+.rec-img.dead-partial { outline-color: #ef5350; }
 .rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rec-title { margin-top: 8px; font-size: 13.5px; }
 .rec-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }

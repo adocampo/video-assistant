@@ -482,6 +482,15 @@ const inLib = ref({})
 const libState = useSeriesState()
 // ¿la tienes… pero a medias? (banda «Parcialmente descargada»)
 const halfOwned = (id) => libState.states[id]?.complete === false
+// El color del marco: azul al día, lila faltan, verde finalizada y entera,
+// naranja cancelada y entera, rojo cancelada y a medias (ver libstate.js)
+function frameClass(id) {
+  const st = libState.states[id]
+  if (!st) return {}
+  if (st.state === 'canceled') return { canceled: st.complete, 'dead-partial': !st.complete }
+  if (st.state === 'airing') return { ongoing: st.complete, partial: !st.complete }
+  return { partial: !st.complete }   // ended: entera es el verde de siempre
+}
 async function checkInLib() {
   if (!recs.value.length) return
   try {
@@ -780,8 +789,7 @@ function openRelated(r) {
         <div class="rec-grid">
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card" @click="openRelated(r)">
             <div class="rec-img" :class="{ owned: inLib[`tv:${r.tmdb_id}`],
-                  partial: libState.states[r.tmdb_id]?.state === 'partial',
-                  ended: libState.states[r.tmdb_id]?.state === 'ended' }">
+                  ...frameClass(r.tmdb_id) }">
               <img :src="r.poster" loading="lazy" :alt="r.title" />
               <!-- un golpe de ojo: lo que ya tienes se ve sin entrar -->
               <div v-if="inLib[`tv:${r.tmdb_id}`]" class="rec-owned">
@@ -977,8 +985,10 @@ function openRelated(r) {
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
 /* marcos de posesión fina: lila = a medias (faltan temporadas),
    rojo = completa pero la serie terminó/canceló */
+.rec-img.ongoing { outline-color: #2196f3; }
 .rec-img.partial { outline-color: #7c4dff; }
-.rec-img.ended { outline-color: #ef5350; }
+.rec-img.canceled { outline-color: #ff9800; }
+.rec-img.dead-partial { outline-color: #ef5350; }
 .rec-owned {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
   display: flex; align-items: center; gap: 4px;
