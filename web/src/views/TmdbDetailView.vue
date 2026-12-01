@@ -673,9 +673,9 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 }
 .rec-card:hover .rec-img { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
 /* marcos de posesión: lila = la tienes a medias (faltan temporadas),
-   rojo = completa pero la serie terminó: ya no va a crecer más */
-.rec-img.partial { box-shadow: inset 0 0 0 3px #7c4dff; }
-.rec-img.ended { box-shadow: inset 0 0 0 3px #ef5350; }
+   rojo = la serie terminó o canceló: ya no va a crecer más */
+.rec-img.partial { outline-color: #7c4dff; }
+.rec-img.ended { outline-color: #ef5350; }
 .rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rec-title { margin-top: 8px; font-size: 13.5px; }
 .rec-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }

@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { reactive } from 'vue'
 import { api } from './api'
 
 // Estado de posesión de una tanda de series, calculado en el servidor en
@@ -9,8 +9,11 @@ import { api } from './api'
 //   state 'partial' → en emisión pero faltan temporadas (borde lila)
 //   state 'complete'→ las tienes todas y sigue viva (verde plano)
 //   sin estado      → sin datos: se queda el badge verde de siempre
+// Ojo: `states` es reactive (no ref) a propósito — lo devolvemos dentro de
+// un objeto plano y Vue sólo desenvuelve refs en el nivel raíz del setup;
+// con ref, `libState.states[id]` sería siempre undefined.
 export function useSeriesState() {
-  const states = ref({})
+  const states = reactive({})
   const seen = new Set()
   async function check(pairs) {   // [[tmdb_id, temporadas_locales], ...]
     const todo = []
@@ -23,7 +26,7 @@ export function useSeriesState() {
     if (!todo.length) return
     try {
       const r = await api.get('/api/libstate', { tv: todo.join(',') })
-      Object.assign(states.value, r || {})
+      Object.assign(states, r || {})
     } catch { /* sin datos TMDB: verde de siempre */ }
   }
   return { states, check }
