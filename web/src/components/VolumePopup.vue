@@ -91,7 +91,7 @@ const anyWeb = computed(() => props.members.some((m) => m.web))
           <v-btn icon variant="text" :disabled="!m.web" @click="toggleMute">
             <v-icon size="22">{{ iconOf(m) }}</v-icon>
           </v-btn>
-          <v-slider hide-details class="flex-grow-1" :min="0" :max="1" :step="0.05"
+          <v-slider hide-details class="flex-grow-1" color="primary" :min="0" :max="1" :step="0.05"
                     :model-value="slide[m.id] ?? 0" :disabled="!canOf(m)"
                     @start="dragging = true" @update:model-value="(v) => onSlide(m, v)"
                     @end="onSlideEnd(m)" />

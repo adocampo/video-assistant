@@ -5,6 +5,7 @@ import { playWeb, stopWeb, setSubTrack, webPlayer } from './webplayer'
 import { browserCaps } from './caps'
 import { i18n } from '../i18n'
 import { reportWatch, resumeAt } from './watch'
+import { startTask, endTask } from './tasks'
 
 export const players = ref([])
 export const nowPlaying = ref([])
@@ -154,6 +155,18 @@ export function defaultPlayer() {
 }
 
 export async function playOn(playerId, target, audio = '', subs = '', meta = {}, start = 0) {
+  // el envío puede tardar (remux, horno, subs quemados): la barra global lo
+  // enseña aunque el usuario cambie de sección mientras
+  const pname = players.value.find((p) => p.id === playerId)?.name || `#${playerId}`
+  startTask('send', i18n.global.t('play.sendingTo', { player: pname }))
+  try {
+    return await playOnInner(playerId, target, audio, subs, meta, start)
+  } finally {
+    endTask('send')
+  }
+}
+
+async function playOnInner(playerId, target, audio, subs, meta, start) {
   const r = await api.post('/api/play',
     { player_id: playerId, target, audio, subs, caps: browserCaps(),
       members: withMembers(playerId), start: Math.round(start || 0),
