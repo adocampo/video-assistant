@@ -8,6 +8,7 @@ con {url, title} → queda una PlaybackSession.
 import asyncio
 import glob
 import json
+import logging
 import os
 import re
 import subprocess
@@ -21,6 +22,8 @@ from sqlmodel import Session, select
 
 from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch
 from .db import Library, PlaybackSession, Player, Source, utcnow
+
+log = logging.getLogger("vass.playback")
 
 # códecs que el navegador digiere nativamente (Chrome/Chromium de escritorio)
 BROWSER_SAFE_VIDEO = {"h264", "vp8", "vp9", "av1"}
@@ -540,6 +543,20 @@ async def _alive_check(label: str, *entities: str) -> None:
                             "arranca el aparato antes de reproducir.")
 
 
+async def _play_media_on(entity: str, url: str, title: str) -> None:
+    """Ruta Android/DLNA: media_player.play_media, la puerta de siempre. Sirve
+    también de respaldo cuando la firmware del aparato perdió el componente de
+    vídeo (el Panel lo tuvo un tiempo y el descubrimiento lo ascendió a
+    techo5; el ascenso no se deshace solo)."""
+    await _alive_check(entity, entity)
+    await ha.call_service(
+        ha.ha_url(), ha.ha_token(), "media_player", "play_media",
+        {"entity_id": entity,
+         "media_content_id": url,
+         "media_content_type": "video/mp4",
+         "metadata": {"title": title}})
+
+
 async def _launch_on_ha(m: Player, url: str, title: str) -> None:
     """Lanzar la reproducción en un reproductor externo vía HA.
 
@@ -547,13 +564,7 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
     TECHO5, reciben url+title) o media_player.play_media (genéricos)."""
     cfg = players.config_of(m)
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
-        await _alive_check(m.name, cfg["media_player_entity"])
-        await ha.call_service(
-            ha.ha_url(), ha.ha_token(), "media_player", "play_media",
-            {"entity_id": cfg["media_player_entity"],
-             "media_content_id": url,
-             "media_content_type": "video/mp4",
-             "metadata": {"title": title}})
+        await _play_media_on(cfg["media_player_entity"], url, title)
         return
     await _alive_check(m.name, cfg.get("state_sensor") or "")
     domain, service = _split_service(cfg.get("play_service", ""))
@@ -562,8 +573,15 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
                               {"url": url, "title": title})
     except ha.HAError as e:
         # firmware vieja o aparato renombrado: el servicio que guardamos en su
-        # día ya no existe en HA — decir qué falta, no vomitar el error crudo
+        # día ya no existe en HA
         if "not found" in str(e):
+            if cfg.get("media_player_entity"):
+                # el aparato tuvo el componente de vídeo y lo perdió (el
+                # descubrimiento lo ascendió a techo5): caer a la capa Android
+                log.info("%s: %s.%s no existe, cayendo a media_player",
+                         m.name, domain, service)
+                await _play_media_on(cfg["media_player_entity"], url, title)
+                return
             raise HTTPException(400, f"HA no conoce «{domain}.{service}»: la "
                 f"firmware de {m.name} no trae el componente de vídeo "
                 "(hace falta la versión con reproducción de vídeo, como la "
@@ -773,7 +791,17 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
             cfg = players.config_of(m)
             if cfg.get("stop_service"):
                 domain, service = _split_service(cfg["stop_service"])
-                await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service, {})
+                try:
+                    await ha.call_service(ha.ha_url(), ha.ha_token(),
+                                          domain, service, {})
+                except ha.HAError as e:
+                    # firmware sin el componente de vídeo (Panel): parar por
+                    # la capa Android si la hay
+                    if "not found" not in str(e) or not cfg.get("media_player_entity"):
+                        raise
+                    await ha.call_service(ha.ha_url(), ha.ha_token(),
+                                          "media_player", "media_stop",
+                                          {"entity_id": cfg["media_player_entity"]})
             elif cfg.get("media_player_entity"):
                 await ha.call_service(ha.ha_url(), ha.ha_token(),
                                       "media_player", "media_stop",
