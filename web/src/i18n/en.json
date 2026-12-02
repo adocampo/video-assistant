@@ -300,6 +300,8 @@
     "started": "Playing «{title}» on {player}",
     "subsPending": "Preparing subtitles — this playback will start without them; they'll be ready for the next one",
     "subsPreparing": "Preparing subtitles… {pct}%",
+    "subsPreparingOf": "Subtitles for «{title}»… {pct}%",
+    "sendFailed": "Could not send: {error}",
     "sendingTo": "Sending to {player}…",
     "subsSkip": "Play without subtitles",
     "subsFailed": "Couldn't prepare the subtitles — playing without them",

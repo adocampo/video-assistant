@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { langName } from '../lib/langs'
 import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume, loadWatch } from '../lib/watch'
-import { startTask, updateTask, endTask } from '../lib/tasks'
+import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, sharedRun } from '../lib/tasks'
 import { srcProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
 
@@ -128,29 +128,46 @@ const groupTarget = computed(() => {
 const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
 let cancelPrep = false
 async function prepareSubs() {
-  const pr = await api.post('/api/subs/prepare', {
-    src: props.file.srcId, path: props.file.path, subs: subLang.value,
-  })
-  if (pr.ready) return true
-  subPrep.value = 0
-  cancelPrep = false
-  // la barra global enseña el progreso aunque se cierre la ficha
   const tid = `subs:file:${props.file.srcId}:${props.file.path}`
-  startTask(tid, t('play.subsPreparing', { pct: 0 }))
-  try {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 2000))
-      if (cancelPrep) return false
-      let s
-      try {
-        s = await api.get(`/api/subs/status/${pr.job}`)
-      } catch { return true }   // si VASS reinició, adelante sin esperar más
-      subPrep.value = s.pct || 0
-      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
-      if (s.state === 'ready') return true
-      if (s.state === 'error') return false
-    }
-  } finally { endTask(tid) }
+  return sharedRun(tid, async () => {
+    const pr = await api.post('/api/subs/prepare', {
+      src: props.file.srcId, path: props.file.path, subs: subLang.value,
+    })
+    if (pr.ready) return true
+    subPrep.value = 0
+    cancelPrep = false
+    // la barra global enseña el progreso aunque se cierre la ficha
+    const title = meta.value?.title || props.file.name
+    startTask(tid, t('play.subsPreparingOf', { title, pct: 0 }))
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000))
+        if (cancelPrep || isCancelled(tid)) return false
+        let s
+        try {
+          s = await api.get(`/api/subs/status/${pr.job}`)
+        } catch { return true }   // si VASS reinició, adelante sin esperar más
+        subPrep.value = s.pct || 0
+        updateTask(tid, { label: t('play.subsPreparingOf', { title, pct: s.pct || 0 }) })
+        if (s.state === 'ready') return true
+        if (s.state === 'error') return false
+      }
+    } finally { endTask(tid) }
+  })
+}
+
+// progreso mostrado: el de esta ficha o el de la tarea global viva (si la
+// preparación la lanzó una ficha anterior, el usuario vuelve y la ve igual)
+const subTid = computed(() => props.file
+  ? `subs:file:${props.file.srcId}:${props.file.path}` : '')
+const prepPct = computed(() => {
+  const tk = taskOf(subTid.value)
+  if (tk) return tk.pct ?? 0
+  return subPrep.value
+})
+function cancelSubPrep() {
+  cancelPrep = true
+  cancelTask(subTid.value)
 }
 
 // visionado: los ficheros sueltos también guardan su punto y su "visto"
@@ -209,6 +226,9 @@ async function playOnPlayer(p, start = null) {
     }))
   } catch (e) {
     playMsg.value = e.message || String(e)
+    window.dispatchEvent(new CustomEvent('vass:toast', {
+      detail: t('play.sendFailed', { error: e.message || String(e) }),
+    }))
   } finally {
     playing.value = false
     subPrep.value = -1
@@ -327,14 +347,14 @@ refreshPlayers()
               {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
             </v-btn>
           </div>
-          <div v-if="subPrep >= 0" class="mt-2">
+          <div v-if="prepPct >= 0" class="mt-2">
             <div class="text-caption text-medium-emphasis">
-              {{ t('play.subsPreparing', { pct: subPrep }) }}
+              {{ t('play.subsPreparing', { pct: prepPct }) }}
             </div>
-            <v-progress-linear :model-value="subPrep" height="6" rounded
+            <v-progress-linear :model-value="prepPct" height="6" rounded
                                color="primary" class="mt-1" />
             <v-btn size="x-small" variant="text" class="mt-1"
-                   @click="cancelPrep = true">{{ t('play.subsSkip') }}</v-btn>
+                   @click="cancelSubPrep">{{ t('play.subsSkip') }}</v-btn>
           </div>
           <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
         </div>

@@ -797,7 +797,9 @@ def lookup(db, path: str, key: str = "", lang: str = "en",
     lang = _lang_chain(lang)
     # v2: la limpieza de nombres admitió más basura (SDTV, M1080, pt1…); al
     # subir la versión los negativos viejos se re-buscan con el parser nuevo
-    ck = f"tmdb:v2:{lang}:{key or path}"
+    # v3: el reparto ahora viaja con la foto de TMDB — las fichas cacheadas
+    # sin fotos se re-buscan perezosamente (una por visita, no todas de golpe)
+    ck = f"tmdb:v3:{lang}:{key or path}"
     # asignación manual («corregir match» en la ficha): manda sobre cualquier
     # caché automática y sobre cualquier idioma
     pin = db.get(KV, f"tmdb:pin:{key or path}")

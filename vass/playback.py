@@ -557,8 +557,18 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
         return
     await _alive_check(m.name, cfg.get("state_sensor") or "")
     domain, service = _split_service(cfg.get("play_service", ""))
-    await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service,
-                          {"url": url, "title": title})
+    try:
+        await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service,
+                              {"url": url, "title": title})
+    except ha.HAError as e:
+        # firmware vieja o aparato renombrado: el servicio que guardamos en su
+        # día ya no existe en HA — decir qué falta, no vomitar el error crudo
+        if "not found" in str(e):
+            raise HTTPException(400, f"HA no conoce «{domain}.{service}»: la "
+                f"firmware de {m.name} no trae el componente de vídeo "
+                "(hace falta la versión con reproducción de vídeo, como la "
+                "del Despacho). Actualiza la firmware del aparato.")
+        raise
 
 
 def group_members(db: Session, player: Player) -> list[Player]:
