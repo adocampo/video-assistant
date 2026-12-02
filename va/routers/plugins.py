@@ -1,0 +1,132 @@
+"""Endpoints /api/plugins: estado de plugins, búsqueda fan-out, alta/baja,
+y marketplace (catálogo remoto + instalar/desinstalar/actualizar).
+
+Todo lo que aquí se toca pasa antes por las guardas del Registry: un plugin
+muerto se ve aquí, pero no puede tumbar ninguno de estos endpoints.
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from .. import marketplace
+from ..auth import require_admin, require_user
+from ..db import User
+from ..plugins import registry
+
+api = APIRouter(prefix="/api/plugins", tags=["plugins"])
+
+
+@api.get("")
+def list_plugins(user: User = Depends(require_user)):
+    return registry.status()
+
+
+@api.get("/search")
+async def search(q: str, limit: int = 20, user: User = Depends(require_user)):
+    if not q.strip():
+        raise HTTPException(400, "falta la consulta")
+    return await registry.search_all(q.strip(), max(1, min(limit, 50)))
+
+
+@api.get("/{plugin_id}/resolve")
+async def resolve(plugin_id: str, provider: str, ref: str,
+                  user: User = Depends(require_user)):
+    """`ref` es opaco: lo produce el plugin en search y él mismo lo resuelve."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+    try:
+        return await registry.resolve(provider, ref)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@api.post("/{plugin_id}/enable")
+def enable(plugin_id: str, user: User = Depends(require_admin)):
+    try:
+        return registry.set_enabled(plugin_id, True)
+    except KeyError:
+        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+
+
+@api.post("/{plugin_id}/disable")
+def disable(plugin_id: str, user: User = Depends(require_admin)):
+    try:
+        return registry.set_enabled(plugin_id, False)
+    except KeyError:
+        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+
+
+class ConfigIn(BaseModel):
+    patch: dict
+
+
+@api.get("/{plugin_id}/config")
+def get_config(plugin_id: str, user: User = Depends(require_admin)):
+    if plugin_id not in registry.plugins:
+        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+    return registry.get_config(plugin_id)
+
+
+@api.put("/{plugin_id}/config")
+def put_config(plugin_id: str, payload: ConfigIn,
+               user: User = Depends(require_admin)):
+    if plugin_id not in registry.plugins:
+        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+    return registry.set_config(plugin_id, payload.patch)
+
+
+# ---- marketplace (catálogo remoto al estilo MA) ----------------------------
+
+
+@api.get("/marketplace")
+async def marketplace_get(refresh: bool = False,
+                          user: User = Depends(require_user)):
+    cat = await marketplace.catalog(force=refresh)
+    return {**cat, "config": marketplace.config()}
+
+
+class MarketplaceConfigIn(BaseModel):
+    enabled: bool | None = None
+    url: str | None = None
+
+
+@api.put("/marketplace")
+def marketplace_put(payload: MarketplaceConfigIn,
+                    user: User = Depends(require_admin)):
+    return marketplace.set_config(payload.model_dump(exclude_none=True))
+
+
+class DomainIn(BaseModel):
+    domain: str
+
+
+@api.post("/marketplace/install")
+async def marketplace_install(payload: DomainIn,
+                              user: User = Depends(require_admin)):
+    try:
+        return await marketplace.install(payload.domain)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except RuntimeError as e:  # el log de pip tal cual: es la respuesta útil
+        raise HTTPException(500, str(e))
+
+
+@api.post("/marketplace/uninstall")
+async def marketplace_uninstall(payload: DomainIn,
+                                user: User = Depends(require_admin)):
+    try:
+        return await marketplace.uninstall(payload.domain)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+
+
+@api.post("/marketplace/update")
+async def marketplace_update(payload: DomainIn,
+                             user: User = Depends(require_admin)):
+    try:
+        return await marketplace.update(payload.domain)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
