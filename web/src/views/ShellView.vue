@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import {
   Clapperboard, Compass, Cpu, Database, EllipsisVertical, Eye, EyeOff, Folder,
-  House, Info, Palette, Search, Server, Settings, SquarePen, TvMinimal, Users,
+  House, Info, Palette, Puzzle, Search, Server, Settings, SquarePen, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs,
@@ -47,6 +47,7 @@ const icons = {
   compass: Compass, search: Search, folder: Folder, clapperboard: Clapperboard,
   'tv-minimal': TvMinimal, database: Database, cpu: Cpu, house: House,
   settings: Settings, palette: Palette, users: Users, server: Server, info: Info,
+  puzzle: Puzzle,
 }
 
 async function refreshMe() {
@@ -102,6 +103,7 @@ const sections = [
   {
     label: 'nav.plugins',
     items: [
+      { to: '/plugins', icon: 'puzzle', title: 'nav.pluginsList' },
       { to: '/plugins/transcode', icon: 'cpu', title: 'nav.transcode' },
       { to: '/plugins/homeassistant', icon: 'house', title: 'nav.homeassistant' },
     ],

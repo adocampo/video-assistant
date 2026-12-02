@@ -27,10 +27,47 @@
     "shows": "Series",
     "libraries": "Librerías",
     "plugins": "Plugins",
+    "pluginsList": "Instalados",
     "transcode": "Transcodificación",
     "homeassistant": "Home Assistant",
     "system": "Sistema",
     "settings": "Ajustes"
+  },
+  "plugins": {
+    "title": "Plugins instalados",
+    "subtitle": "Funcionalidad extra instalada como paquetes pip (grupo de entry-points va.plugins). Un plugin roto no tumba Video Assistant: se lista aquí con su error.",
+    "empty": "No hay plugins instalados. Instala uno en el venv de VA y reinicia:",
+    "refresh": "Refrescar",
+    "providers": "Proveedores",
+    "enable": "Activar",
+    "retry": "Reintentar",
+    "disable": "Apagar",
+    "state": {
+      "ok": "Activo",
+      "degraded": "Degradado",
+      "failed": "Fallido",
+      "disabled": "Apagado"
+    },
+    "catalog": {
+      "title": "Catálogo de plugins",
+      "search": "Buscar en el catálogo",
+      "install": "Instalar",
+      "update": "Actualizar",
+      "uninstall": "Desinstalar",
+      "installed": "Instalado",
+      "empty": "El catálogo está vacío (o no responde).",
+      "disabled": "El catálogo está desactivado. Actívalo en la rueda de arriba.",
+      "error": "Catálogo inaccesible (se muestra la última copia en caché)",
+      "config": "Ajustos del catálogo",
+      "enabled": "Usar catálogo remoto",
+      "url": "URL del catálogo (catalog.json)",
+      "urlHint": "Por defecto, el repo oficial video-assistant-plugins. Puedes apuntar al de quien te dé la gana.",
+      "did": {
+        "install": "Plugin instalado y cargado en caliente",
+        "update": "Plugin actualizado",
+        "uninstall": "Plugin desinstalado"
+      }
+    }
   },
   "placeholders": {
     "players": {

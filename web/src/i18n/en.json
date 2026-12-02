@@ -27,10 +27,47 @@
     "shows": "TV Shows",
     "libraries": "Libraries",
     "plugins": "Plugins",
+    "pluginsList": "Installed",
     "transcode": "Transcoding",
     "homeassistant": "Home Assistant",
     "system": "System",
     "settings": "Settings"
+  },
+  "plugins": {
+    "title": "Installed plugins",
+    "subtitle": "Extra functionality installed as pip packages (va.plugins entry-point group). A broken plugin never takes Video Assistant down: it is listed here with its error.",
+    "empty": "No plugins installed. Install one into VA's venv and restart:",
+    "refresh": "Refresh",
+    "providers": "Providers",
+    "enable": "Enable",
+    "retry": "Retry",
+    "disable": "Disable",
+    "state": {
+      "ok": "Active",
+      "degraded": "Degraded",
+      "failed": "Failed",
+      "disabled": "Disabled"
+    },
+    "catalog": {
+      "title": "Plugin catalog",
+      "search": "Search the catalog",
+      "install": "Install",
+      "update": "Update",
+      "uninstall": "Uninstall",
+      "installed": "Installed",
+      "empty": "The catalog is empty (or unreachable).",
+      "disabled": "The catalog is off. Enable it from the gear above.",
+      "error": "Catalog unreachable (showing last cached copy)",
+      "config": "Catalog settings",
+      "enabled": "Use remote catalog",
+      "url": "Catalog URL (catalog.json)",
+      "urlHint": "Defaults to the official video-assistant-plugins repo. Point it wherever you trust.",
+      "did": {
+        "install": "Plugin installed and hot-loaded",
+        "update": "Plugin updated",
+        "uninstall": "Plugin uninstalled"
+      }
+    }
   },
   "placeholders": {
     "players": {
