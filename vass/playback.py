@@ -549,12 +549,21 @@ async def _play_media_on(entity: str, url: str, title: str) -> None:
     vídeo (el Panel lo tuvo un tiempo y el descubrimiento lo ascendió a
     techo5; el ascenso no se deshace solo)."""
     await _alive_check(entity, entity)
-    await ha.call_service(
-        ha.ha_url(), ha.ha_token(), "media_player", "play_media",
-        {"entity_id": entity,
-         "media_content_id": url,
-         "media_content_type": "video/mp4",
-         "metadata": {"title": title}})
+    body = {"entity_id": entity,
+            "media_content_id": url,
+            "media_content_type": "video/mp4",
+            "metadata": {"title": title}}
+    try:
+        await ha.call_service(ha.ha_url(), ha.ha_token(),
+                              "media_player", "play_media", body)
+    except ha.HAError as e:
+        # Music Assistant no traga MIMEs («video/mp4» → 500 «data invalid»):
+        # pide el tipo genérico «video», que entienden él y los DLNA genéricos
+        if "invalid" not in str(e).lower():
+            raise
+        body["media_content_type"] = "video"
+        await ha.call_service(ha.ha_url(), ha.ha_token(),
+                              "media_player", "play_media", body)
 
 
 async def _launch_on_ha(m: Player, url: str, title: str) -> None:
