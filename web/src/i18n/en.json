@@ -300,6 +300,7 @@
     "started": "Playing «{title}» on {player}",
     "subsPending": "Preparing subtitles — this playback will start without them; they'll be ready for the next one",
     "subsPreparing": "Preparing subtitles… {pct}%",
+    "sendingTo": "Sending to {player}…",
     "subsSkip": "Play without subtitles",
     "subsFailed": "Couldn't prepare the subtitles — playing without them",
     "subsPartial": "The cached subtitle track looks incomplete (credits-only?) — check the ⚠ track",

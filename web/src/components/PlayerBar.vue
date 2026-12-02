@@ -552,7 +552,7 @@ onUnmounted(() => {
               <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
               <!-- @end (no update): en proxy cada seek reinicia la sesión
                    de transcode, lanzarlo durante el arrastre sería una locura -->
-              <v-slider hide-details class="wp-seek" :min="0" :max="webPlayer.duration" :step="1"
+              <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
                         v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
               <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
             </template>
@@ -571,7 +571,7 @@ onUnmounted(() => {
                 <v-icon size="17">mdi-rewind</v-icon>
               </button>
               <!-- como en Web: solo al soltar; cada seek relanza el aparato -->
-              <v-slider hide-details class="wp-seek" :min="0" :max="extDur" :step="1"
+              <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="extDur" :step="1"
                         v-model="extSeekPos" @start="extDragging = true" @end="onExtSeekEnd" />
               <button class="wp-nudge" :title="t('play.seekFwd')" @click="extNudge(30)">
                 <v-icon size="17">mdi-fast-forward</v-icon>
@@ -644,7 +644,7 @@ onUnmounted(() => {
         <div class="wp-fs-ctrls" :class="{ 'fs-hidden': idle }">
           <div v-if="webPlayer.seekable" class="wp-fs-row">
             <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
-            <v-slider hide-details class="wp-seek" :min="0" :max="webPlayer.duration" :step="1"
+            <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
                       v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
             <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
           </div>
@@ -742,7 +742,7 @@ onUnmounted(() => {
           <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
             <v-icon size="20">mdi-rewind</v-icon>
           </button>
-          <v-slider hide-details class="wp-seek" :min="0" :max="extDur" :step="1"
+          <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="extDur" :step="1"
                     v-model="extSeekPos" @start="extDragging = true" @end="onExtSeekEnd" />
           <button class="wp-nudge" :title="t('play.seekFwd')" @click="extNudge(30)">
             <v-icon size="20">mdi-fast-forward</v-icon>

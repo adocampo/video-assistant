@@ -409,31 +409,38 @@ def shifted_ass(ass: Path, start: int) -> Path:
 
 def _ffmpeg_sub(url: str, tok: str, sindex: int, out: Path,
                 job: dict | None = None, dur_s: int = 0) -> int:
-    """Extrae la pista de subtítulo (copia cruda, sin recodificar). Lleva el
-    progreso a `job` vía -progress: leer las VS exige demuxear la peli entera
-    por la red del proveedor (varios minutos), y el usuario merece un %.
+    """Extrae la pista de subtítulo. Con pistas ASS la copia vuela; con SRT el
+    muxer de .ass la rechaza en cabecera (solo admite codec ass), así que si
+    el copy falla se reintenta convirtiendo a ASS: el rechazo de muxer es
+    inmediato, no se pierde el demux. Lleva el progreso a `job` vía -progress:
+    leer las VS exige demuxear la peli entera por la red del proveedor
+    (varios minutos), y el usuario merece un %.
     Ojo: out_time_ms de ffmpeg viene en microsegundos, no en ms."""
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-           "-headers", f"Authorization: Bearer {tok}\r\n",
-           "-i", url, "-map", f"0:s:{sindex}", "-c:s", "copy",
-           "-progress", "pipe:1", "-y", str(out)]
-    try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, text=True)
-    except OSError:
-        return 1
-    for line in p.stdout or []:
-        k, _, v = line.strip().partition("=")
-        if k == "out_time_ms" and job is not None and dur_s:
-            try:
-                job["pct"] = min(99, int(int(v) / 1e6) * 100 // dur_s)
-            except ValueError:
-                pass
-    try:
-        return p.wait(timeout=900)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        return 1
+    for codec in ("copy", "ass"):
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+               "-headers", f"Authorization: Bearer {tok}\r\n",
+               "-i", url, "-map", f"0:s:{sindex}", "-c:s", codec,
+               "-progress", "pipe:1", "-y", str(out)]
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return 1
+        for line in p.stdout or []:
+            k, _, v = line.strip().partition("=")
+            if k == "out_time_ms" and job is not None and dur_s:
+                try:
+                    job["pct"] = min(99, int(int(v) / 1e6) * 100 // dur_s)
+                except ValueError:
+                    pass
+        try:
+            rc = p.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return 1
+        if rc == 0:
+            return 0
+    return 1
 
 
 async def ensure_subs(db: Session, src: Source, url: str, cache_id: str,

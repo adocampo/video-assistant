@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
 import { langName } from '../lib/langs'
-import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume } from '../lib/watch'
+import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume, loadWatch } from '../lib/watch'
+import { startTask, updateTask, endTask } from '../lib/tasks'
 import { srcProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
 
@@ -94,6 +95,7 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   playMsg.value = ''
   subPrep.value = -1
   brokenPoster.value = false
+  loadWatch()      // el reanudar pregunta por el punto fresco, no el de cuando cargó la página
   try {
     const [m, s] = await Promise.all([
       api.get(`/api/meta/lookup?src=${f.srcId}&lang=${locale.value}`
@@ -132,17 +134,23 @@ async function prepareSubs() {
   if (pr.ready) return true
   subPrep.value = 0
   cancelPrep = false
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 2000))
-    if (cancelPrep) return false
-    let s
-    try {
-      s = await api.get(`/api/subs/status/${pr.job}`)
-    } catch { return true }   // si VASS reinició, adelante sin esperar más
-    subPrep.value = s.pct || 0
-    if (s.state === 'ready') return true
-    if (s.state === 'error') return false
-  }
+  // la barra global enseña el progreso aunque se cierre la ficha
+  const tid = `subs:file:${props.file.srcId}:${props.file.path}`
+  startTask(tid, t('play.subsPreparing', { pct: 0 }))
+  try {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000))
+      if (cancelPrep) return false
+      let s
+      try {
+        s = await api.get(`/api/subs/status/${pr.job}`)
+      } catch { return true }   // si VASS reinició, adelante sin esperar más
+      subPrep.value = s.pct || 0
+      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
+      if (s.state === 'ready') return true
+      if (s.state === 'error') return false
+    }
+  } finally { endTask(tid) }
 }
 
 // visionado: los ficheros sueltos también guardan su punto y su "visto"

@@ -8,7 +8,8 @@ import { crumbs } from '../lib/toolbar'
 import { refreshPlayers, playOn } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName } from '../lib/langs'
-import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
+import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs, loadWatch } from '../lib/watch'
+import { startTask, updateTask, endTask } from '../lib/tasks'
 import { libProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
 import PlayButton from './PlayButton.vue'
@@ -139,22 +140,29 @@ async function prepareSubs() {
   }
   subPrep.value = 0
   cancelPrep = false
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 2000))
-    if (cancelPrep) return false
-    let s
-    try {
-      s = await api.get(`/api/subs/status/${pr.job}`)
-    } catch { return true }   // si VASS reinició, adelante sin esperar más
-    subPrep.value = s.pct || 0
-    if (s.state === 'ready') {
-      // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
-      await loadCachedSubs(frame().libId, head().ratingKey)
-      if (partialSubs.value.has(String(subLang.value))) prepPartial = true
-      return true
+  // la barra global enseña el progreso aunque se cierre la ficha: el bucle
+  // sigue aquí y el vídeo se manda solo cuando los subs estén
+  const tid = `subs:${head().ratingKey}`
+  startTask(tid, t('play.subsPreparing', { pct: 0 }))
+  try {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000))
+      if (cancelPrep) return false
+      let s
+      try {
+        s = await api.get(`/api/subs/status/${pr.job}`)
+      } catch { return true }   // si VASS reinició, adelante sin esperar más
+      subPrep.value = s.pct || 0
+      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
+      if (s.state === 'ready') {
+        // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
+        await loadCachedSubs(frame().libId, head().ratingKey)
+        if (partialSubs.value.has(String(subLang.value))) prepPartial = true
+        return true
+      }
+      if (s.state === 'error') return false
     }
-    if (s.state === 'error') return false
-  }
+  } finally { endTask(tid) }
 }
 
 // --- VS de un VOD de Dispatcharr: hay que demuxear la pista desde el MKV
@@ -175,22 +183,27 @@ async function prepareDarrSubs() {
   if (r.state === 'ready') return true
   subPrep.value = 0
   cancelPrep = false
-  for (;;) {
-    await new Promise((res) => setTimeout(res, 2000))
-    if (cancelPrep) return false
-    let s
-    try {
-      s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
-    } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
-    subPrep.value = s.pct || 0
-    if (s.state === 'ready') {
-      // el ✓ de la pista aparece sin reabrir la ficha
-      const id = String(subs()[pos]?.id)
-      if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
-      return true
+  const tid = `subs:${it.ratingKey}`
+  startTask(tid, t('play.subsPreparing', { pct: 0 }))
+  try {
+    for (;;) {
+      await new Promise((res) => setTimeout(res, 2000))
+      if (cancelPrep) return false
+      let s
+      try {
+        s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
+      } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
+      subPrep.value = s.pct || 0
+      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
+      if (s.state === 'ready') {
+        // el ✓ de la pista aparece sin reabrir la ficha
+        const id = String(subs()[pos]?.id)
+        if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
+        return true
+      }
+      if (s.state === 'error') return false
     }
-    if (s.state === 'error') return false
-  }
+  } finally { endTask(tid) }
 }
 
 // con grupo en la barra, el botón principal reproduce directo al primario
@@ -319,6 +332,7 @@ async function openTarget() {
   subLang.value = ''
   partPath.value = ''
   subPrep.value = -1
+  loadWatch()      // el reanudar pregunta por el punto fresco, no el de cuando cargó la página
   loadSettings()   // el toggle PGS puede haber cambiado desde otra pantalla
   refreshPlayers()
   try {

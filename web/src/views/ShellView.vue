@@ -12,6 +12,7 @@ import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs,
          toolbarTitle, toolbarIcon as toolbarIconOverride } from '../lib/toolbar'
 import { startNowPolling } from '../lib/players'
 import { loadWatch, loadPrefs } from '../lib/watch'
+import { currentTask, startTask, endTask } from '../lib/tasks'
 import { loadSettings } from '../lib/settings'
 import { loadLibraries, libraryOf } from '../lib/libraries'
 import PlayerBar from '../components/PlayerBar.vue'
@@ -26,7 +27,6 @@ const router = useRouter()
 const me = ref(null)
 const menu = ref(false)
 const rail = ref(false)
-const busy = ref(false)
 // en móvil el drawer pasa a overlay (temporal) y aparece la barra inferior
 const drawer = ref(false)
 watch(smAndDown, (m) => { if (!m) drawer.value = false })
@@ -70,7 +70,10 @@ onMounted(async () => {
   window.addEventListener('vass:toast', onVaToast)
   // refresco largo (Plex re-escaneando): spinner en la sidebar desde
   // cualquier página, no solo donde se disparó
-  window.addEventListener('vass:busy', (e) => { busy.value = !!e.detail?.on })
+  window.addEventListener('vass:busy', (e) => {
+    if (e.detail?.on) startTask('refresh', t('shell.refreshing'))
+    else endTask('refresh')
+  })
 })
 onUnmounted(() => window.removeEventListener('vass:me', refreshMe))
 
@@ -311,13 +314,13 @@ function applyRename() {
               {{ t('common.save') }}
             </v-btn>
           </div>
-          <div v-if="busy" class="d-flex align-center bg-primary text-white"
+          <div v-if="currentTask" class="d-flex align-center bg-primary text-white"
                :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'"
                style="gap: 8px; height: 32px; margin: 4px 10px; border-radius: 8px">
             <v-progress-circular indeterminate :size="14" :width="2.5" color="white" />
             <span v-if="!rail || smAndDown" class="text-caption text-truncate"
                   style="color: #fff">
-              {{ t('shell.refreshing') }}
+              {{ currentTask.label }}
             </span>
           </div>
           <div v-if="!smAndDown" class="d-flex" :class="rail ? 'justify-center' : 'justify-end pr-3'">

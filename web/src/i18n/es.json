@@ -300,6 +300,7 @@
     "started": "Reproduciendo «{title}» en {player}",
     "subsPending": "Preparando los subtítulos — esta reproducción irá sin ellos; la próxima ya estarán listos",
     "subsPreparing": "Preparando los subtítulos… {pct}%",
+    "sendingTo": "Enviando a {player}…",
     "subsSkip": "Reproducir sin subtítulos",
     "subsFailed": "No se pudieron preparar los subtítulos — reproduciendo sin ellos",
     "subsPartial": "La pista de subtítulos en caché parece incompleta (¿solo créditos?) — revisa la pista ⚠",
