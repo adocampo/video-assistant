@@ -1,0 +1,306 @@
+"""El contrato del sistema de plugins: un plugin roto añade cero disfunción."""
+import asyncio
+
+import pytest
+from fastapi import APIRouter
+
+from va import plugins as P
+
+
+class GoodProvider:
+    id = "good"
+    title = "Bueno"
+
+    def __init__(self):
+        self.calls = 0
+
+    async def search(self, query, limit):
+        self.calls += 1
+        return [{"ref": f"{query}-1", "title": f"Resultado de {query}"}]
+
+    async def resolve(self, ref):
+        return {"url": f"mpv:{ref}"}
+
+
+class ExplodingProvider:
+    id = "boom"
+    title = "Roto"
+
+    def __init__(self):
+        self.calls = 0
+
+    async def search(self, query, limit):
+        self.calls += 1
+        raise RuntimeError("el plugin revienta")
+
+    async def resolve(self, ref):
+        raise RuntimeError("no existe")
+
+
+class HangingProvider:
+    id = "hang"
+    title = "Colgado"
+
+    async def search(self, query, limit):
+        await asyncio.sleep(3600)
+
+    async def resolve(self, ref):
+        await asyncio.sleep(3600)
+
+
+def make_registry(monkeypatch, **plugins):
+    """Registry con plugins inyectados a mano (sin entry-points)."""
+    monkeypatch.setattr(P, "COOLDOWN", 0.05)
+    reg = P.Registry()
+    reg._app = None  # aquí no registramos routers
+    for pid in plugins:
+        reg.plugins[pid] = P.PluginInfo(id=pid)
+    return reg
+
+
+def register_provider(reg, pid, provider, timeout=1.0):
+    reg.add_provider(pid, provider, timeout)
+
+
+# ---- carga: un plugin roto no impide arrancar ---------------------------
+
+def test_import_fail_isolated(monkeypatch):
+    reg = P.Registry()
+
+    def broken():
+        raise ImportError("falta una dep del plugin")
+
+    def fine():
+        import types
+        m = types.ModuleType("fine")
+        m.register = lambda api: None
+        return m
+
+    monkeypatch.setattr(reg, "_discover",
+                        lambda: [("broken", broken, ""), ("fine", fine, "")])
+    asyncio.run(reg.load(app=None))
+    assert reg.plugins["broken"].state is P.State.FAILED
+    assert reg.plugins["fine"].state is P.State.OK
+    assert "falta una dep" in reg.plugins["broken"].error
+
+
+def test_register_fail_isolated(monkeypatch):
+    reg = P.Registry()
+
+    def bad():
+        import types
+        m = types.ModuleType("bad")
+
+        def register(api):
+            raise ValueError("config inválida en register")
+        m.register = register
+        return m
+
+    monkeypatch.setattr(reg, "_discover", lambda: [("bad", bad, "")])
+    asyncio.run(reg.load(app=None))
+    assert reg.plugins["bad"].state is P.State.FAILED
+    assert "config inválida" in reg.plugins["bad"].error
+
+
+# ---- fan-out: el que revienta aporta 0 resultados, no un 500 -------------
+
+async def test_search_fanout_survives_explode(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    good, boom = GoodProvider(), ExplodingProvider()
+    register_provider(reg, "p1", good)
+    register_provider(reg, "p2", boom)
+    results = await reg.search_all("dune")
+    by = {r["provider"]: r for r in results}
+    assert by["good"]["items"], "el bueno tiene que aportar resultados"
+    assert by["boom"]["items"] == [] and "error" in by["boom"]
+
+
+async def test_search_timeout_isolated(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    good, hang = GoodProvider(), HangingProvider()
+    register_provider(reg, "p1", good)
+    register_provider(reg, "p2", hang, timeout=0.05)
+    results = await reg.search_all("dune", limit=5)
+    by = {r["provider"]: r for r in results}
+    assert by["good"]["items"]
+    assert by["hang"]["items"] == [] and "error" in by["hang"]
+
+
+# ---- circuit breaker ------------------------------------------------------
+
+async def test_circuit_breaker_trips_and_skips(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    boom = ExplodingProvider()
+    register_provider(reg, "p1", boom)
+    monkeypatch.setattr(P, "FAIL_THRESHOLD", 3)
+    for _ in range(3):
+        await reg.search_all("x")
+    info = reg.plugins["p1"]
+    assert info.state is P.State.FAILED
+    calls_at_trip = boom.calls
+    # dentro del cooldown ni se le llama
+    await reg.search_all("x")
+    assert boom.calls == calls_at_trip
+
+
+async def test_half_open_recovers(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    monkeypatch.setattr(P, "FAIL_THRESHOLD", 2)
+    boom = ExplodingProvider()
+    register_provider(reg, "p1", boom)
+    for _ in range(2):
+        await reg.search_all("x")
+    assert reg.plugins["p1"].state is P.State.FAILED
+    # tras el cooldown (0.05 s), un search que va bien lo devuelve al servicio
+    await asyncio.sleep(0.06)
+    reg.plugins["p1"].reg.providers.pop("boom")
+    good = GoodProvider()
+    register_provider(reg, "p1", good)
+    results = await reg.search_all("x")
+    assert results[0]["items"]
+    assert reg.plugins["p1"].state is P.State.OK
+
+
+async def test_half_open_failed_sends_back_to_jail(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    monkeypatch.setattr(P, "FAIL_THRESHOLD", 2)
+    register_provider(reg, "p1", ExplodingProvider())
+    for _ in range(2):
+        await reg.search_all("x")
+    await asyncio.sleep(0.06)
+    await reg.search_all("x")  # intento half-open: vuelve a fallar
+    assert reg.plugins["p1"].state is P.State.FAILED
+
+
+# ---- ciclo de vida ----------------------------------------------------------
+
+async def test_startup_hook_failure_degrades_only(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+
+    async def bad_hook():
+        raise RuntimeError("el background no arranca")
+
+    reg.add_hook("p1", "startup", bad_hook)
+    await reg.startup()  # no debe propagar
+    assert reg.plugins["p1"].state is P.State.DEGRADED
+
+
+async def test_sync_and_async_hooks_run(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    seen = []
+    reg.add_hook("p1", "startup", lambda: seen.append("sync"))
+
+    async def ahook():
+        seen.append("async")
+    reg.add_hook("p1", "startup", ahook)
+    reg.add_hook("p1", "shutdown", lambda: seen.append("bye"))
+    await reg.startup()
+    await reg.shutdown()
+    assert seen == ["sync", "async", "bye"]
+
+
+# ---- control manual y duplicados -------------------------------------------
+
+async def test_disable_skips_calls(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    good = GoodProvider()
+    register_provider(reg, "p1", good)
+    reg.set_enabled("p1", False)
+    results = await reg.search_all("x")
+    assert results[0]["items"] == [] and good.calls == 0
+    reg.set_enabled("p1", True)
+    results = await reg.search_all("x")
+    assert results[0]["items"] and good.calls == 1
+
+
+def test_duplicate_provider_rejected(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    reg.add_provider("p1", GoodProvider(), 1.0)
+    with pytest.raises(ValueError):
+        reg.add_provider("p2", GoodProvider(), 1.0)
+
+
+async def test_resolve_unknown_provider(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    with pytest.raises(LookupError):
+        await reg.resolve("no-existe", "ref")
+    # proveedor que existe pero revienta: la guarda lo convierte en LookupError
+    register_provider(reg, "p1", ExplodingProvider())
+    with pytest.raises(LookupError):
+        await reg.resolve("boom", "ref")
+
+
+async def test_resolve_goes_through_guard(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    register_provider(reg, "p1", GoodProvider())
+    r = await reg.resolve("good", "abc")
+    assert r["url"] == "mpv:abc"
+
+
+# ---- manifest al estilo Music Assistant ------------------------------------
+
+def test_manifest_read_from_package(tmp_path, monkeypatch):
+    pkg = tmp_path / "mip"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("def register(api): pass\n")
+    (pkg / "manifest.json").write_text(
+        '{"domain": "mip", "name": "Mi Plugin", "version": "9.9.9",'
+        ' "description": "d", "provides": ["search"], "stage": "beta"}')
+    assert P._read_manifest(
+        type("M", (), {"__file__": str(pkg / "__init__.py")})()).get("name") \
+        == "Mi Plugin"
+
+
+def test_manifest_bad_json_ignored(tmp_path):
+    pkg = tmp_path / "mip2"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "manifest.json").write_text("{no es json")
+    m = P._read_manifest(
+        type("M", (), {"__file__": str(pkg / "__init__.py")})())
+    assert m == {}
+
+
+def test_manifest_version_wins(monkeypatch):
+    import types
+    reg = P.Registry()
+    m = types.ModuleType("con_manifest")
+    m.__version__ = "0.0.1"
+    m.__file__ = "/nonexistent/con_manifest/__init__.py"
+    m.register = lambda api: None
+    monkeypatch.setattr(P, "_read_manifest",
+                        lambda mod: {"version": "1.2.3", "name": "N"})
+    monkeypatch.setattr(reg, "_discover",
+                        lambda: [("cm", lambda: m, "")])
+    asyncio.run(reg.load(app=None))
+    assert reg.plugins["cm"].version == "1.2.3"
+    assert reg.plugins["cm"].public()["name"] == "N"
+
+
+# ---- routers de plugin antes del catch-all de la SPA ------------------------
+
+def test_plugin_router_lands_before_spa_catchall():
+    """El catch-all de la SPA no debe comerse las rutas del plugin."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        return "spa"
+
+    app.state.plugin_slot = len(app.router.routes) - 1  # antes del catch-all
+    reg = P.Registry()
+    reg._app = app
+    reg.plugins["p1"] = P.PluginInfo(id="p1")
+    inner = APIRouter(prefix="/api/x-demo")
+
+    @inner.get("/ping")
+    def ping():
+        return {"pong": True}
+
+    reg.add_router("p1", inner)
+    client = TestClient(app)
+    assert client.get("/api/x-demo/ping").json() == {"pong": True}
+    assert client.get("/cualquier-pagina-spa").json() == "spa"

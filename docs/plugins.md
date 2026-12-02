@@ -1,0 +1,172 @@
+# Sistema de plugins
+
+Un plugin es un paquete Python (o un fichero `.py` suelto) que añade
+funcionalidad a Video Assistant **sin que el core tenga constancia de su
+existencia hasta que arranca**. La regla que lo gobierna todo:
+
+> Un plugin roto añade cero funcionalidad, pero también cero disfunción.
+
+El core jamás llama al código de un plugin a pelo: cada llamada pasa por el
+dispatcher de `va/plugins.py`, que pone try/except, timeout y circuit breaker.
+Si un plugin revienta, se le ve en `/api/health` (`plugins_broken`) y en
+`/api/plugins`, y el resto del sistema ni se entera.
+
+## Anatomía de un plugin
+
+El plugin expone `register(api)`, donde `api` es su única superficie hacia el
+core:
+
+| Método | Para qué |
+|---|---|
+| `api.add_provider(proveedor, timeout=15)` | contenido buscable/reproducible |
+| `api.add_router(router)` | endpoints FastAPI propios (relays, login, estado) |
+| `api.on_startup(fn)` / `api.on_shutdown(fn)` | tareas de fondo (sync, healthchecks) |
+| `api.config()` / `api.set_config(patch)` | configuración persistente del plugin (KV propio) |
+
+`register` puede ser sync o async. Los hooks también. Todo con timeout:
+30 s en carga/arranque/paro, 15 s por llamada a proveedor (configurable por
+registro).
+
+### El proveedor (lo que será YouTube)
+
+```python
+class Provider:
+    id: str      # único en todo VA, p. ej. "youtube"
+    title: str   # nombre para la UI
+
+    async def search(self, query: str, limit: int) -> list[dict]: ...
+    async def resolve(self, ref: str) -> dict: ...
+```
+
+* Cada item es un dict con al menos `{"ref": str, "title": str}`; `poster` y
+  lo que al plugin le dé la gana se pasa tal cual a la UI.
+* `ref` es **opaco para el core**: lo produce el plugin en `search` y solo el
+  plugin lo interpreta en `resolve`.
+* `resolve` devuelve `{"url": str, "headers": {...}?}` — lo que un reproductor
+  necesita para tragar.
+
+### Ejemplo mínimo (drop-in)
+
+`examples/va_hola.py`, copiable tal cual a `<VA_DATA_DIR>/plugins/`:
+
+```python
+class HolaProvider:
+    id = "hola"
+    title = "Saludos"
+
+    async def search(self, query, limit):
+        return [{"ref": f"hola:{query}", "title": f"Hola, {query}!"}]
+
+    async def resolve(self, ref):
+        return {"url": f"say:{ref.split(':', 1)[1]}"}
+
+def register(api):
+    api.add_provider(HolaProvider())
+```
+
+## Descubrimiento
+
+Dos vías, en este orden (un entry-point gana a un .py del mismo id):
+
+1. **Entry-points**: grupo `va.plugins` en el `pyproject.toml` del paquete:
+
+   ```toml
+   [project.entry-points."va.plugins"]
+   va-youtube = "va_youtube"
+   ```
+
+   Así se instalará `va-streaming` (roadmap) y cualquier plugin de terceros:
+   `pip install va-youtube` dentro del venv de VA y reinicio.
+
+2. **Drop-in**: ficheros `*.py` en `<VA_DATA_DIR>/plugins/` — útil para
+   desarrollo y para plugins de un fichero. Se cargan con
+   `importlib.util.spec_from_file_location`.
+
+## Aislamiento de fallos (lo que garantiza el core)
+
+| Qué pasa | Qué hace el core |
+|---|---|
+| El plugin no importa (falta una dep, syntax error) | estado `failed`, log con la traza, arranque normal |
+| `register()` revienta | idem; lo registrado a medias se descarta |
+| Un hook de arranque falla | estado `degraded`; el plugin sigue sirviendo |
+| `search`/`resolve` revientan o se cuelgan | esa llamada devuelve vacío/404; el fallo se cuenta |
+| 5 fallos consecutivos | **circuit breaker**: pasa a `failed` y ni se le llama |
+| 60 s después | un intento *half-open*: si va bien, `ok`; si no, otra vez `failed` |
+| El usuario lo apaga desde la UI | `disabled` hasta que lo reactive (admin) |
+
+La búsqueda (`GET /api/plugins/search?q=`) es **fan-out**: se lanza contra
+todos los proveedores en paralelo; los caídos aportan `{"items": [],
+"error": ...}` y los sanos sus resultados. Un proveedor Lento no retrasa a
+los demás más que en el gather, y uno Colgado muere por su timeout.
+
+## El manifest (al estilo Music Assistant)
+
+Un plugin empaquetado puede llevar `manifest.json` **dentro del paquete** (los
+drop-in de un fichero usan `<stem>.manifest.json` a su lado). El core lo lee
+para la UI; si es inválido se ignora con un aviso, nunca tumba al plugin:
+
+```json
+{
+  "domain": "va_hello",
+  "name": "Hola Mundo",
+  "description": "Convierte cualquier búsqueda en saludos.",
+  "version": "0.1.0",
+  "provides": ["search"],
+  "stage": "experimental",
+  "documentation": "https://…/docs/plugins.md"
+}
+```
+
+`domain` debe coincidir con el id del entry-point (si no, se avisa). La
+`version` del manifest manda sobre `__version__`. Todo ello sale por
+`GET /api/plugins` (name, description, provides, stage, documentation).
+
+## Instalar un plugin de terceros
+
+Dos caminos, ambos con reinicio cero para el core:
+
+**Desde la UI (recomendado)** — Ajustes del panel Plugins: VA descarga el
+catálogo (`catalog.json` de un repo al estilo del community catalog de Music
+Assistant), lista lo disponible y al pulsar «Instalar» hace `pip install` en
+su venv y **carga el plugin en caliente**. El catálogo por defecto es
+[adocampo/video-assistant-plugins](https://github.com/adocampo/video-assistant-plugins);
+la URL es configurable para apuntar al de quien te dé la gana. Endpoints:
+`GET/PUT /api/plugins/marketplace`, `POST .../install|update|uninstall`
+(admin). El código del ejemplo `va-hello` vive allí.
+
+**A mano** — como cualquier paquete pip en el venv de VA:
+
+```bash
+pip install va-hello                              # de PyPI
+pip install git+https://github.com/x/va-hello.git # de una fuente
+```
+
+Reinicio de VA y `GET /api/plugins` lo lista con su estado. Para quitarlo,
+`pip uninstall` y reinicio.
+
+## Endpoints
+
+| Método | Ruta | Quién |
+|---|---|---|
+| GET | `/api/plugins` | usuario: estado de todos los plugins |
+| GET | `/api/plugins/search?q=` | usuario: fan-out de búsqueda |
+| GET | `/api/plugins/{id}/resolve?provider=&ref=` | usuario: resolver un `ref` |
+| POST | `/api/plugins/{id}/enable` / `disable` | admin: interruptor manual |
+| GET/PUT | `/api/plugins/{id}/config` | admin: config persistente del plugin |
+
+## Lo que un plugin NO puede hacer
+
+* Tocar internals del core: solo conoce el objeto `api` escopado a su id.
+* Robar el id de otro plugin (los entry-points y ficheros se descargan antes
+  de llamar a `register`; un `register` que lanza deja al plugin en `failed`).
+* Registrar un `Provider.id` duplicado: se rechaza en el registro.
+* Colgar el event loop con código síncrono largo: para eso están los hooks de
+  arranque (con timeout) y los routers propios; el contrato de proveedor es
+  100 % async.
+
+## Límites conocidos (v1)
+
+* In-process: un plugin con un segfault (C) tumbaría el proceso. Para lo
+  realmente frágil (Chromium del roadmap) el diseño ya prevé sidecar HTTP.
+* `add_router` solo funciona durante `register()` (antes de servir).
+* El config del plugin no tiene validación: cada plugin valida el suyo.
