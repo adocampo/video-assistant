@@ -120,7 +120,9 @@ def _genres(s: str) -> list[str]:
 # rellena el catálogo entero para que las rejillas salgan guapas desde el
 # primer día.
 
-META = "darr:meta:"
+# v2: el reparto ahora incluye foto TMDB; las fichas viejas (sin fotos) se
+# re-buscan perezosamente al visitar cada ítem
+META = "darr:meta:v2:"
 
 
 def meta_get(db: Session, uuid: str) -> dict | None:

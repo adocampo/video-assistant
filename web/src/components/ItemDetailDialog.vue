@@ -9,7 +9,7 @@ import { refreshPlayers, playOn } from '../lib/players'
 import { gsettings, loadSettings } from '../lib/settings'
 import { langName } from '../lib/langs'
 import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs, loadWatch } from '../lib/watch'
-import { startTask, updateTask, endTask } from '../lib/tasks'
+import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, sharedRun } from '../lib/tasks'
 import { libProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
 import PlayButton from './PlayButton.vue'
@@ -92,6 +92,22 @@ const audioItems = () => {
 const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
 let cancelPrep = false
 
+// progreso mostrado: el de esta instancia del diálogo o, si la preparación la
+// está corriendo una ficha anterior (el usuario cambió de sección y volvió),
+// el de la tarea global viva — la barra y el botón de cancelar reaparecen
+const subsTid = computed(() => {
+  try { return `subs:${head().ratingKey}` } catch { return '' }
+})
+const prepPct = computed(() => {
+  const tk = taskOf(subsTid.value)
+  if (tk) return tk.pct ?? 0
+  return subPrep.value
+})
+function cancelSubPrep() {
+  cancelPrep = true
+  cancelTask(subsTid.value)
+}
+
 // pistas de subtítulo ya extraídas a la caché (precalentado o reproducción):
 // la ficha lo muestra como "listos" y el selector marca las disponibles;
 // "partial" = cacheada pero con pocos cues (créditos/forzada): no da servicio
@@ -131,38 +147,40 @@ async function reprocessSubs() {
 let prepPartial = false
 async function prepareSubs() {
   prepPartial = false
-  const pr = await api.post('/api/subs/prepare', {
-    lib_id: frame().libId, rating_key: head().ratingKey, subs: subLang.value,
-  })
-  if (pr.ready) {
-    prepPartial = !!pr.partial
-    return true
-  }
-  subPrep.value = 0
-  cancelPrep = false
-  // la barra global enseña el progreso aunque se cierre la ficha: el bucle
-  // sigue aquí y el vídeo se manda solo cuando los subs estén
   const tid = `subs:${head().ratingKey}`
-  startTask(tid, t('play.subsPreparing', { pct: 0 }))
-  try {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 2000))
-      if (cancelPrep) return false
-      let s
-      try {
-        s = await api.get(`/api/subs/status/${pr.job}`)
-      } catch { return true }   // si VASS reinició, adelante sin esperar más
-      subPrep.value = s.pct || 0
-      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
-      if (s.state === 'ready') {
-        // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
-        await loadCachedSubs(frame().libId, head().ratingKey)
-        if (partialSubs.value.has(String(subLang.value))) prepPartial = true
-        return true
-      }
-      if (s.state === 'error') return false
+  return sharedRun(tid, async () => {
+    const pr = await api.post('/api/subs/prepare', {
+      lib_id: frame().libId, rating_key: head().ratingKey, subs: subLang.value,
+    })
+    if (pr.ready) {
+      prepPartial = !!pr.partial
+      return true
     }
-  } finally { endTask(tid) }
+    subPrep.value = 0
+    cancelPrep = false
+    // la barra global enseña el progreso aunque se cierre la ficha: el bucle
+    // sigue aquí (vivo en este cierre) y el vídeo se manda solo cuando estén
+    startTask(tid, t('play.subsPreparingOf', { title: head().title, pct: 0 }))
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000))
+        if (cancelPrep || isCancelled(tid)) return false
+        let s
+        try {
+          s = await api.get(`/api/subs/status/${pr.job}`)
+        } catch { return true }   // si VASS reinició, adelante sin esperar más
+        subPrep.value = s.pct || 0
+        updateTask(tid, { label: t('play.subsPreparingOf', { title: head().title, pct: s.pct || 0 }) })
+        if (s.state === 'ready') {
+          // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
+          await loadCachedSubs(frame().libId, head().ratingKey)
+          if (partialSubs.value.has(String(subLang.value))) prepPartial = true
+          return true
+        }
+        if (s.state === 'error') return false
+      }
+    } finally { endTask(tid) }
+  })
 }
 
 // --- VS de un VOD de Dispatcharr: hay que demuxear la pista desde el MKV
@@ -177,33 +195,35 @@ async function prepareDarrSubs() {
   const it = head()
   const pos = darrSubPos()
   if (pos < 0) return false
-  const dur = Math.round((it.duration || 0) / 1000)
-  const r = await api.post(`/api/darrvod/${it._darr.src}/subs/${it._darr.ctype}`
-    + `/${it._darr.uuid}/${pos}?dur=${dur}`)
-  if (r.state === 'ready') return true
-  subPrep.value = 0
-  cancelPrep = false
   const tid = `subs:${it.ratingKey}`
-  startTask(tid, t('play.subsPreparing', { pct: 0 }))
-  try {
-    for (;;) {
-      await new Promise((res) => setTimeout(res, 2000))
-      if (cancelPrep) return false
-      let s
-      try {
-        s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
-      } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
-      subPrep.value = s.pct || 0
-      updateTask(tid, { label: t('play.subsPreparing', { pct: s.pct || 0 }) })
-      if (s.state === 'ready') {
-        // el ✓ de la pista aparece sin reabrir la ficha
-        const id = String(subs()[pos]?.id)
-        if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
-        return true
+  return sharedRun(tid, async () => {
+    const dur = Math.round((it.duration || 0) / 1000)
+    const r = await api.post(`/api/darrvod/${it._darr.src}/subs/${it._darr.ctype}`
+      + `/${it._darr.uuid}/${pos}?dur=${dur}`)
+    if (r.state === 'ready') return true
+    subPrep.value = 0
+    cancelPrep = false
+    startTask(tid, t('play.subsPreparingOf', { title: it.title, pct: 0 }))
+    try {
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 2000))
+        if (cancelPrep || isCancelled(tid)) return false
+        let s
+        try {
+          s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
+        } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
+        subPrep.value = s.pct || 0
+        updateTask(tid, { label: t('play.subsPreparingOf', { title: it.title, pct: s.pct || 0 }) })
+        if (s.state === 'ready') {
+          // el ✓ de la pista aparece sin reabrir la ficha
+          const id = String(subs()[pos]?.id)
+          if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
+          return true
+        }
+        if (s.state === 'error') return false
       }
-      if (s.state === 'error') return false
-    }
-  } finally { endTask(tid) }
+    } finally { endTask(tid) }
+  })
 }
 
 // con grupo en la barra, el botón principal reproduce directo al primario
@@ -305,6 +325,11 @@ async function playOnPlayer(p, start = null) {
     }))
   } catch (e) {
     playMsg.value = e.message || String(e)
+    // la ficha puede ya no estar abierta (el usuario cambió de sección mientras
+    // se preparaban los subs): el fallo tiene que verse igualmente
+    window.dispatchEvent(new CustomEvent('vass:toast', {
+      detail: t('play.sendFailed', { error: e.message || String(e) }),
+    }))
   } finally {
     playing.value = false
     subPrep.value = -1
@@ -839,14 +864,14 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
               <v-icon size="14">mdi-information-outline</v-icon>
               <span>{{ t('play.subPgsNote') }}</span>
             </div>
-            <div v-if="subPrep >= 0" class="mt-2">
+            <div v-if="prepPct >= 0" class="mt-2">
               <div class="text-caption text-medium-emphasis">
-                {{ t('play.subsPreparing', { pct: subPrep }) }}
+                {{ t('play.subsPreparing', { pct: prepPct }) }}
               </div>
-              <v-progress-linear :model-value="subPrep" height="6" rounded
+              <v-progress-linear :model-value="prepPct" height="6" rounded
                                  color="primary" class="mt-1" />
               <v-btn size="x-small" variant="text" class="mt-1"
-                     @click="cancelPrep = true">{{ t('play.subsSkip') }}</v-btn>
+                     @click="cancelSubPrep">{{ t('play.subsSkip') }}</v-btn>
             </div>
             <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
           </template>
