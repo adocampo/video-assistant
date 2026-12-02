@@ -4,7 +4,7 @@ import asyncio
 import pytest
 from fastapi import APIRouter
 
-from va import plugins as P
+from vass import plugins as P
 
 
 class GoodProvider:

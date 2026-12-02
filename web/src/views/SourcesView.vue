@@ -161,8 +161,8 @@ async function delAccount() {
     <!-- Cuentas Plex -->
     <v-row>
       <v-col cols="12" lg="6">
-        <v-card class="va-card" variant="flat">
-          <v-card-title class="va-card-title">{{ t('sources.accounts') }}</v-card-title>
+        <v-card class="vass-card" variant="flat">
+          <v-card-title class="vass-card-title">{{ t('sources.accounts') }}</v-card-title>
           <v-card-subtitle>{{ t('sources.accountsDesc') }}</v-card-subtitle>
           <v-card-text>
             <div v-if="!accounts.length" class="text-body-2 text-medium-emphasis mb-4">
@@ -194,8 +194,8 @@ async function delAccount() {
 
       <!-- Librerías -->
       <v-col cols="12" lg="6">
-        <v-card class="va-card" variant="flat">
-          <v-card-title class="va-card-title">{{ t('sources.libraries') }}</v-card-title>
+        <v-card class="vass-card" variant="flat">
+          <v-card-title class="vass-card-title">{{ t('sources.libraries') }}</v-card-title>
           <v-card-subtitle>{{ t('sources.librariesDesc') }}</v-card-subtitle>
           <v-progress-linear v-if="loadingLive" indeterminate color="primary" />
           <v-card-text>

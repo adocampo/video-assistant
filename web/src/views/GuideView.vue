@@ -1,7 +1,7 @@
 <script setup>
 // Parrilla EPG: canales × tiempo. Ventana de 6 h desplazable por horas,
 // buscador «¿cuándo dan X?» y línea roja del momento actual. Los datos
-// salen de la BD de VA (endpoint /guide), no de Dispatcharr en vivo.
+// salen de la BD de VASS (endpoint /guide), no de Dispatcharr en vivo.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

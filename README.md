@@ -30,7 +30,7 @@ whatever it can decode natively, remuxed when only the audio is in the way.
 
 ## Sources
 
-What VA can serve today:
+What VASS can serve today:
 
 | Source | Content | Notes |
 |---|---|---|
@@ -44,15 +44,15 @@ something can be done; YouTube/Twitch would be a maintenance race.
 
 ## Players
 
-A player is a screen VA can launch on, with a **profile** describing what it
+A player is a screen VASS can launch on, with a **profile** describing what it
 digests (direct-play codecs/containers, max height for the transcode):
 
 - **TECHO5** ([techo5](https://github.com/adocampo/techo5) firmware on Echo
-  Shows): discovered automatically from Home Assistant — VA reads HA for
+  Shows): discovered automatically from Home Assistant — VASS reads HA for
   devices exposing `esphome.<slug>_play_video` + state sensors and creates
   the player itself. Renames in HA propagate; new devices appear within ~2
   minutes, no restart.
-- **Web**: VA's own SPA player (any browser).
+- **Web**: VASS's own SPA player (any browser).
 - **Generic**: any HA `media_player` (DLNA, Android boxes…) — play via
   `media_player.play_media`, everything through the proxy.
 - **Groups**: several players played at once (multi-room video).
@@ -68,21 +68,21 @@ live TV, seek, continue-watching and the touch picker).
 
 ```bash
 git clone https://github.com/adocampo/video-assistant && cd video-assistant
-# edit docker-compose.yml: port, volumes (your media paths, VA_DATA_DIR), env
+# edit docker-compose.yml: port, volumes (your media paths, VASS_DATA_DIR), env
 docker compose up -d --build
 ```
 
 The image bundles the SPA, the FastAPI server and ffmpeg. GPU is optional:
-with an NVIDIA card VA uses NVENC/NVDEC; without one it falls back to CPU
+with an NVIDIA card VASS uses NVENC/NVDEC; without one it falls back to CPU
 (capped to 720p to keep real time).
 
 ### From source
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e .
-(cd web && npm install && npm run build)          # SPA → va/static
-VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
-  .venv/bin/python -m uvicorn va.server:app --host 0.0.0.0 --port 8099
+(cd web && npm install && npm run build)          # SPA → vass/static
+VASS_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
+  .venv/bin/python -m uvicorn vass.server:app --host 0.0.0.0 --port 8099
 # → http://localhost:8099  (first run: create the admin)
 ```
 
@@ -90,9 +90,9 @@ VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
 
 | Variable | What |
 |---|---|
-| `VA_DATA_DIR` | where the SQLite DB lives |
-| `VA_PUBLIC_URL` | base URL the **devices** use to reach VA (streams, picker). Only needed when it differs from the host you browse with |
-| `VA_HA_URL` + `VA_HA_TOKEN` | Home Assistant URL + a long-lived access token: enables HA login, player discovery and launching |
+| `VASS_DATA_DIR` | where the SQLite DB lives |
+| `VASS_PUBLIC_URL` | base URL the **devices** use to reach VASS (streams, picker). Only needed when it differs from the host you browse with |
+| `VASS_HA_URL` + `VASS_HA_TOKEN` | Home Assistant URL + a long-lived access token: enables HA login, player discovery and launching |
 | `SUBCACHE` | subtitle extraction cache directory |
 
 ### First steps
@@ -146,7 +146,7 @@ VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
   </tr>
   <tr>
     <td><sub><em>Play on</em>: any player, from any screen</sub></td>
-    <td><sub>VA's own web player</sub></td>
+    <td><sub>VASS's own web player</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/players.webp" alt="Players" width="480"></td>
@@ -178,7 +178,7 @@ VA_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
 
 ```
 video-assistant/
-├── va/                  ← FastAPI server
+├── vass/                  ← FastAPI server
 │   ├── routers/         ← /api: auth, sources, libraries, playback, watch, epg…
 │   ├── transcode/       ← the proxy (core + router), NVENC/CPU
 │   ├── playback.py      ← resolve (direct vs proxy) + launch on the player
@@ -186,7 +186,7 @@ video-assistant/
 │   ├── hadiscover.py    ← auto-discovery of HA screens
 │   ├── fslib.py         ← file libraries (shows parsed from folders)
 │   └── dispatcharr.py   ← IPTV/VOD client
-├── web/                 ← SPA (Vue 3 + Vuetify), built into va/static
+├── web/                 ← SPA (Vue 3 + Vuetify), built into vass/static
 ├── Dockerfile / docker-compose.yml
 └── docs/
     ├── architecture.md  ← endpoints and design decisions

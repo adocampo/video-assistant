@@ -8,7 +8,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
-const savedTheme = localStorage.getItem('va-theme') || 'dark'
+const savedTheme = localStorage.getItem('vass-theme') || 'dark'
 
 export default createVuetify({
   components,

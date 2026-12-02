@@ -14,14 +14,14 @@ dependencies = [
 ]
 
 [project.scripts]
-video-assistant = "va.__main__:main"
+video-assistant = "vass.__main__:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["va", "va.routers", "va.transcode"]
+packages = ["vass", "vass.routers", "vass.transcode"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import VaLogo from '../components/VaLogo.vue'
+import VassLogo from '../components/VassLogo.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -32,7 +32,7 @@ async function submit() {
           style="min-height: 100vh; background: rgb(var(--v-theme-background))">
     <v-container style="max-width: 440px">
       <div class="text-center mb-6">
-        <VaLogo :size="64" class="mx-auto" />
+        <VassLogo :size="64" class="mx-auto" />
         <h1 class="text-h5 mt-3">{{ t('setup.title') }}</h1>
         <div class="text-caption text-medium-emphasis">
           {{ t('setup.subtitle') }}

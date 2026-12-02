@@ -12,7 +12,7 @@ watch(url, () => { broken.value = false })
 </script>
 
 <template>
-  <div class="va-avatar" :class="{ circle }"
+  <div class="vass-avatar" :class="{ circle }"
        :style="{ width: size + 'px', height: size + 'px' }">
     <img v-if="url && !broken" :src="url" alt="" @error="broken = true">
     <v-icon v-else :size="Math.round(size * 0.62)">mdi-account</v-icon>
@@ -20,7 +20,7 @@ watch(url, () => { broken.value = false })
 </template>
 
 <style scoped>
-.va-avatar {
+.vass-avatar {
   border-radius: 8px;
   overflow: hidden;
   background: rgb(var(--v-theme-primary));
@@ -30,8 +30,8 @@ watch(url, () => { broken.value = false })
   justify-content: center;
   flex: none;
 }
-.va-avatar.circle { border-radius: 50%; }
-.va-avatar img {
+.vass-avatar.circle { border-radius: 50%; }
+.vass-avatar img {
   width: 100%;
   height: 100%;
   object-fit: cover;

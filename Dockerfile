@@ -1,4 +1,4 @@
-# --- frontend: SPA Vue → va/static ---
+# --- frontend: SPA Vue → vass/static ---
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -14,9 +14,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml ./
-COPY va/ ./va/
-COPY --from=web /web/dist ./va/static
+COPY vass/ ./vass/
+COPY --from=web /web/dist ./vass/static
 RUN pip install --no-cache-dir .
 ENV PORT=8098
 EXPOSE 8098
-CMD ["python", "-m", "va"]
+CMD ["python", "-m", "vass"]

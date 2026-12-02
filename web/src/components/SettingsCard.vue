@@ -10,8 +10,8 @@ defineProps({
 
 <template>
   <v-card :to="to" variant="flat" rounded="lg"
-          class="va-settings-card d-flex align-center pa-4">
-    <div class="va-icon d-flex align-center justify-center rounded-lg mr-4"
+          class="vass-settings-card d-flex align-center pa-4">
+    <div class="vass-icon d-flex align-center justify-center rounded-lg mr-4"
          :style="{ background: color }">
       <v-icon color="white" size="24">{{ icon }}</v-icon>
     </div>
@@ -24,15 +24,15 @@ defineProps({
 </template>
 
 <style scoped>
-.va-settings-card {
+.vass-settings-card {
   background: rgb(var(--v-theme-surface));
   min-height: 86px;
   cursor: pointer;
 }
-.va-settings-card:hover {
+.vass-settings-card:hover {
   background: rgba(var(--v-theme-on-surface), 0.12);
 }
-.va-icon {
+.vass-icon {
   width: 44px;
   height: 44px;
   flex: none;

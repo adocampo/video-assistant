@@ -13,8 +13,8 @@ const snackbar = ref({ show: false, text: '', color: 'green' })
 function toast(text, color = 'green') { snackbar.value = { show: true, text, color } }
 
 // vista lista/miniaturas, como en los catálogos (persistida)
-const view = ref(localStorage.getItem('va-libraries-view') || 'grid')
-function setView(v) { view.value = v; localStorage.setItem('va-libraries-view', v) }
+const view = ref(localStorage.getItem('vass-libraries-view') || 'grid')
+function setView(v) { view.value = v; localStorage.setItem('vass-libraries-view', v) }
 const menuItems = computed(() => [
   { icon: 'mdi-view-grid-outline', label: t('series.viewMode'), children: [
     { label: t('series.viewList'), checked: view.value === 'list', onClick: () => setView('list') },

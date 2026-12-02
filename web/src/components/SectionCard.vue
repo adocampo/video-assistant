@@ -14,7 +14,7 @@ defineProps({
 </script>
 
 <template>
-  <v-card class="va-card" variant="flat">
+  <v-card class="vass-card" variant="flat">
     <div class="sec-head">
       <v-avatar :color="color" rounded="lg" size="36" style="flex: none">
         <v-icon color="white" size="20">{{ icon }}</v-icon>

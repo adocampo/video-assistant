@@ -21,7 +21,7 @@ function pickLang(l) {
 function pickTheme(th) {
   themeName.value = th
   theme.global.name.value = th
-  localStorage.setItem('va-theme', th)
+  localStorage.setItem('vass-theme', th)
 }
 </script>
 

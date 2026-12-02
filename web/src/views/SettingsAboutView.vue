@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
-import VaLogo from '../components/VaLogo.vue'
+import VassLogo from '../components/VassLogo.vue'
 import SectionCard from '../components/SectionCard.vue'
 
 const { t } = useI18n()
@@ -17,9 +17,9 @@ onMounted(async () => {
 
 <template>
   <div class="d-flex flex-column ga-4 mx-auto" style="max-width: 900px">
-    <v-card class="va-card" variant="flat">
+    <v-card class="vass-card" variant="flat">
       <v-card-text class="d-flex flex-column align-center text-center py-8">
-        <VaLogo :size="72" />
+        <VassLogo :size="72" />
         <div class="text-h5 mt-4">{{ t('app.name') }}</div>
         <div class="text-body-2 text-medium-emphasis mt-1">
           {{ t('app.tagline') }}

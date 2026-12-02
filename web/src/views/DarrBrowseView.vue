@@ -17,7 +17,7 @@ const epg = ref({}) // canal_id → { now, next } (guía de Dispatcharr)
 const detail = ref(null) // canal cuya ficha se muestra
 const group = ref(null) // null = todos
 const loading = ref(false)
-const view = ref(localStorage.getItem('va-browse-view') || 'grid')
+const view = ref(localStorage.getItem('vass-browse-view') || 'grid')
 const broken = ref(new Set())
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
@@ -77,7 +77,7 @@ function openFicha(c) { detail.value = c }
 
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
-  localStorage.setItem('va-browse-view', view.value)
+  localStorage.setItem('vass-browse-view', view.value)
 }
 // el toolbar es determinista: sin acción suelta, el toggle vive en el menú
 // acceso directo a la guía: botón en el toolbar (en el menú de tres puntos

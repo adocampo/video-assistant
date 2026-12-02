@@ -43,8 +43,8 @@ let start = 0
 let loadGen = 0        // va de load() en load(): descarta páginas huérfanas
 
 // --- preferencias persistidas (como MA) ---
-const view = ref(localStorage.getItem(`va-${props.kind}-view`) || 'grid')
-const sortKey = ref(localStorage.getItem(`va-${props.kind}-sort`) || 'title')
+const view = ref(localStorage.getItem(`vass-${props.kind}-view`) || 'grid')
+const sortKey = ref(localStorage.getItem(`vass-${props.kind}-sort`) || 'title')
 const SORTS = [
   { key: 'title', plex: 'title:sort', label: () => t(`${K.value}.sortTitle`) },
   { key: 'titleDesc', plex: 'title:desc', label: () => t(`${K.value}.sortTitleDesc`) },
@@ -129,12 +129,12 @@ const selectMode = ref(false)
 const selected = ref(new Set())
 const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
 
-// visionado en la rejilla: películas = estado VA (con el viewCount de Plex de
+// visionado en la rejilla: películas = estado VASS (con el viewCount de Plex de
 // respaldo); series = el parte de Plex de sus episodios (viewedLeafCount
 // sobre leafCount), que es lo único que tenemos a nivel de serie
 function cardSeen(it) {
   if (isShow.value)
-    // el estado de VA manda (el bulk escribe una fila para la serie); si VA
+    // el estado de VASS manda (el bulk escribe una fila para la serie); si VASS
     // no sabe, el parte de Plex: todos sus episodios vistos
     return seenFor(keyOf(it), it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount)
   // en ficheros el visionado se guarda bajo file:{src}:{path}, no por ratingKey
@@ -337,10 +337,10 @@ async function watchSelected(watched) {
 }
 
 // --- acciones del menú ---
-function setView(v) { view.value = v; localStorage.setItem(`va-${props.kind}-view`, v) }
+function setView(v) { view.value = v; localStorage.setItem(`vass-${props.kind}-view`, v) }
 function setSort(k) {
   sortKey.value = k
-  localStorage.setItem(`va-${props.kind}-sort`, k)
+  localStorage.setItem(`vass-${props.kind}-sort`, k)
   load()
 }
 function syncQuery() {
@@ -401,16 +401,16 @@ const menuItems = computed(() => [
       // viejos: hay que pedirle a cada proveedor que re-escanee de verdad.
       // Plex responde al instante y escanea de fondo, así que recargamos la
       // rejilla un par de veces con paciencia en vez de fingir un await
-      window.dispatchEvent(new CustomEvent('va:toast',
+      window.dispatchEvent(new CustomEvent('vass:toast',
         { detail: t(`${K.value}.refreshing`) }))
-      window.dispatchEvent(new CustomEvent('va:busy', { detail: { on: true } }))
+      window.dispatchEvent(new CustomEvent('vass:busy', { detail: { on: true } }))
       await Promise.all(targetLibs.value.map((l) =>
         api.post(`/api/libraries/${l.id}/refresh`).catch(() => {})))
       loadGenres()
       setTimeout(load, 2500)
       setTimeout(() => {
         load()
-        window.dispatchEvent(new CustomEvent('va:busy', { detail: { on: false } }))
+        window.dispatchEvent(new CustomEvent('vass:busy', { detail: { on: false } }))
       }, 9000)
     } },
   { icon: 'mdi-sort-alphabetical-ascending', label: t(`${K.value}.sortOptions`),
@@ -443,8 +443,8 @@ watch([() => props.kind, () => route.fullPath], async () => {
     clearTimeout(deb)
     q.value = ''
     detail.value = null
-    view.value = localStorage.getItem(`va-${props.kind}-view`) || 'grid'
-    sortKey.value = localStorage.getItem(`va-${props.kind}-sort`) || 'title'
+    view.value = localStorage.getItem(`vass-${props.kind}-view`) || 'grid'
+    sortKey.value = localStorage.getItem(`vass-${props.kind}-sort`) || 'title'
     selectMode.value = false
     selected.value = new Set()
     broken.value = new Set()
@@ -509,12 +509,12 @@ onMounted(async () => {
   })
   if (sentinel.value) io.observe(sentinel.value)
   // alguien ha corregido el match desde la ficha: recargar la rejilla
-  window.addEventListener('va:matched', load)
+  window.addEventListener('vass:matched', load)
 })
 onUnmounted(() => {
   io?.disconnect()
   clearTimeout(deb)
-  window.removeEventListener('va:matched', load)
+  window.removeEventListener('vass:matched', load)
   toolbarMenu.value = null
 })
 </script>
