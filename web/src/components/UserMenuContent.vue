@@ -20,7 +20,7 @@ function goEdit() {
 </script>
 
 <template>
-  <div class="va-user-menu">
+  <div class="vass-user-menu">
     <div class="um-header">
       <UserAvatar :user="me" :size="40" />
       <div style="min-width: 0">
@@ -47,7 +47,7 @@ function goEdit() {
 
 <style scoped>
 /* Menú de usuario estilo MA, versión compacta */
-.va-user-menu {
+.vass-user-menu {
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.15);
   border-radius: 8px;

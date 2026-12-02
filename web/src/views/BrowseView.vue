@@ -39,8 +39,8 @@ const SRC_ICONS = {
   samba: { icon: 'mdi-folder-network', color: '#ab47bc' },
   tv: { icon: 'mdi-television-classic', color: '#ff7043' },
 }
-const sort = ref(localStorage.getItem('va-browse-sort') || 'added')
-const view = ref(localStorage.getItem('va-browse-view') || 'list')
+const sort = ref(localStorage.getItem('vass-browse-sort') || 'added')
+const view = ref(localStorage.getItem('vass-browse-view') || 'list')
 const paged = computed(() => level.value === 'library')
 const hasMore = computed(() => paged.value && rows.value.length < total.value)
 const parentPath = computed(() => {
@@ -132,12 +132,12 @@ async function loadMore() {
 
 function setSort(s) {
   sort.value = s
-  localStorage.setItem('va-browse-sort', s)
+  localStorage.setItem('vass-browse-sort', s)
   load(true)
 }
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
-  localStorage.setItem('va-browse-view', view.value)
+  localStorage.setItem('vass-browse-view', view.value)
 }
 
 // menú de tres puntos del toolbar (como el de MA)

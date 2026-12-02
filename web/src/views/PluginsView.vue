@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 
-// Plugins instalados (paquetes pip del grupo de entry-points `va.plugins`).
+// Plugins instalados (paquetes pip del grupo de entry-points `vass.plugins`).
 // El backend ya aísla los rotos: aquí solo se pinta su estado y se ofrece el
 // interruptor manual (activar/apagar/reintentar el circuit breaker).
 const { t } = useI18n()
@@ -19,7 +19,7 @@ const stateColor = { ok: 'success', degraded: 'warning',
                      failed: 'error', disabled: 'grey' }
 
 function toast(msg) {
-  window.dispatchEvent(new CustomEvent('va:toast', { detail: msg }))
+  window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
 
 async function refresh() {
@@ -246,7 +246,7 @@ async function saveCat() {
 
     <!-- config del catálogo: URL y interruptor -->
     <v-dialog v-model="showCatCfg" max-width="560">
-      <v-card variant="flat" class="va-card">
+      <v-card variant="flat" class="vass-card">
         <v-card-title>{{ t('plugins.catalog.config') }}</v-card-title>
         <v-card-text>
           <v-switch v-model="catEnabled" color="teal" density="compact" hide-details

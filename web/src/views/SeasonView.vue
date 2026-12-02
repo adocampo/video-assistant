@@ -28,7 +28,7 @@ let disposed = false
 let myCrumb = ''
 let myCrumbs = []
 
-// visionado: manda el estado de VA; si no lo tenemos, el contador de Plex.
+// visionado: manda el estado de VASS; si no lo tenemos, el contador de Plex.
 // En librerías de ficheros la clave es file:{src}:{path}, como en la ficha.
 function epKey(e) {
   return e._fs ? fileKey(e._fs.src, e._fs.path) : plexKey(libId.value, e.ratingKey)
@@ -190,7 +190,7 @@ async function toggleAll() {
   }
 }
 
-// «Reproducir» de la temporada: al primer episodio sin ver (según VA), si no
+// «Reproducir» de la temporada: al primer episodio sin ver (según VASS), si no
 // al que esté a medias, y si no al último; abre su ficha (página o popup)
 async function playSeason() {
   playBusy.value = true
@@ -222,7 +222,7 @@ async function markSeason(watched) {
     // en modo «todos los episodios» el botón habla de la serie entera
     const whole = allMode.value
     await bulkWatch(libId.value, [whole ? showKey.value : seasonKey.value], watched)
-    // si la serie estaba marcada entera por VA y desmarcamos solo una
+    // si la serie estaba marcada entera por VASS y desmarcamos solo una
     // temporada, el marcador de la serie tiene que caer
     if (!watched && !whole) {
       const sk = plexKey(libId.value, showKey.value)
@@ -236,7 +236,7 @@ async function toggleEp(e) {
   const key = epKey(e)
   if (epSeen(e)) {
     await markUnseen(key)
-    // si la temporada o la serie estaban marcadas enteras por VA, ya no lo están
+    // si la temporada o la serie estaban marcadas enteras por VASS, ya no lo están
     for (const mk of [seasonKey.value, showKey.value].map((k) => plexKey(libId.value, k))) {
       if (watchOf(mk)?.completed) await markUnseen(mk)
     }

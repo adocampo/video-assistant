@@ -323,7 +323,7 @@ function openInLibrary() {
   router.push(base)
 }
 
-// está en el Plex pero en una sección que VA no tiene dada de alta:
+// está en el Plex pero en una sección que VASS no tiene dada de alta:
 // un clic la añade y la ficha se recoloca sola (botón de reproducir ya)
 const inLibHere = computed(() => !!(inLib.value && inLib.value.library_id != null))
 const inLibPlex = computed(() => !!(inLib.value && inLib.value.library_id == null))

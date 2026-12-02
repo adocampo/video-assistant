@@ -15,7 +15,7 @@ import { loadWatch, loadPrefs } from '../lib/watch'
 import { loadSettings } from '../lib/settings'
 import { loadLibraries, libraryOf } from '../lib/libraries'
 import PlayerBar from '../components/PlayerBar.vue'
-import VaLogo from '../components/VaLogo.vue'
+import VassLogo from '../components/VassLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
 
@@ -32,7 +32,7 @@ const drawer = ref(false)
 watch(smAndDown, (m) => { if (!m) drawer.value = false })
 
 // toast global: cualquier vista puede lanzarlo con window.dispatchEvent(
-// new CustomEvent('va:toast', { detail: 'texto' }))
+// new CustomEvent('vass:toast', { detail: 'texto' }))
 const toastText = ref('')
 let toastTimer = null
 function onVaToast(e) {
@@ -42,7 +42,7 @@ function onVaToast(e) {
 }
 
 // MA usa lucide en la sidebar; estos son los iconos comunes exactos
-// (compass/search/folder/settings) más los equivalentes para las secciones VA.
+// (compass/search/folder/settings) más los equivalentes para las secciones VASS.
 const icons = {
   compass: Compass, search: Search, folder: Folder, clapperboard: Clapperboard,
   'tv-minimal': TvMinimal, database: Database, cpu: Cpu, house: House,
@@ -66,13 +66,13 @@ onMounted(async () => {
   loadSettings()   // p.ej. movieDetail decide si la peli abre a página o popup
   loadLibraries().catch(() => {})   // el toolbar quiere nombre de librería ya
   // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
-  window.addEventListener('va:me', () => refreshMe().catch(() => {}))
-  window.addEventListener('va:toast', onVaToast)
+  window.addEventListener('vass:me', () => refreshMe().catch(() => {}))
+  window.addEventListener('vass:toast', onVaToast)
   // refresco largo (Plex re-escaneando): spinner en la sidebar desde
   // cualquier página, no solo donde se disparó
-  window.addEventListener('va:busy', (e) => { busy.value = !!e.detail?.on })
+  window.addEventListener('vass:busy', (e) => { busy.value = !!e.detail?.on })
 })
-onUnmounted(() => window.removeEventListener('va:me', refreshMe))
+onUnmounted(() => window.removeEventListener('vass:me', refreshMe))
 
 async function logout() {
   await api.post('/api/auth/logout').catch(() => {})
@@ -168,7 +168,7 @@ const parentRoute = computed(() => {
 })
 
 // --- modo edición de la barra lateral (como el "Menú de edición" de MA) ---
-const EDIT_KEY = 'va-sidebar'
+const EDIT_KEY = 'vass-sidebar'
 const editMode = ref(false)
 const renameDialog = ref(false)
 const renameTarget = ref('')
@@ -244,11 +244,11 @@ function applyRename() {
                          @update:model-value="drawer = $event"
                          :temporary="smAndDown" :permanent="!smAndDown"
                          :rail="rail" :rail-width="48" :scrim="true"
-                         width="256" class="va-drawer">
+                         width="256" class="vass-drawer">
       <!-- .sidebar-header de MA: logo 30 + título 1.2rem/700 -->
       <div class="sidebar-header" :class="{ 'is-rail': rail && !smAndDown }"
            @click="router.push('/'); drawer = false">
-        <VaLogo :size="30" />
+        <VassLogo :size="30" />
         <div v-if="!rail || smAndDown" class="sidebar-header-title">{{ t('app.name') }}</div>
       </div>
 
@@ -360,24 +360,24 @@ function applyRename() {
       </template>
     </v-navigation-drawer>
 
-    <v-main class="va-main">
+    <v-main class="vass-main">
       <!-- Toolbar de MA: 55px sticky, icono 20 + título 1rem/500 + subtítulo.
            Vive dentro de v-main para heredar el offset del drawer -->
-      <div class="va-toolbar">
+      <div class="vass-toolbar">
         <v-btn v-if="smAndDown" icon="mdi-menu" variant="text"
                :title="t('nav.menu')" @click="drawer = true" />
         <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
-        <div class="va-toolbar-heading">
-          <span class="va-toolbar-title">{{ toolbarTitle || routeLibTitle || t($route.meta.titleKey || 'app.name') }}</span>
+        <div class="vass-toolbar-heading">
+          <span class="vass-toolbar-title">{{ toolbarTitle || routeLibTitle || t($route.meta.titleKey || 'app.name') }}</span>
           <!-- miga de pan navegable (Series → Nombre → Temporada) -->
-          <span v-if="crumbs.length" class="va-toolbar-sub va-crumbs">
+          <span v-if="crumbs.length" class="vass-toolbar-sub vass-crumbs">
             <template v-for="(cr, i) in crumbs" :key="i">
               <span v-if="i" class="crumb-sep">›</span>
               <span :class="cr.to ? 'crumb crumb-link' : 'crumb'"
                     @click="cr.to && router.push(cr.to)">{{ cr.title }}</span>
             </template>
           </span>
-          <span v-else-if="$route.meta.subKey || toolbarCrumb" class="va-toolbar-sub">
+          <span v-else-if="$route.meta.subKey || toolbarCrumb" class="vass-toolbar-sub">
             {{ toolbarCrumb || t($route.meta.subKey) }}
           </span>
         </div>
@@ -443,7 +443,7 @@ function applyRename() {
 
       <!-- navegación inferior de móvil; la barra de reproducción sube por
            encima de ella (ver PlayerBar) -->
-      <nav v-if="smAndDown" class="va-bottomnav">
+      <nav v-if="smAndDown" class="vass-bottomnav">
         <router-link v-for="it in mobileNav" :key="it.to" :to="it.to"
                      class="bn-item" :class="{ active: isActive(it.to) }">
           <component :is="icons[it.icon]" :size="20" />
@@ -479,7 +479,7 @@ function applyRename() {
   </v-layout>
 
   <!-- toast global estilo MA (avisa de reproducciones al cerrar diálogos) -->
-  <div v-if="toastText" class="va-toast">{{ toastText }}</div>
+  <div v-if="toastText" class="vass-toast">{{ toastText }}</div>
 </template>
 
 <style scoped>
@@ -490,7 +490,7 @@ function applyRename() {
 .v-layout {
   overflow: visible !important;
 }
-.va-drawer {
+.vass-drawer {
   background: rgb(var(--v-theme-surface)) !important;
   border-right: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   /* Vuetify deja el drawer en absolute cuando el v-layout está anidado
@@ -504,23 +504,23 @@ function applyRename() {
   max-height: calc(100vh - 80px) !important;
 }
 /* el contenido de la página idem: nada queda oculto tras la barra */
-.va-main {
+.vass-main {
   padding-bottom: 80px !important;
 }
 /* en móvil: drawer sin offset permanente (overlay) y hueco extra por la
    barra inferior de navegación */
 @media (max-width: 959px) {
-  .va-main {
+  .vass-main {
     padding-left: 0 !important;
     padding-bottom: 140px !important;   /* minirepro (64) + bottomnav (56) */
   }
-  .va-drawer {
+  .vass-drawer {
     height: calc(100vh - 64px) !important;
     max-height: calc(100vh - 64px) !important;
   }
 }
 
-.va-bottomnav {
+.vass-bottomnav {
   position: fixed;
   left: 0;
   right: 0;
@@ -637,7 +637,7 @@ function applyRename() {
   margin: 0 auto;
 }
 
-.va-toolbar {
+.vass-toolbar {
   height: 55px;
   display: flex;
   align-items: center;
@@ -650,25 +650,25 @@ function applyRename() {
   top: 0;
   z-index: 4;
 }
-.va-toolbar-heading {
+.vass-toolbar-heading {
   display: flex;
   flex-direction: column;
   line-height: 1.2;
 }
-.va-toolbar-title {
+.vass-toolbar-title {
   font-size: 1rem;
   font-weight: 500;
 }
-.va-toolbar-sub {
+.vass-toolbar-sub {
   font-size: 0.7rem;
   color: rgba(var(--v-theme-on-surface), 0.62);
 }
 /* miga de pan del toolbar: tramos clicables separados por › */
-.va-crumbs { display: inline-flex; align-items: center; flex-wrap: wrap; }
+.vass-crumbs { display: inline-flex; align-items: center; flex-wrap: wrap; }
 .crumb-link { cursor: pointer; }
 .crumb-link:hover { color: rgba(var(--v-theme-on-surface), 0.85); text-decoration: underline; }
 .crumb-sep { margin: 0 6px; opacity: 0.45; }
-.va-toast {
+.vass-toast {
   position: fixed;
   left: 50%;
   bottom: 96px;

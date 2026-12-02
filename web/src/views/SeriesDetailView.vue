@@ -128,12 +128,12 @@ async function requestSeason(s) {
   try {
     await api.post('/api/seerr/request',
                    { kind: 'tv', tmdb_id: tmdbId.value, seasons: [s.n] })
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t('tmdbd.requestedNow') }))
     seerr.value = await api.get('/api/seerr/status',
       { kind: 'tv', tmdb_id: tmdbId.value }).catch(() => seerr.value)
   } catch (err) {
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t('tmdbd.requestFailed', { error: err.message || err }) }))
   } finally { seerrBusy.value = 0 }
 }
@@ -197,7 +197,7 @@ const providerRows = computed(() => {  const rows = []
   }
   rows.push({
     icon: 'mdi-database',
-    title: t('series.vaLibrary'),
+    title: t('series.vassLibrary'),
     uri: `library://series/${showKey.value}`,
   })
   if (tmdbId.value) {
@@ -280,7 +280,7 @@ async function toggleFav() {
   } catch { /* qué hacer */ }
 }
 
-// «Reproducir» estilo MA, pero sabio: al primer episodio sin ver (según VA,
+// «Reproducir» estilo MA, pero sabio: al primer episodio sin ver (según VASS,
 // con Plex de respaldo); si ya lo viste todo, al que tengas a medias; y si no,
 // al último. La ficha del episodio hace el resto (y preguntará si reanudar).
 async function playFirst() {
@@ -367,7 +367,7 @@ async function toggleSeasonOpen(s) {
   }
 }
 
-// visionado del episodio: manda lo que sabe VA, el contador de Plex de respaldo
+// visionado del episodio: manda lo que sabe VASS, el contador de Plex de respaldo
 function epKey(e) {
   return e._fs ? fileKey(e._fs.src, e._fs.path) : plexKey(libId.value, e.ratingKey)
 }
@@ -401,7 +401,7 @@ function openEp(e) {
 }
 
 // play del hover: eliges pantalla y arranca directo, con el punto guardado de
-// VA si lo hay; audio y subs los del servidor (afinar eso va en la ficha)
+// VASS si lo hay; audio y subs los del servidor (afinar eso va en la ficha)
 async function quickPlay(s, e, p) {
   quickBusy.value = e.ratingKey
   try {
@@ -420,17 +420,17 @@ async function quickPlay(s, e, p) {
       art: show.value?.art ? imgUrl(libId.value, show.value.art) : '',
       watchKind: 'episode',
     }, start)
-    window.dispatchEvent(new CustomEvent('va:toast', {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: t('play.started', { title: r.title || e.title, player: r.player || p.name }),
     }))
   } catch (err) {
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: err.message || String(err) }))
   } finally { quickBusy.value = '' }
 }
 
 // visto/no visto suelto del episodio; si la temporada o la serie estaban
-// marcadas enteras por VA, al desmarcar un capítulo esas marcas caen
+// marcadas enteras por VASS, al desmarcar un capítulo esas marcas caen
 async function toggleEp(s, e) {
   const key = epKey(e)
   if (epSeen(e)) {
@@ -444,7 +444,7 @@ async function toggleEp(s, e) {
 }
 
 // visto/no visto por temporada desde la ficha de la serie. El orden de
-// preferencia: la fila VA de la temporada > la fila VA de la serie entera
+// preferencia: la fila VASS de la temporada > la fila VASS de la serie entera
 // (marcar la serie pinta todas sus temporadas) > el parte Plex de la temporada
 const seasonBusyKey = ref('')
 function seasonSeen(s) {
@@ -457,7 +457,7 @@ async function toggleSeason(s) {
   try {
     const was = seasonSeen(s)
     await bulkWatch(libId.value, [s.ratingKey], !was)
-    // si la serie entera estaba marcada por VA, ya no lo está
+    // si la serie entera estaba marcada por VASS, ya no lo está
     if (was) {
       const sk = plexKey(libId.value, showKey.value)
       if (watchOf(sk)?.completed) await markUnseen(sk)

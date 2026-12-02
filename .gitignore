@@ -5,7 +5,7 @@ subcache/
 *.egg-info/
 web/node_modules/
 web/dist/
-va/static/
+vass/static/
 data/
 *.db
 

@@ -20,7 +20,7 @@ export function watchOf(key) { return (key && watchMap.value[key]) || null }
 
 export function isWatched(key) { return !!watchOf(key)?.completed }
 
-// El estado de VA manda; si VA no sabe nada del ítem, caemos al viewCount de
+// El estado de VASS manda; si VASS no sabe nada del ítem, caemos al viewCount de
 // Plex (lo ya visto por Plex cuenta sin obligar a marcarlo a mano). Un
 // «desmarcar» nuestro escribe fila a cero, así que también puede ganar la
 // contraria: decir «no vista» sobre un capítulo visto por Plex vale.
@@ -30,8 +30,8 @@ export function seenFor(key, plexSeen = false) {
 }
 
 // segundos a reanudar (0 = desde cero): ni los arranques tímidos ni lo casi-terminado
-// Si VA no sabe nada del ítem, usamos el offset que Plex guarda para los que
-// se empezaron fuera de VA (viewOffset en ms).
+// Si VASS no sabe nada del ítem, usamos el offset que Plex guarda para los que
+// se empezaron fuera de VASS (viewOffset en ms).
 export function resumeAt(key, plexMs = 0) {
   const w = watchOf(key)
   if (!w) {

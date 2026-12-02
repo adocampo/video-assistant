@@ -74,11 +74,11 @@ function onCard(it) {
     fileDetail.value = { srcId: it.src_id, path: it.path,
                          name: it.path.split('/').pop() }
   else
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t('discover.notResumable') }))
 }
 function toast(msg) {
-  window.dispatchEvent(new CustomEvent('va:toast', { detail: msg }))
+  window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
 // Marcar visto desde la propia tarjeta (vale Plex, VOD, ficheros…): el
 // backend propaga el visto a Plex si el ítem es de Plex, y la fila la refresca
@@ -132,7 +132,7 @@ async function doHide(it) {
               <v-icon size="34" color="white">mdi-play-circle-outline</v-icon>
             </div>
           </div>
-          <!-- la barra VA POR DEBAJO de la carátula: lo que queda, de un vistazo -->
+          <!-- la barra VASS POR DEBAJO de la carátula: lo que queda, de un vistazo -->
           <div class="cw-bar"><div :style="{ width: pct(it) + '%' }" /></div>
           <div class="cw-title text-truncate">{{ it.title }}</div>
           <div class="cw-sub text-truncate">{{ subLine(it) }}</div>

@@ -64,8 +64,8 @@ async function applyFix(r) {
     fixOpen.value = false
     fixResults.value = []
     stack.value = [await frameForItem(libId, it.ratingKey)]  // relaja la ficha
-    window.dispatchEvent(new CustomEvent('va:matched'))       // y la rejilla
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:matched'))       // y la rejilla
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t(r ? 'detail.fixDone' : 'detail.fixCleared') }))
   } catch (e) {
     playMsg.value = e.message || String(e)
@@ -145,7 +145,7 @@ async function prepareSubs() {
     let s
     try {
       s = await api.get(`/api/subs/status/${pr.job}`)
-    } catch { return true }   // si VA reinició, adelante sin esperar más
+    } catch { return true }   // si VASS reinició, adelante sin esperar más
     subPrep.value = s.pct || 0
     if (s.state === 'ready') {
       // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
@@ -181,7 +181,7 @@ async function prepareDarrSubs() {
     let s
     try {
       s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
-    } catch { return true }   // VA reinició: adelante, el relay re-extrae si hace falta
+    } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
     subPrep.value = s.pct || 0
     if (s.state === 'ready') {
       // el ✓ de la pista aparece sin reabrir la ficha
@@ -230,7 +230,7 @@ async function toggleSeen() {
   const it = head()
   if (seen.value) {
     await markUnseen(watchKey.value)
-    // si la temporada o la serie estaban marcadas enteras por VA, ya no lo están
+    // si la temporada o la serie estaban marcadas enteras por VASS, ya no lo están
     const lib = frame()?.libId
     for (const pk of [it.parentRatingKey, it.grandparentRatingKey]) {
       if (!pk || !lib) continue
@@ -283,7 +283,7 @@ async function playOnPlayer(p, start = null) {
       audioLang.value, subLang.value, meta, resume)
     // como en MA: al reproducir el diálogo se cierra y queda la barra
     emit('update:open', false)
-    window.dispatchEvent(new CustomEvent('va:toast', {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: subsWarn
         ? t('play.subsFailed')
         : prepPartial
@@ -557,7 +557,7 @@ const providerRows = computed(() => {
       title: `Plex Media Server Library (${l.server || l.title})`,
       badge: t('series.libraryBadge'),
       uri: `plex://${l.machine_id || '?'}/library/metadata/${it.ratingKey}` })
-  rows.push({ icon: 'mdi-database', title: t('series.vaLibrary'),
+  rows.push({ icon: 'mdi-database', title: t('series.vassLibrary'),
               uri: `library://movies/${it?.ratingKey || ''}` })
   if (movieTmdbId.value)
     rows.push({ icon: 'mdi-tmdb', title: 'TMDB',
@@ -581,7 +581,7 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
        (sidebar y toolbar a la vista); modo diálogo: la ventana de siempre -->
   <component :is="page ? 'div' : 'v-dialog'"
              v-bind="page ? { class: 'movie-page' }
-                           : { modelValue: open, maxWidth: 860, class: 'va-dialog-fluid' }"
+                           : { modelValue: open, maxWidth: 860, class: 'vass-dialog-fluid' }"
              @update:model-value="close">
     <v-card variant="flat" color="surface" :class="['detail-card', page && 'page-card']">
       <v-progress-linear v-if="loading" indeterminate color="primary" />

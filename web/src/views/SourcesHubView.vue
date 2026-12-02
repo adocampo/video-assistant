@@ -12,7 +12,7 @@ const { t, n } = useI18n()
 const router = useRouter()
 const sources = ref([])
 const q = ref('')
-const view = useHubView('va-sources-view', 'list')
+const view = useHubView('vass-sources-view', 'list')
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
 

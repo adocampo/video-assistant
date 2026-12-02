@@ -9,7 +9,7 @@ import SettingsCard from '../components/SettingsCard.vue'
 const { t } = useI18n()
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.system.title') }]
-const view = useHubView('va-system-view')
+const view = useHubView('vass-system-view')
 toolbarMenu.value = null
 toolbarCrumb.value = ''
 

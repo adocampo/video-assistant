@@ -117,7 +117,7 @@ keep that promise, and none depends on per-movie settings:
    browser. If ffprobe can't probe the file (NFS down, exotic format), an
    external device doesn't play roulette either: it goes normalized.
 
-2. **Auto-heal (`va/autoheal.py`).** Heuristics fail; the safety net doesn't.
+2. **Auto-heal (`vass/autoheal.py`).** Heuristics fail; the safety net doesn't.
    The Show leaves the rejection reason in its HA `error_sensor`; the `watch`
    heartbeat (20 s) looks at live sessions and if a direct one just grew an
    error — or never started playing and there's an error — it relaunches the
@@ -128,7 +128,7 @@ keep that promise, and none depends on per-movie settings:
    videos the user stopped by hand. One repair per session: if the remedy also
    fails, the error shows and that's that.
 
-3. **Learned landmines (`va/landmines.py`).** Every healed failure records the
+3. **Learned landmines (`vass/landmines.py`).** Every healed failure records the
    combination (device kind + container [+codec]) in KV; next time that
    combination is born normalized and the device never sees the error at all.
    A whole container only gets burned after two different codecs fail inside
@@ -153,11 +153,11 @@ Measured empirically (2026-11-21): **Dispatcharr already multiplexes** — N
 clients asking for the same channel share **a single** connection to the IPTV
 provider (netstat inside the Dispatcharr container: 4 consumers → 1 ESTABLISHED
 connection to the provider; 2 different channels → 2). Factory behavior; no tee
-needed in VA.
+needed in VASS.
 
 Practical consequences with 3 contracted streams:
 
-- One VA channel can be watched on N devices (browsers, Show): all the
+- One VASS channel can be watched on N devices (browsers, Show): all the
   `/play/darr/{src}/{uuid}` relays for that channel feed from a single
   provider stream.
 - Each browser opens its own relay + ffmpeg (`-c:v copy -af aresample` for
@@ -167,4 +167,4 @@ Practical consequences with 3 contracted streams:
   `webplayer.js`): two browsers play different channels independently with no
   server coordination.
 - Careful: other direct consumers of the provider (Plex, apps) each count;
-  what doesn't add up is VA's fan-out over one same channel.
+  what doesn't add up is VASS's fan-out over one same channel.

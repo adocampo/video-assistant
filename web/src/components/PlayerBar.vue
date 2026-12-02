@@ -310,7 +310,7 @@ const extPos = computed(() => {
 // --- seek externo (Show): el aparato no sabe saltar, el servidor para y
 // relanza con offset. La barra local se adelanta al destino (optimista) y el
 // servidor corrige de fondo; durante el arrastre el pulgar manda ===
-const toast = (msg) => window.dispatchEvent(new CustomEvent('va:toast', { detail: msg }))
+const toast = (msg) => window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 const extSeekPos = ref(0)
 const extDragging = ref(false)
 watch(extPos, (p) => {
@@ -594,7 +594,7 @@ onUnmounted(() => {
 
         <div class="wp-right">
           <v-menu v-model="volD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
+                  content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.volume')">
                 <v-icon size="21">{{ volIcon }}</v-icon>
@@ -605,7 +605,7 @@ onUnmounted(() => {
           </v-menu>
           <!-- agrupación: como en MA, icono con contador entre volumen y reproductor -->
           <v-menu v-model="groupD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
+                  content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.groupMembers')">
                 <v-badge :content="groupCount" color="#4a4a4a" :model-value="true"
@@ -622,7 +622,7 @@ onUnmounted(() => {
             <GroupPopup :primary="activePlayer" @close="groupD = false" />
           </v-menu>
           <v-menu v-model="playD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
+                  content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-side" v-bind="mp" :title="t('play.playersTitle')">
                 <v-icon size="21">{{ playerIcon(activePlayer || { kind: 'browser' }) }}</v-icon>
@@ -660,7 +660,7 @@ onUnmounted(() => {
           </div>
           <div class="wp-fs-row wp-fs-center">
             <v-menu v-model="fsVolD" location="top" offset="16" scrim
-                    content-class="va-blur-content" :close-on-content-click="false">
+                    content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
                 <v-btn v-bind="mp" icon variant="text" :title="t('play.volume')">
                   <v-icon size="21">{{ volIcon }}</v-icon>
@@ -671,7 +671,7 @@ onUnmounted(() => {
             <!-- con grupo el chip abre el volumen (dispositivos + grupo);
                  sin grupo, el selector para mover el vídeo a otra pantalla -->
             <v-menu v-model="fsPlayD" location="top" offset="16" scrim
-                    content-class="va-blur-content" :close-on-content-click="false">
+                    content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
                 <button class="wp-devchip" v-bind="mp">
                   <v-icon size="15">mdi-web</v-icon> {{ activePlayer?.name }}
@@ -765,7 +765,7 @@ onUnmounted(() => {
         </div>
         <div class="wp-fs-row wp-fs-center">
           <v-menu v-model="extGroupD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
+                  content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-devchip" v-bind="mp" :title="t('play.groupMembers')">
                 <v-icon size="15" :color="groupCount > 1 ? 'primary' : undefined">
@@ -779,7 +779,7 @@ onUnmounted(() => {
           <!-- con grupo el chip abre el volumen (dispositivos + grupo);
                sin grupo, el selector para mover el vídeo a otra pantalla -->
           <v-menu v-model="extPlayD" location="top" offset="16" scrim
-                  content-class="va-blur-content" :close-on-content-click="false">
+                  content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
               <button class="wp-devchip" v-bind="mp">
                 <v-icon size="15">{{ playerIcon(activePlayer) }}</v-icon> {{ activePlayer?.name }}

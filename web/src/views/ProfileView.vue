@@ -40,7 +40,7 @@ function notify(text) {
 }
 
 function announceMe() {
-  window.dispatchEvent(new Event('va:me'))
+  window.dispatchEvent(new Event('vass:me'))
 }
 
 function fmt(iso) {
@@ -151,9 +151,9 @@ const avatarDirty = computed(() => !!me.value &&
     </v-snackbar>
 
     <!-- Configuración de la cuenta -->
-    <v-card class="va-card mb-6" variant="flat">
-      <v-card-title class="va-card-title">{{ t('profile.account.title') }}</v-card-title>
-      <v-card-subtitle class="va-card-desc">{{ t('profile.account.desc') }}</v-card-subtitle>
+    <v-card class="vass-card mb-6" variant="flat">
+      <v-card-title class="vass-card-title">{{ t('profile.account.title') }}</v-card-title>
+      <v-card-subtitle class="vass-card-desc">{{ t('profile.account.desc') }}</v-card-subtitle>
       <v-card-text class="d-flex account-body">
         <div class="avatar-col">
           <div style="position: relative">
@@ -191,9 +191,9 @@ const avatarDirty = computed(() => !!me.value &&
     </v-card>
 
     <!-- Cambiar contraseña -->
-    <v-card v-if="me?.local" class="va-card mb-6" variant="flat">
-      <v-card-title class="va-card-title">{{ t('profile.password.title') }}</v-card-title>
-      <v-card-subtitle class="va-card-desc">{{ t('profile.password.desc') }}</v-card-subtitle>
+    <v-card v-if="me?.local" class="vass-card mb-6" variant="flat">
+      <v-card-title class="vass-card-title">{{ t('profile.password.title') }}</v-card-title>
+      <v-card-subtitle class="vass-card-desc">{{ t('profile.password.desc') }}</v-card-subtitle>
       <v-card-text class="pt-2">
         <div class="field-label">{{ t('profile.password.new') }}</div>
         <v-text-field v-model="pwd.password" type="password" variant="outlined"
@@ -216,11 +216,11 @@ const avatarDirty = computed(() => !!me.value &&
     </v-card>
 
     <!-- Sesiones activas -->
-    <v-card class="va-card mb-6" variant="flat">
-      <v-card-title class="va-card-title">{{ t('profile.sessions.title') }}</v-card-title>
-      <v-card-subtitle class="va-card-desc">{{ t('profile.sessions.desc') }}</v-card-subtitle>
+    <v-card class="vass-card mb-6" variant="flat">
+      <v-card-title class="vass-card-title">{{ t('profile.sessions.title') }}</v-card-title>
+      <v-card-subtitle class="vass-card-desc">{{ t('profile.sessions.desc') }}</v-card-subtitle>
       <v-card-text class="pt-2">
-        <div v-for="(s, i) in sessions" :key="i" class="va-row">
+        <div v-for="(s, i) in sessions" :key="i" class="vass-row">
           <v-icon class="mr-4" color="grey-lighten-1" size="26">mdi-monitor</v-icon>
           <div class="flex-grow-1" style="min-width: 0">
             <div class="font-weight-medium">
@@ -243,11 +243,11 @@ const avatarDirty = computed(() => !!me.value &&
     </v-card>
 
     <!-- Tokens de API -->
-    <v-card class="va-card" variant="flat">
+    <v-card class="vass-card" variant="flat">
       <div class="d-flex align-center tokens-head">
         <div class="flex-grow-1">
-          <div class="va-card-title">{{ t('profile.tokens.title') }}</div>
-          <div class="va-card-desc">{{ t('profile.tokens.desc') }}</div>
+          <div class="vass-card-title">{{ t('profile.tokens.title') }}</div>
+          <div class="vass-card-desc">{{ t('profile.tokens.desc') }}</div>
         </div>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus"
                @click="tokenDialog = true">
@@ -255,7 +255,7 @@ const avatarDirty = computed(() => !!me.value &&
         </v-btn>
       </div>
       <v-card-text>
-        <div v-for="tk in tokens" :key="tk.id" class="va-row">
+        <div v-for="tk in tokens" :key="tk.id" class="vass-row">
           <v-icon class="mr-4" color="grey-lighten-1" size="26">mdi-key-variant</v-icon>
           <div class="flex-grow-1" style="min-width: 0">
             <div class="font-weight-medium">{{ tk.name }}</div>
@@ -440,7 +440,7 @@ const avatarDirty = computed(() => !!me.value &&
   justify-content: center;
 }
 
-.va-row {
+.vass-row {
   display: flex;
   align-items: center;
   background: #1b1b1b;

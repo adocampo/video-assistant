@@ -25,9 +25,9 @@
 }
 
 /* popups de la barra: en pantallas estrechas el ancho fijo no cabe */
-.va-popup { max-width: calc(100vw - 16px) !important; }
+.vass-popup { max-width: calc(100vw - 16px) !important; }
 /* los diálogos también: 860px no cabe en un móvil */
-.v-dialog .va-dialog-fluid > .v-card { max-width: calc(100vw - 16px); margin: 8px; }
+.v-dialog .vass-dialog-fluid > .v-card { max-width: calc(100vw - 16px); margin: 8px; }
 
 /* Diálogos estilo MA: fondo de la página desenfocado detrás.
    Ojo: el scrim de Vuetify trae opacity < 1 y Firefox entonces ignora
@@ -42,12 +42,12 @@
 
 /* popups anclados de la barra (volumen, reproductores): son v-menus con scrim
    propio desenfocado; el contenido se deja transparente (el card pone su fondo) */
-.v-overlay:has(.va-blur-content) > .v-overlay__scrim {
+.v-overlay:has(.vass-blur-content) > .v-overlay__scrim {
   opacity: 1 !important;
   background: rgba(0, 0, 0, 0.45) !important;
   backdrop-filter: blur(6px);
 }
-.va-blur-content {
+.vass-blur-content {
   background: transparent !important;
   box-shadow: none !important;
   border-radius: 16px !important;
@@ -99,21 +99,21 @@
 }
 
 /* Cards estilo MA: #232323 sobre #181818, radius 12, padding simétrico */
-.va-card {
+.vass-card {
   background: rgb(var(--v-theme-surface)) !important;
   border-radius: 12px !important;
 }
-.va-card .v-card-title {
+.vass-card .v-card-title {
   font-size: 1.05rem;
   font-weight: 600;
   padding: 16px 24px 0;
 }
-.va-card .v-card-subtitle {
+.vass-card .v-card-subtitle {
   font-size: 0.85rem;
   color: #a0a0a0;
   padding: 0 24px 8px;
 }
-.va-card .v-card-text {
+.vass-card .v-card-text {
   padding: 12px 24px 24px;
 }
 </style>

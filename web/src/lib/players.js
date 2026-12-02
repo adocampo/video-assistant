@@ -13,7 +13,7 @@ let timer = null
 // Contexto de la última reproducción lanzada desde este navegador: el target
 // (para poder cambiarla de reproductor) + metadatos para la barra (título,
 // línea secundaria, póster). Persistido: sobrevive a recargas de página.
-export const playCtx = reactive(JSON.parse(localStorage.getItem('va-playctx') || 'null')
+export const playCtx = reactive(JSON.parse(localStorage.getItem('vass-playctx') || 'null')
   || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0, meta: null })
 if (playCtx.meta === undefined) playCtx.meta = null
 if (playCtx.itemKey === undefined) playCtx.itemKey = ''
@@ -22,7 +22,7 @@ if (playCtx.watchKind === undefined) playCtx.watchKind = ''
 // juntos con el primario. No es una entidad: no ensucia la lista de reproductores.
 if (!Array.isArray(playCtx.group)) playCtx.group = []
 function saveCtx() {
-  try { localStorage.setItem('va-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
+  try { localStorage.setItem('vass-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
 }
 
 export function setGroup(ids) {
@@ -181,13 +181,13 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {},
   saveCtx()
   if (r.subsPending) {
     // los subs pedidos se están extrayendo: esta vez irán sin ellos
-    window.dispatchEvent(new CustomEvent('va:toast', {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: i18n.global.t('play.subsPending'),
     }))
   }
   // en grupos, si algún miembro no respondió el resto sí lo hicieron: avisar
   if (r.errors?.length) {
-    window.dispatchEvent(new CustomEvent('va:toast', {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: i18n.global.t('play.groupPartial', { errors: r.errors.join('; ') }),
     }))
   }

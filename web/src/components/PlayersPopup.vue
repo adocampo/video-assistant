@@ -37,7 +37,7 @@ async function cardPlay(p) {
       emit('close')
     }
   } catch (e) {
-    window.dispatchEvent(new CustomEvent('va:toast', { detail: String(e.message || e) }))
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: String(e.message || e) }))
   }
 }
 // un clic en la tarjeta (fuera de los botones) selecciona el reproductor que
@@ -61,7 +61,7 @@ async function toggleMember(g, m, on) {
     const live = nowPlaying.value.find((x) => x.id === g.id)
     if (live) live.members = upd.members
   } catch (e) {
-    window.dispatchEvent(new CustomEvent('va:toast', { detail: String(e.message || e) }))
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: String(e.message || e) }))
   } finally { busy.value = false }
 }
 const memberList = (g) => players.value.filter((m) => (g.members || []).includes(m.id))
@@ -70,7 +70,7 @@ const otherList = (g) => players.value.filter((m) => m.kind !== 'group'
 </script>
 
 <template>
-  <v-card variant="flat" color="#262626" width="460" class="pa-3 va-popup">
+  <v-card variant="flat" color="#262626" width="460" class="pa-3 vass-popup">
     <div class="text-h6 px-2 pb-3">{{ t('play.playersTitle') }}</div>
     <div class="d-flex flex-column" style="gap: 10px">
       <div v-for="p in players" :key="p.id" class="pl-card"

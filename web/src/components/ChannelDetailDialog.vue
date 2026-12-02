@@ -58,7 +58,7 @@ function close() { emit('update:open', false) }
 </script>
 
 <template>
-  <v-dialog :model-value="open" max-width="640" class="va-dialog-fluid"
+  <v-dialog :model-value="open" max-width="640" class="vass-dialog-fluid"
             @update:model-value="close">
     <v-card variant="flat" color="surface" class="ch-card">
       <div class="ch-head">

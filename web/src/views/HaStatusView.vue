@@ -5,9 +5,9 @@ import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 
-// Conexión VA→Home Assistant: URL y PAT de servicio guardados en la BD de VA
+// Conexión VASS→Home Assistant: URL y PAT de servicio guardados en la BD de VASS
 // (Ajustes → Home Assistant). Lo guardado aquí manda sobre las variables
-// VA_HA_URL/VA_HA_TOKEN, que quedan de respaldo para despliegues antiguos.
+// VASS_HA_URL/VASS_HA_TOKEN, que quedan de respaldo para despliegues antiguos.
 const { t } = useI18n()
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.homeassistant.title') }]
@@ -17,7 +17,7 @@ const url = ref('')
 const token = ref('')
 const showToken = ref(false)
 const saving = ref(false)
-// los reproductores que VA saca de HA (Shows, intercoms…): info útil aquí
+// los reproductores que VASS saca de HA (Shows, intercoms…): info útil aquí
 const haPlayers = computed(() =>
   players.value.filter((p) => p.kind === 'ha' || p.kind === 'techo5'))
 
@@ -38,9 +38,9 @@ async function save() {
     // barrido inmediato: los reproductores aparecen sin esperar al ciclo
     api.post('/api/players/scan').catch(() => {})
     await refresh()
-    window.dispatchEvent(new CustomEvent('va:toast', { detail: t('ha.saved') }))
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('ha.saved') }))
   } catch (e) {
-    window.dispatchEvent(new CustomEvent('va:toast',
+    window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: e.message || String(e) }))
   } finally { saving.value = false }
 }

@@ -35,7 +35,7 @@ async function toggle(m, on) {
     if (on) ids.push(m.id); else ids.splice(ids.indexOf(m.id), 1)
     if (!ids.length) return          // un grupo entidad necesita un miembro
     await updatePlayer(entity.value.id, { members: ids }).catch((e) =>
-      window.dispatchEvent(new CustomEvent('va:toast', { detail: String(e.message || e) })))
+      window.dispatchEvent(new CustomEvent('vass:toast', { detail: String(e.message || e) })))
     return
   }
   if (on && pid !== playCtx.playerId) setActivePlayer(pid)  // adopción del primario
@@ -47,7 +47,7 @@ async function toggle(m, on) {
 </script>
 
 <template>
-  <v-card v-if="primary" variant="flat" color="#262626" width="380" class="pa-3 va-popup">
+  <v-card v-if="primary" variant="flat" color="#262626" width="380" class="pa-3 vass-popup">
     <div class="text-h6">{{ t('play.groupMembers') }}</div>
     <div class="text-caption text-medium-emphasis pb-1">
       {{ primary.name }}<template v-if="checkedIds.length > 1">

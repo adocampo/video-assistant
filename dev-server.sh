@@ -3,13 +3,13 @@
 #
 #   ./dev-server.sh [start|stop|restart|status|logs]
 #
-# Variables opcionales: PORT (8099), LOG (/tmp/opencode/va-dev.log)
+# Variables opcionales: PORT (8099), LOG (/tmp/opencode/vass-dev.log)
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
 
 PORT="${PORT:-8099}"
-LOG="${LOG:-/tmp/opencode/va-dev.log}"
+LOG="${LOG:-/tmp/opencode/vass-dev.log}"
 URL="http://localhost:$PORT"
 
 # Config local: .env (claves de HA, URL pública…). Lo que ya venga en el
@@ -18,11 +18,11 @@ URL="http://localhost:$PORT"
 if [[ -f .env ]]; then
   set -a; source .env; set +a
 fi
-export VA_DATA_DIR="${VA_DATA_DIR:-$PWD/data}"
+export VASS_DATA_DIR="${VASS_DATA_DIR:-$PWD/data}"
 export SUBCACHE="${SUBCACHE:-$PWD/data/subcache}"
 
 running_pid() {
-  pgrep -f "uvicorn .*va.server:app.*--port $PORT" || true
+  pgrep -f "uvicorn .*vass.server:app.*--port $PORT" || true
 }
 
 wait_up() {
@@ -41,7 +41,7 @@ do_start() {
     return 0
   fi
   mkdir -p "$(dirname "$LOG")"
-  setsid nohup .venv/bin/python -m uvicorn va.server:app \
+  setsid nohup .venv/bin/python -m uvicorn vass.server:app \
     --host 0.0.0.0 --port "$PORT" > "$LOG" 2>&1 < /dev/null &
   if wait_up; then
     echo "Arrancado (PID $(running_pid)) → $URL"

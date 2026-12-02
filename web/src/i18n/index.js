@@ -3,7 +3,7 @@ import en from './en.json'
 import es from './es.json'
 
 // Inglés de base; el usuario elige y se recuerda en localStorage.
-const saved = localStorage.getItem('va-locale') || 'en'
+const saved = localStorage.getItem('vass-locale') || 'en'
 
 export const i18n = createI18n({
   legacy: false,
@@ -14,5 +14,5 @@ export const i18n = createI18n({
 
 export function setLocale(lang) {
   i18n.global.locale.value = lang
-  localStorage.setItem('va-locale', lang)
+  localStorage.setItem('vass-locale', lang)
 }

@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import VaLogo from '../components/VaLogo.vue'
+import VassLogo from '../components/VassLogo.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -55,7 +55,7 @@ async function submitHa() {
     <v-container style="max-width: 880px" class="py-10">
       <v-card rounded="xl" class="pa-6 pa-sm-12" style="background: rgb(var(--v-theme-surface))">
         <div class="text-center mb-8">
-          <VaLogo :size="72" class="mx-auto" />
+          <VassLogo :size="72" class="mx-auto" />
           <h1 class="text-h4 font-weight-bold mt-4">{{ t('app.name') }}</h1>
           <div class="text-body-2 text-medium-emphasis mt-1">
             {{ t('app.tagline') }}

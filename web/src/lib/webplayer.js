@@ -14,7 +14,7 @@ export const webPlayer = reactive({
   seekable: false,     // falso en directo (TS sin duración)
   duration: 0,         // segundos
   currentTime: 0,
-  volume: Number(localStorage.getItem('va-webvolume') ?? 0.8),
+  volume: Number(localStorage.getItem('vass-webvolume') ?? 0.8),
   muted: false,
   error: '',
 })
@@ -166,7 +166,7 @@ function startStallWatch() {
         return
       }
       stallStrikes = 0
-      console.warn('[va] directo congelado: reconstruyendo player',
+      console.warn('[vass] directo congelado: reconstruyendo player',
                    { rebuild: stallRebuilds, t: t.toFixed(1) })
       dbg('rebuild', { ...bufState(), rebuild: stallRebuilds })
       destroyTs()          // también apaga este timer
@@ -272,7 +272,7 @@ export function setSubTrack(url) {
   subTrack = document.createElement('track')
   subTrack.kind = 'subtitles'
   subTrack.srclang = 'es'
-  subTrack.label = 'VA'
+  subTrack.label = 'VASS'
   subTrack.default = true
   video.appendChild(subTrack)
   subTrack.src = url
@@ -339,7 +339,7 @@ export function seekTo(sec) {
 
 export function setVolume(v) {
   webPlayer.volume = v
-  localStorage.setItem('va-webvolume', String(v))
+  localStorage.setItem('vass-webvolume', String(v))
   if (video) { video.volume = v; video.muted = v === 0; webPlayer.muted = v === 0 }
 }
 

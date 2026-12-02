@@ -138,7 +138,7 @@ async function prepareSubs() {
     let s
     try {
       s = await api.get(`/api/subs/status/${pr.job}`)
-    } catch { return true }   // si VA reinició, adelante sin esperar más
+    } catch { return true }   // si VASS reinició, adelante sin esperar más
     subPrep.value = s.pct || 0
     if (s.state === 'ready') return true
     if (s.state === 'error') return false
@@ -195,7 +195,7 @@ async function playOnPlayer(p, start = null) {
       { kind: 'file', src_id: props.file.srcId, path: props.file.path },
       audioLang.value, subLang.value, metaArg, resume)
     emit('update:open', false)
-    window.dispatchEvent(new CustomEvent('va:toast', {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: subsWarn ? t('play.subsFailed')
         : t('play.started', { title: r.title, player: r.player }),
     }))
@@ -212,7 +212,7 @@ refreshPlayers()
 </script>
 
 <template>
-  <v-dialog :model-value="open" max-width="720" class="va-dialog-fluid"
+  <v-dialog :model-value="open" max-width="720" class="vass-dialog-fluid"
             @update:model-value="close">
     <v-card variant="flat" color="surface" class="detail-card">
       <div class="detail-head">

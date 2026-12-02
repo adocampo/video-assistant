@@ -6,7 +6,7 @@ import { useHubView } from '../lib/hubview'
 
 const { t } = useI18n()
 // el botón cuadrícula/lista del toolbar es el patrón común de las hubs
-const view = useHubView('va-settings-view')
+const view = useHubView('vass-settings-view')
 // el toolbar es determinista: esta vista fija los refs que no usa el hook
 toolbarMenu.value = null
 toolbarCrumb.value = ''
@@ -16,6 +16,7 @@ const cards = [
   { key: 'players', icon: 'mdi-tune', color: '#00bfa5', to: '/settings/players' },
   { key: 'transcoding', icon: 'mdi-memory', color: '#ff7043', to: '/plugins/transcode' },
   { key: 'homeassistant', icon: 'mdi-home-automation', color: '#43a047', to: '/plugins/homeassistant' },
+  { key: 'plugins', icon: 'mdi-puzzle-outline', color: '#7e57c2', to: '/plugins' },
   { key: 'interface', icon: 'mdi-palette', color: '#fb8c00', to: '/settings/interface' },
   { key: 'users', icon: 'mdi-account-group', color: '#00acc1', to: '/settings/users' },
   { key: 'system', icon: 'mdi-server', color: '#7c4dff', to: '/settings/system' },

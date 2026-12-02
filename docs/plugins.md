@@ -7,7 +7,7 @@ existencia hasta que arranca**. La regla que lo gobierna todo:
 > Un plugin roto añade cero funcionalidad, pero también cero disfunción.
 
 El core jamás llama al código de un plugin a pelo: cada llamada pasa por el
-dispatcher de `va/plugins.py`, que pone try/except, timeout y circuit breaker.
+dispatcher de `vass/plugins.py`, que pone try/except, timeout y circuit breaker.
 Si un plugin revienta, se le ve en `/api/health` (`plugins_broken`) y en
 `/api/plugins`, y el resto del sistema ni se entera.
 
@@ -31,7 +31,7 @@ registro).
 
 ```python
 class Provider:
-    id: str      # único en todo VA, p. ej. "youtube"
+    id: str      # único en todo VASS, p. ej. "youtube"
     title: str   # nombre para la UI
 
     async def search(self, query: str, limit: int) -> list[dict]: ...
@@ -47,7 +47,7 @@ class Provider:
 
 ### Ejemplo mínimo (drop-in)
 
-`examples/va_hola.py`, copiable tal cual a `<VA_DATA_DIR>/plugins/`:
+`examples/vass_hola.py`, copiable tal cual a `<VASS_DATA_DIR>/plugins/`:
 
 ```python
 class HolaProvider:
@@ -68,17 +68,17 @@ def register(api):
 
 Dos vías, en este orden (un entry-point gana a un .py del mismo id):
 
-1. **Entry-points**: grupo `va.plugins` en el `pyproject.toml` del paquete:
+1. **Entry-points**: grupo `vass.plugins` en el `pyproject.toml` del paquete:
 
    ```toml
-   [project.entry-points."va.plugins"]
-   va-youtube = "va_youtube"
+   [project.entry-points."vass.plugins"]
+   vass-youtube = "vass_youtube"
    ```
 
-   Así se instalará `va-streaming` (roadmap) y cualquier plugin de terceros:
-   `pip install va-youtube` dentro del venv de VA y reinicio.
+   Así se instalará `vass-streaming` (roadmap) y cualquier plugin de terceros:
+   `pip install vass-youtube` dentro del venv de VASS y reinicio.
 
-2. **Drop-in**: ficheros `*.py` en `<VA_DATA_DIR>/plugins/` — útil para
+2. **Drop-in**: ficheros `*.py` en `<VASS_DATA_DIR>/plugins/` — útil para
    desarrollo y para plugins de un fichero. Se cargan con
    `importlib.util.spec_from_file_location`.
 
@@ -107,7 +107,7 @@ para la UI; si es inválido se ignora con un aviso, nunca tumba al plugin:
 
 ```json
 {
-  "domain": "va_hello",
+  "domain": "vass_hello",
   "name": "Hola Mundo",
   "description": "Convierte cualquier búsqueda en saludos.",
   "version": "0.1.0",
@@ -125,23 +125,23 @@ para la UI; si es inválido se ignora con un aviso, nunca tumba al plugin:
 
 Dos caminos, ambos con reinicio cero para el core:
 
-**Desde la UI (recomendado)** — Ajustes del panel Plugins: VA descarga el
+**Desde la UI (recomendado)** — Ajustes del panel Plugins: VASS descarga el
 catálogo (`catalog.json` de un repo al estilo del community catalog de Music
 Assistant), lista lo disponible y al pulsar «Instalar» hace `pip install` en
 su venv y **carga el plugin en caliente**. El catálogo por defecto es
 [adocampo/video-assistant-plugins](https://github.com/adocampo/video-assistant-plugins);
 la URL es configurable para apuntar al de quien te dé la gana. Endpoints:
 `GET/PUT /api/plugins/marketplace`, `POST .../install|update|uninstall`
-(admin). El código del ejemplo `va-hello` vive allí.
+(admin). El código del ejemplo `vass-hello` vive allí.
 
-**A mano** — como cualquier paquete pip en el venv de VA:
+**A mano** — como cualquier paquete pip en el venv de VASS:
 
 ```bash
-pip install va-hello                              # de PyPI
-pip install git+https://github.com/x/va-hello.git # de una fuente
+pip install vass-hello                              # de PyPI
+pip install git+https://github.com/x/vass-hello.git # de una fuente
 ```
 
-Reinicio de VA y `GET /api/plugins` lo lista con su estado. Para quitarlo,
+Reinicio de VASS y `GET /api/plugins` lo lista con su estado. Para quitarlo,
 `pip uninstall` y reinicio.
 
 ## Endpoints

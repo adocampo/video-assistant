@@ -19,7 +19,7 @@ const src = ref(null)
 const entries = ref([])
 const parent = ref('')
 const loading = ref(false)
-const view = ref(localStorage.getItem('va-browse-view') || 'list')
+const view = ref(localStorage.getItem('vass-browse-view') || 'list')
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
 
@@ -49,7 +49,7 @@ async function load() {
 function childPath(name) {
   return path.value ? `${path.value}/${name}` : name
 }
-// sello de visto en los vídeos del cajón (estado VA: aquí Plex no pinta nada)
+// sello de visto en los vídeos del cajón (estado VASS: aquí Plex no pinta nada)
 const fileSeen = (e) => !e.dir && e.video && isWatched(fileKey(srcId.value, childPath(e.name)))
 const detail = ref(null) // fichero cuya ficha se muestra
 async function goEntry(e) {
@@ -71,7 +71,7 @@ function goParent() {
 
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
-  localStorage.setItem('va-browse-view', view.value)
+  localStorage.setItem('vass-browse-view', view.value)
 }
 // el toolbar es determinista: sin acción suelta, el toggle vive en el menú
 toolbarAction.value = null
