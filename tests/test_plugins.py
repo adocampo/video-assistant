@@ -304,3 +304,66 @@ def test_plugin_router_lands_before_spa_catchall():
     client = TestClient(app)
     assert client.get("/api/x-demo/ping").json() == {"pong": True}
     assert client.get("/cualquier-pagina-spa").json() == "spa"
+
+
+# ---- navegación: proveedores que se dejan navegar (fuente más en Browse) --
+
+class BrowsableProvider(GoodProvider):
+    id = "grid"
+
+    async def browse(self, query, limit):
+        return [{"ref": f"g-{i}", "title": f"Ítem {i}"}
+                for i in range(min(limit, 3))]
+
+
+class ExplodingBrowser(ExplodingProvider):
+    id = "boomgrid"
+
+    async def browse(self, query, limit):
+        raise RuntimeError("el browse revienta")
+
+
+def test_browsable_only_lists_providers_with_browse(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    register_provider(reg, "p1", BrowsableProvider())
+    register_provider(reg, "p2", GoodProvider())
+    out = reg.browsable()
+    assert out == [("grid", "Bueno", "p1")]
+
+
+def test_browsable_skips_dead_plugins(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    register_provider(reg, "p1", BrowsableProvider())
+    reg.plugins["p1"].state = P.State.FAILED
+    assert reg.browsable() == []
+
+
+@pytest.mark.asyncio
+async def test_browse_roundtrip_and_errors(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    register_provider(reg, "p1", BrowsableProvider())
+    register_provider(reg, "p2", ExplodingBrowser())
+    items = await reg.browse("grid", None, 5)
+    assert [i["ref"] for i in items] == ["g-0", "g-1", "g-2"]
+    with pytest.raises(LookupError):          # proveedor inexistente
+        await reg.browse("nope", None, 5)
+    with pytest.raises(LookupError):          # existe pero no se deja navegar
+        await reg.browse("good", None, 5)
+    with pytest.raises(LookupError):          # revienta: LookupError, no boom
+        await reg.browse("boomgrid", None, 5)
+
+
+# ---- relay de plugins: el token ES la credencial --------------------------
+
+def test_plugin_token_store_roundtrip_and_cap():
+    from vass import playback as PB
+    PB._plugin_tokens.clear()
+    tok = PB._plugin_token("https://x/stream.m3u8", {"User-Agent": "UA"})
+    ent = PB.plugin_relay(tok)
+    assert ent["url"] == "https://x/stream.m3u8"
+    assert ent["headers"] == {"User-Agent": "UA"}
+    assert PB.plugin_relay("inexistente") is None
+    for _ in range(PB._PLUGIN_MAX + 5):       # la capta: el más viejo cae
+        PB._plugin_token("https://x/otro", {})
+    assert PB.plugin_relay(tok) is None
+    PB._plugin_tokens.clear()

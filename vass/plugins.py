@@ -59,7 +59,11 @@ class State(str, Enum):
 
 
 class Provider(Protocol):
-    """Proveedor de contenido (lo que será YouTube: buscar y resolver)."""
+    """Proveedor de contenido (lo que será YouTube: buscar y resolver).
+
+    Opcionalmente puede exponer `browse(query: str|None, limit) -> list[item]`:
+    si lo hace, aparece como una fuente navegable más en /api/browse (la
+    rejilla de Browse trata igual lo nativo y lo aportado por plugins)."""
 
     id: str
     title: str
@@ -372,6 +376,41 @@ class Registry:
             if r is None:
                 raise LookupError(f"proveedor {provider_id} no disponible")
             return r
+        raise LookupError(f"proveedor desconocido: {provider_id}")
+
+    # ---- navegación (fuente navegable para Browse) ------------------------
+
+    def browsable(self) -> list[tuple[str, str, str]]:
+        """(id proveedor, título proveedor, nombre plugin) de los proveedores
+        que permiten navegarlos; los muertos y apagados no cuentan."""
+        out = []
+        for info in self.plugins.values():
+            if info.state in (State.DISABLED, State.FAILED):
+                continue
+            for prov, _ in info.reg.providers.values():
+                if callable(getattr(prov, "browse", None)):
+                    out.append((prov.id, getattr(prov, "title", prov.id),
+                                info.manifest.get("name", info.id)))
+        return out
+
+    async def browse(self, provider_id: str, query: str | None,
+                     limit: int) -> list[dict]:
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "browse", None)
+            if not callable(fn):
+                raise LookupError(f"el proveedor {provider_id} no se puede navegar")
+
+            async def go():
+                return await fn(query, limit)
+
+            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            if r is None:
+                raise LookupError(f"proveedor {provider_id} no disponible")
+            return r or []
         raise LookupError(f"proveedor desconocido: {provider_id}")
 
     # ---- estado / control manual ----------------------------------------

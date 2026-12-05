@@ -1,8 +1,10 @@
 // Reproductor web integrado (el «Web» de la lista de reproductores, estilo MA).
 // Estado reactivo + un <video> que monta PlayerBar. El TS del proxy y de
-// Dispatcharr va por mpegts.js (MSE, modo directo); lo demás, <video> nativo.
+// Dispatcharr va por mpegts.js (MSE, modo directo); el HLS de los plugins por
+// hls.js; lo demás, <video> nativo.
 import { reactive } from 'vue'
 import mpegts from 'mpegts.js'
+import Hls from 'hls.js'
 import { api } from './api'
 
 export const webPlayer = reactive({
@@ -21,6 +23,7 @@ export const webPlayer = reactive({
 
 let video = null
 let tsPlayer = null    // instancia mpegts.js cuando vamos en modo TS
+let hlsPlayer = null   // instancia hls.js cuando el stream es M3U8 (plugins)
 let cacheTimer = null  // polling del remux en background
 let startAt = 0        // segundos del metraje donde arranca el stream en vivo
 let liveStream = false // stream vivo (proxy o fichero normalizado): seek = re-lanzar
@@ -75,6 +78,34 @@ function destroyTs() {
   if (!tsPlayer) return
   try { tsPlayer.pause(); tsPlayer.unload(); tsPlayer.detachMediaElement(); tsPlayer.destroy() } catch { /* ya muerto */ }
   tsPlayer = null
+}
+
+function destroyHls() {
+  if (!hlsPlayer) return
+  try { hlsPlayer.destroy() } catch { /* ya muerto */ }
+  hlsPlayer = null
+}
+
+// HLS de plugins (RTVE y compañía): hls.js salvo en Safari, que lo digiere
+// nativo. Los segmentos ya vienen apuntando al relay de VASS (cabeceras fuera).
+function createHls(url) {
+  if (Hls.isSupported()) {
+    hlsPlayer = new Hls({ lowLatencyMode: false, backBufferLength: 90 })
+    const me = hlsPlayer
+    hlsPlayer.on(Hls.Events.ERROR, (_e, data) => {
+      if (me !== hlsPlayer || !data?.fatal) return
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hlsPlayer.startLoad()
+      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hlsPlayer.recoverMediaError()
+      else webPlayer.error = 'hls'
+    })
+    hlsPlayer.attachMedia(video)
+    hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () =>
+      video.play().catch(() => { /* autoplay bloqueado: que pulse el usuario */ }))
+    hlsPlayer.loadSource(url)
+  } else {
+    video.src = url
+    video.play().catch(() => { /* autoplay bloqueado */ })
+  }
 }
 
 function stopCacheWatch() {
@@ -254,8 +285,11 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
   if (cacheKey) watchCache(cacheKey)
   if (!video) return
   const isTs = via === 'proxy' || via === 'darr'
+  const isHls = src.includes('.m3u8') || src.includes('fmt=m3u8')
   if (isTs && mpegts.isSupported()) {
     createTs(src)
+  } else if (isHls) {
+    createHls(src)
   } else {
     video.src = src
     video.play().catch(() => { /* autoplay bloqueado: el usuario pulsa play */ })
@@ -283,6 +317,7 @@ export function setSubTrack(url) {
 export function stopWeb() {
   clearTimeout(seekT)
   destroyTs()
+  destroyHls()
   stopCacheWatch()
   setSubTrack('')
   if (video) { video.removeAttribute('src'); video.load() }

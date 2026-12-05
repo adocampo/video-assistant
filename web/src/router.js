@@ -17,6 +17,7 @@ import SeasonView from './views/SeasonView.vue'
 import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
+import PluginBrowseView from './views/PluginBrowseView.vue'
 import GuideView from './views/GuideView.vue'
 import SearchView from './views/SearchView.vue'
 import AiringDetailView from './views/AiringDetailView.vue'
@@ -54,6 +55,8 @@ const routes = [
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
       { path: 'browse/darr/:srcId', component: DarrBrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
+      { path: 'browse/plugin/:provider', component: PluginBrowseView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.browse' } },
       { path: 'browse/darr/:srcId/guide', component: GuideView,
         meta: { icon: 'mdi-calendar-clock', lucide: 'folder', titleKey: 'guide.title' } },
       { path: 'browse/:libId', component: BrowseView,

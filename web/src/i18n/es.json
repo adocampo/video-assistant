@@ -78,7 +78,9 @@
   "search": {
     "placeholder": "Buscar series, películas, emisiones…",
     "hint": "Escribe para buscar en tus librerías y en la guía de programación.",
-    "tv": "TV"
+    "tv": "TV",
+    "live": "En directo",
+    "pluginsLoading": "Buscando en los plugins…"
   },
   "sources": {
     "accounts": "Cuentas Plex",

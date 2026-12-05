@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { gsettings } from '../lib/settings'
+import { playPluginItem } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
 const { t, locale } = useI18n()
@@ -15,6 +16,11 @@ const searched = ref(false)
 const loading = ref(false)
 const detail = ref(null)
 const broken = ref(new Set())
+// plugins: fan-out en paralelo al Plex nativo — cada proveedor es un grupo con
+// el mismo trato (fila con miniatura); un plugin lento o caído no retarda ni
+// tapa lo nativo
+const pluginGroups = ref([])
+const pluginsLoading = ref(false)
 const k = (r) => r.kind === 'airing'
   ? `a-${r.src_id}-${r.channel_id}-${r.start}`
   : `${r.library_id}-${r.ratingKey}`
@@ -29,6 +35,7 @@ async function run() {
   const s = q.value.trim()
   if (!s) {
     items.value = []
+    pluginGroups.value = []
     searched.value = false
     return
   }
@@ -41,6 +48,33 @@ async function run() {
   } finally {
     loading.value = false
     searched.value = true
+  }
+  runPlugins(s)   // sin bloquear lo nativo: los grupos de plugin salen cuando estén
+}
+
+async function runPlugins(s) {
+  pluginGroups.value = []
+  pluginsLoading.value = true
+  try {
+    const gs = await api.get(`/api/plugins/search?q=${encodeURIComponent(s)}&limit=8`)
+    if (q.value.trim() !== s) return   // mientras tanto escribieron otra consulta
+    pluginGroups.value = (gs || []).filter((g) => (g.items || []).length)
+  } catch { /* sin plugins instalados o todos caídos: nada que sumar */ }
+  finally { if (q.value.trim() === s) pluginsLoading.value = false }
+}
+
+function pluginSub(it) {
+  if (it.live) return it.epg?.now?.titulo || it.channel || t('search.live')
+  return [it.program, it.program_type].filter(Boolean).join(' • ')
+}
+
+async function playP(g, it) {
+  try {
+    await playPluginItem(g.provider, it)
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast', {
+      detail: t('play.sendFailed', { error: e.message || String(e) }),
+    }))
   }
 }
 
@@ -96,7 +130,36 @@ function open(r) {
       </div>
     </div>
 
-    <div v-else-if="searched && !loading"
+    <!-- plugins: un grupo por proveedor, misma fila que lo nativo -->
+    <template v-for="g in pluginGroups" :key="g.provider">
+      <div class="section-head mt-3">
+        <v-icon size="15" class="mr-1" color="primary">mdi-puzzle-outline</v-icon>
+        <span>{{ g.title }}</span>
+      </div>
+      <div class="rows">
+        <div v-for="(it, i) in g.items" :key="`${g.provider}-${it.ref}-${i}`"
+             class="row" @click="playP(g, it)">
+          <div class="row-thumb">
+            <img v-if="it.poster && !broken.has(`${g.provider}-${it.ref}`)" :src="it.poster"
+                 loading="lazy" :alt="it.title"
+                 @error="broken.add(`${g.provider}-${it.ref}`)" />
+            <v-icon v-else size="26" color="#6d6d6d">mdi-television-classic</v-icon>
+          </div>
+          <div class="row-text">
+            <div class="row-title">{{ it.title }}</div>
+            <div class="row-sub">{{ pluginSub(it) }}</div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div v-if="pluginsLoading"
+         class="text-body-2 text-medium-emphasis mt-4 d-flex align-center" style="gap: 8px">
+      <v-progress-circular indeterminate :size="14" :width="2" />
+      {{ t('search.pluginsLoading') }}
+    </div>
+
+    <div v-else-if="searched && !loading && !items.length && !pluginGroups.length"
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.noResults') }}
     </div>
@@ -110,6 +173,7 @@ function open(r) {
 </template>
 
 <style scoped>
+.section-head { display: flex; align-items: center; }
 .rows { display: flex; flex-direction: column; }
 .row {
   display: flex;

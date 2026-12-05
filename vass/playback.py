@@ -14,7 +14,7 @@ import re
 import subprocess
 import time
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -497,7 +497,67 @@ async def resolve(db: Session, request, target: dict, player: Player,
     if kind == "darrvod":
         return await _resolve_darr_vod(db, request, target, player, audio,
                                        subs, force_norm=force_proxy)
+    if kind == "plugin":
+        return await _resolve_plugin(request, target, player)
     raise HTTPException(400, f"target desconocido: {kind}")
+
+
+# --- plugins: relay con cabeceras --------------------------------------------
+# Un plugin resuelve a {url, headers}: el reproductor (navegador o aparato) no
+# puede poner cabeceras a un stream, así que siempre pasamos por nuestro relay.
+# El token opaco ES la credencial (los /play/* van sin sesión, como los de
+# Dispatcharr); caduca para no dejar puertas abiertas indefinidas.
+
+_PLUGIN_TTL = 12 * 3600          # h hasta que un token de relay caduca
+_PLUGIN_MAX = 200                # tokens vivos (reciente manda)
+_plugin_tokens: dict[str, dict] = {}
+
+
+def _plugin_token(url: str, headers: dict) -> str:
+    import secrets
+    import time as _t
+    now = _t.monotonic()
+    dead = [k for k, v in _plugin_tokens.items() if now - v["ts"] > _PLUGIN_TTL]
+    for k in dead:
+        _plugin_tokens.pop(k, None)
+    while len(_plugin_tokens) >= _PLUGIN_MAX:
+        _plugin_tokens.pop(next(iter(_plugin_tokens)))
+    tok = secrets.token_urlsafe(16)
+    _plugin_tokens[tok] = {"url": url, "headers": headers or {}, "ts": now}
+    return tok
+
+
+def plugin_relay(token: str) -> dict | None:
+    """La entrada viva de un token de relay (None si caducó o no existió)."""
+    import time as _t
+    ent = _plugin_tokens.get(token)
+    if not ent or _t.monotonic() - ent["ts"] > _PLUGIN_TTL:
+        return None
+    return ent
+
+
+async def _resolve_plugin(request, target: dict, player: Player) -> dict:
+    from .plugins import registry
+    provider = str(target.get("provider") or "")
+    ref = str(target.get("ref") or "")
+    if not provider or not ref:
+        raise HTTPException(400, "un target de plugin necesita provider y ref")
+    try:
+        r = await registry.resolve(provider, ref)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    url = str(r.get("url") or "")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(502, "el plugin no devolvió una URL jugable")
+    tok = _plugin_token(url, r.get("headers") or {})
+    base = stream_base(player, request)
+    # la URL del relay lleva pista de formato: la SPA elige hls.js o <video>
+    # sin tener que mirar dentro del relay
+    suffix = "?fmt=m3u8" if urlparse(url).path.lower().endswith(".m3u8") else ""
+    return {"url": f"{base}/play/plugin/{tok}{suffix}",
+            "title": target.get("title") or ref,
+            "via": "plugin",
+            "duration": int(target.get("duration") or 0)}
 
 
 # --- lanzamiento / parada / estado ---
