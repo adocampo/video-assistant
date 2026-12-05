@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
+from .. import vasspick
 from ..auth import require_user
 from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
 from .. import players as players_mod
@@ -46,6 +47,10 @@ class PlayerIn(BaseModel):
     stop_service: str = ""
     darr_norm: dict = {}     # normalización TV; vacío = default del perfil
     members: list[int] = []  # solo kind=group: ids de reproductores miembros
+
+
+class PickIn(BaseModel):
+    query: str
 
 
 @api.post("/players")
@@ -121,6 +126,23 @@ def del_player(player_id: int, user: User = Depends(require_user),
     db.delete(p)
     db.commit()
     return {"ok": True}
+
+
+@api.post("/players/{player_id}/pick")
+async def player_pick(player_id: int, payload: PickIn,
+                      user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
+    """Picker táctil: despliega la lista de resultados en el Show (add-on
+    techo5-vass). El flujo de voz la llama cuando una búsqueda da varios
+    candidatos; si el aparato no tiene el add-on o falla, ok:false y la voz
+    sigue leyendo la lista por altavoz — nunca rompe el envío."""
+    p = db.get(Player, player_id)
+    if not p:
+        raise HTTPException(404, "reproductor no encontrado")
+    q = payload.query.strip()
+    if not q:
+        raise HTTPException(400, "falta la consulta")
+    return {"ok": await vasspick.show_pick(p, q)}
 
 
 @api.post("/players/scan")
