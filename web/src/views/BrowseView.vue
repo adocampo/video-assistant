@@ -38,6 +38,7 @@ const SRC_ICONS = {
   nas: { icon: 'mdi-nas', color: '#66bb6a' },
   samba: { icon: 'mdi-folder-network', color: '#ab47bc' },
   tv: { icon: 'mdi-television-classic', color: '#ff7043' },
+  puzzle: { icon: 'mdi-puzzle-outline', color: '#7e57c2' },
 }
 const sort = ref(localStorage.getItem('vass-browse-sort') || 'added')
 const view = ref(localStorage.getItem('vass-browse-view') || 'list')
@@ -86,7 +87,8 @@ async function load(reset = true) {
             : r.sub,
           to: r.kind === 'library' ? `/browse/${r.id}`
             : r.kind === 'dispatcharr' ? `/browse/darr/${r.id}`
-              : `/browse/fs/${r.id}`,
+              : r.kind === 'plugin' ? `/browse/plugin/${r.id}`
+                : `/browse/fs/${r.id}`,
         }
       })
       total.value = rows.value.length

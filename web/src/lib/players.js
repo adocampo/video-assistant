@@ -207,6 +207,25 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   return r
 }
 
+// reproducir un item de plugin ({ref, title, poster…}): el target kind='plugin'
+// lo resuelve el backend (registry.resolve) y lo sirve por su relay. Lo usan
+// la búsqueda y las fuentes de plugins en Browse — mismo gesto que lo nativo.
+export async function playPluginItem(provider, item) {
+  const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
+  if (!p) throw new Error(i18n.global.t('players.none'))
+  const target = { kind: 'plugin', provider, ref: item.ref,
+                   title: item.title, duration: item.duration
+                   || Math.round((item.duration_ms || 0) / 1000) }
+  const meta = { title: item.title,
+                 subtitle: item.program || item.channel || '',
+                 thumb: item.poster || '' }
+  const r = await playOn(p.id, target, '', '', meta)
+  window.dispatchEvent(new CustomEvent('vass:toast', {
+    detail: i18n.global.t('play.started', { title: r.title, player: r.player }),
+  }))
+  return r
+}
+
 // reproducir el último target en otro reproductor (la hoja «Reproductores»):
 // se lleva también el punto por donde íbamos — cambiar de sofá no es empezar de nuevo
 export async function switchTo(playerId) {

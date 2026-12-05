@@ -78,7 +78,9 @@
   "search": {
     "placeholder": "Search series, movies, broadcasts…",
     "hint": "Type to search your libraries and the TV guide.",
-    "tv": "TV"
+    "tv": "TV",
+    "live": "Live",
+    "pluginsLoading": "Searching plugins…"
   },
   "sources": {
     "accounts": "Plex accounts",

@@ -27,6 +27,19 @@ async def search(q: str, limit: int = 20, user: User = Depends(require_user)):
     return await registry.search_all(q.strip(), max(1, min(limit, 50)))
 
 
+@api.get("/browse/{provider}")
+async def browse_provider(provider: str, q: str = "", limit: int = 60,
+                          user: User = Depends(require_user)):
+    """Rejilla de un proveedor navegable (los que implementan `browse`):
+    Browse los trata como una fuente más, con su filtro opcional."""
+    try:
+        items = await registry.browse(provider, q.strip() or None,
+                                      max(1, min(limit, 100)))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return {"items": items}
+
+
 @api.get("/{plugin_id}/resolve")
 async def resolve(plugin_id: str, provider: str, ref: str,
                   user: User = Depends(require_user)):

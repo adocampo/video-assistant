@@ -787,7 +787,10 @@ async def darr_epg_refresh(source_id: int, user: User = Depends(require_user),
 @router.get("/browse")
 def browse_root(user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Todo lo navegable: librerías Plex + fuentes de ficheros + Dispatcharr."""
+    """Todo lo navegable: librerías Plex + fuentes de ficheros + Dispatcharr
+    + los proveedores de plugins que se dejan navegar (fuente más, sin trato
+    especial: Browse los pinta en su propia rejilla)."""
+    from ..plugins import registry
     out = []
     for l in db.exec(select(Library)).all():
         server = json.loads(l.config_json or "{}").get("server", "")
@@ -800,4 +803,7 @@ def browse_root(user: User = Depends(require_user),
                     "sub": j["sub"],
                     "icon": {"local": "harddisk", "nfs": "nas",
                              "cifs": "samba", "dispatcharr": "tv"}[j["kind"]]})
+    for pid, title, plugin_name in registry.browsable():
+        out.append({"kind": "plugin", "id": pid, "title": title,
+                    "sub": plugin_name, "icon": "puzzle"})
     return out

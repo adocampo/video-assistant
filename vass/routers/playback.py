@@ -5,6 +5,7 @@ Los /api/* van con sesión. /files y /play/darr van SIN auth (igual que
 mandar cookies ni tokens; la protección real es que solo escucha en LAN.
 """
 import asyncio
+import base64
 import json
 import logging
 import mimetypes
@@ -14,6 +15,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -1081,3 +1083,136 @@ async def darrvod_subs_vtt(source_id: int, ctype: str, content_uuid: str,
     if not (vtt.exists() and vtt.stat().st_size):
         raise HTTPException(404, "subtítulo en preparación")
     return FileResponse(vtt, media_type="text/vtt")
+
+
+# --- relay de plugins ---------------------------------------------------------
+# Un plugin resuelve a {url, headers} (UA/Referer que ningún reproductor puede
+# poner por su cuenta). El token del relay ES la credencial: los /play/* van
+# sin sesión para los aparatos tontos de la LAN. Si el origen es HLS se reescribe
+# la lista para que segmentos y claves pasen también por aquí (mismo host).
+
+def _plugin_b64u(s: str) -> str:
+    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
+
+
+def _plugin_unb64u(s: str) -> str:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
+
+
+def _plugin_seg_url(token: str, abs_url: str) -> str:
+    return f"/play/plugin/{token}/seg?u={_plugin_b64u(abs_url)}"
+
+
+def _plugin_host_ok(ent: dict, u: str) -> bool:
+    """El relay no es un proxy abierto: solo sirve recursos del dominio (o
+    subdominios) del stream que el propio plugin resolvió."""
+    try:
+        h1 = urlparse(ent["url"]).hostname
+        h2 = urlparse(u).hostname
+    except ValueError:
+        return False
+    return bool(h1 and h2 and (h2 == h1 or h2.endswith("." + h1)))
+
+
+def _rewrite_hls(text: str, base: str, token: str) -> str:
+    """Lista M3U8 → lista servida por nosotros: cada URI (segmento, sub-lista,
+    EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) apunta al seg-relay con su URL absoluta."""
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            out.append(line)
+        elif s.startswith("#"):
+            out.append(re.sub(
+                r'\bURI="([^"]+)"',
+                lambda m: 'URI="%s"' % _plugin_seg_url(token, urljoin(base, m.group(1))),
+                line))
+        else:
+            out.append(_plugin_seg_url(token, urljoin(base, s)))
+    return "\n".join(out) + "\n"
+
+
+async def _plugin_pipe(url: str, headers: dict, request: Request) -> Response:
+    rng = request.headers.get("range")
+    h = dict(headers)
+    if rng:
+        h["Range"] = rng
+    client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, read=None),
+                               follow_redirects=True)
+    try:
+        up = await client.send(client.build_request("GET", url, headers=h),
+                               stream=True)
+    except httpx.HTTPError:
+        await client.aclose()
+        raise HTTPException(502, "el origen del plugin no respondió")
+    if up.status_code not in (200, 206):
+        code = up.status_code
+        await up.aclose()
+        await client.aclose()
+        raise HTTPException(502, f"el origen del plugin respondió {code}")
+    # aiter_bytes entrega el cuerpo DECODIFICADO: si el origen comprime, el
+    # content-length (cifra comprimida) no cuadra con lo que soltamos y uvicorn
+    # corta la respuesta a media — con gzip en juego, ni longitud ni rango.
+    gzipped = "content-encoding" in up.headers
+    resp_h = {}
+    for k, v in up.headers.items():
+        kl = k.lower()
+        if kl in ("content-type", "accept-ranges") or (
+                not gzipped and kl in ("content-length", "content-range")):
+            resp_h[k] = v
+
+    async def body():
+        try:
+            async for chunk in up.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await up.aclose()
+            await client.aclose()
+
+    return StreamingResponse(body(), status_code=up.status_code,
+                             headers=resp_h)
+
+
+async def _plugin_m3u8(url: str, headers: dict, token: str) -> Response:
+    """Lista M3U8 (maestra o de medios) traída y reescrita entera: cada URI
+    pasa por el seg-relay, resuelta contra la URL final (RTVE redirige)."""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
+                                 follow_redirects=True) as client:
+        try:
+            r = await client.get(url, headers=headers)
+        except httpx.HTTPError:
+            raise HTTPException(502, "el origen del plugin no respondió")
+        if r.status_code != 200:
+            raise HTTPException(502, f"el origen del plugin respondió {r.status_code}")
+    return Response(_rewrite_hls(r.text, str(r.url), token),
+                    media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/play/plugin/{token}")
+async def serve_plugin(token: str, request: Request):
+    ent = playback.plugin_relay(token)
+    if not ent:
+        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+    url = ent["url"]
+    if urlparse(url).path.lower().endswith(".m3u8"):
+        return await _plugin_m3u8(url, ent["headers"], token)
+    return await _plugin_pipe(url, ent["headers"], request)
+
+
+@router.get("/play/plugin/{token}/seg")
+async def serve_plugin_seg(token: str, request: Request, u: str = ""):
+    ent = playback.plugin_relay(token)
+    if not ent:
+        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+    try:
+        target = _plugin_unb64u(u)
+    except Exception:
+        raise HTTPException(400, "recurso inválido")
+    if not target.startswith(("http://", "https://")) or not _plugin_host_ok(ent, target):
+        raise HTTPException(403, "recurso fuera del dominio del stream")
+    # las sub-listas también se reescriben: si no, sus segmentos relativos
+    # resolverían contra nuestra URL de relay y se perderían
+    if urlparse(target).path.lower().endswith(".m3u8"):
+        return await _plugin_m3u8(target, ent["headers"], token)
+    return await _plugin_pipe(target, ent["headers"], request)
