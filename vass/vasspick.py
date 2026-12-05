@@ -1,11 +1,16 @@
-"""Auto-provisión del picker táctil (feature/vasspick) para los Shows TECHO5.
+"""Picker táctil (add-on techo5-vass) para los Shows TECHO5.
 
-El aparato necesita saber la URL de VASS, un token y su player_id. En vez de
-pedírselo a mano en la página de setup, VASS se lo empuja por el mismo canal
-por el que le juega vídeos: la acción ESPHome `<slug>_set_vass_config`
-(firmware de la rama video-search-pick). Si la firmware aún no la tiene, el
-fallo se traga y se reintenta una vez por hora — la config manual del setup
-sigue siendo el fallback.
+La puerta es siempre la acción genérica `esphome.<slug>_addon_command` con
+`{addon: "techo5-vass", command: ..., args: <string JSON>}` — las acciones
+dedicadas del diseño de core (`<slug>_show_pick`, `<slug>_set_vass_config`)
+murieron con el PR que el mantenedor cerró cuando el picker pasó a add-on.
+
+- `show_pick`: despliega la lista táctil en el aparato (flujo de voz: si el
+  add-on no está o falla, se traga el fallo y la voz sigue leyendo la lista).
+- `provision`: auto-provisión — empuja {url, token, player_id} con
+  `command: "set_config"`. Si el add-on aún no lo implementa, el fallo se
+  traga y se reintenta una vez por hora; la config manual del setup del
+  add-on sigue siendo el fallback.
 
 El token es por aparato (revocable desde Ajustes → API tokens como
 `picker:<nombre>`) y vive en claro en config_json, igual que los tokens de
@@ -23,6 +28,7 @@ from sqlmodel import Session, select
 
 from . import config, ha
 from .db import ApiToken, Player, User
+from .players import PICK_ADDON
 
 log = logging.getLogger(__name__)
 
@@ -96,17 +102,41 @@ async def provision(db: Session, p: Player) -> bool:
         return False
     try:
         await ha.call_service(ha.ha_url(), ha.ha_token(), "esphome",
-                              f"{slug}_set_vass_config",
-                              {"url": config.PUBLIC_URL, "token": tok,
-                               "player_id": p.id})
+                              f"{slug}_addon_command",
+                              {"addon": PICK_ADDON, "command": "set_config",
+                               "args": json.dumps({"url": config.PUBLIC_URL,
+                                                   "token": tok,
+                                                   "player_id": p.id})})
     except ha.HAError as e:
-        # firmware sin la acción (o Show apagado): no es noticia cada 2 min
+        # add-on sin set_config (o Show apagado): no es noticia cada 2 min
         log.debug("picker: %s no aceptó la config (%s)", p.name, e)
         _mark(db, p, {"vass_pick_try": time.time()})
         return False
     _mark(db, p, {"vass_pick_try": time.time(), "vass_pick_ok": True})
     log.info("picker auto-proveído: %s (player %s)", p.name, p.id)
     return True
+
+
+async def show_pick(p: Player, query: str) -> bool:
+    """Despliega la lista táctil de resultados en el Show.
+
+    Llamada desde el flujo de voz cuando una búsqueda da varios candidatos:
+    si el aparato no tiene el add-on, el servicio no existe o revienta, se
+    traga el fallo y devuelve False — la voz sigue leyendo la lista por
+    altavoz, igual que los reintentos de play_media.
+    """
+    slug = _slug(p)
+    if not slug:
+        return False
+    try:
+        await ha.call_service(ha.ha_url(), ha.ha_token(), "esphome",
+                              f"{slug}_addon_command",
+                              {"addon": PICK_ADDON, "command": "pick",
+                               "args": json.dumps({"query": query})})
+        return True
+    except ha.HAError as e:
+        log.debug("picker: %s no aceptó el pick (%s)", p.name, e)
+        return False
 
 
 def _mark(db: Session, p: Player, patch: dict) -> None:

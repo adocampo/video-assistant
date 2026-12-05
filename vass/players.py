@@ -10,6 +10,11 @@ from sqlmodel import Session, select
 
 from .db import Player
 
+# add-on ESPHome que implementa el picker táctil (repo techo5-vass). Las
+# acciones del aparato se llaman por `esphome.<slug>_addon_command` con
+# {addon: PICK_ADDON, command: ..., args: <string JSON>}.
+PICK_ADDON = "techo5-vass"
+
 # codecs que el Show (ESPHome/TECHO5) digiere directamente — mismas listas
 # que usa la integración de HA
 #
@@ -253,11 +258,15 @@ def player_json(p: Player) -> dict:
            # seek en externos = stop + relanzar con start= vía play_service;
            # el navegador se maneja solo en la SPA
            "supports_seek": p.kind != "browser" and bool(cfg.get("play_service"))}
-    # picker táctil (feature/vasspick de techo5): el servicio hermano del de
-    # jugar — esphome.panel_play_video → esphome.panel_show_pick
+    # picker táctil: la puerta es la acción genérica del add-on techo5-vass
+    # (el add-on corre sobre el firmware ESPHome). La acción dedicada
+    # `<slug>_show_pick` del PR de core murió cuando el picker pasó a add-on;
+    # quien llame pasa {addon, command: "pick", args: <string JSON>}.
     ps = str(cfg.get("play_service") or "")
     if ps.endswith("_play_video"):
-        out["pick_service"] = ps[:-len("_play_video")] + "_show_pick"
+        slug = ps.split(".")[-1][:-len("_play_video")]
+        out["pick_service"] = f"esphome.{slug}_addon_command"
+        out["pick_addon"] = PICK_ADDON
         out["supports_pick"] = True
     if p.kind == "group":
         out["members"] = cfg.get("members", [])
