@@ -99,7 +99,11 @@
   "pluginFicha": {
     "geo": "geo-restricted",
     "director": "Directed by",
-    "cast": "Cast"
+    "cast": "Cast",
+    "seasons": "{n} seasons",
+    "episodes": "Episodes",
+    "episodesLatest": "the {n} most recent",
+    "playLatest": "Latest episode"
   },
   "sources": {
     "accounts": "Plex accounts",

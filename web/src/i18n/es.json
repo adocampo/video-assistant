@@ -99,7 +99,11 @@
   "pluginFicha": {
     "geo": "restrito por zona",
     "director": "Dirección",
-    "cast": "Reparto"
+    "cast": "Reparto",
+    "seasons": "{n} temporadas",
+    "episodes": "Episodios",
+    "episodesLatest": "los {n} más recientes",
+    "playLatest": "Último episodio"
   },
   "sources": {
     "accounts": "Cuentas Plex",

@@ -36,7 +36,8 @@ const d = computed(() => ({ ...(props.item || {}), ...(full.value || {}) }))
 const cast = computed(() => {
   const c = d.value.cast
   // los plugins suelen traer el reparto como lista… o como un string suelto
-  const list = Array.isArray(c) ? c : (typeof c === 'string' ? c.split(',') : [])
+  // (RTVE lo separa por « | », otros por comas: vale cualquiera)
+  const list = Array.isArray(c) ? c : (typeof c === 'string' ? c.split(/[|,]/) : [])
   return list.map((x) => (typeof x === 'string' ? x.trim() : x?.name))
     .filter(Boolean).slice(0, 9)
 })
@@ -57,6 +58,8 @@ const subItems = computed(() => [
 
 const refStr = computed(() => props.refStr || props.item?.ref || '')
 
+// immediate: en modo página open ya es true al montar — sin esto la ficha de
+// ruta (plugin-ficha) nunca dispara la carga y la barra queda girando eterna
 watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   if (!on || !refStr.value) return
   full.value = null
@@ -71,7 +74,23 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
     if (def > 0) audio.value = String(def)
   } catch { /* ficha con lo que traía el item: sin pistas ni sinopsis larga */ }
   finally { loading.value = false }
-})
+}, { immediate: true })
+
+const episodes = computed(() => full.value?.episodes || [])
+const epBusy = ref('')          // ref del episodio que está mandando a jugar
+
+async function playEpisode(ep) {
+  epBusy.value = ep.ref
+  try {
+    await playPluginItem(props.provider, ep)
+    emit('update:open', false)
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: e.message || String(e) }))
+  } finally {
+    epBusy.value = ''
+  }
+}
 
 async function play() {
   busy.value = true
@@ -93,7 +112,10 @@ async function play() {
                            : { modelValue: open, maxWidth: 760, scrollable: true }"
              @update:model-value="emit('update:open', $event)">
     <div v-if="page && !item && !full" class="pa-10">
-      <v-progress-linear indeterminate color="primary" />
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
+      <div v-else class="text-body-2 text-medium-emphasis text-center">
+        {{ t('browse.empty') }}
+      </div>
     </div>
     <v-card v-if="item || full" variant="flat" color="surface" class="ficha">
       <div class="hero">
@@ -116,6 +138,9 @@ async function play() {
               <span v-if="d.program_type"> · {{ d.program_type }}</span>
               <v-chip v-if="d.age" size="x-small" variant="outlined"
                       class="mx-1">{{ d.age }}</v-chip>
+              <span v-if="d.seasons > 1">
+                · {{ t('pluginFicha.seasons', { n: d.seasons }) }}
+              </span>
               <span v-if="d.geographic_restriction" class="text-warning">
                 · {{ t('pluginFicha.geo') }}
               </span>
@@ -125,7 +150,9 @@ async function play() {
             </div>
             <div class="mt-3 d-flex flex-wrap align-center" style="gap: 8px">
               <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
-                     :loading="busy" @click="play">{{ t('play.play') }}</v-btn>
+                     :loading="busy" @click="play">
+                {{ episodes.length ? t('pluginFicha.playLatest') : t('play.play') }}
+              </v-btn>
               <a v-if="imdbUrl" :href="imdbUrl" target="_blank" rel="noopener"
                  class="text-caption text-medium-emphasis text-decoration-none">
                 <v-icon size="13" class="mr-1">mdi-imdb</v-icon>IMDb
@@ -160,6 +187,38 @@ async function play() {
                     density="compact" variant="outlined" hide-details
                     :label="t('play.subTrack')" style="min-width: 190px" />
         </div>
+
+        <!-- episodios del programa (detail() los trae del más reciente al más
+             viejo): cada uno es un ref propio jugable, como en Plex -->
+        <div v-if="episodes.length" class="eps">
+          <div class="text-subtitle-2 mb-1">
+            {{ t('pluginFicha.episodes') }}
+            <span class="text-caption text-medium-emphasis">
+              · {{ t('pluginFicha.episodesLatest', { n: episodes.length }) }}
+            </span>
+          </div>
+          <div v-for="ep in episodes" :key="ep.ref" class="ep"
+               @click="playEpisode(ep)">
+            <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
+            <div v-else class="ep-thumb ep-noimg">
+              <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
+            </div>
+            <div class="ep-body">
+              <div class="d-flex align-center" style="gap: 8px">
+                <div class="ep-title text-truncate">{{ ep.title }}</div>
+                <span v-if="ep.duration_ms"
+                      class="text-caption text-medium-emphasis ep-dur">
+                  {{ fmtDuration(ep.duration_ms) }}</span>
+              </div>
+              <div v-if="ep.synopsis" class="ep-syn text-caption text-medium-emphasis">
+                {{ ep.synopsis }}</div>
+            </div>
+            <v-icon :size="18" class="ep-play" flex-none
+                    :color="epBusy === ep.ref ? 'primary' : 'medium-emphasis'"
+                    :icon="epBusy === ep.ref ? 'mdi-loading mdi-spin'
+                                            : 'mdi-play-circle-outline'" />
+          </div>
+        </div>
       </v-card-text>
     </v-card>
   </component>
@@ -189,6 +248,19 @@ async function play() {
 }
 .hero-text { min-width: 0; padding-top: 6px; }
 .tracks { border-top: 1px solid rgba(var(--v-theme-on-surface), 0.1); padding-top: 14px; }
+.eps { border-top: 1px solid rgba(var(--v-theme-on-surface), 0.1); margin-top: 16px; padding-top: 10px; }
+.ep { display: flex; gap: 12px; align-items: center; padding: 8px 4px;
+      cursor: pointer; border-radius: 8px; }
+.ep:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
+.ep-thumb { width: 96px; height: 54px; flex: none; border-radius: 6px;
+            overflow: hidden; background: rgb(var(--v-theme-surface-variant));
+            display: flex; align-items: center; justify-content: center; }
+.ep-body { min-width: 0; flex: 1; }
+.ep-title { font-size: 14px; }
+.ep-dur { flex: none; }
+.ep-syn { display: -webkit-box; -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical; overflow: hidden; }
+.ep-play { flex: none; }
 @media (max-width: 600px) {
   .hero-body { flex-direction: column; }
   .hero-poster { width: 120px; }

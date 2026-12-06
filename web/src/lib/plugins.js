@@ -13,13 +13,29 @@ export function guessMedia(r) {
   return ''
 }
 
+// En qué filtros de la rejilla (Movies / TV Shows) ofrece el core a un
+// proveedor: lo declarado (`media`) manda; si no declara, se adivina — y un
+// proveedor puede tener sentido en varios (Documentales se busca tanto con
+// las pelis como con las series). Clave: kinds; `media` se mantiene para lo
+// que solo entiende de uno (la guía de TV).
+export function guessKinds(r) {
+  if (r.media) return [r.media]
+  const s = `${r.id} ${r.title || ''}`.toLowerCase()
+  if (/(live|direct|canal|\btv\b|tele)/.test(s)) return ['tv']
+  if (/(movie|pel[ií]|film|cine)/.test(s)) return ['movie']
+  if (/(documental|docs?\b|arte)/.test(s)) return ['movie', 'show']
+  if (/(serie|\bshow\b|ficción|ficcion|infantil|kids|clan|informativo|news|deporte|sports)/.test(s))
+    return ['show']
+  return []
+}
+
 // fuentes de plugin navegables: [{id, title, plugin, pluginId, media, detail}]
 export async function loadPluginSources() {
   try {
     const browsable = await api.get('/api/browse')
     return browsable.filter((r) => r.kind === 'plugin').map((r) => ({
       id: r.id, title: r.title, plugin: r.sub, pluginId: r.plugin_id,
-      media: guessMedia(r), detail: !!r.detail,
+      media: guessMedia(r), kinds: guessKinds(r), detail: !!r.detail,
     }))
   } catch {
     return []
