@@ -11,6 +11,7 @@ import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources } from '../lib/plugins'
 import { playPluginItem } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
 
 // La pantalla «Artistas» de MA, versión catálogo: rejilla de pósters con
@@ -34,6 +35,7 @@ const libs = ref([])        // librerías del nuestro tipo (show/movie)
 // tve_series en Series…): filtrar por ellos cambia la rejilla a browse()
 const pluginSources = ref([])
 const activePlugin = ref(null)   // id de proveedor; null = librerías nativas
+const pdetail = ref(null)        // {item, provider, pluginId} ficha de plugin
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -395,7 +397,12 @@ function onCard(it) {
     return
   }
   if (it._plugin) {
-    // tarjeta de plugin: directo al reproductor — el backend resuelve el ref
+    // proveedor con ficha: la abre (con selector de pistas); sin ella, directo
+    const src = pluginSources.value.find((p) => p.id === it._plugin)
+    if (src?.detail) {
+      pdetail.value = { item: it, provider: it._plugin, pluginId: src.pluginId }
+      return
+    }
     playPluginItem(it._plugin, it).catch((e) =>
       window.dispatchEvent(new CustomEvent('vass:toast',
         { detail: e.message || String(e) })))
@@ -712,6 +719,9 @@ onUnmounted(() => {
     <!-- ficha del ítem (pelis) -->
     <ItemDetailDialog :open="!!detail" :target="detail"
                       @update:open="detail = $event" />
+    <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
+                        :provider="pdetail?.provider" :plugin-id="pdetail?.pluginId"
+                        @update:open="pdetail = null" />
   </div>
 </template>
 

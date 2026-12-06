@@ -1114,18 +1114,59 @@ def _plugin_host_ok(ent: dict, u: str) -> bool:
     return bool(h1 and h2 and (h2 == h1 or h2.endswith("." + h1)))
 
 
-def _rewrite_hls(text: str, base: str, token: str) -> str:
+def _hls_hit(line: str, idx: int, sel) -> bool:
+    """¿La línea EXT-X-MEDIA es la pista pedida? Por índice en el orden del
+    master (lo mismo que numeró el detail() del plugin) o por idioma."""
+    if isinstance(sel, int):
+        return sel == idx
+    return bool(re.search(rf'\bLANGUAGE="{re.escape(str(sel))}"', line, re.I))
+
+
+def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> str:
     """Lista M3U8 → lista servida por nosotros: cada URI (segmento, sub-lista,
-    EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) apunta al seg-relay con su URL absoluta."""
+    EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) apunta al seg-relay con su URL absoluta.
+    Si el token lleva pista elegida (audio/subs), se fuerza DEFAULT/AUTOSELECT
+    en la elegida y se quita a las demás: así los reproductores tontos (y
+    hls.js en su primer golpe) arrancan con el idioma pedido."""
+    lines = text.splitlines()
+    # primera pasada: ¿la selección existe de verdad? si no, no tocamos nada
+    hits = {"AUDIO": False, "SUBTITLES": False}
+    if ent:
+        counts = {"AUDIO": 0, "SUBTITLES": 0}
+        for line in lines:
+            m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
+            if not m:
+                continue
+            kind = m.group(1)
+            sel = ent.get("audio" if kind == "AUDIO" else "subs")
+            if sel is not None and _hls_hit(line, counts[kind], sel):
+                hits[kind] = True
+            counts[kind] += 1
+
     out = []
-    for line in text.splitlines():
+    counts = {"AUDIO": 0, "SUBTITLES": 0}
+    for line in lines:
         s = line.strip()
         if not s:
             out.append(line)
-        elif s.startswith("#"):
+            continue
+        if s.startswith("#"):
+            m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
+            if m and ent and hits[m.group(1)]:
+                sel = ent.get("audio" if m.group(1) == "AUDIO" else "subs")
+                hit = _hls_hit(line, counts[m.group(1)], sel)
+                line = re.sub(
+                    r"\b(DEFAULT|AUTOSELECT)=(YES|NO)",
+                    lambda a: f"{a.group(1)}={'YES' if hit else 'NO'}", line)
+                # las pistas no por defecto suelen no declarar DEFAULT: hay que
+                # escribírselo, si no nos quedamos sin ninguna por defecto
+                if hit and "DEFAULT=" not in line:
+                    line += ",DEFAULT=YES,AUTOSELECT=YES"
+            if m:
+                counts[m.group(1)] += 1
             out.append(re.sub(
                 r'\bURI="([^"]+)"',
-                lambda m: 'URI="%s"' % _plugin_seg_url(token, urljoin(base, m.group(1))),
+                lambda mu: 'URI="%s"' % _plugin_seg_url(token, urljoin(base, mu.group(1))),
                 line))
         else:
             out.append(_plugin_seg_url(token, urljoin(base, s)))
@@ -1173,7 +1214,8 @@ async def _plugin_pipe(url: str, headers: dict, request: Request) -> Response:
                              headers=resp_h)
 
 
-async def _plugin_m3u8(url: str, headers: dict, token: str) -> Response:
+async def _plugin_m3u8(url: str, headers: dict, token: str,
+                       ent: dict | None = None) -> Response:
     """Lista M3U8 (maestra o de medios) traída y reescrita entera: cada URI
     pasa por el seg-relay, resuelta contra la URL final (RTVE redirige)."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
@@ -1184,7 +1226,7 @@ async def _plugin_m3u8(url: str, headers: dict, token: str) -> Response:
             raise HTTPException(502, "el origen del plugin no respondió")
         if r.status_code != 200:
             raise HTTPException(502, f"el origen del plugin respondió {r.status_code}")
-    return Response(_rewrite_hls(r.text, str(r.url), token),
+    return Response(_rewrite_hls(r.text, str(r.url), token, ent),
                     media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache"})
 
@@ -1196,7 +1238,7 @@ async def serve_plugin(token: str, request: Request):
         raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
     url = ent["url"]
     if urlparse(url).path.lower().endswith(".m3u8"):
-        return await _plugin_m3u8(url, ent["headers"], token)
+        return await _plugin_m3u8(url, ent["headers"], token, ent)
     return await _plugin_pipe(url, ent["headers"], request)
 
 
@@ -1214,5 +1256,5 @@ async def serve_plugin_seg(token: str, request: Request, u: str = ""):
     # las sub-listas también se reescriben: si no, sus segmentos relativos
     # resolverían contra nuestra URL de relay y se perderían
     if urlparse(target).path.lower().endswith(".m3u8"):
-        return await _plugin_m3u8(target, ent["headers"], token)
+        return await _plugin_m3u8(target, ent["headers"], token, ent)
     return await _plugin_pipe(target, ent["headers"], request)

@@ -58,6 +58,19 @@ def disable_provider(plugin_id: str, provider: str,
     return registry.set_provider_enabled(provider, False)
 
 
+@api.get("/{plugin_id}/detail")
+async def detail(plugin_id: str, provider: str, ref: str,
+                 user: User = Depends(require_user)):
+    """Ficha de un item de plugin (metadatos + pistas de audio/subtítulos).
+    `ref` es opaco: lo produce el plugin en search/browse y él mismo lo abre."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+    try:
+        return await registry.detail(provider, ref)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
 @api.get("/{plugin_id}/resolve")
 async def resolve(plugin_id: str, provider: str, ref: str,
                   user: User = Depends(require_user)):

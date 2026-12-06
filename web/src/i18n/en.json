@@ -96,6 +96,11 @@
     "guidePrev": "Previous hours",
     "guideNext": "Next hours"
   },
+  "pluginFicha": {
+    "geo": "geo-restricted",
+    "director": "Directed by",
+    "cast": "Cast"
+  },
   "sources": {
     "accounts": "Plex accounts",
     "accountsDesc": "Sign in with your Plex account so Video Assistant can reach your servers.",
@@ -305,6 +310,7 @@
   "play": {
     "playOn": "Play on",
     "audioTrack": "Audio",
+    "noSubs": "No subtitles",
     "audioN": "Track {n}",
     "subTrack": "Subtitles",
     "default": "Default",

@@ -329,7 +329,9 @@ def test_browsable_only_lists_providers_with_browse(monkeypatch):
     register_provider(reg, "p1", BrowsableProvider())
     register_provider(reg, "p2", GoodProvider())
     out = reg.browsable()
-    assert out == [("grid", "Bueno", "p1", "movie")]
+    assert out[0]["id"] == "grid" and out[0]["media"] == "movie"
+    assert out[0]["plugin_id"] == "p1" and out[0]["detail"] is False
+    assert [b["id"] for b in out] == ["grid"]
 
 
 def test_browsable_skips_dead_plugins(monkeypatch):
@@ -370,13 +372,36 @@ def test_plugin_token_store_roundtrip_and_cap():
     PB._plugin_tokens.clear()
 
 
+# ---- ficha: proveedores con detail() ---------------------------------------
+
+class DetailProvider(BrowsableProvider):
+    id = "gridficha"
+
+    async def detail(self, ref):
+        return {"ref": ref, "title": "Ficha", "audio": [{"language": "es"}]}
+
+
+@pytest.mark.asyncio
+async def test_detail_roundtrip_and_errors(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    register_provider(reg, "p1", DetailProvider())
+    register_provider(reg, "p2", GoodProvider())
+    d = await reg.detail("gridficha", "g-0")
+    assert d["title"] == "Ficha" and d["audio"][0]["language"] == "es"
+    assert reg.browsable()[0]["detail"] is True
+    with pytest.raises(LookupError):          # proveedor sin ficha
+        await reg.detail("good", "x")
+    with pytest.raises(LookupError):          # inexistente
+        await reg.detail("nope", "x")
+
+
 # ---- interruptor por proveedor (la ficha de fuente lo expone) --------------
 
 @pytest.mark.asyncio
 async def test_provider_switch_hides_it_everywhere(monkeypatch):
     reg = make_registry(monkeypatch, p1=None)
     register_provider(reg, "p1", BrowsableProvider())
-    assert [b[0] for b in reg.browsable()] == ["grid"]
+    assert [b["id"] for b in reg.browsable()] == ["grid"]
     reg.set_provider_enabled("grid", False)
     try:
         assert reg.browsable() == []
@@ -391,4 +416,4 @@ async def test_provider_switch_hides_it_everywhere(monkeypatch):
         assert det["enabled"] is False and det["browsable"] is True
     finally:
         reg.set_provider_enabled("grid", True)
-    assert [b[0] for b in reg.browsable()] == ["grid"]
+    assert [b["id"] for b in reg.browsable()] == ["grid"]

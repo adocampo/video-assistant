@@ -210,7 +210,9 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
 // reproducir un item de plugin ({ref, title, poster…}): el target kind='plugin'
 // lo resuelve el backend (registry.resolve) y lo sirve por su relay. Lo usan
 // la búsqueda y las fuentes de plugins en Browse — mismo gesto que lo nativo.
-export async function playPluginItem(provider, item) {
+// opts.audio / opts.subs: pista elegida en la ficha (índice del master o
+// idioma); viajan como aindex/sindex viajan para los aparatos.
+export async function playPluginItem(provider, item, opts = {}) {
   const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
   if (!p) throw new Error(i18n.global.t('players.none'))
   const target = { kind: 'plugin', provider, ref: item.ref,
@@ -219,7 +221,7 @@ export async function playPluginItem(provider, item) {
   const meta = { title: item.title,
                  subtitle: item.program || item.channel || '',
                  thumb: item.poster || '' }
-  const r = await playOn(p.id, target, '', '', meta)
+  const r = await playOn(p.id, target, opts.audio || '', opts.subs || '', meta)
   window.dispatchEvent(new CustomEvent('vass:toast', {
     detail: i18n.global.t('play.started', { title: r.title, player: r.player }),
   }))

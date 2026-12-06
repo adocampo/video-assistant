@@ -96,6 +96,11 @@
     "guidePrev": "Horas anteriores",
     "guideNext": "Próximas horas"
   },
+  "pluginFicha": {
+    "geo": "restrito por zona",
+    "director": "Dirección",
+    "cast": "Reparto"
+  },
   "sources": {
     "accounts": "Cuentas Plex",
     "accountsDesc": "Inicia sesión con tu cuenta de Plex para que Video Assistant alcance tus servidores.",
@@ -305,6 +310,7 @@
   "play": {
     "playOn": "Reproducir en",
     "audioTrack": "Audio",
+    "noSubs": "Sin subtítulos",
     "audioN": "Pista {n}",
     "subTrack": "Subtítulos",
     "default": "Defecto",
