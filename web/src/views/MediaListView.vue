@@ -397,9 +397,15 @@ function onCard(it) {
     return
   }
   if (it._plugin) {
-    // proveedor con ficha: la abre (con selector de pistas); sin ella, directo
+    // proveedor con ficha: la abre (con selector de pistas); sin ella, directo.
+    // La ficha respeta el ajuste global movieDetail, como las pelis de Plex.
     const src = pluginSources.value.find((p) => p.id === it._plugin)
     if (src?.detail) {
+      if (gsettings.value.movieDetail !== 'popup') {
+        router.push({ path: `/plugin-ficha/${src.pluginId}/${it._plugin}`,
+                      query: { ref: it.ref } })
+        return
+      }
       pdetail.value = { item: it, provider: it._plugin, pluginId: src.pluginId }
       return
     }

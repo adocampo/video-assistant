@@ -18,6 +18,7 @@ import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
 import PluginBrowseView from './views/PluginBrowseView.vue'
+import PluginDetailView from './views/PluginDetailView.vue'
 import TVGuideView from './views/TVGuideView.vue'
 import GuideView from './views/GuideView.vue'
 import SearchView from './views/SearchView.vue'
@@ -74,6 +75,10 @@ const routes = [
       // ficha de peli a pantalla completa (ajuste global movieDetail)
       { path: 'movie/:libId/:ratingKey', component: MovieDetailView,
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
+      // ficha de item de plugin a pantalla completa (mismo ajuste); la ref
+      // viaja en el query — puede traer dos puntos (vod:…), no en la ruta
+      { path: 'plugin-ficha/:pluginId/:provider', component: PluginDetailView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.browse' } },
       { path: 'library/shows', redirect: '/series' },
       { path: 'series', component: MediaListView, props: { kind: 'show' },
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },

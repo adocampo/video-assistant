@@ -71,8 +71,13 @@ function pluginSub(it) {
 }
 
 async function playP(g, it) {
-  // proveedor con ficha (detail): la abre; sin ella, reproduce directo (live)
+  // proveedor con ficha (detail): la abre; sin ella, reproduce directo (live).
+  // La ficha respeta el ajuste global movieDetail: página o ventana, igual
+  // que las pelis de Plex.
   if (g.detail) {
+    if (gsettings.value.movieDetail !== 'popup')
+      return router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
+                           query: { ref: it.ref } })
     pdetail.value = { item: it, provider: g.provider, pluginId: g.plugin_id }
     return
   }

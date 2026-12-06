@@ -4,15 +4,17 @@
 // y al pulsar se reproduce vía el target kind='plugin'. Sin trato especial por
 // proveedor: lo mismo sirve a tve_live que a lo que venga.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
+import { gsettings } from '../lib/settings'
 import { playPluginItem } from '../lib/players'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const provider = computed(() => route.params.provider)
 
 const title = ref('')
@@ -50,7 +52,12 @@ let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 
 async function play(it) {
+  // proveedor con ficha: la abre (respeta el ajuste global movieDetail,
+  // como las pelis de Plex); sin ella, reproduce directo (live)
   if (me.value.detail) {
+    if (gsettings.value.movieDetail !== 'popup')
+      return router.push({ path: `/plugin-ficha/${me.value.pluginId}/${provider.value}`,
+                           query: { ref: it.ref } })
     pdetail.value = { item: it, provider: provider.value, pluginId: me.value.pluginId }
     return
   }
