@@ -62,9 +62,15 @@ class State(str, Enum):
 class Provider(Protocol):
     """Proveedor de contenido (lo que será YouTube: buscar y resolver).
 
-    Opcionalmente puede exponer `browse(query: str|None, limit) -> list[item]`:
-    si lo hace, aparece como una fuente navegable más en /api/browse (la
-    rejilla de Browse trata igual lo nativo y lo aportado por plugins)."""
+    Opcionalmente puede exponer:
+      * `browse(query: str|None, limit) -> list[item]`: si lo hace, aparece
+        como una fuente navegable más en /api/browse (la rejilla de Browse
+        trata igual lo nativo y lo aportado por plugins).
+      * `detail(ref) -> dict`: ficha completa de un item (sinopsis, cast,
+        pistas de audio/subtítulos…). La SPA abre ficha en vez de reproducir
+        a ciegas cuando el proveedor la tiene.
+    Y puede declarar `media` ('movie' | 'show' | 'tv') para que la SPA sepa
+    en qué filtro ofrecerlo sin adivinar."""
 
     id: str
     title: str
@@ -363,17 +369,20 @@ class Registry:
     # ---- API de alto nivel para el core ---------------------------------
 
     async def search_all(self, query: str, limit: int = 20) -> list[dict]:
-        """Fan-out a todos los proveedores; los que revientan aportan nada."""
-        tasks, owners = [], []
+        """Fan-out a todos los proveedores; los que revientan aportan nada.
+        Cada grupo lleva provider, plugin_id y detail (si el proveedor tiene
+        ficha) para que la SPA sepa si abre ficha o reproduce directo."""
+        tasks, meta = [], []
         off = _providers_off()
         for info in self.plugins.values():
             for prov, timeout in info.reg.providers.values():
                 if prov.id in off:
                     continue
                 tasks.append(self._search_one(info, prov, query, limit, timeout))
-                owners.append(prov.id)
+                meta.append({"provider": prov.id, "plugin_id": info.id,
+                             "detail": callable(getattr(prov, "detail", None))})
         results = await asyncio.gather(*tasks)
-        return [{"provider": pid, **r} for pid, r in zip(owners, results)]
+        return [{**m, **r} for m, r in zip(meta, results)]
 
     async def _search_one(self, info: PluginInfo, prov: Provider,
                           query: str, limit: int, timeout: float) -> dict:
@@ -404,14 +413,36 @@ class Registry:
             return r
         raise LookupError(f"proveedor desconocido: {provider_id}")
 
+    async def detail(self, provider_id: str, ref: str) -> dict:
+        """Ficha de un item (metadatos + pistas), si el proveedor la tiene."""
+        if provider_id in _providers_off():
+            raise LookupError(f"el proveedor {provider_id} está apagado")
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "detail", None)
+            if not callable(fn):
+                raise LookupError(f"el proveedor {provider_id} no tiene ficha")
+
+            async def go():
+                return await fn(ref)
+
+            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            if r is None:
+                raise LookupError(f"proveedor {provider_id} no disponible")
+            return r
+        raise LookupError(f"proveedor desconocido: {provider_id}")
+
     # ---- navegación (fuente navegable para Browse) ------------------------
 
-    def browsable(self) -> list[tuple[str, str, str, str]]:
-        """(id proveedor, título proveedor, nombre plugin, media) de los
-        proveedores que permiten navegarlos; los muertos y apagados no cuentan.
-        `media` ('movie' | 'show' | 'tv' | '') dice qué tipo de contenido es lo
-        suyo: la SPA lo usa para ofrecer el proveedor en el filtro de Movies/
-        Series/TV sin adivinar nada."""
+    def browsable(self) -> list[dict]:
+        """Fuentes de plugin navegables: [{id, title, plugin, plugin_id,
+        media, detail}]. `media` ('movie' | 'show' | 'tv' | '') dice qué tipo
+        de contenido es lo suyo (la SPA lo ofrece en el filtro que toca);
+        `detail` dice si el proveedor tiene ficha (la SPA abre ficha en vez de
+        reproducir a ciegas). Los muertos y apagados no cuentan."""
         out = []
         off = _providers_off()
         for info in self.plugins.values():
@@ -421,9 +452,14 @@ class Registry:
                 if prov.id in off:
                     continue
                 if callable(getattr(prov, "browse", None)):
-                    out.append((prov.id, getattr(prov, "title", prov.id),
-                                info.manifest.get("name", info.id),
-                                str(getattr(prov, "media", "") or "")))
+                    out.append({
+                        "id": prov.id,
+                        "title": getattr(prov, "title", prov.id),
+                        "plugin": info.manifest.get("name", info.id),
+                        "plugin_id": info.id,
+                        "media": str(getattr(prov, "media", "") or ""),
+                        "detail": callable(getattr(prov, "detail", None)),
+                    })
         return out
 
     async def browse(self, provider_id: str, query: str | None,
@@ -459,6 +495,7 @@ class Registry:
                 "id": p.id, "title": getattr(p, "title", p.id),
                 "media": str(getattr(p, "media", "") or ""),
                 "browsable": callable(getattr(p, "browse", None)),
+                "detail": callable(getattr(p, "detail", None)),
                 "enabled": p.id not in off,
             } for p, _ in i.reg.providers.values()]
             out.append(d)

@@ -13,12 +13,13 @@ export function guessMedia(r) {
   return ''
 }
 
-// fuentes de plugin navegables: [{id, title, plugin, media}]
+// fuentes de plugin navegables: [{id, title, plugin, pluginId, media, detail}]
 export async function loadPluginSources() {
   try {
     const browsable = await api.get('/api/browse')
     return browsable.filter((r) => r.kind === 'plugin').map((r) => ({
-      id: r.id, title: r.title, plugin: r.sub, media: guessMedia(r),
+      id: r.id, title: r.title, plugin: r.sub, pluginId: r.plugin_id,
+      media: guessMedia(r), detail: !!r.detail,
     }))
   } catch {
     return []

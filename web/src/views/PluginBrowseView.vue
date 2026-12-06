@@ -9,12 +9,15 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { playPluginItem } from '../lib/players'
+import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute()
 const provider = computed(() => route.params.provider)
 
 const title = ref('')
+const me = ref({ detail: false, pluginId: '' })   // ficha de proveedor (si tiene)
+const pdetail = ref(null)
 const items = ref([])
 const loading = ref(false)
 const q = ref('')
@@ -47,6 +50,10 @@ let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 
 async function play(it) {
+  if (me.value.detail) {
+    pdetail.value = { item: it, provider: provider.value, pluginId: me.value.pluginId }
+    return
+  }
   try {
     await playPluginItem(provider.value, it)
   } catch (e) {
@@ -60,8 +67,9 @@ let disposed = false
 onMounted(async () => {
   // el título sale de la misma lista de fuentes (kind=plugin) que nos trajo aquí
   const browsable = await api.get('/api/browse').catch(() => [])
-  const me = browsable.find((r) => r.kind === 'plugin' && r.id === provider.value)
-  title.value = me?.title || provider.value
+  const me2 = browsable.find((r) => r.kind === 'plugin' && r.id === provider.value)
+  title.value = me2?.title || provider.value
+  me.value = { detail: !!me2?.detail, pluginId: me2?.plugin_id || '' }
   myCrumb = title.value
   if (!disposed) toolbarCrumb.value = myCrumb
   await load()
@@ -109,6 +117,10 @@ onUnmounted(() => {
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.empty') }}
     </div>
+
+    <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
+                        :provider="pdetail?.provider" :plugin-id="pdetail?.pluginId"
+                        @update:open="pdetail = null" />
   </div>
 </template>
 

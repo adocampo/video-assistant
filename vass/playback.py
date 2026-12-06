@@ -498,7 +498,7 @@ async def resolve(db: Session, request, target: dict, player: Player,
         return await _resolve_darr_vod(db, request, target, player, audio,
                                        subs, force_norm=force_proxy)
     if kind == "plugin":
-        return await _resolve_plugin(request, target, player)
+        return await _resolve_plugin(request, target, player, audio, subs)
     raise HTTPException(400, f"target desconocido: {kind}")
 
 
@@ -513,7 +513,7 @@ _PLUGIN_MAX = 200                # tokens vivos (reciente manda)
 _plugin_tokens: dict[str, dict] = {}
 
 
-def _plugin_token(url: str, headers: dict) -> str:
+def _plugin_token(url: str, headers: dict, audio=None, subs=None) -> str:
     import secrets
     import time as _t
     now = _t.monotonic()
@@ -523,7 +523,8 @@ def _plugin_token(url: str, headers: dict) -> str:
     while len(_plugin_tokens) >= _PLUGIN_MAX:
         _plugin_tokens.pop(next(iter(_plugin_tokens)))
     tok = secrets.token_urlsafe(16)
-    _plugin_tokens[tok] = {"url": url, "headers": headers or {}, "ts": now}
+    _plugin_tokens[tok] = {"url": url, "headers": headers or {}, "ts": now,
+                           "audio": audio, "subs": subs}
     return tok
 
 
@@ -536,7 +537,8 @@ def plugin_relay(token: str) -> dict | None:
     return ent
 
 
-async def _resolve_plugin(request, target: dict, player: Player) -> dict:
+async def _resolve_plugin(request, target: dict, player: Player,
+                          audio: str = "", subs: str = "") -> dict:
     from .plugins import registry
     provider = str(target.get("provider") or "")
     ref = str(target.get("ref") or "")
@@ -549,7 +551,17 @@ async def _resolve_plugin(request, target: dict, player: Player) -> dict:
     url = str(r.get("url") or "")
     if not url.startswith(("http://", "https://")):
         raise HTTPException(502, "el plugin no devolvió una URL jugable")
-    tok = _plugin_token(url, r.get("headers") or {})
+
+    # pistas elegidas en la ficha: índice de la lista del master («0», «1»…)
+    # o código de idioma; el relay lo traduce a DEFAULT= al reescribir la lista
+    def _pick(v):
+        v = str(v or "").strip()
+        if not v:
+            return None
+        return int(v) if v.isdigit() else v
+
+    tok = _plugin_token(url, r.get("headers") or {},
+                        _pick(audio), _pick(subs))
     base = stream_base(player, request)
     # la URL del relay lleva pista de formato: la SPA elige hls.js o <video>
     # sin tener que mirar dentro del relay

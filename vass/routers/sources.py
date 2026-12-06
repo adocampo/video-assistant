@@ -803,7 +803,8 @@ def browse_root(user: User = Depends(require_user),
                     "sub": j["sub"],
                     "icon": {"local": "harddisk", "nfs": "nas",
                              "cifs": "samba", "dispatcharr": "tv"}[j["kind"]]})
-    for pid, title, plugin_name, media in registry.browsable():
-        out.append({"kind": "plugin", "id": pid, "title": title,
-                    "sub": plugin_name, "icon": "puzzle", "media": media})
+    for b in registry.browsable():
+        out.append({"kind": "plugin", "id": b["id"], "title": b["title"],
+                    "sub": b["plugin"], "icon": "puzzle", "media": b["media"],
+                    "plugin_id": b["plugin_id"], "detail": b["detail"]})
     return out

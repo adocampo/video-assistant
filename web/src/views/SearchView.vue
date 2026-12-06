@@ -7,6 +7,7 @@ import { imgUrl, fmtDuration } from '../lib/plex'
 import { gsettings } from '../lib/settings'
 import { playPluginItem } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -21,6 +22,7 @@ const broken = ref(new Set())
 // tapa lo nativo
 const pluginGroups = ref([])
 const pluginsLoading = ref(false)
+const pdetail = ref(null)   // {item, provider, pluginId} ficha de plugin abierta
 const k = (r) => r.kind === 'airing'
   ? `a-${r.src_id}-${r.channel_id}-${r.start}`
   : `${r.library_id}-${r.ratingKey}`
@@ -69,6 +71,11 @@ function pluginSub(it) {
 }
 
 async function playP(g, it) {
+  // proveedor con ficha (detail): la abre; sin ella, reproduce directo (live)
+  if (g.detail) {
+    pdetail.value = { item: it, provider: g.provider, pluginId: g.plugin_id }
+    return
+  }
   try {
     await playPluginItem(g.provider, it)
   } catch (e) {
@@ -169,6 +176,9 @@ function open(r) {
     </div>
 
     <ItemDetailDialog :open="!!detail" :target="detail" @update:open="detail = null" />
+    <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
+                        :provider="pdetail?.provider" :plugin-id="pdetail?.pluginId"
+                        @update:open="pdetail = null" />
   </div>
 </template>
 
