@@ -356,6 +356,33 @@ async def test_browse_roundtrip_and_errors(monkeypatch):
         await reg.browse("boomgrid", None, 5)
 
 
+# ---- paginación del browse: offset en el contrato (opcional) ---------------
+
+class PagedBrowser(BrowsableProvider):
+    id = "paged"
+
+    async def browse(self, query, limit, offset=0):
+        return [{"ref": f"p-{i}", "title": f"Ítem {i}"}
+                for i in range(offset, min(offset + limit, 7))]
+
+
+@pytest.mark.asyncio
+async def test_browse_offset_passthrough_and_legacy(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None, p2=None)
+    register_provider(reg, "p1", PagedBrowser())
+    register_provider(reg, "p2", BrowsableProvider())   # viejo: sin offset
+    assert reg.browse_pages("paged") and not reg.browse_pages("grid")
+    assert [i["ref"] for i in await reg.browse("paged", None, 5)] == \
+        ["p-0", "p-1", "p-2", "p-3", "p-4"]
+    assert [i["ref"] for i in await reg.browse("paged", None, 5, 5)] == \
+        ["p-5", "p-6"]                                # última página, corta
+    assert await reg.browse("paged", None, 5, 7) == []  # ya no hay más
+    # el viejo sin offset: primera página siempre, y nada más allá
+    assert [i["ref"] for i in await reg.browse("grid", None, 5)] == \
+        ["g-0", "g-1", "g-2"]
+    assert await reg.browse("grid", None, 5, 3) == []
+
+
 # ---- relay de plugins: el token ES la credencial --------------------------
 
 def test_plugin_token_store_roundtrip_and_cap():
