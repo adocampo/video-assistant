@@ -102,7 +102,10 @@
     "cast": "Reparto",
     "seasons": "{n} temporadas",
     "episodes": "Episodios",
+    "episodesCount": "{n} episodios",
     "episodesLatest": "los {n} más recientes",
+    "showMoreEps": "Mostrar {n} más · quedan {left}",
+    "loading": "Cargando ficha…",
     "playLatest": "Último episodio"
   },
   "sources": {
