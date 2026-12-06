@@ -1231,18 +1231,33 @@ async def _plugin_m3u8(url: str, headers: dict, token: str,
                     headers={"Cache-Control": "no-cache"})
 
 
-@router.get("/play/plugin/{token}")
+def _stream_ctype(url: str) -> str:
+    """MIME por extensión para los sondeos HEAD: Media Assistant y los DLNA
+    deciden con eso si siquiera se molestan en pedir la URL."""
+    ext = urlparse(url).path.lower().rsplit(".", 1)[-1]
+    return {"m3u8": "application/vnd.apple.mpegurl", "mp3": "audio/mpeg",
+            "m4a": "audio/mp4", "aac": "audio/aac", "ogg": "audio/ogg",
+            "mp4": "video/mp4", "mkv": "video/x-matroska",
+            "ts": "video/mp2t"}.get(ext, "application/octet-stream")
+
+
+@router.api_route("/play/plugin/{token}", methods=["GET", "HEAD"])
 async def serve_plugin(token: str, request: Request):
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
     url = ent["url"]
+    if request.method == "HEAD":
+        # Media Assistant y los DLNA sondan con HEAD antes de jugar nada: con
+        # 405 no llegan a pedir la URL (y el log queda limpio, que fue el
+        # misterio de «los plugins no suenan fuera del navegador»)
+        return Response(status_code=200, media_type=_stream_ctype(url))
     if urlparse(url).path.lower().endswith(".m3u8"):
         return await _plugin_m3u8(url, ent["headers"], token, ent)
     return await _plugin_pipe(url, ent["headers"], request)
 
 
-@router.get("/play/plugin/{token}/seg")
+@router.api_route("/play/plugin/{token}/seg", methods=["GET", "HEAD"])
 async def serve_plugin_seg(token: str, request: Request, u: str = ""):
     ent = playback.plugin_relay(token)
     if not ent:
@@ -1253,6 +1268,8 @@ async def serve_plugin_seg(token: str, request: Request, u: str = ""):
         raise HTTPException(400, "recurso inválido")
     if not target.startswith(("http://", "https://")) or not _plugin_host_ok(ent, target):
         raise HTTPException(403, "recurso fuera del dominio del stream")
+    if request.method == "HEAD":
+        return Response(status_code=200, media_type=_stream_ctype(target))
     # las sub-listas también se reescriben: si no, sus segmentos relativos
     # resolverían contra nuestra URL de relay y se perderían
     if urlparse(target).path.lower().endswith(".m3u8"):

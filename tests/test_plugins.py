@@ -399,6 +399,28 @@ def test_plugin_token_store_roundtrip_and_cap():
     PB._plugin_tokens.clear()
 
 
+def test_plugin_relay_head_probe():
+    """MA y los DLNA sondan con HEAD antes de jugar nada: el relay debe
+    responder 200 con su MIME (con un 405 no llegan a pedir la URL y el
+    aparato se queda mudo sin dejar rastro en el log)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from vass import playback as PB
+    from vass.routers import playback as PR
+
+    app = FastAPI()
+    app.include_router(PR.router)
+    PB._plugin_tokens.clear()
+    tok = PB._plugin_token("https://x/stream.m3u8", {})
+    tok2 = PB._plugin_token("https://x/podcast.mp3", {})
+    c = TestClient(app)
+    r = c.head(f"/play/plugin/{tok}")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/vnd.apple")
+    assert c.head(f"/play/plugin/{tok2}").headers["content-type"] == "audio/mpeg"
+    assert c.head("/play/plugin/noexiste").status_code == 404
+    PB._plugin_tokens.clear()
+
 # ---- ficha: proveedores con detail() ---------------------------------------
 
 class DetailProvider(BrowsableProvider):
