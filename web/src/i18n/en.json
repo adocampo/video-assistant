@@ -89,7 +89,12 @@
     "allSources": "All sources",
     "then": "Next",
     "noEpg": "No programme data",
-    "empty": "No TV sources yet: add a Dispatcharr source or install a live-TV plugin."
+    "empty": "No TV sources yet: add a Dispatcharr source or install a live-TV plugin.",
+    "tabChannels": "Channels",
+    "tabGuide": "Guide",
+    "guideNow": "Now",
+    "guidePrev": "Previous hours",
+    "guideNext": "Next hours"
   },
   "sources": {
     "accounts": "Plex accounts",
@@ -478,6 +483,13 @@
     "pluginsHint": "Plugins with content show up as sources on their own; the switch lives on the Plugins page.",
     "pluginProviders": "{n} provider | {n} providers",
     "pluginToggle": "Enable this source",
+    "cfgSaved": "Plugin settings saved",
+    "cfgNoAccess": "You need to be an admin to view this plugin's settings.",
+    "pluginLogin": "Sign in",
+    "pluginLoginHint": "Optional: the session is only used to sync progress with the plugin's service, never to play.",
+    "loginOk": "Session started",
+    "loginLoggedAs": "Signed in as {user}",
+    "loginNone": "No session",
     "addForm": "Add — {kind}",
     "kinds": {
       "plex": "Plex",
