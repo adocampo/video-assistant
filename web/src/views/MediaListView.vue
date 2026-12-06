@@ -573,7 +573,7 @@ async function init() {
   } catch { libs.value = [] }
   try {
     pluginSources.value = (await loadPluginSources())
-      .filter((p) => p.media === props.kind)
+      .filter((p) => (p.kinds || [p.media]).includes(props.kind))
   } catch { pluginSources.value = [] }
   const qPlug = String(route.query.plugin || '') || null
   activePlugin.value = qPlug && pluginSources.value.some((p) => p.id === qPlug)
