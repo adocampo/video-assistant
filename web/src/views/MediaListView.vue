@@ -8,6 +8,8 @@ import { seenFor, progressPct, bulkWatch, fileKey } from '../lib/watch'
 import { useSeriesState } from '../lib/libstate'
 import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
+import { loadPluginSources } from '../lib/plugins'
+import { playPluginItem } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
 
@@ -28,6 +30,10 @@ const router = useRouter()
 const detail = ref(null)     // pelis: { libId, ratingKey } → ItemDetailDialog
 
 const libs = ref([])        // librerías del nuestro tipo (show/movie)
+// proveedores de plugin que traen contenido de este tipo (tve_movies en Pelis,
+// tve_series en Series…): filtrar por ellos cambia la rejilla a browse()
+const pluginSources = ref([])
+const activePlugin = ref(null)   // id de proveedor; null = librerías nativas
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -98,7 +104,7 @@ const libProv = computed(() =>
 // línea secundaria de cada tarjeta/fila: año · (duración en pelis) · géneros
 function subLine(it) {
   return [
-    it.year,
+    it.year || it.program_type || '',
     isShow.value ? '' : fmtDuration(it.duration),
     (it.genre || []).slice(0, 3).join(', '),
   ].filter(Boolean).join(' · ')
@@ -122,12 +128,14 @@ const favList = computed(() => {
 
 const shown = computed(() => (favOnly.value ? favList.value : items.value))
 const hasMore = computed(() =>
-  !favOnly.value && !q.value.trim() && items.value.length < total.value)
+  !favOnly.value && !activePlugin.value && !q.value.trim() && items.value.length < total.value)
 
 // --- selección múltiple ---
 const selectMode = ref(false)
 const selected = ref(new Set())
-const keyOf = (it) => `plex:${it.library_id}:${it.ratingKey}`
+const keyOf = (it) => it._plugin
+  ? `plugin:${it._plugin}:${it.ref}`
+  : `plex:${it.library_id}:${it.ratingKey}`
 
 // visionado en la rejilla: películas = estado VASS (con el viewCount de Plex de
 // respaldo); series = el parte de Plex de sus episodios (viewedLeafCount
@@ -207,7 +215,7 @@ function tmdbOf(it) {
 }
 watch([shown, libIndex], ([list]) => {
   if (!isShow.value || !list.length) return
-  libState.check(list.map((it) =>
+  libState.check(list.filter((it) => !it._plugin).map((it) =>
     [tmdbOf(it), libIndex.value[`tv:${tmdbOf(it)}`]?.seasons]))
 })
 function libBadge(it) {
@@ -228,7 +236,18 @@ async function load() {
   loading.value = true
   start = 0
   try {
-    if (favOnly.value) {
+    if (activePlugin.value) {
+      // proveedor de plugin: la rejilla es su browse(), con el buscador
+      // re-queryando el proveedor (él filtra mejor que nosotros a ciegas)
+      const d = await api.get(
+        `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
+        { q: q.value.trim(), limit: 100 })
+      items.value = (d.items || []).map((it) => ({
+        ...it, _plugin: activePlugin.value,
+        thumb: it.poster, duration: it.duration_ms || 0,
+      }))
+      total.value = items.value.length
+    } else if (favOnly.value) {
       items.value = []
       total.value = favList.value.length
     } else if (q.value.trim()) {
@@ -345,12 +364,20 @@ function setSort(k) {
 }
 function syncQuery() {
   const query = {}
-  if (activeLib.value) query.lib = String(activeLib.value)
+  if (activePlugin.value) query.plugin = activePlugin.value
+  else if (activeLib.value) query.lib = String(activeLib.value)
   if (genresSel.value.length) query.genre = genresSel.value.join(',')
-  if (favOnly.value) query.fav = '1'
+  if (favOnly.value && !activePlugin.value) query.fav = '1'
   router.replace({ query })
 }
-function setLib(id) { activeLib.value = id; syncQuery(); load() }
+function setLib(id) { activeLib.value = id; activePlugin.value = null; syncQuery(); load() }
+function setPlugin(id) {
+  activePlugin.value = id
+  activeLib.value = null
+  favOnly.value = false        // favoritos: cosa de librerías nativas
+  syncQuery()
+  load()
+}
 function setGenres(list) { genresSel.value = list; syncQuery(); load() }
 function toggleGenre(g) {
   const s = new Set(genresSel.value)
@@ -365,6 +392,13 @@ function onCard(it) {
     const s = new Set(selected.value)
     s.has(key) ? s.delete(key) : s.add(key)
     selected.value = s
+    return
+  }
+  if (it._plugin) {
+    // tarjeta de plugin: directo al reproductor — el backend resuelve el ref
+    playPluginItem(it._plugin, it).catch((e) =>
+      window.dispatchEvent(new CustomEvent('vass:toast',
+        { detail: e.message || String(e) })))
     return
   }
   if (isShow.value) router.push(`/series/${it.library_id}/${it.ratingKey}`)
@@ -390,10 +424,15 @@ const menuItems = computed(() => [
   { icon: 'mdi-heart-outline', label: t(`${K.value}.favoritesOnly`),
     checked: favOnly.value, onClick: () => setFav(!favOnly.value) },
   { icon: 'mdi-database-outline', label: t(`${K.value}.filterProvider`), children: [
-    { label: t(`${K.value}.allProviders`), checked: !activeLib.value, onClick: () => setLib(null) },
+    { label: t(`${K.value}.allProviders`),
+      checked: !activeLib.value && !activePlugin.value,
+      onClick: () => setLib(null) },
     ...libs.value.map((l) => ({
       label: libName(l.id), checked: activeLib.value === l.id,
       onClick: () => setLib(l.id) })),
+    ...pluginSources.value.map((p) => ({
+      label: `${p.title} · ${p.plugin}`, checked: activePlugin.value === p.id,
+      onClick: () => setPlugin(p.id) })),
   ] },
   { icon: 'mdi-refresh', label: t(`${K.value}.refresh`),
     onClick: async () => {
@@ -459,11 +498,14 @@ watch([() => props.kind, () => route.fullPath], async () => {
   }
   const qLib = Number(route.query.lib)
   const lib = qLib && libs.value.some((l) => l.id === qLib) ? qLib : null
+  const plug = String(route.query.plugin || '') || null
   const genres = String(route.query.genre || '').split(',').filter(Boolean)
   const fav = route.query.fav === '1'
-  if (lib === activeLib.value && sameList(genres, genresSel.value) && fav === favOnly.value)
+  if (plug === activePlugin.value && lib === activeLib.value
+      && sameList(genres, genresSel.value) && fav === favOnly.value)
     return // el que cambia la query somos nosotros (syncQuery): nada que hacer
-  activeLib.value = lib
+  activePlugin.value = plug
+  activeLib.value = plug ? null : lib
   genresSel.value = genres
   favOnly.value = fav
   load()
@@ -489,8 +531,16 @@ async function init() {
     const all = await api.get('/api/libraries')
     libs.value = (Array.isArray(all) ? all : []).filter((l) => l.kind === props.kind)
   } catch { libs.value = [] }
+  try {
+    pluginSources.value = (await loadPluginSources())
+      .filter((p) => p.media === props.kind)
+  } catch { pluginSources.value = [] }
+  const qPlug = String(route.query.plugin || '') || null
+  activePlugin.value = qPlug && pluginSources.value.some((p) => p.id === qPlug)
+    ? qPlug : null
   const qLib = Number(route.query.lib)
-  activeLib.value = qLib && libs.value.some((l) => l.id === qLib) ? qLib : null
+  activeLib.value = !activePlugin.value && qLib && libs.value.some((l) => l.id === qLib)
+    ? qLib : null
   genresSel.value = String(route.query.genre || '').split(',').filter(Boolean)
   favOnly.value = route.query.fav === '1'
   // hay que esperar los géneros: sin su mapa título→id el filtro de la query
@@ -535,6 +585,10 @@ onUnmounted(() => {
               @click:close="setLib(null)">
         {{ libName(activeLib) }}
       </v-chip>
+      <v-chip v-if="activePlugin" size="small" variant="tonal" color="primary" closable
+              @click:close="setLib(null)">
+        {{ pluginSources.find((p) => p.id === activePlugin)?.title || activePlugin }}
+      </v-chip>
       <v-chip v-if="favOnly" size="small" variant="tonal" color="error"
               prepend-icon="mdi-heart" closable @click:close="setFav(false)">
         {{ t(`${K}.favoritesOnly`) }}
@@ -550,7 +604,7 @@ onUnmounted(() => {
            class="poster-card" :class="{ 'is-selected': selected.has(keyOf(it)) }"
            @click="onCard(it)">
         <div class="poster-img">
-          <ProviderBadge :provider="libProv[it.library_id] || 'other'" />
+          <ProviderBadge :provider="it._plugin ? 'plugin' : (libProv[it.library_id] || 'other')" />
           <v-icon v-if="inLib(it)" size="18" class="lib-badge"
                   :color="libBadge(it).color"
                   :title="t(libBadge(it).title)">mdi-check-circle</v-icon>
@@ -585,7 +639,7 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="poster-acts">
-          <v-btn icon variant="text" size="x-small"
+          <v-btn v-if="!it._plugin" icon variant="text" size="x-small"
                  :color="favKeys.has(keyOf(it)) ? 'error' : undefined"
                  @click.stop="toggleFav(it)">
             <v-icon size="17">{{ favKeys.has(keyOf(it)) ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
@@ -609,7 +663,7 @@ onUnmounted(() => {
           <div class="row-title text-truncate">{{ it.title }}</div>
           <div class="row-sub text-truncate">{{ subLine(it) }}</div>
         </div>
-        <v-btn icon variant="text" size="small"
+        <v-btn v-if="!it._plugin" icon variant="text" size="small"
                :color="favKeys.has(keyOf(it)) ? 'error' : undefined"
                @click.stop="toggleFav(it)">
           <v-icon size="18">{{ favKeys.has(keyOf(it)) ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
@@ -620,7 +674,7 @@ onUnmounted(() => {
 
     <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
       <template v-if="favOnly && !favorites.length">{{ t(`${K}.noFavorites`) }}</template>
-      <template v-else-if="!libs.length">
+      <template v-else-if="!libs.length && !pluginSources.length">
         {{ t(`${K}.emptyNoLibs`) }}
         <router-link to="/settings/sources" class="text-primary ms-1">
           {{ t('browse.goSources') }}

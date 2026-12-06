@@ -31,7 +31,8 @@
     "transcode": "Transcoding",
     "homeassistant": "Home Assistant",
     "system": "System",
-    "settings": "Settings"
+    "settings": "Settings",
+    "tv": "TV"
   },
   "plugins": {
     "title": "Installed plugins",
@@ -79,8 +80,16 @@
     "placeholder": "Search series, movies, broadcasts…",
     "hint": "Type to search your libraries and the TV guide.",
     "tv": "TV",
+    "tv": "TV",
     "live": "Live",
     "pluginsLoading": "Searching plugins…"
+  },
+  "tv": {
+    "search": "Search channels or programmes…",
+    "allSources": "All sources",
+    "then": "Next",
+    "noEpg": "No programme data",
+    "empty": "No TV sources yet: add a Dispatcharr source or install a live-TV plugin."
   },
   "sources": {
     "accounts": "Plex accounts",
@@ -465,6 +474,10 @@
     "remove": "Remove source",
     "removeConfirm": "Remove {name} from Video Assistant?",
     "plexDesc": "Servers and libraries of your connected Plex account",
+    "pluginsSection": "Installed plugins",
+    "pluginsHint": "Plugins with content show up as sources on their own; the switch lives on the Plugins page.",
+    "pluginProviders": "{n} provider | {n} providers",
+    "pluginToggle": "Enable this source",
     "addForm": "Add — {kind}",
     "kinds": {
       "plex": "Plex",

@@ -380,9 +380,12 @@ class Registry:
 
     # ---- navegación (fuente navegable para Browse) ------------------------
 
-    def browsable(self) -> list[tuple[str, str, str]]:
-        """(id proveedor, título proveedor, nombre plugin) de los proveedores
-        que permiten navegarlos; los muertos y apagados no cuentan."""
+    def browsable(self) -> list[tuple[str, str, str, str]]:
+        """(id proveedor, título proveedor, nombre plugin, media) de los
+        proveedores que permiten navegarlos; los muertos y apagados no cuentan.
+        `media` ('movie' | 'show' | 'tv' | '') dice qué tipo de contenido es lo
+        suyo: la SPA lo usa para ofrecer el proveedor en el filtro de Movies/
+        Series/TV sin adivinar nada."""
         out = []
         for info in self.plugins.values():
             if info.state in (State.DISABLED, State.FAILED):
@@ -390,7 +393,8 @@ class Registry:
             for prov, _ in info.reg.providers.values():
                 if callable(getattr(prov, "browse", None)):
                     out.append((prov.id, getattr(prov, "title", prov.id),
-                                info.manifest.get("name", info.id)))
+                                info.manifest.get("name", info.id),
+                                str(getattr(prov, "media", "") or "")))
         return out
 
     async def browse(self, provider_id: str, query: str | None,

@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
 import { useHubView } from '../lib/hubview'
+import { loadPluginSources, loadPluginStatus } from '../lib/plugins'
 import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 
@@ -47,13 +48,38 @@ const ICONS = {
   nfs: { icon: 'mdi-nas', color: '#66bb6a' },
   cifs: { icon: 'mdi-folder-network', color: '#ab47bc' },
   dispatcharr: { icon: 'mdi-television-classic', color: '#ff7043' },
+  plugin: { icon: 'mdi-puzzle-outline', color: '#7e57c2' },
 }
+
+// --- plugins: fuentes que trae cada plugin instalado -----------------------
+// El plugin YA es la fuente: no hay alta que dar. Lo que el usuario busca es
+// el interruptor — aquí lo tiene, pegado a las demás fuentes, y es el mismo
+// enable/disable de la página de Plugins (un interruptor por plugin: apaga
+// o enciende todos sus proveedores a la vez).
+const pluginSources = ref([])   // [{id, title, plugin}] proveedores navegables
+const pluginStatus = ref({})    // pid -> {name, enabled, failed, providers}
+async function loadPlugins() {
+  pluginSources.value = await loadPluginSources()
+  pluginStatus.value = await loadPluginStatus()
+}
+async function togglePlugin(pid, enabled) {
+  try {
+    await api.post(`/api/plugins/${pid}/${enabled ? 'enable' : 'disable'}`)
+    await loadPlugins()
+  } catch (e) { toast(e.message || String(e)) }
+}
+const pluginList = computed(() =>
+  Object.entries(pluginStatus.value).map(([id, p]) => ({ id, ...p })))
 
 // Plex siempre primero, como en MA
 const all = computed(() => [
   { kind: 'plex', id: 'plex', name: 'Plex', sub: t('sourcesHub.plexDesc') },
   ...sources.value.map((s) => ({
     ...s, sub: `${t(`sourcesHub.kindDesc.${s.kind}`)} · ${s.sub}`,
+  })),
+  ...pluginSources.value.map((p) => ({
+    kind: 'plugin', id: p.id, pluginId: p.plugin,
+    name: p.title, sub: p.plugin,
   })),
 ])
 const shown = computed(() => {
@@ -72,16 +98,19 @@ onUnmounted(() => clearInterval(phTimer))
 
 async function load() { sources.value = await api.get('/api/sources') }
 onMounted(load)
+onMounted(loadPlugins)
 
 // clic en la fila → configurar la fuente (como MA); Plex tiene subpágina propia
 function open(s) {
   if (s.kind === 'plex') router.push('/settings/sources/plex')
+  else if (s.kind === 'plugin') router.push(`/browse/plugin/${s.id}`)
   else router.push(`/settings/sources/${s.id}`)
 }
 // "Abrir" del menú → explorar el contenido en Browse
 function browse(s) {
   if (s.kind === 'plex') router.push('/browse')
   else if (s.kind === 'dispatcharr') router.push(`/browse/darr/${s.id}`)
+  else if (s.kind === 'plugin') router.push(`/browse/plugin/${s.id}`)
   else router.push(`/browse/fs/${s.id}`)
 }
 
@@ -266,7 +295,15 @@ async function delSource() {
           <div class="row-sub text-truncate">{{ s.sub }}</div>
         </div>
         <v-spacer />
-        <v-menu :offset="8" location="bottom end">
+        <!-- fuente de plugin: el interruptor ES la alta/baja (mismo que Plugins) -->
+        <v-switch v-if="s.kind === 'plugin'" hide-details density="compact" inset
+                  color="primary" class="mt-0 ms-2"
+                  :model-value="pluginStatus[s.pluginId]?.enabled"
+                  :loading="!pluginStatus[s.pluginId]"
+                  :title="t('sourcesHub.pluginToggle')"
+                  @click.stop
+                  @update:model-value="togglePlugin(s.pluginId, $event)" />
+        <v-menu v-else :offset="8" location="bottom end">
           <template #activator="{ props }">
             <v-btn v-bind="props" icon variant="text" size="small"
                    @click.stop>
@@ -302,7 +339,12 @@ async function delSource() {
             <div class="src-sub text-truncate">{{ s.sub }}</div>
           </div>
           <v-spacer />
-          <v-btn v-if="s.kind !== 'plex'" icon variant="text" size="small"
+          <v-switch v-if="s.kind === 'plugin'" hide-details density="compact" inset
+                    color="primary" class="mt-0"
+                    :model-value="pluginStatus[s.pluginId]?.enabled"
+                    @click.stop
+                    @update:model-value="togglePlugin(s.pluginId, $event)" />
+          <v-btn v-else-if="s.kind !== 'plex'" icon variant="text" size="small"
                  :title="t('sourcesHub.remove')" @click.stop="askDel(s)">
             <v-icon size="18">mdi-delete-outline</v-icon>
           </v-btn>
@@ -315,15 +357,45 @@ async function delSource() {
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sourcesHub.add') }}</v-card-title>
         <v-list variant="flat" color="transparent" density="compact" class="py-0">
-          <v-list-item v-for="(meta, kind) in ICONS" :key="kind"
-                       :disabled="kind === 'plex'" @click="openForm(kind)">
-            <template #prepend>
-              <v-icon :color="meta.color">{{ meta.icon }}</v-icon>
-            </template>
-            <v-list-item-title>{{ t(`sourcesHub.kinds.${kind}`) }}</v-list-item-title>
-            <v-list-item-subtitle>{{ t(`sourcesHub.kindDesc.${kind}`) }}</v-list-item-subtitle>
-          </v-list-item>
+          <template v-for="(meta, kind) in ICONS" :key="kind">
+            <v-list-item v-if="kind !== 'plugin'"
+                         :disabled="kind === 'plex'" @click="openForm(kind)">
+              <template #prepend>
+                <v-icon :color="meta.color">{{ meta.icon }}</v-icon>
+              </template>
+              <v-list-item-title>{{ t(`sourcesHub.kinds.${kind}`) }}</v-list-item-title>
+              <v-list-item-subtitle>{{ t(`sourcesHub.kindDesc.${kind}`) }}</v-list-item-subtitle>
+            </v-list-item>
+          </template>
         </v-list>
+        <!-- plugins instalados: no se «añaden», se encienden. El interruptor
+             es el mismo enable/disable de la página de Plugins -->
+        <template v-if="pluginList.length">
+          <v-divider class="my-1" />
+          <div class="text-caption text-medium-emphasis px-4 pt-1 pb-1">
+            {{ t('sourcesHub.pluginsSection') }}
+          </div>
+          <v-list variant="flat" color="transparent" density="compact" class="py-0">
+            <v-list-item v-for="p in pluginList" :key="p.id">
+              <template #prepend>
+                <v-icon color="#7e57c2">mdi-puzzle-outline</v-icon>
+              </template>
+              <v-list-item-title>{{ p.name }}</v-list-item-title>
+              <v-list-item-subtitle>
+                {{ t('sourcesHub.pluginProviders', { n: p.providers.length }) }}
+                <template v-if="p.failed"> · {{ t('plugins.state.failed') }}</template>
+              </v-list-item-subtitle>
+              <template #append>
+                <v-switch hide-details density="compact" inset color="primary"
+                          class="mt-0 ms-2" :model-value="p.enabled"
+                          @update:model-value="togglePlugin(p.id, $event)" />
+              </template>
+            </v-list-item>
+          </v-list>
+        </template>
+        <div v-else class="text-caption text-medium-emphasis px-4 pb-2">
+          {{ t('sourcesHub.pluginsHint') }}
+        </div>
         <v-card-actions class="justify-end">
           <v-btn variant="text" @click="picker = false">{{ t('common.cancel') }}</v-btn>
         </v-card-actions>

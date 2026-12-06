@@ -100,6 +100,7 @@ const sections = [
     items: [
       { to: '/movies', icon: 'clapperboard', title: 'nav.movies' },
       { to: '/series', icon: 'tv-minimal', title: 'nav.shows' },
+      { to: '/tv', icon: 'tv', title: 'nav.tv' },
       { to: '/library/libraries', icon: 'database', title: 'nav.libraries' },
     ],
   },
