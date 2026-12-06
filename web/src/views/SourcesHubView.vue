@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
 import { useHubView } from '../lib/hubview'
-import { loadPluginSources, loadPluginStatus } from '../lib/plugins'
 import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 
@@ -51,16 +50,18 @@ const ICONS = {
   plugin: { icon: 'mdi-puzzle-outline', color: '#7e57c2' },
 }
 
-// --- plugins: fuentes que trae cada plugin instalado -----------------------
-// El plugin YA es la fuente: no hay alta que dar. Lo que el usuario busca es
-// el interruptor — aquí lo tiene, pegado a las demás fuentes, y es el mismo
-// enable/disable de la página de Plugins (un interruptor por plugin: apaga
-// o enciende todos sus proveedores a la vez).
-const pluginSources = ref([])   // [{id, title, plugin}] proveedores navegables
-const pluginStatus = ref({})    // pid -> {name, enabled, failed, providers}
+// --- plugins: una entrada por plugin, expandible ---------------------------
+// El plugin YA es la fuente: no hay alta que dar. La fila trae el interruptor
+// del plugin entero (el mismo enable/disable de la página de Plugins) y, al
+// expandirla, los proveedores con su propio interruptor, el formulario de
+// configuración declarado en el manifest (genérico) y, si el plugin expone
+// router con /login y /status, el botón de sesión de su servicio.
+const plugins = ref([])     // status completo: providers_detail, config_schema, router
+const expanded = ref(null)  // plugin expandido
+const cfg = ref(null)       // {fields, busy, error} del formulario de config
+const login = ref(null)     // {state, busy, error} de la sesión del servicio
 async function loadPlugins() {
-  pluginSources.value = await loadPluginSources()
-  pluginStatus.value = await loadPluginStatus()
+  try { plugins.value = await api.get('/api/plugins') } catch { plugins.value = [] }
 }
 async function togglePlugin(pid, enabled) {
   try {
@@ -68,18 +69,82 @@ async function togglePlugin(pid, enabled) {
     await loadPlugins()
   } catch (e) { toast(e.message || String(e)) }
 }
-const pluginList = computed(() =>
-  Object.entries(pluginStatus.value).map(([id, p]) => ({ id, ...p })))
+async function toggleProvider(pid, prov, enabled) {
+  try {
+    await api.post(`/api/plugins/${pid}/providers/${prov.id}/${enabled ? 'enable' : 'disable'}`)
+    prov.enabled = enabled
+  } catch (e) { toast(e.message || String(e)) }
+}
+async function toggleExpand(p) {
+  if (expanded.value === p.id) {
+    expanded.value = null; cfg.value = null; login.value = null
+    return
+  }
+  expanded.value = p.id
+  cfg.value = null
+  login.value = null
+  const schema = p.config_schema || []
+  if (schema.length) {
+    try {
+      const cur = await api.get(`/api/plugins/${p.id}/config`)
+      cfg.value = {
+        fields: Object.fromEntries(schema.map((f) => [f.key, cur[f.key] ?? ''])),
+        busy: false, error: '',
+      }
+    } catch {
+      cfg.value = { fields: {}, busy: false, error: t('sourcesHub.cfgNoAccess') }
+    }
+  }
+  if (p.router) {
+    // convención: un plugin con router propio que expose <router>/status ofrece
+    // el botón de sesión en su ficha de fuente (<router>/login al pulsar)
+    try {
+      login.value = { state: await api.get(`${p.router}/status`), busy: false, error: '' }
+    } catch { login.value = null }
+  }
+}
+async function saveCfg(p) {
+  cfg.value.busy = true
+  cfg.value.error = ''
+  try {
+    await api.put(`/api/plugins/${p.id}/config`, { patch: { ...cfg.value.fields } })
+    toast(t('sourcesHub.cfgSaved'))
+  } catch (e) {
+    cfg.value.error = e.message || String(e)
+  } finally {
+    cfg.value.busy = false
+  }
+}
+async function doLogin(p) {
+  login.value.busy = true
+  login.value.error = ''
+  try {
+    const r = await api.post(`${p.router}/login`)
+    login.value.state = { ...(login.value.state || {}), logged: true, user: r.user }
+    toast(t('sourcesHub.loginOk'))
+  } catch (e) {
+    login.value.error = e.message || String(e)
+    try { login.value.state = await api.get(`${p.router}/status`) } catch { /* el error alcanza */ }
+  } finally {
+    login.value.busy = false
+  }
+}
+const enabled = (p) => p.state !== 'disabled'
+function expandFromGrid(p) {
+  view.value = 'list'
+  localStorage.setItem('vass-sources-view', 'list')
+  if (expanded.value !== p.id) toggleExpand(p)
+}
+const shownPlugins = computed(() => {
+  const s = q.value.trim().toLowerCase()
+  return s ? plugins.value.filter((p) => (p.name || '').toLowerCase().includes(s)) : plugins.value
+})
 
 // Plex siempre primero, como en MA
 const all = computed(() => [
   { kind: 'plex', id: 'plex', name: 'Plex', sub: t('sourcesHub.plexDesc') },
   ...sources.value.map((s) => ({
     ...s, sub: `${t(`sourcesHub.kindDesc.${s.kind}`)} · ${s.sub}`,
-  })),
-  ...pluginSources.value.map((p) => ({
-    kind: 'plugin', id: p.id, pluginId: p.plugin,
-    name: p.title, sub: p.plugin,
   })),
 ])
 const shown = computed(() => {
@@ -103,14 +168,12 @@ onMounted(loadPlugins)
 // clic en la fila → configurar la fuente (como MA); Plex tiene subpágina propia
 function open(s) {
   if (s.kind === 'plex') router.push('/settings/sources/plex')
-  else if (s.kind === 'plugin') router.push(`/browse/plugin/${s.id}`)
   else router.push(`/settings/sources/${s.id}`)
 }
 // "Abrir" del menú → explorar el contenido en Browse
 function browse(s) {
   if (s.kind === 'plex') router.push('/browse')
   else if (s.kind === 'dispatcharr') router.push(`/browse/darr/${s.id}`)
-  else if (s.kind === 'plugin') router.push(`/browse/plugin/${s.id}`)
   else router.push(`/browse/fs/${s.id}`)
 }
 
@@ -295,15 +358,7 @@ async function delSource() {
           <div class="row-sub text-truncate">{{ s.sub }}</div>
         </div>
         <v-spacer />
-        <!-- fuente de plugin: el interruptor ES la alta/baja (mismo que Plugins) -->
-        <v-switch v-if="s.kind === 'plugin'" hide-details density="compact" inset
-                  color="primary" class="mt-0 ms-2"
-                  :model-value="pluginStatus[s.pluginId]?.enabled"
-                  :loading="!pluginStatus[s.pluginId]"
-                  :title="t('sourcesHub.pluginToggle')"
-                  @click.stop
-                  @update:model-value="togglePlugin(s.pluginId, $event)" />
-        <v-menu v-else :offset="8" location="bottom end">
+        <v-menu :offset="8" location="bottom end">
           <template #activator="{ props }">
             <v-btn v-bind="props" icon variant="text" size="small"
                    @click.stop>
@@ -324,6 +379,102 @@ async function delSource() {
           </v-list>
         </v-menu>
       </div>
+
+      <!-- plugins: UNA fila por plugin; al expandirla, sus proveedores con
+           su interruptor, la config del manifest y la sesión del servicio -->
+      <template v-for="p in shownPlugins" :key="`plug-${p.id}`">
+        <div class="src-row" @click="toggleExpand(p)">
+          <v-avatar color="surface-variant" size="40" :style="{ background: 'transparent' }">
+            <v-icon size="26" color="#7e57c2">mdi-puzzle-outline</v-icon>
+          </v-avatar>
+          <div class="row-text">
+            <div class="row-title">{{ p.name }}</div>
+            <div class="row-sub text-truncate">
+              {{ t('sourcesHub.pluginProviders', { n: (p.providers_detail || []).length }) }}
+              · v{{ p.version }}
+              <template v-if="p.state === 'failed'">
+                · <span class="text-error">{{ t('plugins.state.failed') }}</span>
+              </template>
+            </div>
+          </div>
+          <v-spacer />
+          <v-switch hide-details density="compact" inset color="primary" class="mt-0 ms-2"
+                    :model-value="enabled(p)" :title="t('sourcesHub.pluginToggle')"
+                    @click.stop @update:model-value="togglePlugin(p.id, $event)" />
+          <v-icon size="18" class="ms-1 text-medium-emphasis">
+            {{ expanded === p.id ? 'mdi-chevron-up' : 'mdi-chevron-down' }}
+          </v-icon>
+        </div>
+        <div v-if="expanded === p.id" class="plug-body">
+          <div v-for="pr in p.providers_detail" :key="pr.id" class="plug-prov">
+            <v-icon size="16" class="mr-2"
+                    :color="pr.enabled && enabled(p) ? 'primary' : 'disabled'"
+                    >mdi-puzzle-outline</v-icon>
+            <span class="plug-prov-name">{{ pr.title }}</span>
+            <v-spacer />
+            <v-btn v-if="pr.browsable && pr.enabled && enabled(p)" icon variant="text"
+                   size="x-small" :title="t('sourcesHub.open')"
+                   @click.stop="router.push(`/browse/plugin/${pr.id}`)">
+              <v-icon size="16">mdi-folder-open-outline</v-icon>
+            </v-btn>
+            <v-switch hide-details density="compact" inset color="primary" class="mt-0"
+                      :model-value="pr.enabled" :disabled="!enabled(p)"
+                      @click.stop
+                      @update:model-value="toggleProvider(p.id, pr, $event)" />
+          </div>
+
+          <!-- config declarada en el manifest: formulario genérico -->
+          <template v-if="(p.config_schema || []).length && cfg">
+            <v-divider class="my-2" />
+            <div v-if="cfg.error && !Object.keys(cfg.fields).length"
+                 class="text-caption text-medium-emphasis py-1">{{ cfg.error }}</div>
+            <template v-else>
+              <v-text-field v-for="f in p.config_schema" :key="f.key"
+                            v-model="cfg.fields[f.key]"
+                            :label="f.label || f.key"
+                            :type="f.type === 'password' ? 'password' : 'text'"
+                            :hint="f.help" :required="f.required"
+                            persistent-hint variant="outlined" density="compact"
+                            class="mb-3" />
+              <div v-if="cfg.error" class="text-caption text-error mb-2">{{ cfg.error }}</div>
+              <v-btn size="small" color="primary" variant="flat" :loading="cfg.busy"
+                     prepend-icon="mdi-content-save-outline" @click.stop="saveCfg(p)">
+                {{ t('common.save') }}
+              </v-btn>
+            </template>
+          </template>
+
+          <!-- sesión en el servicio del plugin (convención <router>/login) -->
+          <template v-if="login">
+            <v-divider class="my-2" />
+            <div class="d-flex align-center flex-wrap" style="gap: 10px">
+              <v-icon size="16" :color="login.state?.logged ? 'success' : 'disabled'">
+                {{ login.state?.logged ? 'mdi-account-check' : 'mdi-account-outline' }}
+              </v-icon>
+              <span class="text-body-2">
+                <template v-if="login.state?.logged">
+                  {{ t('sourcesHub.loginLoggedAs', { user: login.state.user || '?' }) }}
+                </template>
+                <template v-else>{{ t('sourcesHub.loginNone') }}</template>
+                <template v-if="login.state?.login_error">
+                  · <span class="text-error">{{ login.state.login_error }}</span>
+                </template>
+                <template v-if="login.error">
+                  · <span class="text-error">{{ login.error }}</span>
+                </template>
+              </span>
+              <v-spacer />
+              <v-btn size="small" variant="tonal" :loading="login.busy"
+                     prepend-icon="mdi-login" @click.stop="doLogin(p)">
+                {{ t('sourcesHub.pluginLogin') }}
+              </v-btn>
+            </div>
+            <div class="text-caption text-medium-emphasis mt-1">
+              {{ t('sourcesHub.pluginLoginHint') }}
+            </div>
+          </template>
+        </div>
+      </template>
     </div>
 
     <!-- ============ vista tarjetas ============ -->
@@ -339,15 +490,28 @@ async function delSource() {
             <div class="src-sub text-truncate">{{ s.sub }}</div>
           </div>
           <v-spacer />
-          <v-switch v-if="s.kind === 'plugin'" hide-details density="compact" inset
-                    color="primary" class="mt-0"
-                    :model-value="pluginStatus[s.pluginId]?.enabled"
-                    @click.stop
-                    @update:model-value="togglePlugin(s.pluginId, $event)" />
-          <v-btn v-else-if="s.kind !== 'plex'" icon variant="text" size="small"
+          <v-btn v-if="s.kind !== 'plex'" icon variant="text" size="small"
                  :title="t('sourcesHub.remove')" @click.stop="askDel(s)">
             <v-icon size="18">mdi-delete-outline</v-icon>
           </v-btn>
+        </div>
+      </v-card>
+      <v-card v-for="p in shownPlugins" :key="`plug-${p.id}`" class="src-card"
+             variant="flat" @click="expandFromGrid(p)">
+        <div class="d-flex align-center" style="gap: 14px">
+          <v-avatar color="surface-variant" size="44">
+            <v-icon size="22" color="#7e57c2">mdi-puzzle-outline</v-icon>
+          </v-avatar>
+          <div style="min-width: 0">
+            <div class="src-title">{{ p.name }}</div>
+            <div class="src-sub text-truncate">
+              {{ t('sourcesHub.pluginProviders', { n: (p.providers_detail || []).length }) }}
+            </div>
+          </div>
+          <v-spacer />
+          <v-switch hide-details density="compact" inset color="primary" class="mt-0"
+                    :model-value="enabled(p)"
+                    @click.stop @update:model-value="togglePlugin(p.id, $event)" />
         </div>
       </v-card>
     </div>
@@ -370,24 +534,24 @@ async function delSource() {
         </v-list>
         <!-- plugins instalados: no se «añaden», se encienden. El interruptor
              es el mismo enable/disable de la página de Plugins -->
-        <template v-if="pluginList.length">
+        <template v-if="plugins.length">
           <v-divider class="my-1" />
           <div class="text-caption text-medium-emphasis px-4 pt-1 pb-1">
             {{ t('sourcesHub.pluginsSection') }}
           </div>
           <v-list variant="flat" color="transparent" density="compact" class="py-0">
-            <v-list-item v-for="p in pluginList" :key="p.id">
+            <v-list-item v-for="p in plugins" :key="p.id">
               <template #prepend>
                 <v-icon color="#7e57c2">mdi-puzzle-outline</v-icon>
               </template>
               <v-list-item-title>{{ p.name }}</v-list-item-title>
               <v-list-item-subtitle>
-                {{ t('sourcesHub.pluginProviders', { n: p.providers.length }) }}
-                <template v-if="p.failed"> · {{ t('plugins.state.failed') }}</template>
+                {{ t('sourcesHub.pluginProviders', { n: (p.providers_detail || []).length }) }}
+                <template v-if="p.state === 'failed'"> · {{ t('plugins.state.failed') }}</template>
               </v-list-item-subtitle>
               <template #append>
                 <v-switch hide-details density="compact" inset color="primary"
-                          class="mt-0 ms-2" :model-value="p.enabled"
+                          class="mt-0 ms-2" :model-value="enabled(p)"
                           @update:model-value="togglePlugin(p.id, $event)" />
               </template>
             </v-list-item>
@@ -569,4 +733,20 @@ async function delSource() {
 .src-card:hover { background: #2a2a2a !important; }
 .src-title { font-size: 15px; font-weight: 500; }
 .src-sub { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
+/* cuerpo del plugin expandido: proveedores, config y sesión */
+.plug-body {
+  margin: 0 8px 8px 56px;
+  padding: 6px 14px 12px;
+  border-left: 2px solid rgba(126, 87, 194, 0.45);
+}
+.plug-prov {
+  display: flex;
+  align-items: center;
+  padding: 3px 0;
+  min-width: 0;
+}
+.plug-prov-name {
+  font-size: 13.5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 </style>

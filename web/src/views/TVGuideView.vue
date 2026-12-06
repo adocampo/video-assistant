@@ -3,7 +3,7 @@
 // Dispatcharr (con su EPG de la BD) con los canales en directo que aporten
 // los plugins (cualquier proveedor con media='tv' cuyos items traigan live+epg):
 // logos con chapa de la fuente y «ahora / después» por secciones o filtro.
-import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu } from '../lib/toolbar'
@@ -13,6 +13,7 @@ import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 
 const { t, locale } = useI18n()
 
+const tab = ref('canales')       // canales | guia
 const srcs = ref([])          // [{key, title, kind, srcId?, provider?, channels:[…]}]
 const loading = ref(false)
 const active = ref(null)      // key de fuente; null = todas
@@ -107,23 +108,111 @@ function open(c) {
   }
 }
 
+// --- guía: parrilla de tiempo mezclada --------------------------------------
+// Dispatcharr pone la ventana desde su guía (la BD); de los plugins live solo
+// hay «ahora/después», que entran como dos cajas por canal. La mezcla se ve
+// aquí, en Library→TV, que es donde el usuario la espera.
+const HOUR_PX = 150
+const HOURS = 4
+const anchor = ref(Math.floor(Date.now() / 1000 / 3600) * 3600)
+const now = ref(Date.now())
+const guide = ref(null)
+const guideLoading = ref(false)
+const pxPerSec = HOUR_PX / 3600
+const winPx = HOURS * HOUR_PX
+const t0 = computed(() => anchor.value)
+const hours = computed(() =>
+  Array.from({ length: HOURS }, (_, i) => (t0.value + i * 3600) * 1000))
+const fmtHour = (ms) => new Date(ms).toLocaleTimeString(locale.value,
+  { hour: '2-digit', minute: '2-digit' })
+const nowX = computed(() => {
+  const x = (now.value / 1000 - t0.value) * pxPerSec
+  return x >= 0 && x <= winPx ? x : null
+})
+function boxFor(p) {
+  const s = Math.max(p.start / 1000, t0.value)
+  const e = Math.min(p.end / 1000, t0.value + HOURS * 3600)
+  return {
+    left: `${(s - t0.value) * pxPerSec}px`,
+    width: `${Math.max((e - s) * pxPerSec - 3, 6)}px`,
+  }
+}
+
+async function loadGuide() {
+  guideLoading.value = true
+  const out = []
+  try {
+    const all = await api.get('/api/sources')
+    for (const s of all.filter((x) => x.kind === 'dispatcharr')) {
+      try {
+        const g = await api.get(`/api/darr/${s.id}/guide`,
+          { from: t0.value, hours: HOURS })
+        out.push({
+          key: `d-${s.id}`, title: s.name, kind: 'dispatcharr', srcId: s.id,
+          channels: g.channels.map((c) => ({
+            name: c.name, number: c.number,
+            logo: c.logo_id ? `/api/darr/${s.id}/logo/${c.logo_id}` : '',
+            raw: c,
+            programs: (c.programs || [])
+              .map((p) => ({ title: p.title, start: Date.parse(p.start), end: Date.parse(p.end) }))
+              .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end)),
+          })),
+        })
+      } catch { /* fuente caída: una menos, no la guía entera */ }
+    }
+  } catch { /* sin fuentes */ }
+  for (const s of srcs.value.filter((x) => x.kind === 'plugin')) {
+    out.push({
+      key: s.key, title: s.title, kind: 'plugin', provider: s.provider,
+      channels: s.channels.map((c) => ({
+        name: c.name, number: null, logo: c.logo, item: c.item,
+        programs: [c.now, c.next]
+          .filter((p) => p && Number.isFinite(p.start) && Number.isFinite(p.end)),
+      })),
+    })
+  }
+  guide.value = out
+  guideLoading.value = false
+}
+watch(tab, (v) => { if (v === 'guia' && !guide.value) loadGuide() })
+function shift(h) { anchor.value += h * 3600; loadGuide() }
+function goNow() {
+  anchor.value = Math.floor(Date.now() / 1000 / 3600) * 3600
+  loadGuide()
+}
+
+const guideRows = computed(() => {
+  if (!guide.value) return []
+  const needle = q.value.trim().toLowerCase()
+  return guide.value
+    .filter((s) => !active.value || s.key === active.value)
+    .flatMap((s) => s.channels.map((c) => ({ ...c, src: s })))
+    .filter((c) => !needle
+      || (c.name || '').toLowerCase().includes(needle)
+      || c.programs.some((p) => (p.title || '').toLowerCase().includes(needle)))
+})
+
 // --- toolbar: refresco a mano ---
 let myMenu = null
 watchEffect(() => {
   myMenu = {
     items: [
-      { icon: 'mdi-refresh', label: t('browse.refresh'), onClick: load },
+      { icon: 'mdi-refresh', label: t('browse.refresh'),
+        onClick: () => { load(); if (guide.value) loadGuide() } },
     ],
   }
   toolbarMenu.value = myMenu
 })
 let timer = null
+let nowTimer = null
 onMounted(async () => {
   await load()
   timer = setInterval(load, 5 * 60000)   // la guía envejece rápido
+  nowTimer = setInterval(() => { now.value = Date.now() }, 30000)
 })
 onUnmounted(() => {
   clearInterval(timer)
+  clearInterval(nowTimer)
   if (toolbarMenu.value === myMenu) toolbarMenu.value = null
 })
 </script>
@@ -153,6 +242,12 @@ onUnmounted(() => {
       </v-chip>
     </div>
 
+    <v-tabs v-model="tab" density="compact" class="mb-2" slider-color="primary">
+      <v-tab value="canales">{{ t('tv.tabChannels') }}</v-tab>
+      <v-tab value="guia">{{ t('tv.tabGuide') }}</v-tab>
+    </v-tabs>
+
+    <template v-if="tab === 'canales'">
     <v-progress-linear v-if="loading && !srcs.length" indeterminate color="primary" />
 
     <template v-for="s in srcs.filter((x) => !active || x.key === active)"
@@ -203,6 +298,51 @@ onUnmounted(() => {
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ srcs.length ? t('browse.noResults') : t('tv.empty') }}
     </div>
+    </template>
+
+    <!-- guía mezclada: canales × tiempo, todas las fuentes en la misma parrilla -->
+    <template v-else>
+      <div class="d-flex align-center mb-1" style="gap: 4px">
+        <v-btn size="x-small" variant="text" icon="mdi-chevron-left"
+               :title="t('tv.guidePrev')" @click="shift(-HOURS)" />
+        <v-btn size="x-small" variant="tonal" @click="goNow">{{ t('tv.guideNow') }}</v-btn>
+        <v-btn size="x-small" variant="text" icon="mdi-chevron-right"
+               :title="t('tv.guideNext')" @click="shift(HOURS)" />
+        <v-progress-linear v-if="guideLoading" indeterminate color="primary"
+                           class="ms-3" style="max-width: 160px" />
+      </div>
+      <div class="guide-scroll">
+        <div class="guide">
+          <div class="g-corner"></div>
+          <div class="g-hours" :style="{ width: winPx + 'px' }">
+            <div v-for="h in hours" :key="h" class="g-hour"
+                 :style="{ width: HOUR_PX + 'px' }">{{ fmtHour(h) }}</div>
+          </div>
+          <template v-for="(c, i) in guideRows" :key="`${c.src.key}-${i}`">
+            <div class="g-chan" @click="open(c)">
+              <img v-if="c.logo && !broken.has(`g-${i}`)" :src="c.logo"
+                   loading="lazy" :alt="c.name" @error="broken.add(`g-${i}`)" />
+              <span class="g-chan-name">
+                <span v-if="c.number != null" class="ch-num">{{ c.number }}</span>
+                {{ c.name }}
+              </span>
+            </div>
+            <div class="g-lane" :style="{ width: winPx + 'px' }">
+              <div v-for="(p, j) in c.programs" :key="j" class="g-box"
+                   :class="c.src.kind" :style="boxFor(p)" @click="open(c)">
+                <span class="g-box-title">{{ p.title }}</span>
+                <span class="g-box-time">{{ fmtHour(p.start) }}</span>
+              </div>
+              <div v-if="nowX != null" class="g-now" :style="{ left: nowX + 'px' }" />
+            </div>
+          </template>
+        </div>
+      </div>
+      <div v-if="guide && !guideRows.length && !guideLoading"
+           class="text-body-2 text-medium-emphasis mt-8 text-center">
+        {{ t('browse.noResults') }}
+      </div>
+    </template>
 
     <ChannelDetailDialog :open="!!detail" :src-id="detail?.srcId"
                          :channel="detail?.channel"
@@ -258,5 +398,59 @@ onUnmounted(() => {
 .ch-prog > div { height: 100%; border-radius: 2px; background: rgb(var(--v-theme-primary)); }
 .ch-next {
   font-size: 11.5px; color: rgba(var(--v-theme-on-surface), 0.55);
+}
+/* parrilla de la guía: columna de canal fija + carriles con scroll horizontal */
+.guide-scroll { overflow-x: auto; }
+.guide { display: grid; grid-template-columns: 150px auto; }
+.g-corner {
+  position: sticky; left: 0; z-index: 3;
+  background: rgb(var(--v-theme-background));
+}
+.g-hours { display: flex; border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
+.g-hour {
+  flex: none; font-size: 11px; padding: 4px 0 4px 6px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  border-left: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+.g-chan {
+  position: sticky; left: 0; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  height: 56px; padding: 0 8px;
+  background: rgb(var(--v-theme-background));
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.06);
+  cursor: pointer; overflow: hidden;
+}
+.g-chan img {
+  width: 44px; height: 30px; flex: none; object-fit: contain;
+  background: rgb(var(--v-theme-surface)); border-radius: 4px;
+}
+.g-chan-name {
+  font-size: 12px; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.g-lane {
+  position: relative; height: 56px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.06);
+}
+.g-box {
+  position: absolute; top: 4px; bottom: 4px;
+  display: flex; flex-direction: column; justify-content: center;
+  gap: 2px; padding: 4px 8px; overflow: hidden;
+  border-radius: 6px; cursor: pointer;
+  background: rgba(var(--v-theme-surface), 0.9);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.g-box:hover { border-color: rgb(var(--v-theme-primary)); }
+.g-box.plugin { border-left: 3px solid #7e57c2; }
+.g-box.dispatcharr { border-left: 3px solid #00897b; }
+.g-box-title {
+  font-size: 11.5px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.g-box-time { font-size: 10px; color: rgba(var(--v-theme-on-surface), 0.55); }
+.g-now {
+  position: absolute; top: 0; bottom: 0; width: 2px;
+  background: #e53935; pointer-events: none;
 }
 </style>

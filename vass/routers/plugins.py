@@ -40,6 +40,24 @@ async def browse_provider(provider: str, q: str = "", limit: int = 60,
     return {"items": items}
 
 
+@api.post("/{plugin_id}/providers/{provider}/enable")
+def enable_provider(plugin_id: str, provider: str,
+                    user: User = Depends(require_admin)):
+    """Un proveedor de plugin puede quedarse apagado a mano (no sale en
+    Browse/Búsqueda/TV, no resuelve): el plugin sigue vivo lo demás."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+    return registry.set_provider_enabled(provider, True)
+
+
+@api.post("/{plugin_id}/providers/{provider}/disable")
+def disable_provider(plugin_id: str, provider: str,
+                     user: User = Depends(require_admin)):
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+    return registry.set_provider_enabled(provider, False)
+
+
 @api.get("/{plugin_id}/resolve")
 async def resolve(plugin_id: str, provider: str, ref: str,
                   user: User = Depends(require_user)):

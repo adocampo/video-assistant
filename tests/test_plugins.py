@@ -368,3 +368,27 @@ def test_plugin_token_store_roundtrip_and_cap():
         PB._plugin_token("https://x/otro", {})
     assert PB.plugin_relay(tok) is None
     PB._plugin_tokens.clear()
+
+
+# ---- interruptor por proveedor (la ficha de fuente lo expone) --------------
+
+@pytest.mark.asyncio
+async def test_provider_switch_hides_it_everywhere(monkeypatch):
+    reg = make_registry(monkeypatch, p1=None)
+    register_provider(reg, "p1", BrowsableProvider())
+    assert [b[0] for b in reg.browsable()] == ["grid"]
+    reg.set_provider_enabled("grid", False)
+    try:
+        assert reg.browsable() == []
+        with pytest.raises(LookupError):
+            await reg.browse("grid", None, 5)
+        with pytest.raises(LookupError):
+            await reg.resolve("grid", "g-0")
+        groups = await reg.search_all("algo", 5)
+        assert all(g["provider"] != "grid" for g in groups)
+        st = next(p for p in reg.status() if p["id"] == "p1")
+        det = next(d for d in st["providers_detail"] if d["id"] == "grid")
+        assert det["enabled"] is False and det["browsable"] is True
+    finally:
+        reg.set_provider_enabled("grid", True)
+    assert [b[0] for b in reg.browsable()] == ["grid"]

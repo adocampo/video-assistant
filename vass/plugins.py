@@ -49,6 +49,7 @@ HOOK_TIMEOUT = 30.0        # s por hook de arranque/paro
 FAIL_THRESHOLD = 5         # fallos consecutivos antes de desactivar
 COOLDOWN = 60.0            # s hasta el siguiente intento half-open
 CONFIG_PREFIX = "plugin."  # clave KV del config de cada plugin
+PROVIDERS_OFF_KEY = "plugin.providers_off"  # KV: proveedores apagados a mano
 
 
 class State(str, Enum):
@@ -105,7 +106,27 @@ class PluginInfo:
             "provides": self.manifest.get("provides", []),
             "stage": self.manifest.get("stage", "stable"),
             "documentation": self.manifest.get("documentation", ""),
+            # schema de configuración que la SPA pinta como formulario genérico
+            # ([{key, type, label, required, help}]); el plugin lo declara en su
+            # manifest y lo lee por api.config()
+            "config_schema": self.manifest.get("config", []),
+            # prefijo del router propio del plugin (/api/x-tve…): la SPA lo usa
+            # para la convención de login <router>/login + <router>/status
+            "router": next((r.prefix for r in self.reg.routers if r.prefix), ""),
         }
+
+
+def _providers_off() -> set[str]:
+    """Proveedores apagados a mano desde la pantalla de fuentes. La lectura es
+    a prueba de todo: sin BD disponible (tests fríos) se hace como que no hay
+    ninguno apagado, que es el estado por defecto."""
+    try:
+        from sqlmodel import Session
+        with Session(engine) as db:
+            r = db.get(KV, PROVIDERS_OFF_KEY)
+        return set(json.loads(r.value)) if r else set()
+    except Exception:
+        return set()
 
 
 def _record(info: PluginInfo, exc: BaseException) -> None:
@@ -344,8 +365,11 @@ class Registry:
     async def search_all(self, query: str, limit: int = 20) -> list[dict]:
         """Fan-out a todos los proveedores; los que revientan aportan nada."""
         tasks, owners = [], []
+        off = _providers_off()
         for info in self.plugins.values():
             for prov, timeout in info.reg.providers.values():
+                if prov.id in off:
+                    continue
                 tasks.append(self._search_one(info, prov, query, limit, timeout))
                 owners.append(prov.id)
         results = await asyncio.gather(*tasks)
@@ -363,6 +387,8 @@ class Registry:
         return {"title": prov.title, "items": r or []}
 
     async def resolve(self, provider_id: str, ref: str) -> dict:
+        if provider_id in _providers_off():
+            raise LookupError(f"el proveedor {provider_id} está apagado")
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if not entry:
@@ -387,10 +413,13 @@ class Registry:
         suyo: la SPA lo usa para ofrecer el proveedor en el filtro de Movies/
         Series/TV sin adivinar nada."""
         out = []
+        off = _providers_off()
         for info in self.plugins.values():
             if info.state in (State.DISABLED, State.FAILED):
                 continue
             for prov, _ in info.reg.providers.values():
+                if prov.id in off:
+                    continue
                 if callable(getattr(prov, "browse", None)):
                     out.append((prov.id, getattr(prov, "title", prov.id),
                                 info.manifest.get("name", info.id),
@@ -399,6 +428,8 @@ class Registry:
 
     async def browse(self, provider_id: str, query: str | None,
                      limit: int) -> list[dict]:
+        if provider_id in _providers_off():
+            raise LookupError(f"el proveedor {provider_id} está apagado")
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if not entry:
@@ -420,8 +451,41 @@ class Registry:
     # ---- estado / control manual ----------------------------------------
 
     def status(self) -> list[dict]:
-        return [i.public() for i in sorted(self.plugins.values(),
-                                           key=lambda i: i.id)]
+        off = _providers_off()
+        out = []
+        for i in sorted(self.plugins.values(), key=lambda i: i.id):
+            d = i.public()
+            d["providers_detail"] = [{
+                "id": p.id, "title": getattr(p, "title", p.id),
+                "media": str(getattr(p, "media", "") or ""),
+                "browsable": callable(getattr(p, "browse", None)),
+                "enabled": p.id not in off,
+            } for p, _ in i.reg.providers.values()]
+            out.append(d)
+        return out
+
+    # ---- interruptor por proveedor --------------------------------------
+    # El plugin se apaga entero con set_enabled; aquí se afina: cada proveedor
+    # puede quedarse apagado (no sale en Browse/Búsqueda/TV ni resuelve). Es
+    # preferencia del usuario, no del plugin: vive en el KV del core.
+
+    def set_provider_enabled(self, provider_id: str, enabled: bool) -> dict:
+        from sqlmodel import Session
+        if not self._provider_owner().get(provider_id):
+            raise KeyError(provider_id)
+        off = _providers_off()
+        if enabled:
+            off.discard(provider_id)
+        else:
+            off.add(provider_id)
+        with Session(engine) as db:
+            r = db.get(KV, PROVIDERS_OFF_KEY)
+            if r:
+                r.value = json.dumps(sorted(off))
+            else:
+                db.add(KV(key=PROVIDERS_OFF_KEY, value=json.dumps(sorted(off))))
+            db.commit()
+        return {"provider": provider_id, "enabled": enabled}
 
     def set_enabled(self, pid: str, enabled: bool) -> dict:
         info = self.plugins.get(pid)

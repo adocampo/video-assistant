@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
 import {
   Clapperboard, Compass, Cpu, Database, EllipsisVertical, Eye, EyeOff, Folder,
-  House, Info, Palette, Puzzle, Search, Server, Settings, SquarePen, TvMinimal, Users,
+  House, Info, Palette, Puzzle, Search, Server, Settings, SquarePen, Tv, TvMinimal, Users,
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs,
@@ -45,7 +45,7 @@ function onVaToast(e) {
 // (compass/search/folder/settings) más los equivalentes para las secciones VASS.
 const icons = {
   compass: Compass, search: Search, folder: Folder, clapperboard: Clapperboard,
-  'tv-minimal': TvMinimal, database: Database, cpu: Cpu, house: House,
+  'tv-minimal': TvMinimal, tv: Tv, database: Database, cpu: Cpu, house: House,
   settings: Settings, palette: Palette, users: Users, server: Server, info: Info,
   puzzle: Puzzle,
 }
