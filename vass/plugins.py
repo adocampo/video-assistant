@@ -45,6 +45,8 @@ log = logging.getLogger("vass.plugins")
 
 ENTRY_GROUP = "vass.plugins"
 CALL_TIMEOUT = 15.0        # s por llamada a proveedor (search/resolve)
+DETAIL_TIMEOUT = 30.0      # s para detail(): puede paginar catálogos enteros
+                           # (un programa de RNE con 2400 episodios tarda ~10)
 HOOK_TIMEOUT = 30.0        # s por hook de arranque/paro
 FAIL_THRESHOLD = 5         # fallos consecutivos antes de desactivar
 COOLDOWN = 60.0            # s hasta el siguiente intento half-open
@@ -450,7 +452,9 @@ class Registry:
             async def go():
                 return await fn(ref)
 
-            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            # el detail puede paginar catálogos enteros: holgura propia
+            r = await self.call(info, go(), fallback=None,
+                                timeout=max(timeout, DETAIL_TIMEOUT))
             if r is None:
                 raise LookupError(f"proveedor {provider_id} no disponible")
             return r

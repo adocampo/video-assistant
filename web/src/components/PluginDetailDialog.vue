@@ -77,6 +77,12 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
 }, { immediate: true })
 
 const episodes = computed(() => full.value?.episodes || [])
+// pager, no virtualización: con programas de miles de episodios (un RNE con
+// 2400) montar toda la lista congelaría la pestaña; de 60 en 60 va fino
+const EP_PAGE = 60
+const epShown = ref(EP_PAGE)
+const shownEps = computed(() => episodes.value.slice(0, epShown.value))
+watch(episodes, () => { epShown.value = EP_PAGE })
 const epBusy = ref('')          // ref del episodio que está mandando a jugar
 
 async function playEpisode(ep) {
@@ -112,7 +118,12 @@ async function play() {
                            : { modelValue: open, maxWidth: 760, scrollable: true }"
              @update:model-value="emit('update:open', $event)">
     <div v-if="page && !item && !full" class="pa-10">
-      <v-progress-linear v-if="loading" indeterminate color="primary" />
+      <template v-if="loading">
+        <v-progress-linear indeterminate color="primary" />
+        <div class="text-body-2 text-medium-emphasis text-center mt-3">
+          {{ t('pluginFicha.loading') }}
+        </div>
+      </template>
       <div v-else class="text-body-2 text-medium-emphasis text-center">
         {{ t('browse.empty') }}
       </div>
@@ -194,10 +205,10 @@ async function play() {
           <div class="text-subtitle-2 mb-1">
             {{ t('pluginFicha.episodes') }}
             <span class="text-caption text-medium-emphasis">
-              · {{ t('pluginFicha.episodesLatest', { n: episodes.length }) }}
+              · {{ t('pluginFicha.episodesCount', { n: episodes.length }) }}
             </span>
           </div>
-          <div v-for="ep in episodes" :key="ep.ref" class="ep"
+          <div v-for="ep in shownEps" :key="ep.ref" class="ep"
                @click="playEpisode(ep)">
             <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
             <div v-else class="ep-thumb ep-noimg">
@@ -216,7 +227,16 @@ async function play() {
             <v-icon :size="18" class="ep-play" flex-none
                     :color="epBusy === ep.ref ? 'primary' : 'medium-emphasis'"
                     :icon="epBusy === ep.ref ? 'mdi-loading mdi-spin'
+                            : ep.audio_only ? 'mdi-music-box-outline'
                                             : 'mdi-play-circle-outline'" />
+          </div>
+          <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
+            <v-btn variant="text" color="primary"
+                   @click="epShown += EP_PAGE">
+              {{ t('pluginFicha.showMoreEps',
+                   { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
+                     left: episodes.length - shownEps.length }) }}
+            </v-btn>
           </div>
         </div>
       </v-card-text>
