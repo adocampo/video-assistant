@@ -13,6 +13,7 @@ const P = {
   nfs:         { icon: 'mdi-server-network',     name: 'NFS',      bg: '#2e7d32', fg: '#fff' },
   cifs:        { icon: 'mdi-folder-network',     name: 'Samba',    bg: '#3949ab', fg: '#fff' },
   file:        { icon: 'mdi-file-video-outline', name: 'Fichero',  bg: '#616161', fg: '#fff' },
+  plugin:      { icon: 'mdi-puzzle-outline',     name: 'Plugin',   bg: '#7e57c2', fg: '#fff' },
   other:       { icon: 'mdi-help-circle-outline', name: '¿?',      bg: '#616161', fg: '#fff' },
 }
 const props = defineProps({

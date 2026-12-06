@@ -31,7 +31,8 @@
     "transcode": "Transcodificación",
     "homeassistant": "Home Assistant",
     "system": "Sistema",
-    "settings": "Ajustes"
+    "settings": "Ajustes",
+    "tv": "TV"
   },
   "plugins": {
     "title": "Plugins instalados",
@@ -79,8 +80,16 @@
     "placeholder": "Buscar series, películas, emisiones…",
     "hint": "Escribe para buscar en tus librerías y en la guía de programación.",
     "tv": "TV",
+    "tv": "TV",
     "live": "En directo",
     "pluginsLoading": "Buscando en los plugins…"
+  },
+  "tv": {
+    "search": "Buscar canales o programas…",
+    "allSources": "Todas las fuentes",
+    "then": "Después",
+    "noEpg": "Sin datos de programación",
+    "empty": "Todavía no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de televisión."
   },
   "sources": {
     "accounts": "Cuentas Plex",
@@ -466,6 +475,10 @@
     "removeConfirm": "¿Quitar {name} de Video Assistant?",
     "plexDesc": "Servidores y librerías de tu cuenta Plex conectada",
     "addForm": "Añadir — {kind}",
+    "pluginsSection": "Plugins instalados",
+    "pluginsHint": "Los plugins con contenido aparecen solos como fuentes; el interruptor vive en la página de Plugins.",
+    "pluginProviders": "{n} proveedor | {n} proveedores",
+    "pluginToggle": "Activar esta fuente",
     "kinds": {
       "plex": "Plex",
       "local": "Disco / ruta local",

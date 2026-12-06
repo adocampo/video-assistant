@@ -18,6 +18,7 @@ import BrowseView from './views/BrowseView.vue'
 import FsBrowseView from './views/FsBrowseView.vue'
 import DarrBrowseView from './views/DarrBrowseView.vue'
 import PluginBrowseView from './views/PluginBrowseView.vue'
+import TVGuideView from './views/TVGuideView.vue'
 import GuideView from './views/GuideView.vue'
 import SearchView from './views/SearchView.vue'
 import AiringDetailView from './views/AiringDetailView.vue'
@@ -76,6 +77,8 @@ const routes = [
       { path: 'library/shows', redirect: '/series' },
       { path: 'series', component: MediaListView, props: { kind: 'show' },
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
+      { path: 'tv', component: TVGuideView,
+        meta: { icon: 'mdi-television-play', lucide: 'tv', titleKey: 'nav.tv' } },
       { path: 'series/:libId/:showKey', component: SeriesDetailView, props: true,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
       { path: 'series/:libId/:showKey/season/:seasonKey', component: SeasonView, props: true,

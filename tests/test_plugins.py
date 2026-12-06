@@ -310,6 +310,7 @@ def test_plugin_router_lands_before_spa_catchall():
 
 class BrowsableProvider(GoodProvider):
     id = "grid"
+    media = "movie"
 
     async def browse(self, query, limit):
         return [{"ref": f"g-{i}", "title": f"Ítem {i}"}
@@ -328,7 +329,7 @@ def test_browsable_only_lists_providers_with_browse(monkeypatch):
     register_provider(reg, "p1", BrowsableProvider())
     register_provider(reg, "p2", GoodProvider())
     out = reg.browsable()
-    assert out == [("grid", "Bueno", "p1")]
+    assert out == [("grid", "Bueno", "p1", "movie")]
 
 
 def test_browsable_skips_dead_plugins(monkeypatch):
