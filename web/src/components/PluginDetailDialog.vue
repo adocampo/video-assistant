@@ -13,7 +13,9 @@ import { playPluginItem } from '../lib/players'
 
 const props = defineProps({
   open: Boolean,
-  item: { type: Object, default: null },   // el item de browse/search
+  page: Boolean,                            // modo página: la misma ficha a pantalla completa
+  item: { type: Object, default: null },    // el item de browse/search (en página puede no haber)
+  refStr: { type: String, default: '' },    // ref a abrir sin item (la ruta /plugin-ficha/…)
   provider: { type: String, default: '' },
   pluginId: { type: String, default: '' },
 })
@@ -53,8 +55,10 @@ const subItems = computed(() => [
   })),
 ])
 
-watch(() => [props.open, props.item], async ([on, it]) => {
-  if (!on || !it) return
+const refStr = computed(() => props.refStr || props.item?.ref || '')
+
+watch(() => [props.open, props.item, props.refStr], async ([on]) => {
+  if (!on || !refStr.value) return
   full.value = null
   audio.value = ''
   subs.value = ''
@@ -62,7 +66,7 @@ watch(() => [props.open, props.item], async ([on, it]) => {
   loading.value = true
   try {
     full.value = await api.get(`/api/plugins/${props.pluginId}/detail`,
-      { provider: props.provider, ref: it.ref })
+      { provider: props.provider, ref: refStr.value })
     const def = (full.value.audio || []).findIndex((a) => a.default)
     if (def > 0) audio.value = String(def)
   } catch { /* ficha con lo que traía el item: sin pistas ni sinopsis larga */ }
@@ -84,9 +88,14 @@ async function play() {
 </script>
 
 <template>
-  <v-dialog :model-value="open" max-width="760" scrollable
-            @update:model-value="emit('update:open', $event)">
-    <v-card v-if="item" variant="flat" color="surface" class="ficha">
+  <component :is="page ? 'div' : 'v-dialog'"
+             v-bind="page ? { class: 'plugin-page' }
+                           : { modelValue: open, maxWidth: 760, scrollable: true }"
+             @update:model-value="emit('update:open', $event)">
+    <div v-if="page && !item && !full" class="pa-10">
+      <v-progress-linear indeterminate color="primary" />
+    </div>
+    <v-card v-if="item || full" variant="flat" color="surface" class="ficha">
       <div class="hero">
         <div v-if="d.backdrop || d.poster" class="hero-bg"
              :style="{ backgroundImage: `url(${d.backdrop || d.poster})` }" />
@@ -153,11 +162,14 @@ async function play() {
         </div>
       </v-card-text>
     </v-card>
-  </v-dialog>
+  </component>
 </template>
 
 <style scoped>
 .ficha { overflow: hidden; }
+/* modo página (ajuste movieDetail ≠ popup): la misma ficha, sin marco de ventana */
+.plugin-page .ficha { border-radius: 0; min-height: calc(100vh - 64px); }
+.plugin-page .hero-body { max-width: 1080px; }
 .hero { position: relative; }
 .hero-bg {
   position: absolute; inset: 0;
