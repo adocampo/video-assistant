@@ -22,6 +22,9 @@ const me = ref({ detail: false, pluginId: '' })   // ficha de proveedor (si tien
 const pdetail = ref(null)
 const items = ref([])
 const loading = ref(false)
+const more = ref(false)          // el proveedor pagina y la página venía llena
+const loadingMore = ref(false)
+const fetched = ref(0)           // items crudos recibidos: el offset de verdad
 const q = ref('')
 const broken = ref(new Set())
 const snackbar = ref({ show: false, text: '' })
@@ -38,13 +41,36 @@ async function load() {
   loading.value = true
   try {
     const d = await api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
-      + `?q=${encodeURIComponent(q.value.trim())}&limit=100`)
+      + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=0`)
     items.value = d.items || []
+    fetched.value = (d.items || []).length
+    more.value = !!d.more
   } catch (e) {
     items.value = []
+    more.value = false
     toast(e.message || String(e))
   } finally {
     loading.value = false
+  }
+}
+
+// «cargar más»: la siguiente página del proveedor (browse pagina por offset
+// cuando el plugin lo soporta; el backend lo sabe y lo dice en `more`)
+async function loadMore() {
+  if (loadingMore.value || loading.value) return
+  loadingMore.value = true
+  try {
+    const d = await api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
+      + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=${fetched.value}`)
+    const have = new Set(items.value.map((it) => it.ref))
+    const fresh = (d.items || []).filter((it) => !have.has(it.ref))
+    fetched.value += (d.items || []).length
+    items.value = [...items.value, ...fresh]
+    more.value = !!d.more
+  } catch (e) {
+    toast(e.message || String(e))
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -123,6 +149,12 @@ onUnmounted(() => {
     <div v-if="!loading && !items.length"
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.empty') }}
+    </div>
+
+    <div v-if="more && !loading" class="text-center mt-6">
+      <v-btn variant="tonal" color="primary" :loading="loadingMore" @click="loadMore">
+        {{ t('browse.loadMore') }}
+      </v-btn>
     </div>
 
     <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"

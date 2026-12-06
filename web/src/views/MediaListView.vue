@@ -36,6 +36,9 @@ const libs = ref([])        // librerías del nuestro tipo (show/movie)
 const pluginSources = ref([])
 const activePlugin = ref(null)   // id de proveedor; null = librerías nativas
 const pdetail = ref(null)        // {item, provider, pluginId} ficha de plugin
+const pMore = ref(false)         // el proveedor pagina y la página venía llena
+const pFetched = ref(0)          // items crudos recibidos: el offset de verdad
+const pLoadingMore = ref(false)
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -243,11 +246,13 @@ async function load() {
       // re-queryando el proveedor (él filtra mejor que nosotros a ciegas)
       const d = await api.get(
         `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
-        { q: q.value.trim(), limit: 100 })
+        { q: q.value.trim(), limit: 100, offset: 0 })
       items.value = (d.items || []).map((it) => ({
         ...it, _plugin: activePlugin.value,
         thumb: it.poster, duration: it.duration_ms || 0,
       }))
+      pFetched.value = (d.items || []).length
+      pMore.value = !!d.more
       total.value = items.value.length
     } else if (favOnly.value) {
       items.value = []
@@ -272,6 +277,28 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+// «cargar más» de la rejilla de plugin: siguiente página del browse() (el
+// backend dice `more` solo si el proveedor pagina de verdad). No usa el scroll
+// infinito nativo: aquí el total se desconoce y manda el proveedor.
+async function loadMorePlugin() {
+  if (pLoadingMore.value || loading.value || !activePlugin.value) return
+  pLoadingMore.value = true
+  try {
+    const d = await api.get(
+      `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
+      { q: q.value.trim(), limit: 100, offset: pFetched.value })
+    const have = new Set(items.value.map((it) => it.ref))
+    const fresh = (d.items || []).filter((it) => !have.has(it.ref))
+      .map((it) => ({ ...it, _plugin: activePlugin.value,
+                      thumb: it.poster, duration: it.duration_ms || 0 }))
+    pFetched.value += (d.items || []).length
+    items.value = [...items.value, ...fresh]
+    pMore.value = !!d.more
+    total.value = items.value.length
+  } catch { /* la rejilla actual se queda tal cual */ }
+  finally { pLoadingMore.value = false }
 }
 
 async function loadMore() {
@@ -699,6 +726,12 @@ onUnmounted(() => {
     <!-- centinela del scroll infinito -->
     <div ref="sentinel" class="sentinel">
       <v-progress-linear v-if="loading && shown.length" indeterminate color="primary" />
+    </div>
+
+    <!-- «cargar más» de rejilla de plugin (browse paginado por offset) -->
+    <div v-if="activePlugin && pMore && !loading" class="text-center mt-4">
+      <v-btn variant="tonal" color="primary" :loading="pLoadingMore"
+             @click="loadMorePlugin">{{ t('browse.loadMore') }}</v-btn>
     </div>
 
     <!-- barra de selección múltiple -->

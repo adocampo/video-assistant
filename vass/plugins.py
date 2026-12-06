@@ -63,9 +63,13 @@ class Provider(Protocol):
     """Proveedor de contenido (lo que será YouTube: buscar y resolver).
 
     Opcionalmente puede exponer:
-      * `browse(query: str|None, limit) -> list[item]`: si lo hace, aparece
-        como una fuente navegable más en /api/browse (la rejilla de Browse
-        trata igual lo nativo y lo aportado por plugins).
+      * `browse(query: str|None, limit, offset=0) -> list[item]`: si lo hace,
+        aparece como una fuente navegable más en /api/browse (la rejilla de
+        Browse trata igual lo nativo y lo aportado por plugins). El `offset`
+        es opcional: quien no lo declare sigue valiendo, pero su primera
+        página es la única que se puede pedir (la SPA no le ofrece «cargar
+        más»). Quien lo declare debe devolver el corte [offset, offset+limit)
+        de su catálogo, en un orden estable entre llamadas.
       * `detail(ref) -> dict`: ficha completa de un item (sinopsis, cast,
         pistas de audio/subtítulos…). La SPA abre ficha en vez de reproducir
         a ciegas cuando el proveedor la tiene.
@@ -120,6 +124,23 @@ class PluginInfo:
             # para la convención de login <router>/login + <router>/status
             "router": next((r.prefix for r in self.reg.routers if r.prefix), ""),
         }
+
+
+def _accepts_offset(fn) -> bool:
+    """¿El browse() del proveedor acepta un tercer argumento (offset)? Los
+    plugins viejos —browse(query, limit)— siguen valiendo: simplemente no
+    pagina y la SPA no les ofrece «cargar más». El contrato nuevo es
+    browse(query, limit, offset=0): tercer posicional, con o sin defecto."""
+    if not callable(fn):
+        return False
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind == p.VAR_POSITIONAL for p in params):
+        return True
+    return any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+               for p in params[2:])
 
 
 def _providers_off() -> set[str]:
@@ -462,8 +483,18 @@ class Registry:
                     })
         return out
 
+    def browse_pages(self, provider_id: str) -> bool:
+        """¿El proveedor acepta offset en browse()? La SPA solo ofrece
+        «cargar más» si sí: los plugins viejos (browse(query, limit)) siguen
+        funcionando, pero su primera página es la única que hay."""
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if entry:
+                return _accepts_offset(getattr(entry[0], "browse", None))
+        return False
+
     async def browse(self, provider_id: str, query: str | None,
-                     limit: int) -> list[dict]:
+                     limit: int, offset: int = 0) -> list[dict]:
         if provider_id in _providers_off():
             raise LookupError(f"el proveedor {provider_id} está apagado")
         for info in self.plugins.values():
@@ -474,9 +505,14 @@ class Registry:
             fn = getattr(prov, "browse", None)
             if not callable(fn):
                 raise LookupError(f"el proveedor {provider_id} no se puede navegar")
+            paged = _accepts_offset(fn)
+            if offset > 0 and not paged:
+                # el proveedor no pagina: más allá de la primera página no hay
+                # nada que darle (mejor vacío que repetirle la misma página)
+                return []
 
             async def go():
-                return await fn(query, limit)
+                return await fn(query, limit, offset) if paged else await fn(query, limit)
 
             r = await self.call(info, go(), fallback=None, timeout=timeout)
             if r is None:

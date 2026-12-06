@@ -29,15 +29,19 @@ async def search(q: str, limit: int = 20, user: User = Depends(require_user)):
 
 @api.get("/browse/{provider}")
 async def browse_provider(provider: str, q: str = "", limit: int = 60,
-                          user: User = Depends(require_user)):
+                          offset: int = 0, user: User = Depends(require_user)):
     """Rejilla de un proveedor navegable (los que implementan `browse`):
-    Browse los trata como una fuente más, con su filtro opcional."""
+    Browse los trata como una fuente más, con su filtro opcional. Paginación
+    por offset (contrato browse(query, limit, offset=0)): `more` dice si cabe
+    esperar otra página — página llena y proveedor que pagina; los plugins
+    viejos sin offset devuelven siempre su única página con more=false."""
+    lim, off = max(1, min(limit, 100)), max(0, offset)
     try:
-        items = await registry.browse(provider, q.strip() or None,
-                                      max(1, min(limit, 100)))
+        items = await registry.browse(provider, q.strip() or None, lim, off)
     except LookupError as e:
         raise HTTPException(404, str(e))
-    return {"items": items}
+    return {"items": items, "offset": off, "limit": lim,
+            "more": len(items) == lim and registry.browse_pages(provider)}
 
 
 @api.post("/{plugin_id}/providers/{provider}/enable")
