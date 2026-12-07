@@ -565,10 +565,17 @@ async def _resolve_plugin(request, target: dict, player: Player,
     tok = _plugin_token(url, r.get("headers") or {},
                         _pick(audio), _pick(subs))
     base = stream_base(player, request)
+    is_hls = urlparse(url).path.lower().endswith(".m3u8")
     # la URL del relay lleva pista de formato: la SPA elige hls.js o <video>
     # sin tener que mirar dentro del relay
-    suffix = "?fmt=m3u8" if urlparse(url).path.lower().endswith(".m3u8") else ""
-    return {"url": f"{base}/play/plugin/{tok}{suffix}",
+    if is_hls and player.kind == "techo5":
+        # el add-on techo5 no digiere el HLS del relay (parsea el master y se
+        # queda ahí); con MP4 progresivo en cambio va perfecto: le servimos
+        # el stream remuxeado por copia (ver serve_plugin_mp4)
+        stream = f"{base}/play/plugin/{tok}/mp4"
+    else:
+        stream = f"{base}/play/plugin/{tok}{'?fmt=m3u8' if is_hls else ''}"
+    return {"url": stream,
             "title": target.get("title") or ref,
             "via": "plugin",
             "duration": int(target.get("duration") or 0)}

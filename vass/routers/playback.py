@@ -29,6 +29,8 @@ from ..auth import require_user
 from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
 from .. import players as players_mod
 
+log = logging.getLogger("vass.relay")
+
 router = APIRouter(tags=["playback"])
 api = APIRouter(prefix="/api", tags=["playback"])
 
@@ -1100,7 +1102,12 @@ def _plugin_unb64u(s: str) -> str:
 
 
 def _plugin_seg_url(token: str, abs_url: str) -> str:
-    return f"/play/plugin/{token}/seg?u={_plugin_b64u(abs_url)}"
+    # ffmpeg (y el add-on techo5 detrás) mira la extensión del path y rechaza
+    # segmentos sin ella («not in allowed_segment_extensions»): le ponemos la
+    # del recurso original en el path del relay. A hls.js y mpv les da igual.
+    ext = urlparse(abs_url).path.lower().rsplit(".", 1)[-1]
+    ext = ext if re.fullmatch(r"[a-z0-9]{1,5}", ext) else "bin"
+    return f"/play/plugin/{token}/seg.{ext}?u={_plugin_b64u(abs_url)}"
 
 
 def _plugin_host_ok(ent: dict, u: str) -> bool:
@@ -1266,7 +1273,8 @@ async def serve_plugin(token: str, request: Request):
 
 
 @router.api_route("/play/plugin/{token}/seg", methods=["GET", "HEAD"])
-async def serve_plugin_seg(token: str, request: Request, u: str = ""):
+@router.api_route("/play/plugin/{token}/seg.{ext}", methods=["GET", "HEAD"])
+async def serve_plugin_seg(token: str, request: Request, ext: str = "", u: str = ""):
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
@@ -1283,3 +1291,89 @@ async def serve_plugin_seg(token: str, request: Request, u: str = ""):
     if urlparse(target).path.lower().endswith(".m3u8"):
         return await _plugin_m3u8(target, ent["headers"], token, ent)
     return await _plugin_pipe(target, ent["headers"], request)
+
+
+async def _plugin_is_ts(ent: dict) -> bool:
+    """¿El HLS del plugin va en TS (directos) o en fMP4 (CMAF de VOD)? Lo
+    mira ffmpeg al abrir, pero nosotros lo necesitamos antes de arrancar: el
+    MP4 exige el AAC en ASC y el TS lo trae en ADTS — sin el filtro
+    aac_adtstoasc el muxer aborta con «Malformed AAC bitstream». El CMAF ya
+    trae ASC, y meterle el filtro lo estropearía: hay que saber, no adivinar."""
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
+            r = await c.get(ent["url"], headers=ent["headers"])
+            var = next((ln.strip() for ln in r.text.splitlines()
+                        if ln.strip() and not ln.startswith("#")), "")
+            if not var:
+                return False
+            if ".m3u8" not in var.lower():
+                return var.split("?")[0].lower().endswith(".ts")
+            r2 = await c.get(urljoin(str(r.url), var), headers=ent["headers"])
+            seg = next((ln.strip() for ln in r2.text.splitlines()
+                        if ln.strip() and not ln.startswith("#")), "")
+            return seg.split("?")[0].lower().endswith(".ts")
+    except httpx.HTTPError:
+        return False
+
+
+@router.api_route("/play/plugin/{token}/mp4", methods=["GET", "HEAD"])
+async def serve_plugin_mp4(token: str, request: Request):
+    """MP4 progresivo para aparatos tontos (Echo Show/techo5): su ffmpeg
+    parsea el master del relay, pide las variantes y no pide un segmento —
+    no digiere el HLS; el MP4 progresivo en cambio le va de sobra. Aquí
+    ffmpeg lee nuestro propio master reescrito (la pista de audio elegida ya
+    sale marcada DEFAULT, así que la selección de la ficha viaja sola) y
+    copia los streams a un fMP4: el CMAF de RTVE es fMP4 (init+moof+mdat),
+    no hay nada que recodificar. Los subtítulos se caen (-sn): el aparato no
+    los pinta y wvtt→mp4 solo trae ruidos."""
+    ent = playback.plugin_relay(token)
+    if not ent:
+        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+    if request.method == "HEAD":
+        return Response(status_code=200, media_type="video/mp4")
+    master = f"{str(request.base_url).rstrip('/')}/play/plugin/{token}?fmt=m3u8"
+    # un solo vídeo (la primera variante del master: la que RTVE recomienda,
+    # y de sobra para la pantalla del aparato) y el audio elegido en la ficha
+    # — el índice del token es el orden del master, que es el orden de los
+    # streams que ve ffmpeg. Copiar todos los renditions sería descargarlos
+    # todos y regalarle al aparato un av1 que no sabe decodificar.
+    a = ent.get("audio")
+    aidx = a if isinstance(a, int) else 0
+    bsf = ["-bsf:a", "aac_adtstoasc"] if await _plugin_is_ts(ent) else []
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+           "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+           "-rw_timeout", "15000000", "-i", master,
+           "-map", "0:v:0?", "-map", f"0:a:{aidx}?", "-sn",
+           *bsf,
+           "-c", "copy", "-max_interleave_delta", "0",
+           "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+           "-f", "mp4", "pipe:1"]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except OSError as e:
+        raise HTTPException(500, f"ffmpeg no está disponible: {e}")
+
+    err = bytearray()
+
+    async def drain():
+        while chunk := await proc.stderr.read(4096):
+            err.extend(chunk)
+            if len(err) > 8192:
+                del err[:-8192]
+
+    async def pipe():
+        task = asyncio.create_task(drain())
+        try:
+            while chunk := await proc.stdout.read(1 << 16):
+                yield chunk
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            await task
+            if proc.returncode:
+                log.warning("remux mp4 del relay (rc=%s): %s", proc.returncode,
+                            err.decode(errors="replace")[-400:])
+
+    return StreamingResponse(pipe(), media_type="video/mp4")
