@@ -492,7 +492,7 @@ def test_hls_rewrite_forces_track_choice():
     assert "DEFAULT=YES,AUTOSELECT=YES" in aud[1]      # la pedida (no la declaraba)
     subs = _lines(out, "SUBTITLES")
     assert "DEFAULT=YES" in subs[0]                    # sin selección: intacta
-    assert "/play/plugin/tok/seg?u=" in out            # y todo URI va por relay
+    assert "/play/plugin/tok/seg.m3u8?u=" in out            # y todo URI va por relay
 
 
 def test_hls_rewrite_subtitles_off_is_explicit():
@@ -509,3 +509,27 @@ def test_hls_rewrite_without_token_touches_nothing():
     from vass.routers.playback import _rewrite_hls
     out = _rewrite_hls(MASTER, "https://x.example/v/", "tok")
     assert "DEFAULT=YES" in _lines(out, "SUBTITLES")[0]
+
+
+# ---- techo5: MP4 por copia en vez de HLS -----------------------------------
+
+@pytest.mark.asyncio
+async def test_techo5_gets_mp4_remux_url(monkeypatch):
+    from types import SimpleNamespace
+    from vass import playback as PB
+    from vass.plugins import registry
+
+    async def fake_resolve(provider, ref):
+        return {"url": "https://x/master.m3u8", "headers": {}}
+    monkeypatch.setattr(registry, "resolve", fake_resolve)
+    tgt = {"provider": "p", "ref": "r"}
+    r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="techo5"))
+    assert r["url"].endswith("/mp4")
+    r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="browser"))
+    assert "?fmt=m3u8" in r["url"] and "/mp4" not in r["url"]
+
+    async def fake_mp3(provider, ref):
+        return {"url": "https://x/podcast.mp3", "headers": {}}
+    monkeypatch.setattr(registry, "resolve", fake_mp3)
+    r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="techo5"))
+    assert "/mp4" not in r["url"] and "fmt" not in r["url"]   # mp3: relay tal cual
