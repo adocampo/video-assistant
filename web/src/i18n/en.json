@@ -233,6 +233,9 @@
   "detail": {
     "close": "Close",
     "mediaDetails": "Media details",
+    "episodes": "Episodes",
+    "episodesCount": "{n} episodes",
+    "showMoreEps": "Show {n} more · {left} left",
     "audio": "Audio streams",
     "subtitles": "Subtitle streams",
     "season": "Season",

@@ -213,7 +213,8 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
 // opts.audio / opts.subs: pista elegida en la ficha (índice del master o
 // idioma); viajan como aindex/sindex viajan para los aparatos.
 export async function playPluginItem(provider, item, opts = {}) {
-  const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
+  const p = opts.player || players.value.find((x) => x.id === playCtx.playerId)
+                || defaultPlayer()
   if (!p) throw new Error(i18n.global.t('players.none'))
   const target = { kind: 'plugin', provider, ref: item.ref,
                    title: item.title, duration: item.duration

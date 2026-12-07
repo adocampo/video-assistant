@@ -16,6 +16,7 @@ import PlayButton from './PlayButton.vue'
 import BrandIcon from './BrandIcon.vue'
 import CastRow from './CastRow.vue'
 import MediaDetails from './MediaDetails.vue'
+import DetailShell from './DetailShell.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -613,308 +614,198 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   ratings.value = await api.get(`/api/tmdb/ratings/movie/${id}`, { lang })
     .catch(() => ({}))
 }, { immediate: true })
+
+// --- lo que el shell pide ya normalizado ---
+const posterSrc = computed(() => {
+  const f = frame()
+  const it = head()
+  return f && it?.thumb ? imgUrl(f.libId, it.thumb) : ''
+})
+const titleChips = computed(() => {
+  const out = []
+  if (seen.value)
+    out.push({ icon: 'mdi-check-circle', color: 'success', label: t('watch.watched') })
+  else if (watchPct.value)
+    out.push({ icon: 'mdi-bookmark', color: 'primary',
+               label: t('watch.inProgress', { pct: watchPct.value }) })
+  return out
+})
 </script>
 
 <template>
-  <!-- modo página: una vista normal dentro del área de contenido de la shell
-       (sidebar y toolbar a la vista); modo diálogo: la ventana de siempre -->
-  <component :is="page ? 'div' : 'v-dialog'"
-             v-bind="page ? { class: 'movie-page' }
-                           : { modelValue: open, maxWidth: 860, class: 'vass-dialog-fluid' }"
-             @update:model-value="close">
-    <v-card variant="flat" color="surface" :class="['detail-card', page && 'page-card']">
-      <v-progress-linear v-if="loading" indeterminate color="primary" />
+  <!-- La presentación vive en DetailShell (una plantilla para todas las
+       fichas); aquí queda la lógica Plex: stack, visionado, subtítulos y
+       fix-match, que entran por los slots del shell -->
+  <DetailShell v-if="frame()"
+               :page="page" :open="open" :loading="loading"
+               :can-back="stack.length > 1"
+               :hero-bg="heroBg" :poster="posterSrc" :title="head().title"
+               :provider="prov" :title-chips="titleChips" :meta-line="metaLine"
+               :genres="head().genre || []" :summary="head().summary"
+               :cast="castList"
+               :has-actions="frame().type === 'item'"
+               :has-media="frame().type === 'item'"
+               @close="close" @back="back" @genre="goGenre">
 
-      <!-- modo página: la misma cabecera que la ficha de serie — fanart con
-           fundido, atrás redondo, póster, título, valoraciones y botones -->
-      <div v-if="page && frame()" class="hero">
-        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
-        <div class="hero-fade" />
-        <div class="back-btn" :title="t('common.back')" @click="close">
-          <v-icon size="22">mdi-arrow-left</v-icon>
-        </div>
-        <div class="hero-body">
-          <div class="hero-poster">
-            <img v-if="head().thumb && !broken.has(String(head().ratingKey))"
-                 :src="imgUrl(frame().libId, head().thumb)" loading="lazy"
-                 :alt="head().title"
-                 @error="broken.add(String(head().ratingKey))" />
-            <div v-else class="poster-fallback"><v-icon size="40">mdi-filmstrip</v-icon></div>
-          </div>
-          <div class="hero-info">
-            <!-- dentro de la ficha-página de un episodio: Series › serie › temporada -->
-            <div v-if="epCrumbs.length" class="page-crumbs">
-              <template v-for="(cr, i) in epCrumbs" :key="i">
-                <span v-if="i" class="pcrumb-sep">›</span>
-                <span class="pcrumb" @click="router.push(cr.to)">{{ cr.title }}</span>
-              </template>
-            </div>
-            <h1 class="hero-title">
-              <ProviderBadge text :provider="prov" />{{ head().title }}
-              <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
-                      class="ml-2" prepend-icon="mdi-check-circle">
-                {{ t('watch.watched') }}
-              </v-chip>
-              <v-chip v-else-if="watchPct" size="x-small" color="primary" variant="tonal"
-                      class="ml-2" prepend-icon="mdi-bookmark">
-                {{ t('watch.inProgress', { pct: watchPct }) }}
-              </v-chip>
-            </h1>
-            <div class="hero-meta">{{ metaLine }}</div>
-            <div v-if="ratingChips.length" class="hero-ratings">
-              <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
-                 :href="r.href || undefined" target="_blank" rel="noopener"
-                 :title="r.label">
-                <BrandIcon :brand="r.brand" :size="15" />
-                <b>{{ r.score }}</b>
-                <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
-              </a>
-            </div>
-            <div v-if="frame().type === 'item'" class="hero-actions">
-              <!-- las pistas viajan junto al botón: parte (si hay varias),
-                   audio y subtítulos, y a reproducir -->
-              <v-select v-if="parts().length > 1" v-model="partPath"
-                        :label="t('play.part')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
-              <v-select v-if="audioItems().length" v-model="audioLang"
-                        :label="t('play.audioTrack')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="[{ title: t('play.default'), value: '' },
-                                 ...audioItems()]" />
-              <v-select v-if="subTracks().length" v-model="subLang"
-                        :label="t('play.subTrack')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="[{ title: t('play.subOff'), value: '' },
-                                 ...subTracks()]" />
-              <PlayButton :playing="playing" @play="playOnPlayer($event)" />
-              <v-btn icon variant="text" :color="isFav ? 'error' : undefined"
-                     :title="t('series.favoritesOnly')" @click="toggleFav">
-                <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
-              </v-btn>
-              <v-btn icon variant="text" :title="t('play.markSeen')"
-                     @click="setSeen(true)">
-                <v-icon>mdi-check-circle-outline</v-icon>
-              </v-btn>
-              <v-btn icon variant="text" :title="t('play.markUnseen')"
-                     @click="setSeen(false)">
-                <v-icon>mdi-eye-off-outline</v-icon>
-              </v-btn>
-            </div>
-            <div v-if="head().genre?.length" class="d-flex flex-wrap ga-1 mt-3">
-              <v-chip v-for="g in head().genre" :key="g" size="small" variant="tonal"
-                      class="genre-chip" :title="g" @click="goGenre(g)">
-                {{ g }}
-              </v-chip>
-            </div>
-            <p v-if="head().summary" class="hero-summary">{{ head().summary }}</p>
-          </div>
-        </div>
+    <!-- miga interna de la ficha-página (episodio): Series › serie › temporada -->
+    <template #crumbs>
+      <div v-if="epCrumbs.length" class="page-crumbs">
+        <template v-for="(cr, i) in epCrumbs" :key="i">
+          <span v-if="i" class="pcrumb-sep">›</span>
+          <span class="pcrumb" @click="router.push(cr.to)">{{ cr.title }}</span>
+        </template>
       </div>
+    </template>
 
-      <!-- reparto a pantalla completa: mismo look que la ficha TMDB -->
-      <template v-if="page && castList.length">
-        <div class="section-head">{{ t('detail.cast') }}</div>
-        <CastRow :cast="castList" />
-      </template>
-
-      <!-- media details: info del fichero + pistas, debajo del reparto -->
-      <template v-if="page && frame()?.type === 'item'">
-        <div class="section-head">{{ t('detail.mediaDetails') }}</div>
-        <MediaDetails :media="frame().item.media || []"
-                      :audios="audios()" :subs="subs()"
-                      :cached-subs="cachedSubs" :partial-subs="partialSubs"
-                      :subs-busy="subsBusy" @reprocess="reprocessSubs" />
-      </template>
-
-      <!-- modo diálogo: la cabecera de siempre -->
-      <div v-if="!page" class="detail-head">
-        <v-btn v-if="stack.length > 1" icon variant="text" size="small"
-               :title="t('common.back')" @click="back">
-          <v-icon>mdi-arrow-left</v-icon>
-        </v-btn>
-        <v-spacer />
-        <v-btn icon variant="text" size="small"
-               :title="t('detail.close')" @click="close">
-          <v-icon>mdi-close</v-icon>
-        </v-btn>
+    <template #ratings>
+      <div v-if="ratingChips.length" class="hero-ratings">
+        <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
+           :href="r.href || undefined" target="_blank" rel="noopener"
+           :title="r.label">
+          <BrandIcon :brand="r.brand" :size="15" />
+          <b>{{ r.score }}</b>
+          <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+        </a>
       </div>
+    </template>
 
-      <div v-if="frame()" :class="['detail-body', page && 'page-body']">
-        <!-- póster (en modo página viaja dentro del héroe) -->
-        <div v-if="!page" class="detail-poster">
-          <img v-if="head().thumb && !broken.has(String(head().ratingKey))"
-               :src="imgUrl(frame().libId, head().thumb)" loading="lazy"
-               :alt="head().title"
-               @error="broken.add(String(head().ratingKey))" />
-          <div v-else class="poster-fallback"><v-icon size="40">mdi-filmstrip</v-icon></div>
+    <!-- las pistas viajan junto al botón: parte (si hay varias), audio y
+         subtítulos, y a reproducir; en página, además, favorito y visto -->
+    <template #actions="{ page: pg }">
+      <v-select v-if="parts().length > 1" v-model="partPath"
+                :label="t('play.part')" density="compact" variant="outlined"
+                hide-details class="play-select"
+                :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
+      <v-select v-if="audioItems().length" v-model="audioLang"
+                :label="t('play.audioTrack')" density="compact" variant="outlined"
+                hide-details class="play-select"
+                :items="[{ title: t('play.default'), value: '' }, ...audioItems()]" />
+      <v-select v-if="subTracks().length" v-model="subLang"
+                :label="t('play.subTrack')" density="compact" variant="outlined"
+                hide-details class="play-select"
+                :items="[{ title: t('play.subOff'), value: '' }, ...subTracks()]" />
+      <PlayButton :playing="playing" @play="playOnPlayer($event)" />
+      <template v-if="pg">
+        <v-btn icon variant="text" :color="isFav ? 'error' : undefined"
+               :title="t('series.favoritesOnly')" @click="toggleFav">
+          <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+        </v-btn>
+        <v-btn icon variant="text" :title="t('play.markSeen')" @click="setSeen(true)">
+          <v-icon>mdi-check-circle-outline</v-icon>
+        </v-btn>
+        <v-btn icon variant="text" :title="t('play.markUnseen')" @click="setSeen(false)">
+          <v-icon>mdi-eye-off-outline</v-icon>
+        </v-btn>
+      </template>
+      <v-btn v-else variant="text" size="small" class="ml-1"
+             :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+             :color="seen ? 'success' : undefined" @click="toggleSeen">
+        {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
+      </v-btn>
+    </template>
+
+    <template #notes>
+      <div v-if="selIsPgs()" class="pgs-note">
+        <v-icon size="14">mdi-information-outline</v-icon>
+        <span>{{ t('play.subPgsNote') }}</span>
+      </div>
+      <div v-if="prepPct >= 0" class="mt-2">
+        <div class="text-caption text-medium-emphasis">
+          {{ t('play.subsPreparing', { pct: prepPct }) }}
         </div>
+        <v-progress-linear :model-value="prepPct" height="6" rounded
+                           color="primary" class="mt-1" />
+        <v-btn size="x-small" variant="text" class="mt-1"
+               @click="cancelSubPrep">{{ t('play.subsSkip') }}</v-btn>
+      </div>
+      <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
+    </template>
 
-        <!-- info -->
-        <div class="detail-info">
-          <!-- título, metadatos y sinopsis: en modo página viven en el héroe -->
-          <template v-if="!page">
-          <div class="text-h5 detail-title">
-            <ProviderBadge text :provider="prov" />{{ head().title }}
-            <!-- el estado de visionado, también a la vista en la ficha -->
-            <v-chip v-if="seen" size="x-small" color="success" variant="tonal"
-                    class="ml-2" prepend-icon="mdi-check-circle">
-              {{ t('watch.watched') }}
-            </v-chip>
-            <v-chip v-else-if="watchPct" size="x-small" color="primary" variant="tonal"
-                    class="ml-2" prepend-icon="mdi-bookmark">
-              {{ t('watch.inProgress', { pct: watchPct }) }}
-            </v-chip>
-          </div>
-          <div class="text-body-2 text-medium-emphasis detail-meta">
-            <span v-if="head().year">{{ head().year }}</span>
-            <span v-if="head().parentIndex && frame().type === 'item'">
-              · {{ t('detail.season') }} {{ head().parentIndex }}
-              {{ head().index != null ? `· E${head().index}` : '' }}
-            </span>
-            <span v-if="head().duration">· {{ fmtDuration(head().duration) }}</span>
-            <span v-if="head().contentRating">· {{ head().contentRating }}</span>
-          </div>
-          <div v-if="head().genre?.length" class="d-flex flex-wrap ga-1 mt-2">
-            <v-chip v-for="g in head().genre" :key="g" size="small" variant="tonal"
-                    class="genre-chip" :title="g" @click="goGenre(g)">
-              {{ g }}
-            </v-chip>
-          </div>
-          <p v-if="head().summary" class="text-body-2 detail-summary">{{ head().summary }}</p>
-          <template v-if="castList.length">
-            <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
-            <CastRow :cast="castList" class="mt-1" />
-          </template>
-          </template>
+    <template #media>
+      <MediaDetails :media="frame().item.media || []"
+                    :audios="audios()" :subs="subs()"
+                    :cached-subs="cachedSubs" :partial-subs="partialSubs"
+                    :subs-busy="subsBusy" @reprocess="reprocessSubs" />
+    </template>
 
-          <!-- corregir match (TMDB) en ficheros locales -->
-          <template v-if="canFix">
-            <div class="d-flex align-center flex-wrap mt-1" style="gap: 8px">
-              <v-btn size="x-small" variant="text" prepend-icon="mdi-auto-fix"
-                     @click="fixOpen = !fixOpen">
-                {{ t('detail.fixMatch') }}
-              </v-btn>
-              <v-chip v-if="head().pinned" size="x-small" variant="tonal" color="primary">
-                {{ t('detail.fixPinned') }}
-              </v-chip>
-            </div>
-            <v-card v-if="fixOpen" variant="tonal" class="pa-3 mt-2 fix-panel">
-              <div class="d-flex" style="gap: 8px">
-                <v-text-field v-model="fixQ" density="compact" variant="outlined"
-                              hide-details :loading="fixBusy"
-                              :placeholder="t('detail.fixPlaceholder')"
-                              @keyup.enter="doFixSearch" />
-                <v-btn color="primary" icon="mdi-magnify" :loading="fixBusy"
-                       @click="doFixSearch" />
+    <!-- corregir match (TMDB) en ficheros locales -->
+    <template #extra>
+      <template v-if="canFix">
+        <div class="d-flex align-center flex-wrap mt-1" style="gap: 8px">
+          <v-btn size="x-small" variant="text" prepend-icon="mdi-auto-fix"
+                 @click="fixOpen = !fixOpen">
+            {{ t('detail.fixMatch') }}
+          </v-btn>
+          <v-chip v-if="head().pinned" size="x-small" variant="tonal" color="primary">
+            {{ t('detail.fixPinned') }}
+          </v-chip>
+        </div>
+        <v-card v-if="fixOpen" variant="tonal" class="pa-3 mt-2 fix-panel">
+          <div class="d-flex" style="gap: 8px">
+            <v-text-field v-model="fixQ" density="compact" variant="outlined"
+                          hide-details :loading="fixBusy"
+                          :placeholder="t('detail.fixPlaceholder')"
+                          @keyup.enter="doFixSearch" />
+            <v-btn color="primary" icon="mdi-magnify" :loading="fixBusy"
+                   @click="doFixSearch" />
+          </div>
+          <div v-if="fixResults.length" class="fix-results mt-3">
+            <div v-for="r in fixResults" :key="r.kind + ':' + r.tmdb_id"
+                 class="fix-row" @click="applyFix(r)">
+              <img v-if="r.poster" :src="r.poster" class="fix-poster" alt="" />
+              <div v-else class="fix-poster fix-noposter">
+                <v-icon size="20">mdi-image-off-outline</v-icon>
               </div>
-              <div v-if="fixResults.length" class="fix-results mt-3">
-                <div v-for="r in fixResults" :key="r.kind + ':' + r.tmdb_id"
-                     class="fix-row" @click="applyFix(r)">
-                  <img v-if="r.poster" :src="r.poster" class="fix-poster" alt="" />
-                  <div v-else class="fix-poster fix-noposter">
-                    <v-icon size="20">mdi-image-off-outline</v-icon>
-                  </div>
-                  <div style="min-width: 0">
-                    <div class="text-body-2 text-truncate">{{ r.title }}</div>
-                    <div class="text-caption text-medium-emphasis text-truncate">
-                      {{ r.year }} · {{ r.original }} ·
-                      {{ t(r.kind === 'tv' ? 'nav.shows' : 'nav.movies') }}
-                    </div>
-                  </div>
+              <div style="min-width: 0">
+                <div class="text-body-2 text-truncate">{{ r.title }}</div>
+                <div class="text-caption text-medium-emphasis text-truncate">
+                  {{ r.year }} · {{ r.original }} ·
+                  {{ t(r.kind === 'tv' ? 'nav.shows' : 'nav.movies') }}
                 </div>
               </div>
-              <div v-else-if="!fixBusy && fixQ" class="text-caption text-medium-emphasis mt-2">
-                {{ t('detail.fixNone') }}
-              </div>
-              <v-btn v-if="head().pinned" size="small" variant="text" class="mt-1"
-                     @click="applyFix(null)">
-                {{ t('detail.fixClear') }}
-              </v-btn>
-            </v-card>
-          </template>
+            </div>
+          </div>
+          <div v-else-if="!fixBusy && fixQ" class="text-caption text-medium-emphasis mt-2">
+            {{ t('detail.fixNone') }}
+          </div>
+          <v-btn v-if="head().pinned" size="small" variant="text" class="mt-1"
+                 @click="applyFix(null)">
+            {{ t('detail.fixClear') }}
+          </v-btn>
+        </v-card>
+      </template>
+    </template>
 
-          <!-- controles de reproducción (solo ítems jugables): en modo
-               página la selección de pistas y el play viven en el héroe -->
-          <template v-if="frame().type === 'item'">
-            <div v-if="!page" class="play-bar mt-4">
-              <v-select v-if="parts().length > 1" v-model="partPath"
-                        :label="t('play.part')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="parts().map((p, i) => ({ title: `${t('play.part')} ${i + 1}`, value: p.path }))" />
-              <v-select v-if="audioItems().length" v-model="audioLang"
-                        :label="t('play.audioTrack')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="[{ title: t('play.default'), value: '' },
-                                 ...audioItems()]" />
-              <v-select v-if="subTracks().length" v-model="subLang"
-                        :label="t('play.subTrack')" density="compact" variant="outlined"
-                        hide-details class="play-select"
-                        :items="[{ title: t('play.subOff'), value: '' },
-                                 ...subTracks()]" />
-              <PlayButton :playing="playing" @play="playOnPlayer($event)" />
-              <v-btn variant="text" size="small" class="ml-1"
-                     :prepend-icon="seen ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
-                     :color="seen ? 'success' : undefined"
-                     @click="toggleSeen">
-                {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
-              </v-btn>
-            </div>
-            <div v-if="selIsPgs()" class="pgs-note">
-              <v-icon size="14">mdi-information-outline</v-icon>
-              <span>{{ t('play.subPgsNote') }}</span>
-            </div>
-            <div v-if="prepPct >= 0" class="mt-2">
-              <div class="text-caption text-medium-emphasis">
-                {{ t('play.subsPreparing', { pct: prepPct }) }}
-              </div>
-              <v-progress-linear :model-value="prepPct" height="6" rounded
-                                 color="primary" class="mt-1" />
-              <v-btn size="x-small" variant="text" class="mt-1"
-                     @click="cancelSubPrep">{{ t('play.subsSkip') }}</v-btn>
-            </div>
-            <div v-if="playMsg" class="text-body-2 play-msg mt-2">{{ playMsg }}</div>
-          </template>
-
-          <!-- pistas e info del fichero: en modo diálogo aquí; en modo
-               página viajan debajo del reparto («media details») -->
-          <MediaDetails v-if="!page && frame().type === 'item'"
-                        :media="frame().item.media || []"
-                        :audios="audios()" :subs="subs()"
-                        :cached-subs="cachedSubs" :partial-subs="partialSubs"
-                        :subs-busy="subsBusy" @reprocess="reprocessSubs" />
-
-          <!-- temporadas de una serie -->
-          <template v-if="frame().type === 'show'">
-            <div class="stream-head">{{ t('detail.seasons') }}</div>
-            <div v-for="s in frame().seasons" :key="s.ratingKey" class="row-click"
-                 @click="openSeason(s)">
-              <v-icon size="18" class="mr-2">mdi-television-classic</v-icon>
-              <span>{{ s.title }}</span>
-              <v-spacer />
-              <v-icon size="16">mdi-chevron-right</v-icon>
-            </div>
-          </template>
-
-          <!-- episodios de una temporada -->
-          <template v-if="frame().type === 'season'">
-            <div class="stream-head">{{ frame().season.title }}</div>
-            <div v-for="e in frame().episodes" :key="e.ratingKey" class="row-click"
-                 @click="openEpisode(e)">
-              <span class="ep-num">{{ e.index }}</span>
-              <span class="text-truncate">{{ e.title }}</span>
-              <v-spacer />
-              <span class="text-caption text-medium-emphasis">
-                {{ fmtDuration(e.duration) }}
-              </span>
-              <v-icon size="16">mdi-chevron-right</v-icon>
-            </div>
-          </template>
+    <!-- temporadas y episodios: la navegación propia de Plex -->
+    <template #body>
+      <template v-if="frame().type === 'show'">
+        <div class="stream-head">{{ t('detail.seasons') }}</div>
+        <div v-for="s in frame().seasons" :key="s.ratingKey" class="row-click"
+             @click="openSeason(s)">
+          <v-icon size="18" class="mr-2">mdi-television-classic</v-icon>
+          <span>{{ s.title }}</span>
+          <v-spacer />
+          <v-icon size="16">mdi-chevron-right</v-icon>
         </div>
-      </div>
+      </template>
+      <template v-if="frame().type === 'season'">
+        <div class="stream-head">{{ frame().season.title }}</div>
+        <div v-for="e in frame().episodes" :key="e.ratingKey" class="row-click"
+             @click="openEpisode(e)">
+          <span class="ep-num">{{ e.index }}</span>
+          <span class="text-truncate">{{ e.title }}</span>
+          <v-spacer />
+          <span class="text-caption text-medium-emphasis">
+            {{ fmtDuration(e.duration) }}
+          </span>
+          <v-icon size="16">mdi-chevron-right</v-icon>
+        </div>
+      </template>
+    </template>
 
-      <!-- relacionadas: las pelis también (solo en modo página) -->
-      <div v-if="page && recs.length" class="page-body rec-section">
+    <!-- relacionadas y de dónde viene cada dato (el modo página las pide) -->
+    <template #after>
+      <div v-if="recs.length" class="page-body rec-section">
         <div class="section-head">{{ t('tmdbd.related') }}</div>
         <div class="section-sub">{{ t('series.relatedFrom') }}</div>
         <div class="rec-grid">
@@ -932,9 +823,7 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
           </div>
         </div>
       </div>
-
-      <!-- de dónde viene cada dato (modo página, como en la ficha de serie) -->
-      <div v-if="page" class="page-body provider-section">
+      <div class="page-body provider-section">
         <div class="section-head">{{ t('series.providerDetails') }}</div>
         <div class="provider-list">
           <div v-for="(p, i) in providerRows" :key="i" class="provider-row">
@@ -953,7 +842,14 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
           </div>
         </div>
       </div>
-    </v-card>
+    </template>
+  </DetailShell>
+
+  <!-- modo página aún sin ficha cargada: solo la barra -->
+  <div v-else-if="page" class="pa-4">
+    <v-progress-linear indeterminate color="primary" />
+  </div>
+
   <!-- ¿continuar por donde íbamos? (la pregunta sale al pulsar play con punto
        guardado; cambiar de reproductor desde la barra no pregunta: reanuda) -->
   <v-dialog :model-value="!!resumeAsk" max-width="420" persistent>
@@ -971,42 +867,21 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
       </v-card-actions>
     </v-card>
   </v-dialog>
-  </component>
 </template>
 
 <style scoped>
-.detail-card { border-radius: 12px !important; overflow: hidden; }
-/* modo página (ruta /movie/…): vista normal dentro del área de contenido de
-   la shell — nada de overlays: sidebar y toolbar siguen a la vista. Mismo
-   layout que la ficha de serie: héroe a todo el ancho con el fanart y
-   secciones a todo el ancho debajo */
-.movie-page { position: relative; }
-.page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
-/* miga interna de la ficha-página (episodio): Series › serie › temporada */
+/* estilos del contenido de los slots: viajan con esta casa porque el
+   slot se compilea aquí (page-crumbs, valoraciones, selectores de pistas,
+   avisos, fix-match, temporadas/episodios, relacionadas y proveedores).
+   section-head y page-body se duplican del shell: las usan bloques propios */
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
+.page-body { padding: 0; }
 .page-crumbs { display: flex; align-items: center; flex-wrap: wrap;
   font-size: 13px; color: #b8b8b8; margin-bottom: 6px; min-width: 0; }
 .pcrumb { cursor: pointer; white-space: nowrap; }
 .pcrumb:hover { color: #fff; text-decoration: underline; }
 .pcrumb-sep { margin: 0 6px; opacity: 0.45; }
-.page-body { padding: 0; }
 
-/* héroe: calco de la ficha de serie (ancho, banner, póster, botones) */
-.hero { position: relative; border-radius: 12px; overflow: hidden;
-  background: rgb(var(--v-theme-surface)); min-height: 280px; }
-.hero-bg { position: absolute; inset: 0;
-  background-size: cover; background-position: center 20%; }
-.hero-fade { position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
-    rgba(24, 24, 24, 0.82) 70%, #181818 100%); }
-.hero-body { position: relative; display: flex; gap: 26px;
-  align-items: flex-end; padding: 28px; }
-.hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;
-  border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
-.hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.hero-info { min-width: 0; padding-bottom: 4px; }
-.hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
-.hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
 .hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
 .rating-chip { display: inline-flex; align-items: center; gap: 6px;
   background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
@@ -1015,55 +890,7 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
 a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
-.hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
-.back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
-  width: 38px; height: 38px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.18); transition: background 0.15s; }
-.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
 
-.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
-.section-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); margin-bottom: 10px; }
-
-.provider-list { border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
-.provider-row { display: flex; gap: 16px; align-items: flex-start;
-  padding: 14px 8px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
-.provider-icon { color: rgba(var(--v-theme-on-surface), 0.62); margin-top: 2px; }
-.provider-main { min-width: 0; }
-.provider-title { font-size: 14px; }
-.provider-uri { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); word-break: break-all;
-  text-decoration: none; }
-a.provider-uri:hover { color: #03a9f4; }
-
-@media (max-width: 700px) {
-  .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
-  .hero-poster { width: 130px; }
-}
-
-.detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
-.detail-body { display: flex; gap: 24px; padding: 8px 24px 24px; }
-.detail-poster {
-  flex: none;
-  width: 180px;
-  aspect-ratio: 2 / 3;
-  border-radius: 8px;
-  overflow: hidden;
-  background: rgb(var(--v-theme-background));
-}
-.detail-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.poster-fallback {
-  width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  color: #4d4d4d;
-}
-.detail-info { min-width: 0; flex: 1; }
-.detail-title { font-weight: 600; line-height: 1.2; }
-.detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
-.detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
-.detail-cast-head { margin-top: 12px; color: #a9a9a9; text-transform: uppercase; letter-spacing: 0.4px; }
-.play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .play-select { max-width: 170px; }
 /* compact + label flotante: el hueco de la etiqueta estira el campo; sin
    ella (como aquí) el bloque mide menos que el botón de al lado */
@@ -1088,21 +915,6 @@ a.provider-uri:hover { color: #03a9f4; }
   display: flex;
   align-items: center;
 }
-
-/* panel «corregir match»: resultados apilados con mini-póster */
-.fix-panel { border-radius: 10px; }
-.fix-results { max-height: 300px; overflow-y: auto; }
-.fix-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 6px 8px; border-radius: 8px; cursor: pointer;
-}
-.fix-row:hover { background: rgba(3, 169, 244, 0.12); }
-.fix-poster {
-  width: 40px; height: 60px; object-fit: cover; border-radius: 4px;
-  background: rgba(var(--v-theme-on-surface), 0.07); flex: none;
-}
-.fix-noposter { display: flex; align-items: center; justify-content: center;
-                color: rgba(255, 255, 255, 0.3); }
 .row-click {
   display: flex;
   align-items: center;
@@ -1118,9 +930,23 @@ a.provider-uri:hover { color: #03a9f4; }
   color: rgba(var(--v-theme-on-surface), 0.62);
   font-variant-numeric: tabular-nums;
 }
-.genre-chip { cursor: pointer; }
-.genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 
+/* panel «corregir match»: resultados apilados con mini-póster */
+.fix-panel { border-radius: 10px; }
+.fix-results { max-height: 300px; overflow-y: auto; }
+.fix-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer;
+}
+.fix-row:hover { background: rgba(3, 169, 244, 0.12); }
+.fix-poster {
+  width: 40px; height: 60px; object-fit: cover; border-radius: 4px;
+  background: rgba(var(--v-theme-on-surface), 0.07); flex: none;
+}
+.fix-noposter { display: flex; align-items: center; justify-content: center;
+                color: rgba(255, 255, 255, 0.3); }
+
+.section-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); margin-bottom: 10px; }
 .rec-section { padding-top: 8px; }
 .rec-grid {
   display: grid;
@@ -1146,4 +972,14 @@ a.provider-uri:hover { color: #03a9f4; }
 .rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rec-title { margin-top: 8px; font-size: 13.5px; }
 .rec-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
+
+.provider-list { border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
+.provider-row { display: flex; gap: 16px; align-items: flex-start;
+  padding: 14px 8px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
+.provider-icon { color: rgba(var(--v-theme-on-surface), 0.62); margin-top: 2px; }
+.provider-main { min-width: 0; }
+.provider-title { font-size: 14px; }
+.provider-uri { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); word-break: break-all;
+  text-decoration: none; }
+a.provider-uri:hover { color: #03a9f4; }
 </style>
