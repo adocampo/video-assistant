@@ -1346,6 +1346,12 @@ async def serve_plugin_mp4(token: str, request: Request):
            "-map", "0:v:0?", "-map", f"0:a:{aidx}?", "-sn",
            *bsf,
            "-c", "copy", "-max_interleave_delta", "0",
+           # fragmentos de 1 s: con frag_keyframe miden lo que el GOP del
+           # source (5 s ≈ 750 KB en la peli) y el player del add-on se
+           # atraganta; cortando por duración (los cortes caen en no-keyframe,
+           # legal en fMP4 para reproducción secuencial) imitamos el ritmo
+           # natural de los streams que digiere bien (~150 KB/s)
+           "-frag_duration", "1000000",
            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
            "-f", "mp4", "pipe:1"]
     try:
