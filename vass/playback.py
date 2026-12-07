@@ -558,6 +558,8 @@ async def _resolve_plugin(request, target: dict, player: Player,
         v = str(v or "").strip()
         if not v:
             return None
+        if v.lower() == "none":
+            return "none"       # «sin subtítulos» explícito (ver _rewrite_hls)
         return int(v) if v.isdigit() else v
 
     tok = _plugin_token(url, r.get("headers") or {},
