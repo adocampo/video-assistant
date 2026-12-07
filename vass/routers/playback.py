@@ -1127,8 +1127,12 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
     EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) apunta al seg-relay con su URL absoluta.
     Si el token lleva pista elegida (audio/subs), se fuerza DEFAULT/AUTOSELECT
     en la elegida y se quita a las demás: así los reproductores tontos (y
-    hls.js en su primer golpe) arrancan con el idioma pedido."""
+    hls.js en su primer golpe) arrancan con el idioma pedido. Un subs «none»
+    apaga los subtítulos de verdad: hay masters (RTVE) con un grupo marcado
+    DEFAULT=YES que el reproductor enciende solo si no se le dice lo contrario.
+    """
     lines = text.splitlines()
+    subs_off = bool(ent) and ent.get("subs") == "none"
     # primera pasada: ¿la selección existe de verdad? si no, no tocamos nada
     hits = {"AUDIO": False, "SUBTITLES": False}
     if ent:
@@ -1152,6 +1156,10 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
             continue
         if s.startswith("#"):
             m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
+            if m and subs_off and m.group(1) == "SUBTITLES":
+                # «sin subtítulos» explícito: apagamos hasta los DEFAULT=YES
+                # que el origen traía puestos (si no, el player los elige solo)
+                line = re.sub(r"\b(DEFAULT|AUTOSELECT)=YES", r"\1=NO", line)
             if m and ent and hits[m.group(1)]:
                 sel = ent.get("audio" if m.group(1) == "AUDIO" else "subs")
                 hit = _hls_hit(line, counts[m.group(1)], sel)

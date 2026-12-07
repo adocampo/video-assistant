@@ -124,6 +124,7 @@ function favItem(f) {
 const favList = computed(() => {
   const needle = q.value.trim().toLowerCase()
   return favorites.value
+    .filter((f) => f.item_key.startsWith('plex:'))   // las de plugin viven en su ficha
     .filter((f) => f.kind === props.kind)
     .map(favItem)
     .filter((it) => !activeLib.value || it.library_id === activeLib.value)

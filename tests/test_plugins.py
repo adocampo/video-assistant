@@ -466,3 +466,46 @@ async def test_provider_switch_hides_it_everywhere(monkeypatch):
     finally:
         reg.set_provider_enabled("grid", True)
     assert [b["id"] for b in reg.browsable()] == ["grid"]
+
+
+# ---- relay del master: pistas forzadas y «sin subtítulos» explícito --------
+
+MASTER = """#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="es",NAME="Esp",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="qaa",NAME="VO"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="es",NAME="ES",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="en",NAME="EN",DEFAULT=NO
+#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a",SUBTITLES="s"
+master.m3u8
+"""
+
+
+def _lines(out, typ):
+    return [ln for ln in out.splitlines() if f"TYPE={typ}" in ln]
+
+
+def test_hls_rewrite_forces_track_choice():
+    from vass.routers.playback import _rewrite_hls
+    out = _rewrite_hls(MASTER, "https://x.example/v/", "tok", {"audio": 1})
+    aud = _lines(out, "AUDIO")
+    assert "DEFAULT=NO,AUTOSELECT=NO" in aud[0]        # la que no se pidió
+    assert "DEFAULT=YES,AUTOSELECT=YES" in aud[1]      # la pedida (no la declaraba)
+    subs = _lines(out, "SUBTITLES")
+    assert "DEFAULT=YES" in subs[0]                    # sin selección: intacta
+    assert "/play/plugin/tok/seg?u=" in out            # y todo URI va por relay
+
+
+def test_hls_rewrite_subtitles_off_is_explicit():
+    # RTVE marca el grupo es como DEFAULT=YES: con subs «none» hay que
+    # apagarlo en la lista que servimos o el reproductor lo enciende solo
+    from vass.routers.playback import _rewrite_hls
+    out = _rewrite_hls(MASTER, "https://x.example/v/", "tok", {"subs": "none"})
+    for ln in _lines(out, "SUBTITLES"):
+        assert "DEFAULT=YES" not in ln and "AUTOSELECT=YES" not in ln
+    assert "DEFAULT=YES" in _lines(out, "AUDIO")[0]    # el audio no se toca
+
+
+def test_hls_rewrite_without_token_touches_nothing():
+    from vass.routers.playback import _rewrite_hls
+    out = _rewrite_hls(MASTER, "https://x.example/v/", "tok")
+    assert "DEFAULT=YES" in _lines(out, "SUBTITLES")[0]

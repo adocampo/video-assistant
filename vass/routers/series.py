@@ -406,6 +406,22 @@ def tmdb_movie_recs(tmdb_id: int, lang: str = "en",
         raise HTTPException(502, f"TMDB no respondió: {e}")
 
 
+@router.get("/tmdb/enrich")
+def tmdb_enrich(imdb: str = "", tmdb: int = 0, kind: str = "", lang: str = "en",
+                user: User = Depends(require_user),
+                db: Session = Depends(get_session)):
+    """Todo lo que TMDB puede dar por una ficha de otro origen (plugins): con
+    el IMDb del detail() se resuelve el TMDB y traen valoración, reparto con
+    fotos, valoraciones externas y relacionadas. Vacío si TMDB no está
+    configurado o no casa el id."""
+    _require_tmdb()
+    try:
+        return metadata.enrich(db, imdb=imdb, tmdb_id=tmdb, kind=kind,
+                                lang=lang) or {}
+    except Exception as e:
+        raise HTTPException(502, f"TMDB no respondió: {e}")
+
+
 @router.get("/tmdb/ratings/{kind}/{tmdb_id}")
 def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
                  user: User = Depends(require_user),

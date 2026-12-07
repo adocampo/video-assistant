@@ -742,6 +742,44 @@ def external_ratings(db, imdb_id: str) -> dict:
     return out
 
 
+def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
+           lang: str = "en") -> dict | None:
+    """Materia TMDB para una ficha cuyo origen no es TMDB (plugins): a partir
+    de un id de IMDb (o de un TMDB ya conocido) resuelve el id TMDB y reúne
+    valoración propia, reparto con fotos, valoraciones externas (OMDb) y
+    relacionadas. None si no hay forma de casarlo."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    if not tmdb_id:
+        if not imdb:
+            return None
+        d = _tmdb(f"/find/{imdb}", {"external_source": "imdb_id"}, lang)
+        mv = next(iter(d.get("movie_results") or []), {})
+        tv = next(iter(d.get("tv_results") or []), {})
+        if mv.get("id"):
+            tmdb_id, kind = mv["id"], "movie"
+        elif tv.get("id"):
+            tmdb_id, kind = tv["id"], "tv"
+        else:
+            return None
+    kind = kind if kind in ("movie", "tv") else "movie"
+    if kind == "tv":
+        det = tv_details(db, tmdb_id, lang)
+        recs = tv_recommendations(db, tmdb_id, lang)
+    else:
+        det = movie_details(db, tmdb_id, lang)
+        recs = movie_recommendations(db, tmdb_id, lang)
+    if not det:
+        return None
+    imdb = imdb or det.get("imdb_id") or ""
+    return {"tmdb_id": tmdb_id, "kind": kind, "imdb_id": imdb,
+            "rating": det.get("rating"), "vote_count": det.get("vote_count"),
+            "cast": det.get("cast") or [],
+            "ratings": external_ratings(db, imdb),
+            "recommendations": recs}
+
+
 def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
     """«Series relacionadas» de la ficha, al estilo de Similares de MA."""
     if not tmdb_configured():
