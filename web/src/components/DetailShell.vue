@@ -1,0 +1,323 @@
+<script setup>
+// La plantilla de ficha, una para todas las fuentes (Plex, Dispatcharr,
+// ficheros, plugins): héroe con fanart + póster + título + meta + acciones,
+// sinopsis, reparto, detalles y lista de episodios con paginación. El shell
+// NO llama a la API ni conoce fuentes: recibe datos normalizados y coloca
+// cada bloque; lo específico de cada fuente entra por slots (el contenido del
+// slot se compilea en la casa, así que sus estilos scoped viajan con ella).
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { fmtDuration } from '../lib/plex'
+import ProviderBadge from './ProviderBadge.vue'
+import CastRow from './CastRow.vue'
+
+const props = defineProps({
+  page: Boolean,                    // ficha a pantalla completa (ruta) o diálogo
+  open: Boolean,
+  loading: Boolean,
+  canBack: Boolean,                 // botón atrás en la cabecera del diálogo
+  heroBg: String,                   // fanart/backdrop ya resuelto ('' = none)
+  poster: String,                   // póster ya resuelto ('' = fallback)
+  posterIcon: { type: String, default: 'mdi-filmstrip' },
+  title: String,
+  provider: String,                 // chapa ProviderBadge ('' = ninguna)
+  titleChips: { type: Array, default: () => [] },  // [{icon, color, label}]
+  metaLine: String,                 // «2026 · 1h 48m · TP»
+  genres: { type: Array, default: () => [] },
+  genreAction: { type: Boolean, default: true },   // chips pinchables
+  summary: String,
+  cast: { type: Array, default: () => [] },       // [{name, role?, thumb?}]
+  hasActions: Boolean,              // hueco de acciones (play + pistas)
+  hasMedia: Boolean,                // hueco de detalles técnicos
+  episodes: { type: Array, default: () => [] },   // filas normalizadas
+  epShown: { type: Number, default: 0 },          // paginación; 0 = todos
+})
+const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore'])
+const { t } = useI18n()
+
+const EP_PAGE = 60
+const shownEps = computed(() => (props.epShown
+  ? props.episodes.slice(0, props.epShown) : props.episodes))
+
+// póster roto: el fallback lo decide el shell, y se olvida al cambiar de item
+const posterBroken = ref(false)
+watch(() => props.poster, () => { posterBroken.value = false })
+const posterOk = computed(() => props.poster && !posterBroken.value)
+</script>
+
+<template>
+  <component :is="page ? 'div' : 'v-dialog'"
+             v-bind="page ? { class: 'movie-page' }
+                           : { modelValue: open, maxWidth: 860, class: 'vass-dialog-fluid' }"
+             @update:model-value="emit('close')">
+    <v-card variant="flat" color="surface" :class="['detail-card', page && 'page-card']">
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
+
+      <!-- ══ modo página: héroe a todo el ancho (calco de la ficha de serie) ══ -->
+      <div v-if="page" class="hero">
+        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
+        <div class="hero-fade" />
+        <div class="back-btn" :title="t('common.back')" @click="emit('close')">
+          <v-icon size="22">mdi-arrow-left</v-icon>
+        </div>
+        <div class="hero-body">
+          <div class="hero-poster">
+            <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
+                 @error="posterBroken = true" />
+            <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
+          </div>
+          <div class="hero-info">
+            <slot name="crumbs" />
+            <h1 class="hero-title">
+              <ProviderBadge v-if="provider" text :provider="provider" />{{ title }}
+              <v-chip v-for="c in titleChips" :key="c.label" size="x-small"
+                      :color="c.color" variant="tonal" class="ml-2"
+                      :prepend-icon="c.icon">
+                {{ c.label }}
+              </v-chip>
+            </h1>
+            <div class="hero-meta">{{ metaLine }}</div>
+            <slot name="ratings" />
+            <div v-if="hasActions" class="hero-actions"><slot name="actions" :page="true" /></div>
+            <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-3">
+              <v-chip v-for="g in genres" :key="g" size="small" variant="tonal"
+                      :class="genreAction && 'genre-chip'" :title="g"
+                      @click="genreAction && emit('genre', g)">
+                {{ g }}
+              </v-chip>
+            </div>
+            <p v-if="summary" class="hero-summary">{{ summary }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- secciones del modo página: reparto, detalles, extras, episodios -->
+      <template v-if="page">
+        <template v-if="cast.length">
+          <div class="section-head">{{ t('detail.cast') }}</div>
+          <CastRow :cast="cast" />
+        </template>
+        <template v-if="hasMedia && $slots.media">
+          <div class="section-head">{{ t('detail.mediaDetails') }}</div>
+          <slot name="media" />
+        </template>
+        <div class="page-body">
+          <slot name="extra" />
+          <slot name="notes" />
+          <slot name="body" />
+          <div v-if="episodes.length" class="eps">
+            <div class="text-subtitle-2 mb-1">
+              {{ t('detail.episodes') }}
+              <span class="text-caption text-medium-emphasis">
+                · {{ t('detail.episodesCount', { n: episodes.length }) }}
+              </span>
+            </div>
+            <div v-for="ep in shownEps" :key="ep.key" class="ep"
+                 @click="emit('episode', ep)">
+              <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
+              <div v-else class="ep-thumb ep-noimg">
+                <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
+              </div>
+              <div class="ep-body">
+                <div class="d-flex align-center" style="gap: 8px">
+                  <div class="ep-title text-truncate">{{ ep.title }}</div>
+                  <span v-if="ep.duration_ms"
+                        class="text-caption text-medium-emphasis ep-dur">
+                    {{ fmtDuration(ep.duration_ms) }}</span>
+                </div>
+                <div v-if="ep.synopsis" class="ep-syn text-caption text-medium-emphasis">
+                  {{ ep.synopsis }}</div>
+              </div>
+              <v-icon :size="18" class="ep-play" flex-none
+                      :color="ep.busy ? 'primary' : 'medium-emphasis'"
+                      :icon="ep.busy ? 'mdi-loading mdi-spin'
+                              : ep.audio_only ? 'mdi-music-box-outline'
+                                              : 'mdi-play-circle-outline'" />
+            </div>
+            <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
+              <v-btn variant="text" color="primary" @click="emit('showMore')">
+                {{ t('detail.showMoreEps',
+                     { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
+                       left: episodes.length - shownEps.length }) }}
+              </v-btn>
+            </div>
+          </div>
+        </div>
+        <slot name="after" />
+      </template>
+
+      <!-- ══ modo diálogo: cabecera + póster a la izquierda ══ -->
+      <template v-if="!page">
+        <div class="detail-head">
+          <v-btn v-if="canBack" icon variant="text" size="small"
+                 :title="t('common.back')" @click="emit('back')">
+            <v-icon>mdi-arrow-left</v-icon>
+          </v-btn>
+          <v-spacer />
+          <v-btn icon variant="text" size="small"
+                 :title="t('detail.close')" @click="emit('close')">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+        </div>
+        <div class="detail-body">
+          <div class="detail-poster">
+            <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
+                 @error="posterBroken = true" />
+            <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
+          </div>
+          <div class="detail-info">
+            <div class="text-h5 detail-title">
+              <ProviderBadge v-if="provider" text :provider="provider" />{{ title }}
+              <v-chip v-for="c in titleChips" :key="c.label" size="x-small"
+                      :color="c.color" variant="tonal" class="ml-2"
+                      :prepend-icon="c.icon">
+                {{ c.label }}
+              </v-chip>
+            </div>
+            <div class="text-body-2 text-medium-emphasis detail-meta">
+              {{ metaLine }}
+            </div>
+            <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-2">
+              <v-chip v-for="g in genres" :key="g" size="small" variant="tonal"
+                      :class="genreAction && 'genre-chip'" :title="g"
+                      @click="genreAction && emit('genre', g)">
+                {{ g }}
+              </v-chip>
+            </div>
+            <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
+            <template v-if="cast.length">
+              <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
+              <CastRow :cast="cast" class="mt-1" />
+            </template>
+            <slot name="extra" />
+            <div v-if="hasActions" class="play-bar mt-4"><slot name="actions" :page="false" /></div>
+            <slot name="notes" />
+            <template v-if="hasMedia"><slot name="media" /></template>
+            <slot name="body" />
+            <div v-if="episodes.length" class="eps">
+              <div class="text-subtitle-2 mb-1">
+                {{ t('detail.episodes') }}
+                <span class="text-caption text-medium-emphasis">
+                  · {{ t('detail.episodesCount', { n: episodes.length }) }}
+                </span>
+              </div>
+              <div v-for="ep in shownEps" :key="ep.key" class="ep"
+                   @click="emit('episode', ep)">
+                <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
+                <div v-else class="ep-thumb ep-noimg">
+                  <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
+                </div>
+                <div class="ep-body">
+                  <div class="d-flex align-center" style="gap: 8px">
+                    <div class="ep-title text-truncate">{{ ep.title }}</div>
+                    <span v-if="ep.duration_ms"
+                          class="text-caption text-medium-emphasis ep-dur">
+                      {{ fmtDuration(ep.duration_ms) }}</span>
+                  </div>
+                  <div v-if="ep.synopsis" class="ep-syn text-caption text-medium-emphasis">
+                    {{ ep.synopsis }}</div>
+                </div>
+                <v-icon :size="18" class="ep-play" flex-none
+                        :color="ep.busy ? 'primary' : 'medium-emphasis'"
+                        :icon="ep.busy ? 'mdi-loading mdi-spin'
+                                : ep.audio_only ? 'mdi-music-box-outline'
+                                                : 'mdi-play-circle-outline'" />
+              </div>
+              <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
+                <v-btn variant="text" color="primary" @click="emit('showMore')">
+                  {{ t('detail.showMoreEps',
+                       { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
+                         left: episodes.length - shownEps.length }) }}
+                </v-btn>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </v-card>
+  </component>
+</template>
+
+<style scoped>
+.detail-card { border-radius: 12px !important; overflow: hidden; }
+/* modo página (ruta /movie/…, /plugin-ficha/…): vista normal dentro del área
+   de contenido de la shell — nada de overlays: sidebar y toolbar a la vista */
+.movie-page { position: relative; }
+.page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
+.page-body { padding: 0; }
+
+/* héroe: calco de la ficha de serie (ancho, banner, póster, botones) */
+.hero { position: relative; border-radius: 12px; overflow: hidden;
+  background: rgb(var(--v-theme-surface)); min-height: 280px; }
+.hero-bg { position: absolute; inset: 0;
+  background-size: cover; background-position: center 20%; }
+.hero-fade { position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
+    rgba(24, 24, 24, 0.82) 70%, #181818 100%); }
+.hero-body { position: relative; display: flex; gap: 26px;
+  align-items: flex-end; padding: 28px; }
+.hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;
+  border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero-info { min-width: 0; padding-bottom: 4px; }
+.hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
+.hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
+.hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
+.back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
+
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
+
+@media (max-width: 700px) {
+  .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
+  .hero-poster { width: 130px; }
+}
+
+.detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
+.detail-body { display: flex; gap: 24px; padding: 8px 24px 24px; }
+.detail-poster {
+  flex: none;
+  width: 180px;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgb(var(--v-theme-background));
+}
+.detail-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-fallback {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  color: #4d4d4d;
+}
+.detail-info { min-width: 0; flex: 1; }
+.detail-title { font-weight: 600; line-height: 1.2; }
+.detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+.detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
+.detail-cast-head { margin-top: 12px; color: #a9a9a9; text-transform: uppercase; letter-spacing: 0.4px; }
+.play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.genre-chip { cursor: pointer; }
+.genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
+
+/* lista de episodios plana (plugins y quien la use): póster pequeño, título,
+   duración y sinopsis; paginación de 60 en 60 para catálogos de miles */
+.eps { margin-top: 16px; }
+.ep { display: flex; gap: 12px; align-items: center; padding: 8px 4px;
+      cursor: pointer; border-radius: 8px; }
+.ep:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
+.ep-thumb { width: 96px; height: 54px; flex: none; border-radius: 6px;
+            overflow: hidden; background: rgb(var(--v-theme-surface-variant));
+            display: flex; align-items: center; justify-content: center; }
+.ep-noimg { display: flex; align-items: center; justify-content: center; }
+.ep-body { min-width: 0; flex: 1; }
+.ep-title { font-size: 14px; }
+.ep-dur { flex: none; }
+.ep-syn { display: -webkit-box; -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical; overflow: hidden; }
+.ep-play { flex: none; }
+</style>

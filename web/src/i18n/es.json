@@ -233,6 +233,9 @@
   "detail": {
     "close": "Cerrar",
     "mediaDetails": "Detalles del archivo",
+    "episodes": "Episodios",
+    "episodesCount": "{n} episodios",
+    "showMoreEps": "Mostrar {n} más · quedan {left}",
     "audio": "Pistas de audio",
     "subtitles": "Pistas de subtítulos",
     "season": "Temporada",
