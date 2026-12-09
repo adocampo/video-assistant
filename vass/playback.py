@@ -43,7 +43,8 @@ def probe_av(path) -> dict:
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width,pix_fmt:format=format_name,duration",
+             "stream=codec_type,codec_name,width,pix_fmt,transfer_characteristics"
+             ":format=format_name,duration",
              "-of", "json", str(path)],
             capture_output=True, text=True, timeout=15)
         data = json.loads(r.stdout or "{}")
@@ -60,7 +61,9 @@ def probe_av(path) -> dict:
     return {"video": vstream.get("codec_name"), "audio": [a for a in auds if a],
             "width": vstream.get("width") or 0, "duration": dur,
             "container": norm_container(data.get("format", {}).get("format_name") or ""),
-            "pix_fmt": vstream.get("pix_fmt") or ""}
+            "pix_fmt": vstream.get("pix_fmt") or "",
+            "hdr": (vstream.get("transfer_characteristics") or "").lower()
+            in ("smpte2084", "arib-std-b67")}
 
 
 def vass_base(request=None) -> str:
@@ -278,6 +281,13 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             if av.get("video") and av["video"] not in safe_v:
                 mode = "va"          # vídeo que el navegador no digiere
         url += f"?stream={mode}&aud={-1 if aud_idx is None else aud_idx}"
+        if mode == "va":
+            # el horno escala a la altura del perfil del aparato (no al 1080
+            # genérico: el tone-map HDR en CPU solo aguanta el directo abajo)
+            url += f"&h={players.profile_of(player).get('maxh') or 720}"
+            if av.get("hdr"):
+                url += "&hdr=1"      # el horno necesita saberlo: sin tonemap
+                                     # el HDR sale negrísimo en aparato tonto
         if sub_id:
             url += f"&sub={sub_id}"
         if player.kind != "browser":
@@ -315,6 +325,10 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             mode = "aa" if (a_bad and not (v_bad or deep or c_bad or wide
                                            or force_norm)) else "va"
         url += f"?stream={mode}&fmt=ts"
+        if mode == "va":
+            url += f"&h={prof.get('maxh') or 720}"
+            if av.get("hdr"):
+                url += "&hdr=1"      # idem: el horno de /files tone-mapea
         return {"url": url, "title": title, "via": "file", "duration": dur}
     # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…) o el
     # contenedor no está entre los demuxers nativos (AVI, FLV…), pedimos al
