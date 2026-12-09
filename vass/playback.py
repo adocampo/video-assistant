@@ -582,7 +582,11 @@ async def _resolve_plugin(request, target: dict, player: Player,
     is_hls = urlparse(url).path.lower().endswith(".m3u8")
     # la URL del relay lleva pista de formato: la SPA elige hls.js o <video>
     # sin tener que mirar dentro del relay
-    if is_hls and player.kind == "techo5":
+    # el Portal oficial (flag portal del descubrimiento) es un Android: come
+    # HLS nativo y no digiere el fMP4 del remux; el Show con firmware techo5,
+    # al revés — su add-on no traga el HLS del relay
+    portal = bool(json.loads(getattr(player, "config_json", None) or "{}").get("portal"))
+    if is_hls and player.kind == "techo5" and not portal:
         # el add-on techo5 no digiere el HLS del relay (parsea el master y se
         # queda ahí); con MP4 progresivo en cambio va perfecto: le servimos
         # el stream remuxeado por copia (ver serve_plugin_mp4)
