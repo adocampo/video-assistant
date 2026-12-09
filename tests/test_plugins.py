@@ -525,6 +525,10 @@ async def test_techo5_gets_mp4_remux_url(monkeypatch):
     tgt = {"provider": "p", "ref": "r"}
     r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="techo5"))
     assert r["url"].endswith("/mp4")
+    # el Portal oficial (flag portal) es Android: come HLS nativo, nada de remux
+    r = await PB._resolve_plugin(None, tgt, SimpleNamespace(
+        kind="techo5", config_json='{"portal": true}'))
+    assert "?fmt=m3u8" in r["url"] and "/mp4" not in r["url"]
     r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="browser"))
     assert "?fmt=m3u8" in r["url"] and "/mp4" not in r["url"]
 
