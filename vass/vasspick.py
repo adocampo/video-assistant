@@ -75,12 +75,31 @@ def _needs(p: Player) -> bool:
     return time.time() - float(cfg.get("vass_pick_try") or 0) > _RETRY
 
 
+async def _addon_doors() -> set[str] | None:
+    """Slugs de Shows cuyo `addon_command` publica HA ahora mismo: la puerta
+    del add-on techo5-vass. El patrón de _slug() no basta — el Portal oficial
+    (Panel) tiene play_video pero no corre add-ons, y sin este filtro vass le
+    empujaría set_config cada hora para siempre. None si HA no responde: no
+    filtramos a ciegas (provision ya se traga el fallo)."""
+    try:
+        svcs = await ha.get_services(ha.ha_url(), ha.ha_token())
+    except ha.HAError:
+        return None
+    return {s[:-len("_addon_command")] for s in svcs.get("esphome", {})
+            if s.endswith("_addon_command")}
+
+
 async def provision_needing(db: Session) -> None:
     """Llamable desde el bucle de descubrimiento: pone al día los Shows que
     falten. Silencioso si no hay nada que hacer."""
-    for p in db.exec(select(Player)).all():
-        if _slug(p) and _needs(p):
-            await provision(db, p)
+    needing = [p for p in db.exec(select(Player)).all() if _slug(p) and _needs(p)]
+    if not needing:
+        return
+    doors = await _addon_doors()
+    for p in needing:
+        if doors is not None and _slug(p) not in doors:
+            continue        # aparato sin sistema de add-ons: no hay puerta
+        await provision(db, p)
 
 
 async def provision(db: Session, p: Player) -> bool:
