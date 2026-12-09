@@ -895,7 +895,12 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
         pass
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
            # el índice del MKV está al final: sondeo generoso o no lo ve
-           "-probesize", "30M", "-analyzeduration", "30M"]
+           "-probesize", "30M", "-analyzeduration", "30M",
+           # los proveedores X-Tream cortan la HTTP cuando les sale (límites
+           # por conexión, balanceo, microcortes): sin reconnect el ffmpeg
+           # moría en silencio y el aparato lo contaba como «vídeo terminado»
+           "-reconnect", "1", "-reconnect_streamed", "1",
+           "-reconnect_delay_max", "10"]
     if start:
         cmd += ["-ss", str(start)]
     cmd += ["-headers", f"Authorization: Bearer {tok}\r\n",
@@ -942,8 +947,17 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
     else:
         cmd += ["-f", "mpegts", "pipe:1"]
         mime = "video/mp2t"
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL)
+    # el stderr a la vista: la última vez que este horno murió lo hizo en
+    # silencio (DEVNULL) y tardamos media mañana en encontrar el cadáver
+    err: list[str] = []
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def drain_err():
+        for ln in proc.stderr:
+            err.append(ln.decode(errors="replace").rstrip())
+            del err[:-8]
+
+    threading.Thread(target=drain_err, daemon=True).start()
 
     async def pipe():
         try:
@@ -953,7 +967,11 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
                     return
                 yield chunk
         finally:
+            died = proc.poll() is not None
             _reap(proc)
+            if died:
+                log.warning("horno darrvod acabó solo (rc=%s): %s",
+                            proc.returncode, " | ".join(err[-3:])[:300])
 
     return StreamingResponse(pipe(), media_type=mime)
 
