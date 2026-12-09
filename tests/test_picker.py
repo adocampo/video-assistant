@@ -94,3 +94,57 @@ async def test_provision_usa_addon_command(monkeypatch):
     args = json.loads(data["args"])
     assert args == {"url": "http://vass:8099", "token": "vat_x",
                     "player_id": None}
+
+
+# ---- la puerta real: sin addon_command no se empuja -------------------------
+
+async def test_addon_doors(monkeypatch):
+    async def fake_services(url, token):
+        return {"esphome": {"despacho_addon_command": {}, "panel_lock_pin": {},
+                            "echo_show_5_2nd_gen_addon_command": {}}}
+    monkeypatch.setattr(ha, "get_services", fake_services)
+    monkeypatch.setattr(ha, "ha_url", lambda: "http://ha")
+    monkeypatch.setattr(ha, "ha_token", lambda: "tok")
+    assert await vasspick._addon_doors() == {"despacho", "echo_show_5_2nd_gen"}
+
+    async def boom(*a, **k):
+        raise ha.HAError("HA fuera")
+    monkeypatch.setattr(ha, "get_services", boom)
+    assert await vasspick._addon_doors() is None      # sin datos no se filtra
+
+
+async def test_provision_needing_solo_puerta(monkeypatch):
+    # el Portal oficial (play_video sí, addon_command no) no puede recibir
+    # config: el bucle no debe empujarle nunca (alerta del mantenedor)
+    from sqlmodel import Session
+    from vass.db import engine
+    pushed = []
+
+    async def fake_provision(db, p):
+        pushed.append(p.name)
+        return True
+    monkeypatch.setattr(vasspick, "provision", fake_provision)
+
+    async def fake_services(url, token):
+        return {"esphome": {"despacho_addon_command": {},
+                            "despacho_play_video": {},
+                            "techo5_panel_9e2eea_play_video": {}}}
+    monkeypatch.setattr(ha, "get_services", fake_services)
+    monkeypatch.setattr(ha, "ha_url", lambda: "http://ha")
+    monkeypatch.setattr(ha, "ha_token", lambda: "tok")
+
+    with Session(engine) as db:
+        rows = [Player(name=f"picktest-{n}", kind="techo5",
+                       config_json=json.dumps({"play_service": s}))
+                for n, s in (("panel", "esphome.techo5_panel_9e2eea_play_video"),
+                             ("show", "esphome.despacho_play_video"))]
+        for r in rows:
+            db.add(r)
+        db.commit()
+        try:
+            await vasspick.provision_needing(db)
+        finally:
+            for r in rows:
+                db.delete(r)
+            db.commit()
+    assert pushed == ["picktest-show"]
