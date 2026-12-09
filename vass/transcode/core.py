@@ -336,8 +336,12 @@ def pick_sub(streams, want):
     return best
 
 
+_no_hwaccel: set[str] = set()   # sources cuyo stream NVDEC no tragó con las
+                                # superficies recortadas (ver drain_stderr)
+
+
 def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
-              start=0.0, fast_seek=True):
+              start=0.0, fast_seek=True, hwaccel=True):
     # PGS: el filtro subtitles solo admite texto; las pistas de imagen se
     # componen in-stream (sub2video + scale2ref al tamaño de salida + overlay)
     # usando el propio fichero, con los PTS del contenedor (los de un .sup
@@ -351,7 +355,7 @@ def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
     # corte es lento pero limpio.
     pgs = bool(pgs_pad)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
-    if GPU["nvenc"]:
+    if GPU["nvenc"] and hwaccel:
         cmd += ["-hwaccel", "cuda"]
     if start > 0 and fast_seek:
         cmd += ["-ss", f"{start:.3f}"]
@@ -406,9 +410,25 @@ def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
     return cmd
 
 
-def drain_stderr(proc, sid):
+def drain_stderr(proc, sid, key=None):
+    # «NVDEC requires N decode surfaces, exceeding the hardware limit…»: el
+    # stream pide más superficies de las que NVDEC da (tope del driver, no de
+    # ffmpeg: extra_hw_frames no pinta aquí) y ffmpeg recorta «Decoding may
+    # fail». Puede que decodifique igual (el tope es el peor caso del nivel);
+    # si ADEMÁS muere, marcamos el source: la próxima sesión va sin hwaccel
+    # (decode por CPU; el filtro y NVENC ya trabajan en memoria de todos modos)
+    suspect = False
     for line in iter(proc.stderr.readline, b""):
-        sys.stderr.write(f"[ffmpeg {sid}] {line.decode(errors='replace')}")
+        txt = line.decode(errors="replace")
+        sys.stderr.write(f"[ffmpeg {sid}] {txt}")
+        if key and "exceeding the hardware limit" in txt:
+            suspect = True
+    if suspect and proc.wait() != 0:
+        if len(_no_hwaccel) > 100:
+            _no_hwaccel.clear()
+        _no_hwaccel.add(key)
+        sys.stderr.write(f"[ffmpeg {sid}] NVDEC no digiere este stream "
+                         f"(superficies recortadas y murió): sin hwaccel de aquí en adelante\n")
 
 
 def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
@@ -478,7 +498,10 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
                       pgs_pad=pgs_pad, start=max(0.0, start),
                       # el AVI por HTTP no admite el corte por bytes (cae en
                       # mitad de GOP: basura → h264 sin SPS): seek decodificando
-                      fast_seek=(part.get("container") or "").lower() != "avi"),
+                      fast_seek=(part.get("container") or "").lower() != "avi",
+                      # stream que ya reventó con las superficies NVDEC
+                      # recortadas: decodificación por software de aquí en adelante
+                      hwaccel=src not in _no_hwaccel),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # uuid y no id(proc): al recolectarse un Popen muerto Python reutiliza
         # su dirección y el nuevo heredaba el sid del viejo → el finally del
@@ -488,7 +511,7 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
         session_keys[sid] = key
     for s, p in stale:
         threading.Thread(target=stop_session, args=(s, p), daemon=True).start()
-    threading.Thread(target=drain_stderr, args=(proc, sid), daemon=True).start()
+    threading.Thread(target=drain_stderr, args=(proc, sid, src), daemon=True).start()
     headers = {
         "X-Audio-Lang": audio.get("languageTag") or audio.get("languageCode") or "",
         "X-Audio-Matched": "1" if audio_matched else "0",
