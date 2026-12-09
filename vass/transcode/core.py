@@ -41,6 +41,16 @@ sessions: dict[str, subprocess.Popen] = {}
 session_keys: dict[str, str] = {}
 sessions_lock = threading.Lock()
 GPU = {"nvenc": False, "note": "sin test"}
+
+# HDR (PQ/HLG) → SDR: sin tonemap la conversión a 8 bits deja la imagen casi
+# negra en cualquier pantalla normal (los valores PQ se pintan como si fueran
+# SDR). Cadena en p010 lineal: medida en una RTX 3070 Ti + x264-nvenc sobre
+# 4K HEVC, da ~1.3x reescalando a 720 (a 1080 no llega al directo). Va
+# DESPUÉS del scale: el pipeline float en 4K se comería el tiempo que el
+# scale le ahorra al resto.
+TONEMAP_VF = ["zscale=t=linear:npl=100", "tonemap=hable",
+              "zscale=t=bt709:p=bt709:m=bt709:r=tv"]
+
 sub_locks: dict = {}
 # trabajos de preparación de subs (progreso para el frontend)
 sub_jobs: dict[str, dict] = {}
@@ -67,7 +77,10 @@ def probe_gpu():
     try:
         r = subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-             "-i", "color=c=black:s=64x64:d=0.1", "-c:v", "h264_nvenc",
+             # 64x64 NO: está bajo el mínimo de NVENC («Frame Dimension less
+             # than the minimum supported value») y el probe mentía: GPU sana
+             # pasaba por GPU inexistente y todo se cocinaba en CPU a ~1x
+             "-i", "color=c=black:s=320x240:d=0.1", "-c:v", "h264_nvenc",
              "-f", "null", "-"], capture_output=True, timeout=30)
         if r.returncode == 0:
             GPU.update(nvenc=True, note="h264_nvenc OK")
@@ -356,6 +369,10 @@ def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
         vf = []
         if scale:
             vf.append(scale)
+        if video.get("hdr"):
+            # -pix_fmt yuv420p abajo ya recorta los bits, pero sin tonemap el
+            # PQ se pinta como SDR: en el Show/Panel la peli sale negrísima
+            vf += TONEMAP_VF
         if sub_file:
             # tras -ss en la entrada los PTS salen rebasados a ~0, pero el SRT
             # conserva sus tiempos absolutos: desplazamos la línea de tiempo

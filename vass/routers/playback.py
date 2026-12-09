@@ -437,17 +437,22 @@ def _range_or_full(p: Path, request: Request):
 
 def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
                    sub_file: str | None = None,
-                   aud: int | None = None) -> list[str]:
+                   aud: int | None = None, hdr: bool = False,
+                   h: int = 0) -> list[str]:
     """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
     audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.).
     `start` = segundos de seek: -ss antes de -i, corte por índice (mp4/mkv
     van instantáneos; contenedores sin índice decodifican hasta el punto).
     `sub_file` quema subtítulos de texto desde caché: obliga a va (el filtro
     subtitles compone: no cabe stream copy). `aud` = índice relativo de la
-    pista de audio a elegir (por defecto se copian todas)."""
+    pista de audio a elegir (por defecto se copian todas). `hdr` = la fuente
+    es PQ/HLG: se tone-mapea a SDR (sin eso la salida conserva los tags HDR
+    y en cualquier pantalla normal se ve casi negra)."""
     from ..transcode import core as tcore
     gpu = tcore.GPU.get("nvenc")
-    maxh = 1080 if gpu else 720
+    # la altura la pide el reproductor (su perfil via ?h=); sin eso, con GPU a
+    # 1080: el tone-map HDR en CPU solo mantiene el directo bajito de altura
+    maxh = h or (1080 if gpu else 720)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]
@@ -457,6 +462,10 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
             f"0:a:{aud}" if aud is not None else "0:a?", "-sn"]
     if mode == "va":
         vf = [f"scale=-2:'min({maxh},ih)'"]
+        if hdr:
+            # después del scale: el pipeline float de la wiki en 4K desangra
+            # hasta una CPU con GPU; en la altura de salida es calderilla
+            vf += tcore.TONEMAP_VF
         if sub_file:
             # tras -ss en la entrada los PTS salen rebasados a ~0 pero el SRT
             # conserva sus tiempos absolutos: desplazamos la línea de tiempo
@@ -466,6 +475,11 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
             vf += ["format=yuv420p", f"subtitles=filename={sub_file}"]
             if start > 0:
                 vf.append(f"setpts=PTS-{start:.3f}/TB")
+        else:
+            # siempre a 8 bits: una fuente de 10 (HEVC Main10) saldría en
+            # h264 High10 y el hardware tonto lo demuxea pero no lo pinta:
+            # pantalla negra con el reproductor en «playing»
+            vf.append("format=yuv420p")
         if gpu:
             cmd += ["-vf", ",".join(vf), "-c:v", "h264_nvenc", "-preset", "p4",
                     "-rc", "vbr", "-b:v", config.VB]
@@ -560,7 +574,8 @@ def _file_sub_burn(sub_id: str, p: Path):
 @router.get("/files/{source_id}/{path:path}")
 def serve_file(source_id: int, path: str, request: Request, stream: str = "",
                start: float = 0, fmt: str = "mp4", sub: str = "",
-               aud: int = -1, db: Session = Depends(get_session)):
+               aud: int = -1, hdr: int = 0, h: int = 0,
+               db: Session = Depends(get_session)):
     """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
     o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
     ?start=N (solo con stream) corta el fichero en N segundos: así el seek de
@@ -587,7 +602,7 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
     if sub and stream in ("aa", "va"):
         sub_file = _file_sub_burn(sub, p)
         cmd = _norm_cmd_file(p, "va", start, sub_file=sub_file,
-                             aud=aud if aud >= 0 else None)
+                             aud=aud if aud >= 0 else None, hdr=bool(hdr), h=h)
         headers = {} if sub_file else {"X-Subs": "pending"}
         if fmt == "ts":
             return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"],
@@ -595,17 +610,22 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
         return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4", headers)
     if stream in ("aa", "va"):
         # elegir audio cambia el remux: cada combinación su caché
-        key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}:{aud}")
+        key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}:{aud}:{hdr}")
         hit = remuxcache.cached(key)
         a = aud if aud >= 0 else None
         if hit and not start and fmt != "ts":
             return _range_or_full(hit, request)   # remux listo: con seek
         # seek o primer arranque: ffmpeg corta con -ss; si el remux ya está
         # hecho se sirve desde él (mp4 limpio, corte instantáneo). El cacheo
-        # en background siempre parte de cero, ignoremos start ahí
-        remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream, aud=a)))
+        # en background siempre parte de cero, ignoremos start ahí. Y en TS no
+        # se cachea nada: ese fichero fMP4 no lo pide jamás un aparato tonto
+        # (solo se sirve con fmt!=ts) y el ffmpeg de fondo re-codificando se
+        # comería el CPU/GPU que el stream en vivo necesita para mantener el 1x
+        if fmt != "ts":
+            remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream, aud=a,
+                                                            hdr=bool(hdr), h=h)))
         src = hit if hit else p
-        cmd = _norm_cmd_file(src, stream, start, aud=a)
+        cmd = _norm_cmd_file(src, stream, start, aud=a, hdr=bool(hdr), h=h)
         if fmt == "ts":
             return _stream_ffmpeg(cmd + ["-f", "mpegts", "pipe:1"], "video/mp2t")
         return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
@@ -764,7 +784,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                "-map", "0:v:0", "-map", "0:a?", "-sn"]
         if norm.get("vh"):
             vmr_v = norm.get("vmr", "2600k")
-            cmd += ["-vf", f"scale=-2:'min({norm['vh']},ih)'",
+            cmd += ["-vf", f"scale=-2:'min({norm['vh']},ih)',format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast",
                     "-b:v", norm.get("vb", "2200k"), "-maxrate", vmr_v,
                     "-bufsize", f"{int(vmr_v.rstrip('k')) * 2}k", "-g", "50"]
@@ -903,7 +923,7 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
             vf.append(f"subtitles='{burn_sub}'")
         if vh:
             vf.append(f"scale=-2:'min({vh},ih)'")
-        cmd += ["-vf", ",".join(vf) or "null",
+        cmd += ["-vf", ",".join([*vf, "format=yuv420p"]),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
     else:
         cmd += ["-c:v", "copy"]
