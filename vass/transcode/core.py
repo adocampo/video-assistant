@@ -337,21 +337,28 @@ def pick_sub(streams, want):
 
 
 def build_cmd(src, streams, video, audio, sub_file, maxh, fmt, pgs_pad=None,
-              start=0.0):
+              start=0.0, fast_seek=True):
     # PGS: el filtro subtitles solo admite texto; las pistas de imagen se
     # componen in-stream (sub2video + scale2ref al tamaño de salida + overlay)
     # usando el propio fichero, con los PTS del contenedor (los de un .sup
     # extraído vienen de las cabeceras PGS y salen desincronizados)
     # `start` (segundos) habilita el seek: -ss en la ENTRADA (rápido: seek por
     # bytes en ficheros y Range en HTTP) y el stream de salida arranca en ~0
+    # `fast_seek=False` lo pone DESPUÉS de -i: hay contenedores (AVI sin
+    # índice por HTTP) donde el corte por bytes cae en mitad de un GOP y
+    # dentro basura: el h264 que sale no tiene SPS y el aparato no lo sonda
+    # («es H264 y no se puede decodificar»). Decodificar desde 0 hasta el
+    # corte es lento pero limpio.
     pgs = bool(pgs_pad)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
     if GPU["nvenc"]:
         cmd += ["-hwaccel", "cuda"]
-    if start > 0:
+    if start > 0 and fast_seek:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-analyzeduration", "20000000", "-probesize", "20000000",
             "-rw_timeout", "20000000", "-i", src]
+    if start > 0 and not fast_seek:
+        cmd += ["-ss", f"{start:.3f}"]
     scale = f"scale=-2:{maxh}" if (video.get("height") or 0) > maxh else None
     if pgs:
         ref = "[0:v]"
@@ -468,7 +475,10 @@ def start_session(src: str, item: str | None, audio_want: str, subs_want: str,
             raise RuntimeError(f"proxy saturado ({config.MAX_SESSIONS} sesiones)")
         proc = subprocess.Popen(
             build_cmd(input_src, streams, video, audio, sub_file, maxh, fmt,
-                      pgs_pad=pgs_pad, start=max(0.0, start)),
+                      pgs_pad=pgs_pad, start=max(0.0, start),
+                      # el AVI por HTTP no admite el corte por bytes (cae en
+                      # mitad de GOP: basura → h264 sin SPS): seek decodificando
+                      fast_seek=(part.get("container") or "").lower() != "avi"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # uuid y no id(proc): al recolectarse un Popen muerto Python reutiliza
         # su dirección y el nuevo heredaba el sid del viejo → el finally del
