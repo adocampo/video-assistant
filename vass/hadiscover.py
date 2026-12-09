@@ -75,6 +75,27 @@ def _referenced(db: Session) -> tuple[set[str], set[str]]:
     return ents, names
 
 
+def _owns(local: str, slug: str, suffix: str = "") -> bool:
+    """¿El id local de la entidad pertenece al slug? Con el aparato emparejado
+    bajo una área, ESPHome prefija las ENTIDADES (sensor.despacho_techo5_panel
+    _9e2eea_video_state) pero no los SERVICIOS (techo5_panel_9e2eea_play_
+    video): el slug puede llegar prefijado y el mero startswith se queda corto
+    (y un prefijo suelto tipo «panel» sobre «panelera» tampoco vale: por eso
+    el delimitador). `suffix` es la parte final que ya sabemos del id: debe
+    estar de verdad, no se recorta a ciegas (si no, cualquier entidad larga
+    del mismo aparato se disfraza de sensor de vídeo)."""
+    if suffix:
+        if not local.endswith(suffix):
+            return False
+        local = local[:-len(suffix)]
+    return local == slug or local.endswith(f"_{slug}")
+
+
+_DISC_KEYS = ("play_service", "stop_service", "pause_service", "resume_service",
+              "volume_entity", "volume_state", "state_sensor", "title_sensor",
+              "error_sensor", "portal")
+
+
 def _shows(services: dict, states: list, ent_dev: dict | None = None,
            dev_name: dict | None = None) -> list[dict]:
     """Shows TECHO5: servicios esphome `*_play_video` sin reproductor aún."""
@@ -84,31 +105,38 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
     for svc in sorted(have):
         slug = svc[: -len("_play_video")]
         spec = {"play_service": f"esphome.{slug}_play_video"}
+        if slug.startswith("techo5_panel"):
+            # Portal oficial: un Android, no un Show con firmware techo5. Come
+            # HLS nativo y no digiere el fMP4 del remux (ver serve_plugin_mp4)
+            spec["portal"] = True
         for act in ("stop", "pause", "resume"):
             s = f"{slug}_{act}_video"      # las claves vienen sin prefijo de dominio
             if s in es:
                 spec[f"{act}_service"] = f"esphome.{s}"
-        # el media_player master del Show (el más corto con el prefijo del
-        # slug: los sub-entidades llevan sufijos _speaker, _2…)
+        # el media_player master del Show (el más corto del slug: los
+        # sub-entidades llevan sufijos _speaker, _2…; el slug puede venir
+        # prefijado por el área, ver _owns)
         cands = [s["entity_id"] for s in states
-                 if s["entity_id"].startswith(f"media_player.{slug}")
+                 if s["entity_id"].startswith("media_player.")
+                 and _owns(s["entity_id"].split(".", 1)[1], slug)
                  and not s["entity_id"].endswith("_speaker")]
         if cands:
             spec["volume_entity"] = sorted(cands, key=len)[0]
         # el nivel de volumen se lee del speaker (el master no lo reporta)
         spk = [s["entity_id"] for s in states
-               if s["entity_id"].startswith(f"media_player.{slug}")
-               and s["entity_id"].endswith("_speaker")]
+               if s["entity_id"].startswith("media_player.")
+               and _owns(s["entity_id"].split(".", 1)[1], slug, "_speaker")]
         if spk:
             spec["volume_state"] = sorted(spk, key=len)[0]
         # los sensores de vídeo llevan el nombre del dispositivo, no siempre
-        # el slug pelado (p. ej. salón → sensor.salon_salon_video_state)
+        # el slug pelado (p. ej. salón → sensor.salon_salon_video_state, y con
+        # área: sensor.despacho_techo5_panel_9e2eea_video_state)
         for k, suf in (("state_sensor", "video_state"),
                        ("title_sensor", "video_title"),
                        ("error_sensor", "video_error")):
             ent = next((s["entity_id"] for s in states
-                        if s["entity_id"].startswith(f"sensor.{slug}")
-                        and s["entity_id"].endswith(f"_{suf}")), "")
+                        if s["entity_id"].startswith("sensor.")
+                        and _owns(s["entity_id"].split(".", 1)[1], slug, f"_{suf}")), "")
             if ent:
                 spec[k] = ent
         # nombre: primero el del dispositivo del registro — es lo que el
@@ -277,6 +305,19 @@ async def discover(db: Session) -> int:
             added += 1
             log.info("reproductor mejorado a Show TECHO5: %s", old.name)
         ha_name = cfg.get("ha_name") or old.name   # legado: el nombre actual
+        if old.kind == "techo5" and cand["kind"] == "techo5":
+            # re-emparejar cambia los servicios y los entity_ids (y el prefijo
+            # de área con ellos): lo descubierto se reconstruye en cada barrido
+            # — nunca se parchea a mano. Lo que el aparato no sabe (tokens,
+            # provisión, preferencias) se queda donde está.
+            for k in _DISC_KEYS:
+                if k in cfg_c:
+                    if cfg.get(k) != cfg_c[k]:
+                        cfg[k] = cfg_c[k]
+                        changed = True
+                elif cfg.get(k):
+                    del cfg[k]
+                    changed = True
         if cand["name"] != old.name and old.name == ha_name:
             log.info("renombrado desde HA: %s → %s", old.name, cand["name"])
             old.name = cand["name"]
