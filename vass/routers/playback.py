@@ -86,6 +86,22 @@ def add_player(payload: PlayerIn, user: User = Depends(require_user),
 class PlayerPatch(BaseModel):
     darr_norm: dict | None = None
     members: list[int] | None = None
+    # sync HA→VA (sentido único, pedido del mantenedor): la integración llama
+    # aquí al renombrar el aparato en HA. «services» re-deriva los servicios
+    # esphome del slug nuevo (renombrar cambia el slug: despacho_play_video →
+    # salon_play_video) para que el player no quede apuntando a la puerta vieja.
+    # Sin sync inverso: renombrar en VA no toca HA.
+    name: str | None = None
+    services: dict[str, str] | None = None
+
+
+# claves del dict «services» → campo de config_json; las de servicio admiten
+# el nombre pelado (se prefija esphome.) y las de entidad van tal cual
+_SVC_KEYS = {"play": "play_service", "stop": "stop_service",
+             "pause": "pause_service", "resume": "resume_service",
+             "volume": "volume_entity", "volume_state": "volume_state",
+             "state_sensor": "state_sensor", "title_sensor": "title_sensor",
+             "error_sensor": "error_sensor"}
 
 
 @api.put("/players/{player_id}")
@@ -99,6 +115,28 @@ def patch_player(player_id: int, payload: PlayerPatch,
     if not p:
         raise HTTPException(404, "reproductor no encontrado")
     cfg = players_mod.config_of(p)
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "el nombre no puede quedar vacío")
+        # el nombre llega de HA: se registra como ha_name para que el próximo
+        # renombrado de HA siga sincronizando (la lógica de descubrimiento da
+        # intocable todo nombre que no coincida con el de HA)
+        p.name = name
+        cfg["ha_name"] = name
+    if payload.services is not None:
+        bad = sorted(k for k in payload.services if k not in _SVC_KEYS)
+        if bad:
+            raise HTTPException(400, f"servicios desconocidos: {', '.join(bad)}")
+        for k, v in payload.services.items():
+            field = _SVC_KEYS[k]
+            v = str(v).strip()
+            if field.endswith("_service") and v and "." not in v:
+                v = f"esphome.{v}"
+            if v:
+                cfg[field] = v
+            else:
+                cfg.pop(field, None)     # servicio retirado: fuera, no vacío
     if payload.darr_norm is not None:
         try:
             cfg["darr_norm"] = players_mod.clean_darr_norm(payload.darr_norm)
