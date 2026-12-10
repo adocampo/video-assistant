@@ -36,6 +36,17 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # uvicorn solo configura sus propios loggers: sin handler propio, los
+    # log.info de vass.* se perdían (lastResort solo saca WARNING+). Con esto
+    # el log del add-on muestra eventos clave como el auto-proveído del picker.
+    vlog = logging.getLogger("vass")
+    if not vlog.handlers:
+        _h = logging.StreamHandler()
+        _h.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
+        vlog.addHandler(_h)
+        vlog.setLevel(logging.INFO)
+        vlog.propagate = False
     config.ensure_dirs()
     init_db()
     from . import remuxcache
