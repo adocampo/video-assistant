@@ -1,15 +1,15 @@
-"""Librerías de ficheros: contenido local/NFS/SMB como librerías de verdad.
+"""File libraries: local/NFS/SMB content as real libraries.
 
-Una librería `fs` es una fila de `libraries` cuyo `source_key` es una ruta
-relativa dentro de la fuente y cuyo `source_id` apunta a una fuente local,
-NFS o CIFS. Para que el frontend no necesite dos mundos, las respuestas
-imitan la forma de los items de Plex (ratingKey, leafCount, guids tmdb://…)
-con un campo extra `_fs: {src, path}` que delata el fichero real: la UI lo
-usa para reproducir vía el reproductor de ficheros en vez del de Plex.
+An `fs` library is a `libraries` row whose `source_key` is a relative path
+inside the source and whose `source_id` points to a local, NFS or CIFS
+source. So the frontend doesn't need two worlds, the responses mimic the
+shape of Plex items (ratingKey, leafCount, guids tmdb://…) with an extra
+`_fs: {src, path}` field that gives away the real file: the UI uses it to
+play through the file player instead of the Plex one.
 
-El ratingKey es un código opaco: prefijo de tipo + base64url sin relleno.
-  f → fichero (ruta relativa)          d → carpeta-serie
-  s → temporada, payload «carpeta|n»
+The ratingKey is an opaque code: type prefix + unpadded base64url.
+  f → file (relative path)          d → series folder
+  s → season, payload «folder|n»
 """
 from __future__ import annotations
 
@@ -33,18 +33,18 @@ from .metadata import parse_name
 
 FS_KINDS = ("local", "nfs", "cifs")
 
-# recorrido de directorios por librería: (marca, entradas) — los montajes de
-# red son lentos y el catálogo no cambia cada segundo
+# per-library directory walk: (mark, entries) — network mounts are slow and
+# the catalog doesn't change every second
 _walk_cache: dict[int, tuple[float, list]] = {}
-_walk_busy: set[int] = set()          # librerías con re-escaneo en curso
+_walk_busy: set[int] = set()          # libraries with a re-scan in progress
 WALK_TTL = 60.0
 WALK_MAX_ENTRIES = 30000
 WALK_MAX_DEPTH = 8
-WALK_BUDGET = 20.0                    # frío: el cliente espera, poco
-WALK_BUDGET_BG = 300.0                # fondo: nadie espera, escaneamos a tope
+WALK_BUDGET = 20.0                    # cold: the client waits, little
+WALK_BUDGET_BG = 300.0                # background: nobody waits, scan full throttle
 
 
-# --- claves opacas ---
+# --- opaque keys ---
 
 def enc(kind: str, payload: str) -> str:
     return kind + base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
@@ -55,10 +55,10 @@ def dec(key: str) -> tuple[str, str]:
     try:
         return key[0], base64.urlsafe_b64decode(body).decode()
     except Exception:
-        raise HTTPException(404, "clave de librería no válida")
+        raise HTTPException(404, "invalid library key")
 
 
-# --- acceso a la fuente ---
+# --- source access ---
 
 def is_fs(db: Session, lib: Library) -> bool:
     if not lib.source_id:
@@ -70,31 +70,30 @@ def is_fs(db: Session, lib: Library) -> bool:
 def _source(db: Session, lib: Library) -> Source:
     s = db.get(Source, lib.source_id) if lib.source_id else None
     if not s:
-        raise HTTPException(404, "la fuente de esta librería ya no existe")
+        raise HTTPException(404, "this library's source no longer exists")
     return s
 
 
 def _root(src: Source, rel: str = "") -> Path:
-    from .routers.sources import _fs_root   # perezoso: evita ciclos
+    from .routers.sources import _fs_root   # lazy: avoids cycles
     root = _fs_root(src)
     return fsutil.safe_join(root, rel.strip("/")) if rel else root
 
 
 def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
-    """[(ruta_relativa, mtime, tamaño)] de los vídeos bajo `root` (TTL corto).
+    """[(relative path, mtime, size)] of the videos under `root` (short TTL).
 
-    Con topes de profundidad, entradas y tiempo: en montajes hay árboles
-    patológicos (backups con `proc/self/.../cwd` que apuntan a sí mismos)
-    que recursan al infinito si dejas que el CIFS se los invente como
-    carpetas reales."""
+    With depth, entry and time caps: mounts have pathological trees (backups
+    with `proc/self/.../cwd` pointing at themselves) that recurse to
+    infinity if you let CIFS invent them as real folders."""
     now = time.time()
     hit = _walk_cache.get(lib_id)
     if hit and now - hit[0] < WALK_TTL:
         return hit[1]
     if hit:
-        # caché caducada: servimos la lista vieja tal cual (la página responde
-        # al instante y la paginación no se atasca) y re-escanecemos de fondo
-        # con presupuesto amplio; la siguiente petición ya verá el fresco
+        # stale cache: we serve the old list as-is (the page responds instantly
+        # and pagination doesn't stall) and re-scan in the background with a
+        # generous budget; the next request will already see fresh data
         _refresh_bg(lib_id, root)
         return hit[1]
     out = _walk(root, WALK_BUDGET)
@@ -103,9 +102,10 @@ def _entries(lib_id: int, root: Path) -> list[tuple[str, float, int]]:
 
 
 def prewarm(db: Session, lib_id: int) -> None:
-    """Arranca el escaneo de fondo de una librería de ficheros sin caché,
-    normalmente al listar las librerías: cuando el usuario abre la rejilla el
-    catálogo ya estará (o estará de camino) en vez de pagar el paseo frío."""
+    """Kicks off the background scan of a file library without cache,
+    normally when listing libraries: by the time the user opens the grid the
+    catalog will already be there (or on its way) instead of paying the cold
+    walk."""
     if _walk_cache.get(lib_id) or lib_id in _walk_busy:
         return
     lib = db.get(Library, lib_id)
@@ -128,9 +128,9 @@ def _refresh_bg(lib_id: int, root: Path) -> None:
         try:
             out = _walk(root, WALK_BUDGET_BG)
             old = _walk_cache.get(lib_id)
-            # un corte del montaje o un presupuesto justo no deben borrar una
-            # lista buena: si el escaneo nuevo sale vacío y había entradas,
-            # conservamos las viejas (el siguiente ciclo lo reintentará)
+            # a mount hiccup or a tight budget must not wipe a good list: if
+            # the new scan comes out empty and there were entries, we keep the
+            # old ones (the next cycle will retry)
             if not out and old and old[1]:
                 return
             _walk_cache[lib_id] = (time.time(), out)
@@ -143,7 +143,7 @@ def _walk(root: Path, budget: float) -> list[tuple[str, float, int]]:
     out: list[tuple[str, float, int]] = []
     t0 = time.time()
     stack = [("", root, 0)]
-    seen: set[tuple[int, int]] = set()   # (dev, ino) de carpetas ya visitadas
+    seen: set[tuple[int, int]] = set()   # (dev, ino) of folders already visited
     n = 0
     stop = False
     while stack and not stop:
@@ -160,10 +160,10 @@ def _walk(root: Path, budget: float) -> list[tuple[str, float, int]]:
                         if depth >= WALK_MAX_DEPTH:
                             continue
                         st = e.stat(follow_symlinks=False)
-                        if st.st_ino:     # CIFS a veces reporta ino 0: nada
+                        if st.st_ino:     # CIFS sometimes reports ino 0: nothing
                             key = (st.st_dev, st.st_ino)
                             if key in seen:
-                                continue    # bucle: ya estuvimos aquí
+                                continue    # loop: we've been here already
                             seen.add(key)
                         stack.append((erel, Path(e.path), depth + 1))
                     elif "." in e.name and \
@@ -181,7 +181,7 @@ def invalidate(lib_id: int) -> None:
     _walk_cache.pop(lib_id, None)
 
 
-# --- agrupación de series ---
+# --- series grouping ---
 
 def _season_num(dirname: str) -> int:
     m = re.search(r"(\d+)", dirname)
@@ -189,7 +189,7 @@ def _season_num(dirname: str) -> int:
 
 
 def _shows(entries: list) -> dict[str, list[dict]]:
-    """carpeta-serie → episodios [{rel, mtime, season, ep}] agrupados."""
+    """series folder → grouped episodes [{rel, mtime, season, ep}]."""
     groups: dict[str, list[dict]] = {}
     for rel, mt, sz in sorted(entries):
         parts = rel.split("/")
@@ -208,7 +208,7 @@ def _shows(entries: list) -> dict[str, list[dict]]:
             show = ""
             season = 1
         if not show:
-            # fichero suelto en la raíz: agrupa por título parseado si lo hay
+            # loose file at the root: group by parsed title if there is one
             show = ("@t:" + p["title"]) if p["title"] else ("@f:" + rel)
         groups.setdefault(show, []).append(
             {"rel": rel, "mtime": mt, "season": season, "ep": p["episode"]})
@@ -231,19 +231,20 @@ def _show_title(show: str, eps: list) -> str:
 
 
 def _show_probe(show: str, eps: list) -> str:
-    """Ruta que se manda a TMDB para identificar la serie."""
+    """Path sent to TMDB to identify the series."""
     return eps[0]["rel"]
 
 
 def _probe_for(show: str, e: dict) -> str:
-    """Ruta sintética que parse_name entiende: dentro de carpetas «Season N»
-    el fichero no siempre lleva SxxExx (o solo «2x01»), y entonces TMDB se
-    busca a ciegas. Fabricamos «Serie SxxEyy.mkv» con lo que ya sabemos."""
+    """Synthetic path parse_name understands: inside «Season N» folders the
+    file doesn't always carry SxxExx (or only «2x01»), and then TMDB gets
+    searched blind. We fabricate «Show SxxEyy.mkv» from what we already
+    know."""
     title = _show_title(show, [e])
     return f"{title} S{e['season']:02d}E{e['ep']:02d}.mkv"
 
 
-# --- enriquecimiento TMDB (cacheado en KV) ---
+# --- TMDB enrichment (cached in KV) ---
 
 def _enrich(lib_id: int, recs: list[dict], lang: str) -> None:
     todo = [r for r in recs if r.get("_rel")]
@@ -274,8 +275,9 @@ def _match_cached(lib_id: int, rel: str, lang: str, probe: str = "") -> dict:
 
 
 def _cached_tmdb(lib_id: int, rel: str, lang: str) -> str:
-    """El tmdb_id si la caché KV ya tiene match para este fichero — sin
-    red: solo se usa para deduplicar multicopias de pelis ya resueltas."""
+    """The tmdb_id if the KV cache already has a match for this file — no
+    network: it's only used to deduplicate multicopies of already-resolved
+    movies."""
     from .metadata import _lang_chain
     ck = f"tmdb:v2:{_lang_chain(lang)}:fs:{lib_id}:{rel}"
     try:
@@ -289,7 +291,7 @@ def _cached_tmdb(lib_id: int, rel: str, lang: str) -> str:
         return ""
 
 
-# --- construcción de items (forma estilo Plex) ---
+# --- item construction (Plex-shaped) ---
 
 def _movie_item(rel, mt, src_id, m):
     p = parse_name(rel)
@@ -358,27 +360,28 @@ def _ep_item(e, src_id, show_title):
     }
 
 
-# --- API que consumen los endpoints ---
+# --- API consumed by the endpoints ---
 
 def _sort(recs: list[dict], sort: str) -> None:
     key, _, dirn = sort.partition(":")
     desc = dirn == "desc"
-    if key in ("title", "viewCount"):        # sin historial de reproducción:
-        recs.sort(key=lambda r: r["_t"], reverse=desc)      # ordena por título
+    if key in ("title", "viewCount"):        # no play history:
+        recs.sort(key=lambda r: r["_t"], reverse=desc)      # sort by title
     elif key in ("lastViewedAt",):
-        recs.sort(key=lambda r: r["_mt"], reverse=True)     # sin vistas: mtime
-    else:                                    # addedAt y compañía
+        recs.sort(key=lambda r: r["_mt"], reverse=True)     # no views: mtime
+    else:                                    # addedAt and company
         recs.sort(key=lambda r: r["_mt"], reverse=desc)
 
 
-# --- multicopias y películas partidas -----------------------------------------
-# «X pt1.avi» + «X pt2.avi» (o CD1/CD2, Parte 1/2…) son una peli, no dos:
-# en el árbol viven en el mismo carpeta y al limpiar el título coinciden.
-# Agrupamos y mostramos una sola tarjeta que reproduce la primera parte;
-# las demás quedan en `_fs.parts` para poder elegirlas en la ficha.
-# Marcadores de parte: los que agrupan ficheros de una misma peli y los que
-# cortan el nombre de cara a TMDB. Editables en Ajustes → Sistema
-# (partRegex/cutRegex); vacío o roto, se usa el patrón interno de aquí abajo.
+# --- multicopies and split movies -----------------------------------------
+# «X pt1.avi» + «X pt2.avi» (or CD1/CD2, Parte 1/2…) are one movie, not
+# two: in the tree they live in the same folder and cleaned titles match.
+# We group them and show a single card that plays the first part; the rest
+# stay in `_fs.parts` so they can be chosen in the card.
+# Part markers: the ones that group files of the same movie and the ones
+# that cut the name as far as TMDB is concerned. Editable in Settings →
+# System (partRegex/cutRegex); empty or broken, the internal pattern from
+# below is used.
 _RX_CACHE: dict = {}
 
 
@@ -404,8 +407,8 @@ def _cut_rx() -> re.Pattern:
 
 
 def _is_sample(rel: str) -> bool:
-    """«Sample/sample-jeff…mkv» y compañía: restos de descargas que TMDB
-    encuentra igual que la peli y salen como tarjetas clónicas."""
+    """«Sample/sample-jeff…mkv» and company: download leftovers that TMDB
+    finds just like the movie and come out as clone cards."""
     return any(p.lower().startswith("sample") for p in Path(rel).parts)
 
 
@@ -414,10 +417,10 @@ def _movierec(rel: str, mt: float, parts: list | None = None) -> dict:
     p = parse_name(rel)
     r = {"_rel": rel, "_mt": mt,
          "_t": (p["title"] or Path(rel).stem).lower()}
-    # para el lookup cortamos el nombre por el marcador de parte de edición:
-    # «X pt1.avi» debe buscarse como «X», y de «Movie.CD2.DVDRip.XviD-PoD»
-    # solo «Movie» (el marcador no siempre es basura: «Sinsajo Parte 2» es
-    # el título oficial tal cual, así que «parte/part» no se toca)
+    # for the lookup we cut the name at the edition part marker:
+    # «X pt1.avi» must be searched as «X», and from «Movie.CD2.DVDRip.XviD-PoD»
+    # only «Movie» (the marker isn't always junk: «Sinsajo Parte 2» is the
+    # official title verbatim, so «parte/part» isn't touched)
     stem = Path(rel).stem
     cut = _cut_rx().sub("", stem).strip(" ._-")
     if len(cut) >= 3:
@@ -428,8 +431,8 @@ def _movierec(rel: str, mt: float, parts: list | None = None) -> dict:
 
 
 def _group_key(rel: str) -> tuple:
-    """(carpeta, título limpio sin marcador de parte): dos ficheros con la
-    misma clave son la misma peli (partes o multicopias de una carpeta)."""
+    """(folder, clean title without part marker): two files with the same
+    key are the same movie (parts or multicopies of one folder)."""
     from .metadata import _clean
     prx = _part_rx()
     m = prx.search(Path(rel).stem)
@@ -440,13 +443,13 @@ def _group_key(rel: str) -> tuple:
 
 def _group_sort(rel: str, sz: int) -> tuple:
     m = _part_rx().search(Path(rel).stem)
-    # el número de parte es el primer grupo capturado; si la regex del
-    # usuario no trae grupos, todas cuentan como parte 0
+    # the part number is the first captured group; if the user's regex has no
+    # groups, all count as part 0
     return (int(m.group(1)) if m and m.lastindex else 0, -sz, rel)
 
 
 def _parts_of(entries, rel: str) -> list:
-    """Todas las partes/copias del grupo de `rel`, primera parte delante."""
+    """All the parts/copies of `rel`'s group, first part first."""
     key = _group_key(rel)
     out = [( _group_sort(r2, sz), r2)
            for r2, _mt, sz in entries
@@ -455,8 +458,8 @@ def _parts_of(entries, rel: str) -> list:
 
 
 def _group_movies(entries) -> list[dict]:
-    """Una tarjeta por película: agrupa por (carpeta, título limpio) y, si el
-    fichero trae marcador de parte, también por número de parte."""
+    """One card per movie: groups by (folder, clean title) and, if the file
+    carries a part marker, also by part number."""
     groups: dict[tuple, list] = {}
     order: list[tuple] = []
     for rel, mt, sz in entries:
@@ -473,25 +476,25 @@ def _group_movies(entries) -> list[dict]:
         if len(parts) == 1:
             recs.append(_movierec(parts[0][1], parts[0][2]))
         else:
-            # representante: la parte de número menor (o la más grande si no
-            # van numeradas); el resto se elige en la ficha
+            # representative: the lowest-numbered part (or the biggest one if
+            # they aren't numbered); the rest is chosen in the card
             recs.append(_movierec(parts[0][1], parts[0][2],
                                   parts=[p[1] for p in parts]))
     return recs
 
 
 def tmdb_index(lib_id: int) -> dict:
-    """{tmdb_id: {ratingKey, title, year}} de las tarjetas de esta librería
-    de ficheros, sin tocar la red: solo vale lo que la caché TMDB ya resuelve
-    (los pines manuales incluidos, que viven en la misma caché)."""
+    """{tmdb_id: {ratingKey, title, year}} of this file library's cards,
+    without touching the network: only what the TMDB cache already resolves
+    counts (manual pins included, they live in the same cache)."""
     with Session(engine) as db:
         lib = db.get(Library, lib_id)
         if not lib:
             return {}
         src = _source(db, lib)
         entries = _entries(lib_id, _root(src, lib.source_key))
-    # el match cacheado es por idioma: probamos los dos (el pin manual se
-    # guarda igual en ambos, pero el auto-match no)
+    # the cached match is per language: we try both (the manual pin is
+    # stored in both the same way, but auto-match isn't)
     langs = ("es", "en")
 
     def tid_of(rel: str) -> str:
@@ -508,8 +511,8 @@ def tmdb_index(lib_id: int) -> dict:
             if tid and tid not in out:
                 out[tid] = {"ratingKey": enc("d", show),
                             "title": _show_title(show, eps), "year": None,
-                            # temporadas con episodios reales: el «¿está
-                            # completa?» de los badges de la UI
+                            # seasons with real episodes: the UI badges'
+                            # «is it complete?»
                             "seasons": len({e["season"] for e in eps
                                             if e.get("season") is not None})}
     else:
@@ -527,7 +530,7 @@ def items(lib_id: int, start: int, size: int, sort: str,
     with Session(engine) as db:
         lib = db.get(Library, lib_id)
         if not lib:
-            raise HTTPException(404, "librería no encontrada")
+            raise HTTPException(404, "library not found")
         src = _source(db, lib)
         entries = _entries(lib_id, _root(src, lib.source_key))
     src_id = src.id
@@ -541,9 +544,9 @@ def items(lib_id: int, start: int, size: int, sort: str,
                          "_mt": max(e["mtime"] for e in eps)})
     else:
         recs = _group_movies(entries)
-        # multicopias de una misma peli repartidas en carpetas (el mkv en
-        # inglés + los avi partidos en español…): si la caché ya sabe que
-        # comparten TMDB, nos quedamos con la primera
+        # multicopies of the same movie spread across folders (the mkv in
+        # English + the split avi in Spanish…): if the cache already knows
+        # they share TMDB, we keep the first one
         seen: set[str] = set()
         uniq = []
         for r in recs:
@@ -573,8 +576,8 @@ def items(lib_id: int, start: int, size: int, sort: str,
         if r.get("_parts"):
             it["_fs"]["parts"] = [{"path": p, "label": Path(p).stem}
                                   for p in r["_parts"]]
-        # el título TMDB puede diferir del de fichero: reordena la página tal
-        # cual se pidió (estable, solo afecta a la página visible)
+        # the TMDB title may differ from the file one: reorder the page just
+        # as asked (stable, only affects the visible page)
     if sort.startswith("title") and out:
         rev = sort.endswith("desc")
         out.sort(key=lambda i: (i["title"] or "").lower(), reverse=rev)
@@ -588,7 +591,7 @@ def _seasons_of(lib_id: int, show: str, lang: str):
         entries = _entries(lib_id, _root(src, lib.source_key))
     groups = _shows(entries)
     if show not in groups:
-        raise HTTPException(404, "serie no encontrada")
+        raise HTTPException(404, "series not found")
     eps = groups[show]
     m = _match_cached(lib_id, _show_probe(show, eps), lang,
                       _probe_for(show, eps[0]))
@@ -641,17 +644,17 @@ def leaves(lib_id: int, key: str, lang: str) -> list[dict]:
     return out
 
 
-# --- ffprobe para la ficha (importamos preheat in situ: se tira de él
-#     perezosamente y así evitamos el ciclo preheat↔fslib) ---
+# --- ffprobe for the card (we import preheat in place: it leans on it
+#     lazily and that way we avoid the preheat↔fslib cycle) ---
 
 _probe_cache: dict[str, tuple[float, list, list, dict]] = {}
 
 
 def _media_for(root, rel: str) -> list:
-    """Pistas de audio/subtítulo e info del media (códec, resolución, tamaño,
-    bitrate) en formato Plex, para que la ficha las liste y se puedan elegir
-    al reproducir. Caché por (ruta, mtime): abrir la ficha no debe re-sondear
-    el NAS cada vez."""
+    """Audio/subtitle tracks and media info (codec, resolution, size,
+    bitrate) in Plex format, so the card can list them and they can be
+    chosen at play time. Cache per (path, mtime): opening the card must not
+    re-probe the NAS every time."""
     try:
         real = Path(root) / rel
         mt = real.stat().st_mtime
@@ -681,7 +684,7 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
     with Session(engine) as db:
         lib = db.get(Library, lib_id)
         if not lib:
-            raise HTTPException(404, "librería no encontrada")
+            raise HTTPException(404, "library not found")
         src = _source(db, lib)
         root = _root(src, lib.source_key)
         entries = _entries(lib_id, root)
@@ -732,8 +735,8 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
             }
         else:
             parts = _parts_of(entries, payload)
-            # buscar cortando por el marcador de edición («X pt1» → «X»,
-            # «X.CD2.DVDRip…» → «X»); «parte/part» no se toca (título oficial)
+            # search cutting at the edition marker («X pt1» → «X»,
+            # «X.CD2.DVDRip…» → «X»); «parte/part» isn't touched (official title)
             stem = Path(payload).stem
             cut = _cut_rx().sub("", stem).strip(" ._-")
             probe = (str(Path(payload).parent / cut)
@@ -747,8 +750,8 @@ def detail(lib_id: int, key: str, lang: str) -> dict:
                 d["_fs"]["parts"] = [{"path": pth, "label": Path(pth).stem}
                                      for pth in parts]
     d["library_id"] = lib_id
-    # fichero (película o episodio): sondeamos las pistas reales para que la
-    # ficha las liste y se puedan elegir al reproducir; las carpetas
-    # (serie/temporada) no tienen pistas
+    # file (movie or episode): we probe the real tracks so the card lists
+    # them and they can be chosen at play time; folders (series/season) have
+    # no tracks
     d["media"] = _media_for(root, payload) if kind == "f" else []
     return d
