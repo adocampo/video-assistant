@@ -1,15 +1,15 @@
 <script setup>
-// Popup de volumen de la barra. Sin grupo: un slider para el reproductor
-// controlado. Con grupo (MA-style): un slider por miembro más uno global que
-// fija el nivel de todos. El miembro Web manda al <video> en vivo; los
-// externos viajan a HA al soltar el slider (no en cada píxel).
+// Bar volume popup. Without a group: one slider for the controlled player.
+// With a group (MA-style): one slider per member plus a global one that sets
+// everyone's level. The Web member drives the <video> live; the external ones
+// travel to HA on slider release (not on every pixel).
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { webPlayer, setVolume, toggleMute } from '../lib/webplayer'
 import { setVolOn } from '../lib/players'
 
 const props = defineProps({
-  // [{ id, name, web, entry }] — entry = entrada now_playing del miembro
+  // [{ id, name, web, entry }] — entry = the member's now_playing entry
   members: { type: Array, default: () => [] },
   playerName: String,
 })
@@ -21,8 +21,8 @@ const volOf = (m) => m.web
   : (m.entry?.volume ?? null)
 const canOf = (m) => m.web || !!m.entry?.supports_volume
 
-// sliders locales: mientras se arrastra, el polling de now_playing no debe
-// pisarlos; al soltar viaja a HA (externos) o al <video> (web, en vivo)
+// local sliders: while dragging, the now_playing polling must not stomp on
+// them; on release they travel to HA (external) or to the <video> (web, live)
 const slide = ref({})
 const global = ref(0)
 const dragging = ref(false)
@@ -40,7 +40,7 @@ watch(volsKey, () => {
 function onSlide(m, v) {
   const x = Array.isArray(v) ? v[0] : v
   slide.value = { ...slide.value, [m.id]: x }
-  if (m.web) setVolume(x)   // el <video> aguanta cada píxel
+  if (m.web) setVolume(x)   // the <video> handles every pixel
 }
 function onSlideEnd(m) {
   dragging.value = false
@@ -49,8 +49,8 @@ function onSlideEnd(m) {
 function onGlobal(v) {
   const x = Array.isArray(v) ? v[0] : v
   global.value = x
-  // el global fija el mismo nivel en todos (proporcional: cada aparato lo
-  // lleva a su escala); el Web se oye ya mientras se arrastra
+  // the global sets the same level on everyone (proportional: each device
+  // maps it to its own scale); the Web is heard already while dragging
   const s = {}
   for (const m of props.members) {
     s[m.id] = x

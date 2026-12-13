@@ -22,7 +22,7 @@ import RecGrid from './RecGrid.vue'
 const props = defineProps({
   open: Boolean,
   target: Object, // { libId, ratingKey }
-  page: Boolean,  // modo página: la misma ficha, a pantalla completa (ruta /movie/…)
+  page: Boolean,  // page mode: the same detail, full-screen (route /movie/…)
 })
 const emit = defineEmits(['update:open'])
 
@@ -32,12 +32,12 @@ const stack = ref([]) // frames: item | show+seasons | season+episodes
 const loading = ref(false)
 const broken = ref(new Set())
 
-// --- reproducción (F2) ---
+// --- playback (F2) ---
 const audioLang = ref('')
-// multicopias/partes de ficheros locales: '' = la primera (representante)
+// multi-copies/parts of local files: '' = the first one (representative)
 const partPath = ref('')
 
-// --- reasignación manual de metadatos (el «fix match» de Plex) -------------
+// --- manual metadata reassignment (Plex's "fix match") ----------------------
 const fixOpen = ref(false)
 const fixQ = ref('')
 const fixBusy = ref(false)
@@ -66,8 +66,8 @@ async function applyFix(r) {
                      : { clear: true })
     fixOpen.value = false
     fixResults.value = []
-    stack.value = [await frameForItem(libId, it.ratingKey)]  // relaja la ficha
-    window.dispatchEvent(new CustomEvent('vass:matched'))       // y la rejilla
+    stack.value = [await frameForItem(libId, it.ratingKey)]  // relax the detail
+    window.dispatchEvent(new CustomEvent('vass:matched'))       // and the grid
     window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t(r ? 'detail.fixDone' : 'detail.fixCleared') }))
   } catch (e) {
@@ -78,8 +78,8 @@ const subLang = ref('')
 const playMsg = ref('')
 const playing = ref(false)
 const audioLangs = () => [...new Set(audios().map((a) => a.languageTag).filter(Boolean))]
-// VOD de Dispatcharr: el audio se elige por PISTA (las copias X-Tream casi
-// nunca traen idioma); el valor viaja como id de flujo, igual que los subs
+// Dispatcharr VOD: audio is chosen by TRACK (X-Tream copies almost never
+// carry a language); the value travels as a stream id, same as subs
 const audioItems = () => {
   if (head()._darr)
     return audios().length > 1
@@ -91,12 +91,12 @@ const audioItems = () => {
   return audioLangs().map((l) => ({ title: langName(l), value: l }))
 }
 
-const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
+const subPrep = ref(-1)   // -1 idle; 0..100 extracting subtitles
 let cancelPrep = false
 
-// progreso mostrado: el de esta instancia del diálogo o, si la preparación la
-// está corriendo una ficha anterior (el usuario cambió de sección y volvió),
-// el de la tarea global viva — la barra y el botón de cancelar reaparecen
+// progress shown: this dialog instance's one or, if the preparation is being
+// run by a previous detail (the user switched sections and came back), the
+// live global task's one — the bar and the cancel button reappear
 const subsTid = computed(() => {
   try { return `subs:${head().ratingKey}` } catch { return '' }
 })
@@ -110,9 +110,9 @@ function cancelSubPrep() {
   cancelTask(subsTid.value)
 }
 
-// pistas de subtítulo ya extraídas a la caché (precalentado o reproducción):
-// la ficha lo muestra como "listos" y el selector marca las disponibles;
-// "partial" = cacheada pero con pocos cues (créditos/forzada): no da servicio
+// subtitle tracks already extracted to the cache (preheat or playback): the
+// detail shows them as "ready" and the selector marks the available ones;
+// "partial" = cached but with few cues (credits/forced): no service
 const cachedSubs = ref(new Set())
 const partialSubs = ref(new Set())
 
@@ -120,32 +120,32 @@ async function loadCachedSubs(libId, ratingKey, darr = null) {
   cachedSubs.value = new Set()
   partialSubs.value = new Set()
   try {
-    // en VOD de Dispatcharr la caché de VS vive por uuid, no por librería Plex
+    // on Dispatcharr VOD the subs cache lives by uuid, not by Plex library
     const url = darr
       ? `/api/darrvod/${darr.src}/subs/${darr.ctype}/${darr.uuid}`
       : `/api/subs/cached/${libId}/${ratingKey}`
     const r = await api.get(url)
     cachedSubs.value = new Set(r.cached)
     partialSubs.value = new Set(r.partial || [])
-  } catch { /* si falla, sin indicador */ }
+  } catch { /* if it fails, no indicator */ }
 }
 
-// gestión de la caché: reprocesar desde cero (útil cuando una extracción de
-// texto salió parcial o mala; las PGS ya no pasan por caché)
+// cache management: reprocess from scratch (useful when a text extraction
+// came out partial or bad; PGS no longer go through the cache)
 const subsBusy = ref(false)
 async function reprocessSubs() {
   subsBusy.value = true
   try {
     await api.delete(`/api/subs/cache/${frame().libId}/${head().ratingKey}`)
     await loadCachedSubs(frame().libId, head().ratingKey)
-    if (subLang.value) await prepareSubs()   // la barra de progreso lo muestra
+    if (subLang.value) await prepareSubs()   // the progress bar shows it
     await loadCachedSubs(frame().libId, head().ratingKey)
-  } catch { /* qué hacer */ } finally { subsBusy.value = false }
+  } catch { /* what to do */ } finally { subsBusy.value = false }
 }
 
-// Deja los subs en caché antes de reproducir: la extracción es una lectura
-// completa del fichero (≈1-3 min), así que mostramos progreso y esperamos.
-// true = listos (o no había nada que hacer); false = cancelado o falló.
+// Leaves the subs cached before playing: extraction is a full read of the
+// file (≈1-3 min), so we show progress and wait.
+// true = ready (or there was nothing to do); false = cancelled or failed.
 let prepPartial = false
 async function prepareSubs() {
   prepPartial = false
@@ -160,8 +160,8 @@ async function prepareSubs() {
     }
     subPrep.value = 0
     cancelPrep = false
-    // la barra global enseña el progreso aunque se cierre la ficha: el bucle
-    // sigue aquí (vivo en este cierre) y el vídeo se manda solo cuando estén
+    // the global bar shows the progress even if the detail is closed: the loop
+    // stays here (alive in this closure) and the video is sent only when ready
     startTask(tid, t('play.subsPreparingOf', { title: head().title, pct: 0 }))
     try {
       for (;;) {
@@ -170,11 +170,11 @@ async function prepareSubs() {
         let s
         try {
           s = await api.get(`/api/subs/status/${pr.job}`)
-        } catch { return true }   // si VASS reinició, adelante sin esperar más
+        } catch { return true }   // if VASS restarted, move on without waiting more
         subPrep.value = s.pct || 0
         updateTask(tid, { label: t('play.subsPreparingOf', { title: head().title, pct: s.pct || 0 }) })
         if (s.state === 'ready') {
-          // ¿la pista que acabamos de extraer es en realidad un SRT de créditos?
+          // is the track we just extracted actually a credits SRT?
           await loadCachedSubs(frame().libId, head().ratingKey)
           if (partialSubs.value.has(String(subLang.value))) prepPartial = true
           return true
@@ -185,9 +185,9 @@ async function prepareSubs() {
   })
 }
 
-// --- VS de un VOD de Dispatcharr: hay que demuxear la pista desde el MKV
-// remoto (varios minutos la primera vez, cacheada para siempre después);
-// mismo baile de progreso que prepareSubs ===
+// --- subs of a Dispatcharr VOD: the track has to be demuxed from the remote
+// MKV (several minutes the first time, cached forever after); same progress
+// dance as prepareSubs ===
 const darrSubPos = () => subs().findIndex((x) => String(x.id) === String(subLang.value))
 const darrVttUrl = (pos) => {
   const it = head()
@@ -213,11 +213,11 @@ async function prepareDarrSubs() {
         let s
         try {
           s = await api.get(`/api/darrvod/subs/status/${encodeURIComponent(r.job)}`)
-        } catch { return true }   // VASS reinició: adelante, el relay re-extrae si hace falta
+        } catch { return true }   // VASS restarted: move on, the relay re-extracts if needed
         subPrep.value = s.pct || 0
         updateTask(tid, { label: t('play.subsPreparingOf', { title: it.title, pct: s.pct || 0 }) })
         if (s.state === 'ready') {
-          // el ✓ de la pista aparece sin reabrir la ficha
+          // the track's ✓ appears without reopening the detail
           const id = String(subs()[pos]?.id)
           if (id) cachedSubs.value = new Set([...cachedSubs.value, id])
           return true
@@ -228,17 +228,16 @@ async function prepareDarrSubs() {
   })
 }
 
-// con grupo en la barra, el botón principal reproduce directo al primario
-// (+N): esa lógica vive ahora en PlayButton, compartido con la ficha a
-// pantalla completa
+// with a group on the bar, the main button plays straight to the primary
+// (+N): that logic now lives in PlayButton, shared with the full-screen detail
 
-// --- visionado: reanudar y marcar --------------------------------------------
+// --- watching: resume and mark ----------------------------------------------
 function playTarget() {
   const it = head()
   if (it._darr)
     return { kind: 'darrvod', src_id: it._darr.src, ctype: it._darr.ctype,
              uuid: it._darr.uuid, title: it.title,
-             lib_id: frame().libId, rating_key: it.ratingKey, // la barra ampliada pide la ficha por aquí
+             lib_id: frame().libId, rating_key: it.ratingKey, // the expanded bar asks for the detail through here
              dur: Math.round((it.duration || 0) / 1000) }
   return it._fs
     ? { kind: 'file', src_id: it._fs.src, path: partPath.value || it._fs.path }
@@ -251,21 +250,21 @@ const watchKey = computed(() => {
                 : plexKey(frame().libId, it.ratingKey)
 })
 const watchKind = computed(() => (head()?.parentIndex ? 'episode' : 'movie'))
-// manda nuestro estado; si no lo tenemos, lo que ya sabe Plex (los ficheros
-// locales, claro, solo saben de lo que se vea por aquí)
+// our state wins; if we don't have it, what Plex already knows (local files,
+// of course, only know what is watched through here)
 const seen = computed(() => {
   const it = head()
   if (!it) return false
   return seenFor(watchKey.value, it._fs ? false : !!it.viewCount)
 })
 const watchPct = computed(() => (seen.value ? 0 : progressPct(watchKey.value)))
-const resumeAsk = ref(null)   // { at, player } mientras preguntamos
+const resumeAsk = ref(null)   // { at, player } while we ask
 
 async function toggleSeen() {
   const it = head()
   if (seen.value) {
     await markUnseen(watchKey.value)
-    // si la temporada o la serie estaban marcadas enteras por VASS, ya no lo están
+    // if the season or the series were marked whole by VASS, they aren't anymore
     const lib = frame()?.libId
     for (const pk of [it.parentRatingKey, it.grandparentRatingKey]) {
       if (!pk || !lib) continue
@@ -279,8 +278,8 @@ async function toggleSeen() {
 
 async function playOnPlayer(p, start = null) {
   if (start === null) {
-    // si hay punto guardado (el nuestro, o el que Plex tiene del ítem),
-    // preguntamos: continuar o empezar de cero
+    // if there is a saved point (ours, or the one Plex has for the item),
+    // we ask: continue or start from scratch
     const at = resumeAt(watchKey.value, (head().viewOffset || 0) / 1000)
     if (at) { resumeAsk.value = { at, player: p }; return }
     start = 0
@@ -295,15 +294,16 @@ async function playOnPlayer(p, start = null) {
     const it = head()
     let subsVtt = ''
     if (subLang.value && it._darr) {
-      // VOD de Dispatcharr: la pista se extrae del MKV remoto (la primera vez
-      // tarda: hay que demuxear la peli entera); lista ya, en el navegador
-      // viaja de lado como <track> y en aparatos externos el relay la quema
+      // Dispatcharr VOD: the track is extracted from the remote MKV (the first
+      // time it takes a while: the whole movie has to be demuxed); once ready,
+      // in the browser it travels on the side as a <track> and on external
+      // devices the relay burns it in
       if (await prepareDarrSubs()) {
         const pos = darrSubPos()
         if (pos >= 0 && p.kind === 'browser') subsVtt = darrVttUrl(pos)
       } else subsWarn = true
     } else if (subLang.value && !(await prepareSubs())) subsWarn = true
-    // metadatos para la barra: título, línea secundaria, póster y fanart
+    // metadata for the bar: title, subtitle line, poster and fanart
     const meta = {
       title: it.title,
       subtitle: it.grandparentTitle
@@ -316,7 +316,7 @@ async function playOnPlayer(p, start = null) {
     }
     const r = await playOn(p.id, playTarget(),
       audioLang.value, subLang.value, meta, resume)
-    // como en MA: al reproducir el diálogo se cierra y queda la barra
+    // like on MA: on play the dialog closes and the bar stays
     emit('update:open', false)
     window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: subsWarn
@@ -327,8 +327,8 @@ async function playOnPlayer(p, start = null) {
     }))
   } catch (e) {
     playMsg.value = e.message || String(e)
-    // la ficha puede ya no estar abierta (el usuario cambió de sección mientras
-    // se preparaban los subs): el fallo tiene que verse igualmente
+    // the detail may no longer be open (the user switched sections while the
+    // subs were being prepared): the failure has to be shown anyway
     window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: t('play.sendFailed', { error: e.message || String(e) }),
     }))
@@ -359,20 +359,20 @@ async function openTarget() {
   subLang.value = ''
   partPath.value = ''
   subPrep.value = -1
-  loadWatch()      // el reanudar pregunta por el punto fresco, no el de cuando cargó la página
-  loadSettings()   // el toggle PGS puede haber cambiado desde otra pantalla
+  loadWatch()      // resume asks for the fresh point, not the one from when the page loaded
+  loadSettings()   // the PGS toggle may have changed from another screen
   refreshPlayers()
   try {
     stack.value = [await frameForItem(props.target.libId, props.target.ratingKey)]
-    // si está partida, empezar por la primera parte
+    // if it is split, start with the first part
     partPath.value = stack.value[0]?.item?._fs?.parts?.[0]?.path || ''
-    if (props.page) {   // la ficha a pantalla completa también da favorito
+    if (props.page) {   // the full-screen detail also offers favorite
       api.get('/api/favorites').then((f) => { favorites.value = f }).catch(() => {})
       api.get('/api/libraries').then((ls) => {
         libInfo.value = ls.find((x) => x.id === props.target.libId) || null
       }).catch(() => {})
     }
-    // pistas de la vez anterior: idioma de audio y subtítulo precargados
+    // tracks from last time: audio language and subtitle preloaded
     if (!prefsReady()) await loadPrefs()
     const pr = playPrefs.value[watchKey.value]
     if (pr) {
@@ -386,9 +386,9 @@ async function openTarget() {
     loading.value = false
   }
 }
-// immediate: en modo página (ruta directa) el componente nace ya abierto y
-// nadie vuelve a tocar las props; en modo diálogo target arranca null y no
-// hace nada hasta el primer clic
+// immediate: in page mode (direct route) the component is born already open
+// and nobody touches the props again; in dialog mode target starts null and
+// it does nothing until the first click
 watch(() => [props.open, props.target], openTarget, { immediate: true })
 
 function close() { emit('update:open', false) }
@@ -421,17 +421,17 @@ const head = () => {
   if (!f) return {}
   return f.type === 'season' ? f.season : f.item
 }
-// reparto: `cast` es la forma Plex (con foto); `Roles` la de los ficheros
-// sin match fresco — la ficha las pinta igual, sin foto si no hay
+// cast: `cast` is the Plex shape (with photo); `Roles` the one from files
+// without a fresh match — the detail paints them the same, no photo if none
 const castList = computed(() => {
   const h = head()
   return h.cast?.length ? h.cast : h.Roles || []
 })
-// chapa de origen de la ficha: la librería del ítem (mapa compartido de la SPA)
+// origin badge of the detail: the item's library (the SPA's shared map)
 const prov = computed(() => libProviders().value[frame()?.libId] || 'other')
 
-// modo página sobre un episodio: miga Series → serie → temporada, navegable
-// (la ruta /movie/… no dice de qué serie viene: la dice el propio episodio)
+// page mode on an episode: breadcrumb Series → show → season, navigable
+// (the /movie/… route doesn't say which show it comes from: the episode itself does)
 const epCrumbs = computed(() => {
   const it = head()
   if (!props.page || it.kind !== 'episode' || !it.grandparentRatingKey) return []
@@ -446,8 +446,8 @@ const epCrumbs = computed(() => {
 if (props.page) {
   let myCrumbs = []
   watch(epCrumbs, (v) => { myCrumbs = v; crumbs.value = v }, { immediate: true })
-  // (título e icono los decide ya el caparazón: la ruta /movie/… lleva
-  // libId y el toolbar muestra la categoría desde el primer fotograma)
+  // (title and icon are already decided by the shell: the /movie/… route
+  // carries libId and the toolbar shows the category from the first frame)
   onUnmounted(() => { if (crumbs.value === myCrumbs) crumbs.value = [] })
 }
 const parts0 = () => {
@@ -456,25 +456,25 @@ const parts0 = () => {
 }
 const audios = () => parts0().flatMap((p) => p.audio_streams || [])
 const subs = () => parts0().flatMap((p) => p.subtitle_streams || [])
-// ficheros partidos en varias partes (pt1/pt2, CD1/CD2…): la ficha deja
-// elegir cuál reproducir; el grid siempre abre con la primera
+// files split into several parts (pt1/pt2, CD1/CD2…): the detail lets you
+// choose which one to play; the grid always opens with the first
 const parts = () => (frame().type === 'item' ? (head()._fs?.parts || []) : [])
-// pistas de subtítulo utilizables: las de texto siempre; las de imagen (PGS)
-// solo si el ajuste global está activado — se queman vía pgssub→libass, más
-// caro. Si hay varias en el mismo idioma se listan aparte y se pide la pista
-// exacta por id de Plex, porque la primera no siempre es la completa
+// usable subtitle tracks: text ones always; image ones (PGS) only if the
+// global setting is on — they are burned via pgssub→libass, costlier. If
+// there are several in the same language they are listed apart and the exact
+// track is asked for by Plex id, because the first is not always the complete one
 const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'srt', 'webvtt', 'mov_text'])
 const PGS_SUBS = new Set(['hdmv_pgs_subtitle', 'pgs'])
 const isPgs = (s) => PGS_SUBS.has(s?.codec)
 const subUsable = (s) => TEXT_SUBS.has(s.codec)
   || (gsettings.value.pgsSubs && PGS_SUBS.has(s.codec))
 const selIsPgs = () => isPgs(subs().find((x) => String(x.id) === String(subLang.value)))
-// muchas ripificaciones no marcan el flag forced en el contenedor y lo dejan
-// solo en el título de la pista ("Spanish Forced", "Forzados"...): vale igual
+// many rips don't set the forced flag in the container and leave it only in
+// the track title ("Spanish Forced", "Forzados"...): it still works
 const subForced = (s) => s.forced || /forc|forz/i.test(s.title || '')
 const subTracks = () => {
-  // las pistas sin idioma (típico en copias X-Tream) también entran: sin ellas
-  // la lista enseñaría pistas que el selector no ofrece
+  // tracks without language (typical in X-Tream copies) also count: without
+  // them the list would show tracks the selector doesn't offer
   const list = subs().filter((s) => subUsable(s))
   const perLang = {}
   for (const s of list) perLang[s.languageTag || ''] = (perLang[s.languageTag || ''] || 0) + 1
@@ -494,14 +494,14 @@ const subTracks = () => {
   })
 }
 
-// los géneros llevan al catálogo filtrado (pelis o series según el tipo)
+// genres lead to the filtered catalog (movies or series depending on type)
 function goGenre(g) {
   const base = head().kind === 'movie' ? '/movies' : '/series'
   emit('update:open', false)
   router.push({ path: base, query: { genre: g } })
 }
 
-// --- relacionadas: en modo página, las pelis también tienen las suyas -----
+// --- related titles: in page mode, movies have theirs too -----
 const recs = ref([])
 const recsIn = ref({})
 const recGrid = computed(() => recs.value
@@ -518,17 +518,17 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
     const r = await api.get(`/api/tmdb/movie/${id}/recommendations`,
                             { lang: locale.value })
     recs.value = r || []
-    if (recs.value.length)   // cuáles ya tienes (banda verde)
+    if (recs.value.length)   // which ones you already own (green band)
       api.get('/api/inlibrary',
               { movie: recs.value.map((x) => x.tmdb_id).join(',') })
         .then((m) => { recsIn.value = m || {} }).catch(() => {})
-  } catch { /* TMDB caído: ficha sin relacionadas */ }
+  } catch { /* TMDB down: detail without related titles */ }
 }, { immediate: true })
 
-// --- ficha a pantalla completa: lo mismo que luce la ficha de serie ---------
-// favorito, valoraciones externas, fanart de respaldo y «de dónde sale cada
-// dato»; todo ello en el mismo orden de filas para que las dos fichas hermanas
-// se vean igual
+// --- full-screen detail: the same the series detail shows ---------------
+// favorite, external ratings, backup fanart and "where each piece of data
+// comes from"; all of it in the same row order so the two sister details
+// look the same
 const favorites = ref([])
 const favKey = computed(() => {
   const f = frame()
@@ -547,9 +547,9 @@ async function toggleFav() {
         kind: it.kind === 'episode' ? 'episode' : 'movie',
         title: it.title, year: it.year, thumb: it.thumb })
     favorites.value = await api.get('/api/favorites').catch(() => favorites.value)
-  } catch { /* qué hacer */ }
+  } catch { /* what to do */ }
 }
-// los dos iconos de la ficha de serie: marcar y desmarcar, cada uno al suyo
+// the two icons of the series detail: mark and unmark, each one its own
 async function setSeen(w) { if (w !== seen.value) await toggleSeen() }
 
 const tmdb = ref(null)
@@ -618,7 +618,7 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
     .catch(() => ({}))
 }, { immediate: true })
 
-// --- lo que el shell pide ya normalizado ---
+// --- what the shell asks for, already normalized ---
 const posterSrc = computed(() => {
   const f = frame()
   const it = head()
@@ -636,9 +636,9 @@ const titleChips = computed(() => {
 </script>
 
 <template>
-  <!-- La presentación vive en DetailShell (una plantilla para todas las
-       fichas); aquí queda la lógica Plex: stack, visionado, subtítulos y
-       fix-match, que entran por los slots del shell -->
+  <!-- The presentation lives in DetailShell (one template for all details);
+       what stays here is the Plex logic: stack, watching, subtitles and
+       fix-match, which enter through the shell's slots -->
   <DetailShell v-if="frame()"
                :page="page" :open="open" :loading="loading"
                :can-back="stack.length > 1"
@@ -650,7 +650,7 @@ const titleChips = computed(() => {
                :has-media="frame().type === 'item'"
                @close="close" @back="back" @genre="goGenre">
 
-    <!-- miga interna de la ficha-página (episodio): Series › serie › temporada -->
+    <!-- inner breadcrumb of the page-detail (episode): Series › show › season -->
     <template #crumbs>
       <div v-if="epCrumbs.length" class="page-crumbs">
         <template v-for="(cr, i) in epCrumbs" :key="i">
@@ -672,8 +672,8 @@ const titleChips = computed(() => {
       </div>
     </template>
 
-    <!-- las pistas viajan junto al botón: parte (si hay varias), audio y
-         subtítulos, y a reproducir; en página, además, favorito y visto -->
+    <!-- the tracks travel next to the button: part (if there are several), audio and
+         subtitles, and to play; on the page, also favorite and watched -->
     <template #actions="{ page: pg }">
       <v-select v-if="parts().length > 1" v-model="partPath"
                 :label="t('play.part')" density="compact" variant="outlined"
@@ -731,7 +731,7 @@ const titleChips = computed(() => {
                     :subs-busy="subsBusy" @reprocess="reprocessSubs" />
     </template>
 
-    <!-- corregir match (TMDB) en ficheros locales -->
+    <!-- fix match (TMDB) on local files -->
     <template #extra>
       <template v-if="canFix">
         <div class="d-flex align-center flex-wrap mt-1" style="gap: 8px">
@@ -779,7 +779,7 @@ const titleChips = computed(() => {
       </template>
     </template>
 
-    <!-- temporadas y episodios: la navegación propia de Plex -->
+    <!-- seasons and episodes: Plex's own navigation -->
     <template #body>
       <template v-if="frame().type === 'show'">
         <div class="stream-head">{{ t('detail.seasons') }}</div>
@@ -806,7 +806,7 @@ const titleChips = computed(() => {
       </template>
     </template>
 
-    <!-- relacionadas y de dónde viene cada dato (el modo página las pide) -->
+    <!-- related titles and where each piece of data comes from (page mode asks for them) -->
     <template #after>
       <div v-if="recs.length" class="page-body rec-section">
         <div class="section-head">{{ t('tmdbd.related') }}</div>
@@ -836,13 +836,13 @@ const titleChips = computed(() => {
     </template>
   </DetailShell>
 
-  <!-- modo página aún sin ficha cargada: solo la barra -->
+  <!-- page mode with no detail loaded yet: just the bar -->
   <div v-else-if="page" class="pa-4">
     <v-progress-linear indeterminate color="primary" />
   </div>
 
-  <!-- ¿continuar por donde íbamos? (la pregunta sale al pulsar play con punto
-       guardado; cambiar de reproductor desde la barra no pregunta: reanuda) -->
+  <!-- continue where we left off? (the question comes up when pressing play
+       with a saved point; switching player from the bar doesn't ask: resumes) -->
   <v-dialog :model-value="!!resumeAsk" max-width="420" persistent>
     <v-card v-if="resumeAsk" :title="t('play.resumeQ')" prepend-icon="mdi-bookmark-check">
       <v-card-text>{{ t('play.resumeSub', { time: fmtResume(resumeAsk.at) }) }}</v-card-text>
@@ -861,10 +861,10 @@ const titleChips = computed(() => {
 </template>
 
 <style scoped>
-/* estilos del contenido de los slots: viajan con esta casa porque el
-   slot se compilea aquí (page-crumbs, valoraciones, selectores de pistas,
-   avisos, fix-match, temporadas/episodios, relacionadas y proveedores).
-   section-head y page-body se duplican del shell: las usan bloques propios */
+/* styles of the slot content: they travel with this caller because the slot
+   is compiled here (page-crumbs, ratings, track selectors, warnings,
+   fix-match, seasons/episodes, related titles and providers).
+   section-head and page-body are duplicated from the shell: own blocks use them */
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
 .page-body { padding: 0; }
 .page-crumbs { display: flex; align-items: center; flex-wrap: wrap;
@@ -883,8 +883,8 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
 
 .play-select { max-width: 170px; }
-/* compact + label flotante: el hueco de la etiqueta estira el campo; sin
-   ella (como aquí) el bloque mide menos que el botón de al lado */
+/* compact + floating label: the label's gap stretches the field; without
+   it (as here) the block measures less than the button next to it */
 .play-select :deep(.v-field) { min-height: 40px; }
 .pgs-note {
   display: flex;
@@ -922,7 +922,7 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   font-variant-numeric: tabular-nums;
 }
 
-/* panel «corregir match»: resultados apilados con mini-póster */
+/* "fix match" panel: results stacked with mini-poster */
 .fix-panel { border-radius: 10px; }
 .fix-results { max-height: 300px; overflow-y: auto; }
 .fix-row {

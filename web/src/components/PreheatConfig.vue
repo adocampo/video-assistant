@@ -1,9 +1,9 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 
-// Bloque de configuración de precalentado de subtítulos, compartido por
-// fuentes de ficheros y librerías Plex. El padre es dueño del objeto cfg
-// (se muta en directo); basta con leerlo al guardar.
+// Subtitle preheat configuration block, shared by file sources and Plex
+// libraries. The parent owns the cfg object (it is mutated live); just read
+// it when saving.
 const props = defineProps({ cfg: Object })
 const { t } = useI18n()
 

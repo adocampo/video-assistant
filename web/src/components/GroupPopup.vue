@@ -1,8 +1,8 @@
 <script setup>
-// Hoja «Miembros del grupo» del icono de grupo de la barra (estilo MA).
-// El primario es el reproductor que la barra controla; lo demás son miembros
-// efímeros (viven en playCtx, no crean entidades). Si el primario es un grupo
-// creado en Ajustes, lo que se edita son sus miembros persistentes.
+// "Group members" sheet of the bar's group icon (MA-style). The primary is
+// the player the bar controls; the others are ephemeral members (they live in
+// playCtx, they don't create entities). If the primary is a group created in
+// Settings, what gets edited are its persistent members.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -12,7 +12,7 @@ import {
 const props = defineProps({ primary: { type: Object, default: null } })
 const { t } = useI18n()
 
-// si controlamos un grupo entidad, editamos su config (persistente)
+// if we control an entity group, we edit its config (persistent)
 const entity = computed(() =>
   players.value.find((p) => p.id === props.primary?.id && p.kind === 'group') || null)
 
@@ -33,15 +33,15 @@ async function toggle(m, on) {
   if (entity.value) {
     const ids = checkedIds.value.slice()
     if (on) ids.push(m.id); else ids.splice(ids.indexOf(m.id), 1)
-    if (!ids.length) return          // un grupo entidad necesita un miembro
+    if (!ids.length) return          // an entity group needs one member
     await updatePlayer(entity.value.id, { members: ids }).catch((e) =>
       window.dispatchEvent(new CustomEvent('vass:toast', { detail: String(e.message || e) })))
     return
   }
-  if (on && pid !== playCtx.playerId) setActivePlayer(pid)  // adopción del primario
+  if (on && pid !== playCtx.playerId) setActivePlayer(pid)  // adopting the primary
   const ids = new Set(checkedIds.value)
   if (on) ids.add(m.id); else ids.delete(m.id)
-  ids.delete(pid)                    // el primario nunca va en los efímeros
+  ids.delete(pid)                    // the primary never goes in the ephemerals
   setGroup([...ids])
 }
 </script>

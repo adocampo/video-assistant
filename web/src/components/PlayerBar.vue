@@ -1,10 +1,10 @@
 <script setup>
-// Barra de reproducción única estilo Music Assistant: fanart + título a la
-// izquierda (el fondo de la barra es el propio fanart difuminado), controles
-// centrales con play grande + stop y progreso debajo, y a la derecha volumen y
-// reproductor con popups anclados justo encima de sus iconos. Sirve tanto al
-// reproductor Web como a los externos (sensores HA): estos últimos admiten
-// pausa/reanudar y volumen si su config los declara (el Show, vía HA).
+// Single Music-Assistant-style playback bar: fanart + title on the left (the
+// bar's background is the fanart itself, blurred), central controls with big
+// play + stop and progress below, and volume and player on the right with
+// popups anchored right above their icons. It serves both the Web player and
+// external ones (HA sensors): the latter support pause/resume and volume if
+// their config declares them (the Show, via HA).
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -24,7 +24,7 @@ import BrandIcon from './BrandIcon.vue'
 const { t } = useI18n()
 const videoEl = ref(null)
 const expanded = ref(false)
-// popups: uno por contexto (barra colapsada / fullscreen web / fullscreen ext)
+// popups: one per context (collapsed bar / web fullscreen / external fullscreen)
 const volD = ref(false)
 const playD = ref(false)
 const groupD = ref(false)
@@ -36,15 +36,15 @@ const extGroupD = ref(false)
 onMounted(() => attachVideo(videoEl.value))
 onUnmounted(() => attachVideo(null))
 
-// --- ¿dónde suena esto? ---
+// --- where is this playing? ---
 const browserPlayer = computed(() =>
   players.value.find((p) => p.kind === 'browser') || { name: 'Web', kind: 'browser' })
 const extNow = computed(() => {
   const es = nowPlaying.value.filter((n) =>
     (n.playing || n.paused) && n.kind !== 'browser')
   if (!es.length) return null
-  // si controlamos un grupo (entidad o efímero), la barra muestra el estado
-  // combinado de los nuestros, no el primer miembro que aparezca
+  // if we control a group (entity or ephemeral), the bar shows the combined
+  // state of our members, not the first member that shows up
   const ids = groupInfo().ids
   const mine = es.filter((n) => ids.includes(n.id))
   const pick = mine.length ? mine : es
@@ -52,8 +52,8 @@ const extNow = computed(() => {
 })
 const isWeb = computed(() => webPlayer.active)
 const active = computed(() => isWeb.value || !!extNow.value)
-// reproductor que la barra controla: el seleccionado si algo le corresponde
-// (suyo o de su grupo), si no el que suena en otro sitio, si no el navegador
+// player the bar controls: the selected one if something belongs to it (itself
+// or its group), else the one playing elsewhere, else the browser
 const activePlayer = computed(() => {
   const sel = players.value.find((p) => p.id === playCtx.playerId) || null
   if (sel?.kind === 'group') return sel
@@ -64,7 +64,7 @@ const activePlayer = computed(() => {
   }
   return sel || browserPlayer.value
 })
-// cuántos aparatos obedece al mando: 1 suelto, N agrupados
+// how many devices obey the remote: 1 solo, N grouped
 const groupCount = computed(() => {
   const ap = activePlayer.value
   if (!ap) return 1
@@ -73,7 +73,7 @@ const groupCount = computed(() => {
   if (ap.id === playCtx.playerId) return 1 + (playCtx.group || []).length
   return 1
 })
-// entradas para la hoja de volumen: un slider por miembro controlado
+// entries for the volume sheet: one slider per controlled member
 const volMembers = computed(() => {
   const ap = activePlayer.value
   let ids
@@ -94,11 +94,11 @@ const shownSub = computed(() => isWeb.value ? '' : (extNow.value?.name || ''))
 const leftArt = computed(() => playCtx.art || playCtx.thumb)
 watch(active, (a) => { if (!a) expanded.value = false })
 
-// --- centrado del preview sobre la barra de progreso ---
-// La zona central de la barra no cae en el centro de la ventana (la meta
-// izquierda y los iconos derechos tienen anchos distintos), así que medimos
-// su centro real y le colocamos ahí el escenario. ResizeObserver: el ancho
-// cambia al llenar título/reproductor o al plegar el drawer.
+// --- centering the preview over the progress bar ---
+// The bar's central area doesn't land in the window's center (the meta on the
+// left and the icons on the right have different widths), so we measure its
+// real center and place the stage there. ResizeObserver: the width changes
+// as the title/player fill up or the drawer folds.
 const centerEl = ref(null)
 const stageLeft = ref(null)
 let centerRO = null
@@ -126,11 +126,11 @@ const stageStyle = computed(() =>
 function stopAll() {
   if (isWeb.value) {
     const p = players.value.find((x) => x.kind === 'browser')
-    if (p) stopOn(p.id)   // stopOn también llama stopWeb para el browser
+    if (p) stopOn(p.id)   // stopOn also calls stopWeb for the browser
     else stopWeb()
   } else if (extNow.value) stopOn(extNow.value.id)
-  // red de seguridad: si el mando por primario no llegó a algún miembro
-  // (p. ej. el Web seguía sonando), se para aquí
+  // safety net: if the command through the primary didn't reach some member
+  // (e.g. Web was still playing), stop it here
   if (playCtx.group?.length) {
     for (const id of [playCtx.playerId, ...playCtx.group]) {
       const n = nowPlaying.value.find((x) => x.id === id)
@@ -140,11 +140,11 @@ function stopAll() {
   if (webPlayer.active) stopWeb()
 }
 
-// botón grande: play/pausa en Web; pausa/reanudar en externos que la
-// soportan (el Show); stop donde el aparato no tiene pausa (genéricos).
-// Con grupo manda sobre el estado COMBINADO: pausa todo o reanuda todo —
-// si cada aparato mirara su propio estado, uno pausado y otro sonando
-// invertirían el sentido del botón con cada pulsación.
+// big button: play/pause on Web; pause/resume on externals that support it
+// (the Show); stop where the device has no pause (generic ones).
+// With a group it rules on the COMBINED state: pause everything or resume
+// everything — if each device looked at its own state, one paused and one
+// playing would flip the button's meaning on every press.
 function groupPlaying() {
   return !!extNow.value?.playing || (isWeb.value && webPlayer.playing)
 }
@@ -179,11 +179,11 @@ const bigTitle = computed(() => {
   return t('play.stop')
 })
 
-// --- ficha del «now playing» externo: póster + detalle Plex al ampliar ---
+// --- detail of the external 'now playing': poster + Plex detail when expanded ---
 const fullDetail = ref(null)
 let fullKey = ''
-// la ficha TMDB de un fichero suelto (playCtx.meta) se disfraza de detalle
-// Plex: la barra ampliada no necesita saber de dónde salió cada campo
+// the TMDB detail of a loose file (playCtx.meta) is disguised as a Plex
+// detail: the expanded bar doesn't need to know where each field came from
 function fichaFromFile(m) {
   if (!m) return null
   const ep = m.type === 'episode'
@@ -198,7 +198,7 @@ function fichaFromFile(m) {
     genre: m.genres || [],
     summary: m.overview,
     rating: m.rating,
-    thumb: m.poster, // URL absoluta del CDN: fichaPoster la pasa directa
+    thumb: m.poster, // absolute CDN URL: fichaPoster passes it straight through
     duration: 0,
     guids: m.tmdb_id ? [`tmdb://${m.tmdb_id}`] : [],
     library_id: null,
@@ -212,8 +212,8 @@ watch([expanded, active], async ([ex, ac]) => {
     fullDetail.value = fichaFromFile(playCtx.meta)
     return
   }
-  // darr VOD comparte la ruta de detalle Plex (/api/libraries/{lib}/item/{rk}):
-  // la ficha enriquecida con TMDB sale igual de forma
+  // darr VOD shares the Plex detail route (/api/libraries/{lib}/item/{rk}):
+  // the TMDB-enriched detail comes out the same shape
   if (tg?.kind !== 'plex' && tg?.kind !== 'darrvod') { fullDetail.value = null; fullKey = ''; return }
   const key = `${tg.lib_id}:${tg.rating_key}`
   if (fullKey === key) return
@@ -224,7 +224,7 @@ watch([expanded, active], async ([ex, ac]) => {
 const fichaPoster = computed(() => {
   const d = fullDetail.value
   if (!d) return ''
-  if ((d.thumb || '').startsWith('http')) return d.thumb // CDN de TMDB, sin proxy
+  if ((d.thumb || '').startsWith('http')) return d.thumb // TMDB CDN, no proxy
   return imgUrl(d.library_id ?? playCtx.target?.lib_id, d.thumb)
 })
 const fichaTitle = computed(() =>
@@ -245,9 +245,9 @@ const fichaMeta = computed(() => {
     fmtDuration(d.duration),
   ].filter(Boolean)
 })
-// enlaces desde los GUIDs de Plex (imdb://, tmdb://) con su puntuación:
-// los mismos chips con logo que en las fichas (TMDB manda la nota que ya
-// trae el ítem; IMDb y RT llegan de OMDb/RT vía el tmdb_id)
+// links from Plex GUIDs (imdb://, tmdb://) with their score: the same logo
+// chips as on the detail pages (TMDB leads with the rating the item already
+// brings; IMDb and RT come from OMDb/RT via the tmdb_id)
 const fichaRatings = ref({})
 watch(fullDetail, async (d) => {
   fichaRatings.value = {}
@@ -256,7 +256,7 @@ watch(fullDetail, async (d) => {
   const kind = d.kind === 'episode' || d.kind === 'show' ? 'tv' : 'movie'
   try {
     fichaRatings.value = await api.get(`/api/tmdb/ratings/${kind}/${g.slice(7)}`)
-  } catch { /* sin valoraciones externas */ }
+  } catch { /* no external ratings */ }
 })
 const fichaChips = computed(() => {
   const d = fullDetail.value
@@ -280,19 +280,19 @@ const fichaChips = computed(() => {
                score: r.rt.score, sub: r.rt.avg ? r.rt.avg + '/10' : '' })
   return out
 })
-// las miniaturas del reparto vienen o como ruta Plex (/library/threads/…,
-// que pasa por nuestro proxy con token) o ya como URL pública del CDN de
-// Plex metadata: esta última va directa al navegador
+// cast thumbnails come either as a Plex path (/library/threads/…, which
+// goes through our proxy with token) or already as a public URL from the
+// Plex metadata CDN: the latter goes straight to the browser
 const castThumb = (path) => {
   if (!path) return ''
   if (path.startsWith('http')) return path
   return imgUrl(fullDetail.value?.library_id ?? playCtx.target?.lib_id, path)
 }
-// duración: mejor la que sabe la sesión viva (servidor); playCtx solo de red
+// duration: better the one the live session knows (server); playCtx only as fallback
 const extDur = computed(() => extNow.value?.duration || playCtx.duration || 0)
-// posición en vivo: la del último sondeo + lo que ha pasado desde entonces
-// (solo si está sonando; en pausa se queda congelada). El sondeo de 5 s
-// sigue siendo la verdad: esto es pintura, no contabilidad
+// live position: the one from the last poll + what happened since then
+// (only while playing; on pause it stays frozen). The 5 s poll is still the
+// truth: this is painting, not accounting
 const nowTick = ref(Date.now())
 let tickT = null
 onMounted(() => { tickT = setInterval(() => { nowTick.value = Date.now() }, 1000) })
@@ -300,16 +300,17 @@ onUnmounted(() => clearInterval(tickT))
 const extPos = computed(() => {
   const n = extNow.value
   if (!n || n.position == null) return null
-  // en pausa o buffering el aparato no avanza: congelar aquí en vez de
-  // interpolar (si no, los re-bufferizos del seek adelantan la barra)
+  // on pause or buffering the device doesn't advance: freeze here instead of
+  // interpolating (otherwise the seek's re-buffers would run the bar ahead)
   if (n.paused || n.state === 'buffering') return n.position
   const extra = Math.max(0, (nowTick.value - (n._posTs || nowTick.value)) / 1000)
   const p = n.position + extra
   return extDur.value ? Math.min(p, extDur.value) : p
 })
-// --- seek externo (Show): el aparato no sabe saltar, el servidor para y
-// relanza con offset. La barra local se adelanta al destino (optimista) y el
-// servidor corrige de fondo; durante el arrastre el pulgar manda ===
+// --- external seek (Show): the device can't jump, the server stops and
+// relaunches with an offset. The local bar runs ahead to the target
+// (optimistic) and the server corrects in the background; while dragging the
+// thumb rules ===
 const toast = (msg) => window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 const extSeekPos = ref(0)
 const extDragging = ref(false)
@@ -322,14 +323,14 @@ async function extSeekTo(pos) {
   pos = Math.max(0, Math.round(pos))
   if (extDur.value) pos = Math.min(pos, extDur.value)
   extSeekPos.value = pos
-  if (isWeb.value) seekTo(pos)   // con grupo: la pestaña web viaja también
+  if (isWeb.value) seekTo(pos)   // with a group: the web tab travels too
   try {
     const r = await seekOn(n.id, pos)
     if (r?.downgraded) toast(t('play.seekDowngrade'))
     if (r?.errors?.length) toast(t('play.groupPartial', { errors: r.errors.join('; ') }))
   } catch (e) {
     toast(t('play.seekFailed', { error: e.message }))
-    refreshNow()   // el optimismo era mentira: volver a la verdad
+    refreshNow()   // the optimism was a lie: back to the truth
   }
 }
 function onExtSeekEnd(v) {
@@ -339,8 +340,8 @@ function onExtSeekEnd(v) {
 function extNudge(delta) {
   extSeekTo((extPos.value ?? 0) + delta)
 }
-// chips de audio/subs elegidos; si los subs se pidieron por id de pista
-// (número) no hay idioma que mostrar: solo la etiqueta
+// chips of the chosen audio/subs; if the subs were requested by track id
+// (a number) there's no language to show: just the label
 const trackChips = computed(() => {
   const out = []
   if (playCtx.audio) out.push(/^\d+$/.test(playCtx.audio)
@@ -366,22 +367,22 @@ const viaLabel = computed(() => ({
 }[webPlayer.via] || webPlayer.via))
 
 let nudgeT = null
-let nudgeTo = null   // destino del flechazo pendiente mientras coalescemos
+let nudgeTo = null   // target of the pending arrow nudge while we coalesce
 function onSeekEnd(v) {
   dragging.value = false
   seekTo(Array.isArray(v) ? v[0] : v)
 }
-// v-slider NO emite 'change' en Vuetify 3 (solo start/end/update) y con
-// binding de un solo sentido el pulgar rebota al soltar: v-model local + @end.
-// seekPos es local para que el pulgar no salte mientras el proxy reinicia la
-// sesión; mientras dura el arrastre sync no debe pisarlo
+// v-slider does NOT emit 'change' in Vuetify 3 (only start/end/update) and
+// with one-way binding the thumb bounces back on release: local v-model + @end.
+// seekPos is local so the thumb doesn't jump while the proxy restarts the
+// session; while dragging, sync must not stomp on it
 const seekPos = ref(0)
 const dragging = ref(false)
 watch(() => [webPlayer.active, webPlayer.currentTime], ([a, t2]) => {
   if (a && !dragging.value && nudgeTo === null) seekPos.value = t2
 })
 
-// --- volumen ---
+// --- volume ---
 const volPct = computed(() => {
   if (isWeb.value) return Math.round((webPlayer.muted ? 0 : webPlayer.volume) * 100)
   const v = extNow.value?.volume
@@ -392,13 +393,13 @@ const volIcon = computed(() => {
   return !v ? 'mdi-volume-off' : 'mdi-volume-high'
 })
 
-// --- pantalla completa: a pantalla en el viewport (in-app: los popups
-// anclados deben seguir viéndose) y, si el navegador lo permite, Fullscreen
-// API de verdad sobre <html>. iOS no deja fullscreen de documentos: queda el
-// modo in-app a 100vh, que es lo máximo que ofrece Safari ---
+// --- fullscreen: full viewport screen (in-app: the anchored popups must
+// stay visible) and, if the browser allows it, real Fullscreen API on <html>.
+// iOS doesn't allow document fullscreen: the in-app mode at 100vh stays,
+// which is the most Safari offers ---
 async function enterFs() {
   try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }) }
-  catch { /* iOS y compañía: seguimos in-app */ }
+  catch { /* iOS and company: we stay in-app */ }
 }
 function exitFs() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
@@ -408,8 +409,8 @@ function toggleFs() {
   if (expanded.value) enterFs()
   else exitFs()
 }
-// si el usuario sale del fullscreen a su manera (ESC, gesto del navegador),
-// recogemos el modo expandido para que no quede desincronizado
+// if the user leaves fullscreen their own way (ESC, browser gesture),
+// we put back the expanded mode so it doesn't get out of sync
 function onFsChange() {
   if (!document.fullscreenElement && expanded.value && isWeb.value) {
     expanded.value = false
@@ -417,13 +418,13 @@ function onFsChange() {
 }
 function onVideoClick() {
   if (!isWeb.value) return
-  if (expanded.value) togglePlay()   // en grande, clic en el vídeo = play/pausa
+  if (expanded.value) togglePlay()   // in big mode, clicking the video = play/pause
   else toggleFs()
 }
 
-// en pantalla completa los controles se ocultan solos tras unos segundos
-// (en dispositivos de tacto se quedan siempre visibles: no hay hover con el
-// que «despertarlos» sin acabar pausando el vídeo)
+// in fullscreen the controls hide themselves after a few seconds
+// (on touch devices they stay always visible: there is no hover with which
+// to 'wake them' without ending up pausing the video)
 const touchDev = window.matchMedia('(hover: none)').matches
 const idle = ref(false)
 let idleT = null
@@ -439,27 +440,27 @@ function onKey(e) {
   if (!active.value) return
   const tag = e.target.tagName
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return
-  // si el foco está en un slider, sus flechas nativas ya lo ajustan (y en el
-  // de progreso disparan @end → seek); no duplicar la acción
+  // if focus is on a slider, its native arrows already adjust it (and on the
+  // progress one they fire @end → seek); don't duplicate the action
   if (e.target.closest?.('.v-slider')) return
   if (e.key === ' ' && isWeb.value) { e.preventDefault(); togglePlay() }
   else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFs() }
   else if (e.key === 'Escape') expanded.value = false
-  // flechas: ±10 s de avance/retroceso y ±5% de volumen (solo reproductor Web)
+  // arrows: ±10 s forward/back and ±5% volume (Web player only)
   else if (isWeb.value && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
     if (!webPlayer.seekable) return
     e.preventDefault()
     const d = e.key === 'ArrowRight' ? 10 : -10
-    // base = objetivo del nudge pendiente (si lo hay): durante la coalescencia
-    // currentTime sigue tickeando y el watch de sync pisaría seekPos entre
-    // pulsaciones, de modo que 4 flechazos rápidos sumarían sobre el mismo punto
+    // base = target of the pending nudge (if any): during coalescing
+    // currentTime keeps ticking and the sync watch would stomp seekPos between
+    // presses, so 4 fast arrow presses would add up on the same point
     const base = nudgeTo ?? (seekPos.value || webPlayer.currentTime)
     const to = Math.min(Math.max(0, base + d), webPlayer.duration || 1e9)
     nudgeTo = to
-    seekPos.value = to   // mover el pulgar ya: el seek del proxy tarda en responder
-    // cada seek destruye y relanza la sesión de transcode: si el usuario
-    // mantiene la flecha (auto-repeat) o pulsa rápido, coalescer en un solo
-    // relanzamiento o la reproducción se peta entre destrucciones encadenadas
+    seekPos.value = to   // move the thumb right away: the proxy's seek takes a while to answer
+    // each seek destroys and relaunches the transcode session: if the user
+    // holds the arrow (auto-repeat) or presses fast, coalesce into a single
+    // relaunch or playback breaks between chained destructions
     clearTimeout(nudgeT)
     nudgeT = setTimeout(() => { nudgeTo = null; seekTo(seekPos.value) }, 450)
     poke()
@@ -486,12 +487,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- Teleport fuera de v-main: el fullscreen in-app y los popups siempre
-       relativos al viewport, sin contextos de apilamiento del shell -->
+  <!-- Teleport outside v-main: the in-app fullscreen and the popups are always
+       relative to the viewport, without the shell's stacking contexts -->
   <Teleport to="body">
-    <!-- escenario del vídeo web: preview grande flotando sobre la barra que,
-         al ampliar, ocupa la pantalla entera (los controles de la barra
-         ampliada se superponen con pointer-events selectivos) -->
+    <!-- web video stage: big preview floating over the bar that, when
+         expanded, takes the whole screen (the expanded bar's controls overlay
+         it with selective pointer-events) -->
     <div v-show="isWeb" class="wp-stage" :class="{ 'stage-fs': expanded && isWeb }"
          :style="stageStyle" @click="onVideoClick">
       <video ref="videoEl" class="wp-video" playsinline />
@@ -499,7 +500,7 @@ onUnmounted(() => {
 
     <div class="wp-bar" :class="{ 'wp-expanded': expanded && isWeb }"
          @mousemove="expanded && isWeb && poke()">
-      <!-- el fondo del minireproductor es el fanart difuminado con gradiente -->
+      <!-- the mini-player's background is the blurred fanart with a gradient -->
       <template v-if="leftArt && !(expanded && isWeb)">
         <div class="wp-bg" :style="{ backgroundImage: `url(${leftArt})` }" />
         <div class="wp-bg-grad" />
@@ -529,8 +530,8 @@ onUnmounted(() => {
 
         <div ref="centerEl" class="wp-center">
           <div class="wp-btns">
-            <!-- pista/capítulo anterior y siguiente: de momento sin contexto
-                 de cola (luego con navegación de episodios) -->
+            <!-- previous/next track/chapter: for now without a queue context
+                 (later with episode navigation) -->
             <button class="wp-ctl" disabled :title="t('play.soon')">
               <v-icon size="22">mdi-skip-previous</v-icon>
             </button>
@@ -545,13 +546,13 @@ onUnmounted(() => {
               <v-icon size="22">mdi-skip-next</v-icon>
             </button>
           </div>
-          <!-- la fila de progreso se renderiza SIEMPRE (con marcador vacío) y
-               tiene altura fija: así los botones no bailan entre estados -->
+          <!-- the progress row is ALWAYS rendered (with an empty marker) and
+               has a fixed height: that way the buttons don't dance between states -->
           <div class="wp-progress">
             <template v-if="isWeb && webPlayer.seekable">
               <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
-              <!-- @end (no update): en proxy cada seek reinicia la sesión
-                   de transcode, lanzarlo durante el arrastre sería una locura -->
+              <!-- @end (not update): on proxy each seek restarts the transcode
+                   session, firing it during the drag would be madness -->
               <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
                         v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
               <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
@@ -570,7 +571,7 @@ onUnmounted(() => {
               <button class="wp-nudge" :title="t('play.seekBack')" @click="extNudge(-30)">
                 <v-icon size="17">mdi-rewind</v-icon>
               </button>
-              <!-- como en Web: solo al soltar; cada seek relanza el aparato -->
+              <!-- like on Web: only on release; each seek relaunches the device -->
               <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="extDur" :step="1"
                         v-model="extSeekPos" @start="extDragging = true" @end="onExtSeekEnd" />
               <button class="wp-nudge" :title="t('play.seekFwd')" @click="extNudge(30)">
@@ -603,7 +604,7 @@ onUnmounted(() => {
             </template>
             <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
           </v-menu>
-          <!-- agrupación: como en MA, icono con contador entre volumen y reproductor -->
+          <!-- grouping: like on MA, an icon with a counter between volume and player -->
           <v-menu v-model="groupD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -634,7 +635,7 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <!-- overlay de pantalla completa (Web) -->
+      <!-- fullscreen overlay (Web) -->
       <template v-if="expanded && isWeb">
         <div class="wp-fs-exit" :class="{ 'fs-hidden': idle }">
           <v-btn icon variant="text" :title="t('play.collapse')" @click="toggleFs">
@@ -668,8 +669,8 @@ onUnmounted(() => {
               </template>
               <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
             </v-menu>
-            <!-- con grupo el chip abre el volumen (dispositivos + grupo);
-                 sin grupo, el selector para mover el vídeo a otra pantalla -->
+            <!-- with a group the chip opens volume (devices + group);
+                 without a group, the selector to move the video to another screen -->
             <v-menu v-model="fsPlayD" location="top" offset="16" scrim
                     content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
@@ -686,7 +687,7 @@ onUnmounted(() => {
       </template>
     </div>
 
-    <!-- pantalla completa para reproductores externos: «now playing» -->
+    <!-- fullscreen for external players: 'now playing' -->
     <div v-if="expanded && !isWeb && active" class="wp-full">
       <div v-if="leftArt" class="wp-full-bg" :style="{ backgroundImage: `url(${leftArt})` }" />
       <div class="wp-fs-exit">
@@ -695,7 +696,7 @@ onUnmounted(() => {
         </v-btn>
       </div>
       <div class="wp-full-body">
-        <!-- Plex: ficha completa (póster grande + sinopsis) al estilo MA -->
+        <!-- Plex: full detail (big poster + synopsis) MA-style -->
         <div v-if="fullDetail" class="wp-ficha">
           <img v-if="fichaPoster" class="wp-ficha-poster" :src="fichaPoster" :alt="fichaTitle">
           <div class="wp-ficha-info">
@@ -729,7 +730,7 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <!-- ficheros/TV: sin ficha, póster centrado algo mayor -->
+        <!-- files/TV: no detail, slightly bigger centered poster -->
         <template v-else>
           <img v-if="playCtx.thumb" class="wp-full-art" :src="playCtx.thumb" :alt="shownTitle">
           <div class="wp-full-title text-truncate">{{ shownTitle }}</div>
@@ -776,8 +777,8 @@ onUnmounted(() => {
             </template>
             <GroupPopup :primary="activePlayer" @close="extGroupD = false" />
           </v-menu>
-          <!-- con grupo el chip abre el volumen (dispositivos + grupo);
-               sin grupo, el selector para mover el vídeo a otra pantalla -->
+          <!-- with a group the chip opens volume (devices + group);
+               without a group, the selector to move the video to another screen -->
           <v-menu v-model="extPlayD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -796,7 +797,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Colapsada: barra de 72px estilo MA (fanart+meta | controles+progreso | vol+player) */
+/* Collapsed: 72px MA-style bar (fanart+meta | controls+progress | vol+player) */
 .wp-bar {
   position: fixed;
   left: 0;
@@ -809,13 +810,13 @@ onUnmounted(() => {
   height: 80px;
   background: #141414;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  /* por encima del drawer de Vuetify (1520): la barra cruza todo el ancho;
-     por debajo de los popups (2000+) para que los menús anclados se vean */
+  /* above Vuetify's drawer (1520): the bar crosses the full width;
+     below the popups (2000+) so the anchored menus are visible */
   z-index: 1600;
   overflow: hidden;
 }
-/* Ampliada (Web): la barra se vuelve un overlay transparente de controles;
-   el vídeo lo pinta el escenario a pantalla completa debajo */
+/* Expanded (Web): the bar becomes a transparent overlay of controls;
+   the video is painted by the fullscreen stage underneath */
 .wp-expanded {
   height: 100vh;
   padding: 0;
@@ -823,11 +824,11 @@ onUnmounted(() => {
   border-top: none;
   z-index: 1700;
   display: block;
-  pointer-events: none;   /* dejar pasar los clics al vídeo… */
+  pointer-events: none;   /* let clicks through to the video… */
 }
 .wp-expanded .wp-fs-exit,
-.wp-expanded .wp-fs-ctrls { pointer-events: auto; }   /* …salvo los controles */
-/* preview grande del vídeo web flotando sobre la barra, centrado */
+.wp-expanded .wp-fs-ctrls { pointer-events: auto; }   /* …except the controls */
+/* big preview of the web video floating over the bar, centered */
 .wp-stage {
   position: fixed;
   left: 50%;
@@ -860,7 +861,7 @@ onUnmounted(() => {
   background: #000;
   object-fit: contain;
 }
-/* fanart difuminado como fondo del minireproductor, fundido a negro a la der. */
+/* blurred fanart as the mini-player's background, fading to black on the right */
 .wp-bg {
   position: absolute;
   inset: -12px;
@@ -909,8 +910,8 @@ onUnmounted(() => {
 .wp-player { color: #8fd19e; border-color: rgba(143, 209, 158, 0.35); }
 .wp-err { color: #e57373; }
 
-/* centro: botones arriba, progreso debajo (como MA). Centrado a PANTALLA
-   (no al hueco restante), igual que los controles de pantalla completa */
+/* center: buttons on top, progress below (like MA). Centered on the SCREEN
+   (not on the remaining space), same as the fullscreen controls */
 .wp-center {
   position: absolute;
   left: 50%;
@@ -926,8 +927,8 @@ onUnmounted(() => {
 .wp-progress { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 640px; height: 30px; }
 .wp-progress:has(.wp-live-chip) { justify-content: center; }
 .wp-seek { flex: 1; }
-/* el slider de Vuetify trae min-height 32 + relleno extra: compactarlo para
-   que botones+progreso quepan en los 80px de barra sin recortarse */
+/* Vuetify's slider brings min-height 32 + extra padding: compact it so
+   buttons+progress fit in the 80px bar without being clipped */
 .wp-progress :deep(.v-input--slider),
 .wp-fs-row :deep(.v-input--slider) { height: 26px; min-height: 26px; }
 .wp-progress :deep(.v-input__control),
@@ -942,7 +943,7 @@ onUnmounted(() => {
   letter-spacing: 1px;
 }
 
-/* play grande redondo claro con icono oscuro (imagen MA) */
+/* big round light play button with a dark icon (MA image) */
 .wp-big {
   width: 44px;
   height: 44px;
@@ -958,7 +959,7 @@ onUnmounted(() => {
 }
 .wp-big:hover:not(:disabled) { background: #fff; }
 .wp-big:disabled { opacity: 0.35; cursor: default; }
-/* stop: redondo pero de contorno, más pequeño que el play */
+/* stop: round but outlined, smaller than the play */
 .wp-stop {
   width: 34px;
   height: 34px;
@@ -983,7 +984,7 @@ onUnmounted(() => {
   padding: 6px;
   border-radius: 50%;
 }
-/* ±30 s junto a la barra de seek externa: más discreto que los skips */
+/* ±30 s next to the external seek bar: more discreet than the skips */
 .wp-nudge {
   background: none;
   border: none;
@@ -998,8 +999,8 @@ onUnmounted(() => {
 .wp-ctl:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 .wp-ctl:disabled { color: #5a5a5a; cursor: default; }
 
-/* derecha: icono + mini-etiqueta debajo (70% / nombre de sala). margin-auto porque
-   el centro ahora está en absolute y ya no empuja desde el flujo flex */
+/* right: icon + mini-label below (70% / room name). margin-left auto because
+   the center is now absolute and no longer pushes from the flex flow */
 .wp-right { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .wp-side {
   background: none;
@@ -1025,7 +1026,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* --- overlay de pantalla completa --- */
+/* --- fullscreen overlay --- */
 .wp-fs-exit { position: absolute; top: 10px; left: 10px; z-index: 2; }
 .wp-fs-ctrls {
   position: absolute;
@@ -1057,7 +1058,7 @@ onUnmounted(() => {
 }
 .wp-devchip:hover { background: rgba(255, 255, 255, 0.2); }
 
-/* --- now playing externo a pantalla completa --- */
+/* --- external now playing, fullscreen --- */
 .wp-full {
   position: fixed;
   inset: 0;
@@ -1095,7 +1096,7 @@ onUnmounted(() => {
 .wp-full-title { font-size: 24px; font-weight: 600; max-width: 80vw; }
 .wp-full-sub { font-size: 15px; color: #b8b8b8; max-width: 80vw; }
 
-/* ficha «now playing» externo: póster alto + info a la izquierda (MA-style) */
+/* external 'now playing' detail: tall poster + info on the left (MA-style) */
 .wp-ficha {
   display: flex;
   align-items: center;
@@ -1198,8 +1199,8 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   overflow: hidden;
 }
 
-/* ── móvil: minireproductor compacto — sin fanart ni etiquetas laterales,
-   la barra de progreso manda y los controles se reducen a iconos ── */
+/* ── mobile: compact mini-player — no fanart nor side labels, the progress
+   bar rules and the controls shrink to icons ── */
 @media (max-width: 959px) {
   .wp-bar { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
   .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
@@ -1208,7 +1209,7 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   .wp-meta { max-width: 40vw; gap: 8px; }
   .wp-side-label { display: none; }
   .wp-side { width: 40px; }
-  .wp-ctl { display: none; }          /* sin cola: los skips sobran */
+  .wp-ctl { display: none; }          /* no queue: the skips are surplus */
   .wp-center { flex: 1; min-width: 0; }
   .wp-progress { max-width: none; }
   .wp-time { min-width: 34px; font-size: 10.5px; }

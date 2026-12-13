@@ -1,11 +1,11 @@
 <script setup>
-// Ficha de un item de plugin: contenedor fino sobre DetailShell — la misma
-// plantilla que las fichas de Plex/Dispatcharr/ficheros, sin clon de estilos.
-// El detail() del proveedor ya trae la forma estándar (title/year/synopsis/
-// cast 'A | B'/audio[]/subtitles[]/episodes[]…): aquí se normaliza y poco más.
-// Con IMDb en la ficha, TMDB (endpoint enrich) remata lo suyo: valoraciones,
-// reparto con fotos y relacionadas. Favorito y visto se guardan aquí mismo,
-// en las tablas del core, con clave plugin:{provider}:{ref}.
+// Plugin item detail: a thin container over DetailShell — the same template
+// as the Plex/Dispatcharr/file detail pages, without a style clone. The
+// provider's detail() already brings the standard shape (title/year/synopsis/
+// cast 'A | B'/audio[]/subtitles[]/episodes[]…): here it is normalized and
+// little more. With IMDb on the detail, TMDB (enrich endpoint) finishes the
+// job: ratings, cast with photos and related titles. Favorite and watched
+// are stored right here, in the core tables, keyed plugin:{provider}:{ref}.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -20,9 +20,9 @@ import RecGrid from './RecGrid.vue'
 
 const props = defineProps({
   open: Boolean,
-  page: Boolean,                            // modo página (ruta plugin-ficha)
-  item: { type: Object, default: null },    // el item de browse/search
-  refStr: { type: String, default: '' },    // ref a abrir sin item
+  page: Boolean,                            // page mode (plugin-ficha route)
+  item: { type: Object, default: null },    // the browse/search item
+  refStr: { type: String, default: '' },    // ref to open without an item
   provider: { type: String, default: '' },
   pluginId: { type: String, default: '' },
 })
@@ -30,28 +30,28 @@ const emit = defineEmits(['update:open'])
 const { t, locale } = useI18n()
 const router = useRouter()
 
-const full = ref(null)        // el detail() del proveedor (si lo hay)
-const enrich = ref(null)      // lo que TMDB añade por IMDb (valoraciones, fotos…)
+const full = ref(null)        // the provider's detail() (if any)
+const enrich = ref(null)      // what TMDB adds via IMDb (ratings, photos…)
 const favorites = ref([])
 const loading = ref(false)
-const audio = ref('')         // índice de la pista de audio («», «0», «1»…
-const subs = ref('')          // índice del subtítulo ('' = ninguno)
+const audio = ref('')         // audio track index ("", "0", "1"…
+const subs = ref('')          // subtitle index ('' = none)
 const busy = ref(false)
-const epBusy = ref('')        // ref del episodio que está mandando a jugar
-const epShown = ref(60)       // paginación de la lista de episodios
+const epBusy = ref('')        // ref of the episode being sent to play
+const epShown = ref(60)       // episode list pagination
 
-const LANGS = { es: 'Español', ca: 'Català', gl: 'Galego', eu: 'Euskera',
-                en: 'Inglés', fr: 'Français', qaa: 'V.O.', qav: 'V.O.' }
+const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
+                en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
 const langName = (l) => LANGS[(l || '').toLowerCase()] || (l || '').toUpperCase()
 
 const d = computed(() => ({ ...(props.item || {}), ...(full.value || {}) }))
 const refStr = computed(() => props.refStr || props.item?.ref || '')
 const cast = computed(() => {
-  // con match TMDB, el reparto de TMDB: trae fotos para el CastRow
+  // with a TMDB match, TMDB's cast: it brings photos for the CastRow
   if (enrich.value?.cast?.length) return enrich.value.cast.slice(0, 12)
   const c = d.value.cast
-  // los plugins suelen traer el reparto como lista… o como un string suelto
-  // (RTVE lo separa por « | », otros por comas: vale cualquiera)
+  // plugins usually bring the cast as a list… or as a loose string
+  // (RTVE separates it by " | ", others by commas: any of them works)
   const list = Array.isArray(c) ? c : (typeof c === 'string' ? c.split(/[|,]/) : [])
   return list.map((x) => (typeof x === 'string' ? { name: x.trim() }
                                                : { name: (x?.name || '').trim() }))
@@ -91,7 +91,7 @@ const episodes = computed(() => (full.value?.episodes || []).map((e) => ({
   raw: e,
 })))
 
-// --- lo que TMDB remata por IMDb: valoraciones, reparto con fotos, recs ---
+// --- what TMDB finishes via IMDb: ratings, cast with photos, recs ---
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
 watch(imdbId, async (id) => {
   enrich.value = null
@@ -121,7 +121,7 @@ const ratingChips = computed(() => {
 })
 const recs = computed(() => enrich.value?.recommendations || [])
 
-// --- favorito y visto locales (KV del core por provider+ref) ---
+// --- local favorite and watched (core KV by provider+ref) ---
 const itemKey = computed(() => (props.provider && refStr.value)
   ? `plugin:${props.provider}:${refStr.value}` : '')
 const isFav = computed(() => favorites.value.some((x) => x.item_key === itemKey.value))
@@ -151,8 +151,8 @@ async function toggleSeen() {
                         duration: Math.round((d.value.duration_ms || 0) / 1000) })
 }
 
-// immediate: en modo página open ya es true al montar — sin esto la ficha de
-// ruta (plugin-ficha) nunca dispara la carga
+// immediate: in page mode open is already true on mount — without this the
+// route detail (plugin-ficha) never triggers the load
 watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   if (!on || !refStr.value) return
   full.value = null
@@ -164,24 +164,24 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   try {
     full.value = await api.get(`/api/plugins/${props.pluginId}/detail`,
       { provider: props.provider, ref: refStr.value })
-    // el selector nace con algo elegido, como en Plex: la pista marcada
-    // default en el detail() del proveedor (si no la hay, la primera)
+    // the selector is born with something chosen, like on Plex: the track
+    // marked default in the provider's detail() (if none, the first)
     const a = full.value.audio || []
     const adef = a.findIndex((x) => x.default)
     audio.value = adef >= 0 ? String(adef) : (a.length ? '0' : '')
     const s = full.value.subtitles || []
     const sdef = s.findIndex((x) => x.default)
     subs.value = sdef >= 0 ? String(sdef) : ''
-  } catch { /* ficha con lo que traía el item: sin pistas ni episodios */ }
+  } catch { /* detail with what the item brought: no tracks or episodes */ }
   finally { loading.value = false }
 }, { immediate: true })
 
 async function play(player) {
   busy.value = true
   try {
-    // «Sin subtítulos» elegido sobre una lista que sí tenía: apagado
-    // explícito (el relay quita DEFAULT=YES de los grupos, que algunos
-    // masters traen encendidos y el reproductor activa solo)
+    // "No subtitles" chosen over a list that did have some: explicit
+    // off (the relay removes DEFAULT=YES from the groups, which some
+    // masters ship turned on and the player would enable by itself)
     const sub = subs.value
       || ((full.value?.subtitles || []).length ? 'none' : '')
     await playPluginItem(props.provider, { ...d.value },
@@ -274,7 +274,7 @@ async function playEpisode(row) {
     </template>
   </DetailShell>
 
-  <!-- modo página sin nada que enseñar (detail falló y no había item) -->
+  <!-- page mode with nothing to show (detail failed and there was no item) -->
   <div v-else-if="page" class="pa-10">
     <v-progress-linear v-if="loading" indeterminate color="primary" />
     <div v-else class="text-body-2 text-medium-emphasis text-center">
@@ -287,7 +287,7 @@ async function playEpisode(row) {
 .play-select { max-width: 170px; }
 .play-select :deep(.v-field) { min-height: 40px; }
 
-/* valoraciones del héroe y relacionadas: mismo trato que en la ficha Plex */
+/* hero ratings and related titles: same treatment as on the Plex detail */
 .hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
 .rating-chip { display: inline-flex; align-items: center; gap: 6px;
   background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);

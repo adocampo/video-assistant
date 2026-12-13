@@ -46,7 +46,7 @@ function goEdit() {
 </template>
 
 <style scoped>
-/* Menú de usuario estilo MA, versión compacta */
+/* MA-style user menu, compact version */
 .vass-user-menu {
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.15);

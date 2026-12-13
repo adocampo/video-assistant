@@ -4,9 +4,9 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import ChannelPlayButton from './ChannelPlayButton.vue'
 
-// Ficha de un canal de TV: logo, lo que se está emitiendo (con progreso
-// hasta el final) y la programación que viene, todo del EPG de Dispatcharr.
-// La reproducción elige pantalla aquí, como en la ficha de ficheros.
+// TV channel detail: logo, what is on air right now (with progress to the
+// end) and the upcoming schedule, all from Dispatcharr's EPG. Playback picks
+// the screen here, like on the file detail page.
 const props = defineProps({
   open: Boolean,
   srcId: [String, Number],

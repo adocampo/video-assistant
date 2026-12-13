@@ -9,10 +9,10 @@ import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, shared
 import { srcProviders } from '../lib/providers'
 import ProviderBadge from './ProviderBadge.vue'
 
-// Ficha de un fichero suelto (local/NFS/CIFS): TMDB por nombre + botón de
-// reproducción con elección de reproductor. Con la clave de TMDB sin configurar
-// o sin coincidencia, la ficha se apaña con el nombre del fichero: el diálogo
-// existe para poder elegir pantalla, no solo para lucir póster.
+// Detail for a loose file (local/NFS/CIFS): TMDB by name + play button with
+// player choice. With the TMDB key unconfigured or no match, the detail makes
+// do with the file name: the dialog exists so a screen can be chosen, not
+// just to show a poster.
 const props = defineProps({
   open: Boolean,
   file: Object, // { srcId, path, name, size }
@@ -22,8 +22,8 @@ const emit = defineEmits(['update:open'])
 const { t, locale } = useI18n()
 const loading = ref(false)
 const meta = ref(null) // { match, parsed, configured }
-const subs = ref([])   // pistas de subtítulo del fichero
-const auds = ref([])   // pistas de audio
+const subs = ref([])   // subtitle tracks of the file
+const auds = ref([])   // audio tracks
 const subLang = ref('')
 const audioLang = ref('')
 const playing = ref(false)
@@ -41,8 +41,8 @@ const audioItems = computed(() => [
   })),
 ])
 
-// solo texto se puede quemar (el filtro subtitles no compone PGS): las de
-// imagen salen listadas pero apagadas, para que se sepa que están ahí
+// only text can be burned in (the subtitles filter doesn't compose PGS): the
+// image ones are listed but off, so it is known they are there
 const TEXT_CODECS = ['subrip', 'ass', 'ssa', 'srt', 'webvtt', 'mov_text']
 const subItems = computed(() => [
   { title: t('play.subOff'), value: '' },
@@ -56,7 +56,7 @@ const subItems = computed(() => [
 
 const match = computed(() => meta.value?.match || null)
 const parsed = computed(() => meta.value?.parsed || null)
-// chapa de origen: el tipo de fuente del fichero (local | nfs | cifs)
+// origin badge: the file's source type (local | nfs | cifs)
 const prov = computed(() => srcProviders().value[props.file?.srcId] || 'other')
 
 const fileName = computed(() =>
@@ -95,7 +95,7 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   playMsg.value = ''
   subPrep.value = -1
   brokenPoster.value = false
-  loadWatch()      // el reanudar pregunta por el punto fresco, no el de cuando cargó la página
+  loadWatch()      // resume asks for the fresh point, not the one from when the page loaded
   try {
     const [m, s] = await Promise.all([
       api.get(`/api/meta/lookup?src=${f.srcId}&lang=${locale.value}`
@@ -110,7 +110,7 @@ watch(() => [props.open, props.file], async ([on, f]) => {
   finally { loading.value = false }
 }, { immediate: true })
 
-// con grupo en la barra, el botón principal reproduce directo al primario (+N)
+// with a group on the bar, the main button plays straight to the primary (+N)
 const groupTarget = computed(() => {
   const { primary } = groupInfo()
   if (!primary) return null
@@ -122,10 +122,10 @@ const groupTarget = computed(() => {
   return extra ? { primary, label: `${primary.name} +${extra}` } : null
 })
 
-// Deja los subs en caché antes de reproducir: la extracción es una lectura
-// completa del fichero (minuto largo por red), así que mostramos progreso y
-// esperamos. true = listos; false = cancelado o falló (se reproduce sin ellos)
-const subPrep = ref(-1)   // -1 en reposo; 0..100 extrayendo subtítulos
+// Leaves the subs cached before playing: extraction is a full read of the
+// file (a long minute over the network), so we show progress and wait.
+// true = ready; false = cancelled or failed (it plays without them)
+const subPrep = ref(-1)   // -1 idle; 0..100 extracting subtitles
 let cancelPrep = false
 async function prepareSubs() {
   const tid = `subs:file:${props.file.srcId}:${props.file.path}`
@@ -136,7 +136,7 @@ async function prepareSubs() {
     if (pr.ready) return true
     subPrep.value = 0
     cancelPrep = false
-    // la barra global enseña el progreso aunque se cierre la ficha
+    // the global bar shows the progress even if the detail is closed
     const title = meta.value?.title || props.file.name
     startTask(tid, t('play.subsPreparingOf', { title, pct: 0 }))
     try {
@@ -146,7 +146,7 @@ async function prepareSubs() {
         let s
         try {
           s = await api.get(`/api/subs/status/${pr.job}`)
-        } catch { return true }   // si VASS reinició, adelante sin esperar más
+        } catch { return true }   // if VASS restarted, move on without waiting more
         subPrep.value = s.pct || 0
         updateTask(tid, { label: t('play.subsPreparingOf', { title, pct: s.pct || 0 }) })
         if (s.state === 'ready') return true
@@ -156,8 +156,8 @@ async function prepareSubs() {
   })
 }
 
-// progreso mostrado: el de esta ficha o el de la tarea global viva (si la
-// preparación la lanzó una ficha anterior, el usuario vuelve y la ve igual)
+// progress shown: this detail's one or the live global task's (if the
+// preparation was launched by a previous detail, the user comes back and sees it too)
 const subTid = computed(() => props.file
   ? `subs:file:${props.file.srcId}:${props.file.path}` : '')
 const prepPct = computed(() => {
@@ -170,7 +170,7 @@ function cancelSubPrep() {
   cancelTask(subTid.value)
 }
 
-// visionado: los ficheros sueltos también guardan su punto y su "visto"
+// watching: loose files also store their point and their "watched"
 const watchKey = computed(() => props.file
   ? fileKey(props.file.srcId, props.file.path) : '')
 const watchKind = computed(() => (showTitle.value ? 'episode' : 'movie'))
@@ -195,8 +195,8 @@ async function playOnPlayer(p, start = null) {
   playing.value = true
   playMsg.value = ''
   try {
-    // pista pedida y aún sin extraer: mejor esperar con progreso que
-    // reproducir en seco (la extracción es una lectura completa del fichero)
+    // requested track still not extracted: better to wait with progress than
+    // play dry (extraction is a full read of the file)
     let subsWarn = false
     const tr = subs.value.find((s) => s.id === subLang.value)
     if (subLang.value && tr && !tr.cached) {
@@ -213,7 +213,7 @@ async function playOnPlayer(p, start = null) {
         : (props.file?.path || ''),
       thumb: m?.poster || '',
       art: m?.backdrop || '',
-      ficha: m || null, // la barra ampliada pinta la ficha con esto
+      ficha: m || null, // the expanded bar paints the detail with this
       watchKind: watchKind.value,
     }
     const r = await playOn(p.id,
@@ -319,7 +319,7 @@ refreshPlayers()
                   </v-list>
                 </v-menu>
               </div>
-              <!-- sin grupo: elegir pantalla al reproducir (como MA) -->
+              <!-- no group: pick the screen on play (MA-style) -->
               <v-menu v-else :offset="8" location="bottom start">
                 <template #activator="{ props: mprops }">
                   <v-btn v-bind="mprops" color="primary" variant="flat"
@@ -418,7 +418,7 @@ refreshPlayers()
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .play-select { max-width: 190px; }
 .play-select :deep(.v-field) { min-height: 40px; }
-/* botón partido estilo MA: play + chevron pegados, un solo bloque */
+/* MA-style split button: play + chevron stuck together, one single block */
 .split-btn { display: inline-flex; align-items: center; height: 40px; }
 .split-btn .v-btn { border-radius: 0; min-width: 0; }
 .split-btn .split-main { border-radius: 8px 0 0 8px; }
