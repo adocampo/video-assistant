@@ -1,9 +1,9 @@
-"""F2: resolver ítems a URL jugable y lanzar reproductores vía Home Assistant.
+"""F2: resolve items to a playable URL and launch players via Home Assistant.
 
-Flujo: la SPA pide play(player, target) → resolvemos si el reproductor puede
-direct-play (URL cruda de Plex/fichero/Dispatcharr) o si toca proxy
-(/transcode o relay propio) → call_service al action ESPHome del reproductor
-con {url, title} → queda una PlaybackSession.
+Flow: the SPA requests play(player, target) → we resolve whether the player
+can direct-play (raw Plex/file/Dispatcharr URL) or whether a proxy is needed
+(/transcode or our own relay) → call_service to the player's ESPHome action
+with {url, title} → a PlaybackSession is left behind.
 """
 import asyncio
 import glob
@@ -25,21 +25,21 @@ from .db import Library, PlaybackSession, Player, Source, utcnow
 
 log = logging.getLogger("vass.playback")
 
-# códecs que el navegador digiere nativamente (Chrome/Chromium de escritorio)
+# codecs the browser digests natively (desktop Chrome/Chromium)
 BROWSER_SAFE_VIDEO = {"h264", "vp8", "vp9", "av1"}
 BROWSER_SAFE_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac", "alac",
                       "ac3", "eac3"}
-# …pero dentro de un MKV crudo el demuxer de Chrome ignora AC-3/E-AC3 (los
-# digiere en MP4/TS): una copia VOD con esas pistas en su MKV sale muda por
-# muy "seguro" que parezca el códec. Para el directo de VOD manda esta lista.
+# …but inside a raw MKV Chrome's demuxer ignores AC-3/E-AC3 (it digests them
+# in MP4/TS): a VOD copy with those tracks in its MKV comes out mute no
+# matter how "safe" the codec looks. For VOD direct play this list rules.
 MKV_BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 
 
 def probe_av(path) -> dict:
-    """Códecs + contenedor + duración del fichero con ffprobe:
+    """File's codecs + container + duration with ffprobe:
     {video: str|None, audio: [str], width: int, duration: float,
-     container: str, pix_fmt: str}. Si ffprobe falla devolvemos {} y asumimos
-     directo (mejor que bloquear)."""
+     container: str, pix_fmt: str}. If ffprobe fails we return {} and
+     assume direct (better than blocking)."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
@@ -67,8 +67,9 @@ def probe_av(path) -> dict:
 
 
 def vass_base(request=None) -> str:
-    """Base URL con la que los reproductores nos ven (ojo: no la del navegador
-    si VASS está tras otro host). VASS_PUBLIC_URL la fija; si no, la del request."""
+    """Base URL the players see us with (careful: not the browser's if VASS
+    is behind another host). VASS_PUBLIC_URL sets it; otherwise the
+    request's."""
     if config.PUBLIC_URL:
         return config.PUBLIC_URL
     if request is not None:
@@ -77,17 +78,17 @@ def vass_base(request=None) -> str:
 
 
 def stream_base(player, request) -> str:
-    """Base para las URLs de stream. El navegador SIEMPRE usa el origen con el
-    que cargó la página: si le damos otra (PUBLIC_URL con otro host) el fetch
-    del stream es cross-origin y el navegador lo bloquea (mpegts.js muere con
-    «Failed to fetch»). Los reproductores externos no tienen origen: para
-    ellos sí hace falta PUBLIC_URL."""
+    """Base for the stream URLs. The browser ALWAYS uses the origin it
+    loaded the page with: if we give it another (PUBLIC_URL with another
+    host) the stream fetch is cross-origin and the browser blocks it
+    (mpegts.js dies with «Failed to fetch»). External players have no
+    origin: for them PUBLIC_URL is indeed needed."""
     if player.kind == "browser" and request is not None:
         return str(request.base_url).rstrip("/")
     return vass_base(request)
 
 
-# --- resolución de targets ---
+# --- target resolution ---
 
 async def _resolve_plex(db: Session, request, target: dict,
                         player: Player, audio: str, subs: str,
@@ -95,43 +96,43 @@ async def _resolve_plex(db: Session, request, target: dict,
                         force_proxy: bool = False) -> dict:
     lib = db.get(Library, int(target["lib_id"]))
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     from .routers.plex import client_id
     d = await plex.get_item(base, tok, client_id(), str(target["rating_key"]))
     if d.get("kind") == "show":
-        # «pon la serie X» por voz: la serie no tiene media propia — resolver
-        # al próximo episodio sin ver (orden cronológico de allLeaves), y si
-        # ya lo viste todo, al primero
+        # «play series X» by voice: the series has no media of its own —
+        # resolve to the next unwatched episode (allLeaves' chronological
+        # order), and if you've watched it all, the first one
         leaves = await plex.get_all_leaves(base, tok, client_id(),
                                            str(target["rating_key"]))
         if not leaves:
-            raise HTTPException(404, "la serie no tiene episodios en Plex")
+            raise HTTPException(404, "the series has no episodes in Plex")
         ep = next((e for e in leaves if not e["viewCount"]), leaves[0])
         d = await plex.get_item(base, tok, client_id(), str(ep["ratingKey"]))
     medias = d.get("media") or []
     if not medias:
-        raise HTTPException(404, "el ítem no tiene medios")
-    # como el script HA: con audio/subs pedidos siempre proxy; si no, directo
-    # si el perfil lo admite, si no proxy con el primer media. force_proxy lo
-    # usa el seek sobre un ítem que estaba en directo (el aparato no sabe
-    # saltar dentro del fichero: el salto lo da el proxy con start=)
+        raise HTTPException(404, "the item has no media")
+    # like the HA script: with requested audio/subs always proxy; otherwise
+    # direct if the profile allows it, else proxy with the first media.
+    # force_proxy is used by seek over an item that was live (the device
+    # can't jump inside the file: the proxy makes the jump with start=)
     want_proxy = force_proxy or bool(audio or subs) or not players.can_direct_play(player, medias[0])
     media = medias[0]
     part = (media.get("parts") or [{}])[0]
     key = part.get("key") or f"/library/parts/{part.get('id')}/file.{part.get('container', 'mkv')}"
     src = f"{base}{key}?X-Plex-Token={tok}"
-    title = d.get("title") or "¿?"
+    title = d.get("title") or "??"
     if d.get("year"):
         title += f" ({d['year']})"
     if d.get("kind") == "episode":
         title = f"{d.get('grandparentTitle', '')} {d.get('parentTitle', '')} " \
                 f"E{d.get('index')}: {d.get('title')}".strip()
-    # ficha para la UI de HA: tipo, serie, episodio y carátula (en episodios
-    # manda la del SHOW: el thumb de Plex es un fotograma suelto)
+    # card for the HA UI: kind, series, episode and cover art (on episodes
+    # the SHOW's rules: Plex's thumb is a lone frame)
     ep = d.get("kind") == "episode"
     meta = {"watch_kind": d.get("kind") or "",
             "show": (d.get("grandparentTitle") or "") if ep else "",
@@ -140,7 +141,7 @@ async def _resolve_plex(db: Session, request, target: dict,
             "thumb": ((d.get("grandparentThumb") if ep else "")
                       or d.get("thumb") or ""),
             "lib_id": lib.id, "rating_key": str(d.get("ratingKey") or "")}
-    # navegador sin subs quemadas: evitar el transcode siempre que podamos
+    # browser without burned subs: avoid transcode whenever we can
     if player.kind == "browser" and not subs:
         prof = players.profile_of(player)
         safe_v = set((caps or {}).get("video") or []) or set(prof.get("direct_video", []))
@@ -155,21 +156,21 @@ async def _resolve_plex(db: Session, request, target: dict,
                           streams[0] if streams else None)
         acodec = (chosen or {}).get("codec")
         dur = (d.get("duration") or 0) / 1000
-        # el contenedor también manda: un h264 dentro de un AVI no lo desmonta
-        # Chrome de forma nativa (el remux a fMP4 sí lo digiere)
+        # the container rules too: h264 inside an AVI isn't unpacked by
+        # Chrome natively (the remux to fMP4 it does digest)
         cont = players.norm_container(part.get("container") or "")
         cont_ok = players.container_ok(player, cont) and \
             not landmines.hit(player.kind, cont, vcodec or "")
         if cont_ok and vcodec in safe_v and (acodec is None or acodec in safe_a):
-            # directo puro: Plex selecciona la pista con audioStreamID
+            # pure direct: Plex selects the track with audioStreamID
             url = src
             if chosen and chosen.get("id"):
                 url += f"&audioStreamID={chosen['id']}"
             return {"url": url, "title": title, "via": "direct", "duration": dur,
                     "meta": meta}
         if vcodec in safe_v:
-            # el vídeo vale pero el navegador no digiere el audio: remux
-            # (vídeo copiado + audio AAC), barato y sin saltos
+            # the video is fine but the browser doesn't digest the audio:
+            # remux (video copied + AAC audio), cheap and without skips
             url = (f"{stream_base(player, request)}/play/plex/{lib.id}/{d.get('ratingKey')}"
                    f"?audio={audio}")
             return {"url": url, "title": title, "via": "remux", "duration": dur,
@@ -178,7 +179,7 @@ async def _resolve_plex(db: Session, request, target: dict,
     if want_proxy:
         prof = players.profile_of(player)
         maxh = prof.get("maxh", 720)
-        # sin NVENC (CPU puro) 1080p no mantiene el tiempo real → recortamos
+        # without NVENC (pure CPU) 1080p doesn't keep real time → we trim
         from .transcode import core as tcore
         if not tcore.GPU.get("nvenc"):
             maxh = min(maxh, 720)
@@ -186,10 +187,11 @@ async def _resolve_plex(db: Session, request, target: dict,
                f"&item={d.get('ratingKey')}&audio={audio}&subs={subs}"
                f"&maxh={maxh}&s={uuid.uuid4().hex[:8]}")
         via = "proxy"
-        # avisar si los subs pedidos aún no están extraídos: esta reproducción
-        # irá sin ellos (se están extrayendo en background para la próxima)
+        # warn if the requested subs aren't extracted yet: this playback will
+        # go without them (they're being extracted in the background for the
+        # next one)
         if subs:
-            if subs.isdigit():  # pista exacta pedida por id de Plex
+            if subs.isdigit():  # exact track requested by Plex id
                 pick = next((s for s in (part.get("subtitle_streams") or [])
                              if str(s.get("id")) == subs), None)
                 ready = bool(pick and tcore.sub_cached(pick))
@@ -199,8 +201,8 @@ async def _resolve_plex(db: Session, request, target: dict,
                         and s.get("codec") in tcore.TEXT_SUBS]
                 cand = [s for s in cand if not s.get("forced")] or cand
                 pick = cand[0] if cand else None
-                # como pick_sub: basta con que alguna candidata cacheada
-                # parezca completa (pocos cues = SRT de señales)
+                # like pick_sub: it's enough that some cached candidate
+                # looks complete (few cues = signal SRT)
                 min_cues = max(10, (d.get("duration") or 0) // 120000)
                 ready = any((h := tcore.sub_cached(s)) and
                             tcore.sub_cue_count(h) >= min_cues for s in cand)
@@ -220,14 +222,14 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
                         force_norm: bool = False) -> dict:
     src = db.get(Source, int(target["src_id"]))
     if not src or src.kind not in ("local", "nfs", "cifs"):
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     path = str(target["path"]).strip("/")
     if not path:
-        raise HTTPException(400, "ruta vacía")
+        raise HTTPException(400, "empty path")
     title = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     url = f"{stream_base(player, request)}/files/{src.id}/{quote(path)}"
-    # ffprobe siempre que podamos: da la duración (la barra del Show la
-    # necesita para existir) y los códecs para decidir normalización
+    # ffprobe whenever we can: it gives the duration (the Show's bar needs
+    # it to exist) and the codecs to decide normalization
     from pathlib import Path
     from . import fsutil
     cfg = json.loads(src.config_json or "{}")
@@ -238,9 +240,9 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
     except (ValueError, OSError):
         real, av = None, {}
     dur = av.get("duration", 0.0)
-    # --- pistas pedidas (audio por índice/tag, subtítulo por id/tag) ---
-    # El audio y los subs exigen pasar por ffmpeg: el audio se re-codifica a
-    # AAC y el subtítulo se quema (el filtro compone: no cabe stream copy).
+    # --- requested tracks (audio by index/tag, subtitle by id/tag) ---
+    # Audio and subs require going through ffmpeg: audio is re-encoded to
+    # AAC and the subtitle is burned (the filter composes: no stream copy).
     from .preheat import _probe_auds, _probe_subs
     from .transcode import core as tcore
     sub_id = ""
@@ -251,12 +253,12 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         except Exception:
             tracks = []
         if subs:
-            # solo pistas de TEXTO: las PGS necesitan el sub2video del proxy
+            # TEXT tracks only: PGS need the proxy's sub2video
             text = [t for t in tracks if t.get("codec") in tcore.TEXT_SUBS]
             sub_id = next((t["id"] for t in text if t["id"] == subs), "")
             if not sub_id:
-                # por idioma: las no forzadas primero (las forzadas suelen ser
-                # solo tarjetas de texto: elegirlas parece "subs que no van")
+                # by language: non-forced first (forced ones are usually
+                # just text cards: choosing them looks like "subs that don't go")
                 lang = [t for t in text
                         if (t.get("languageTag") or "").startswith(subs)]
                 lang.sort(key=lambda t: bool(t.get("forced")))
@@ -279,31 +281,32 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         if player.kind == "browser" and mode == "aa" and av:
             safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
             if av.get("video") and av["video"] not in safe_v:
-                mode = "va"          # vídeo que el navegador no digiere
+                mode = "va"          # video the browser doesn't digest
         url += f"?stream={mode}&aud={-1 if aud_idx is None else aud_idx}"
         if mode == "va":
-            # el horno escala a la altura del perfil del aparato (no al 1080
-            # genérico: el tone-map HDR en CPU solo aguanta el directo abajo)
+            # the oven scales to the device's profile height (not the generic
+            # 1080: CPU HDR tone-map only holds direct down low)
             url += f"&h={players.profile_of(player).get('maxh') or 720}"
             if av.get("hdr"):
-                url += "&hdr=1"      # el horno necesita saberlo: sin tonemap
-                                     # el HDR sale negrísimo en aparato tonto
+                url += "&hdr=1"      # the oven needs to know: without tonemap
+                                     # HDR comes out pitch-black on dumb devices
         if sub_id:
             url += f"&sub={sub_id}"
         if player.kind != "browser":
-            url += "&fmt=ts"         # el Show no digiere el fMP4 fragmentado
+            url += "&fmt=ts"         # the Show doesn't digest fragmented fMP4
         r = {"url": url, "title": title, "via": "file", "duration": dur}
         if sub_id and not any(os.path.getsize(x) > 0 for x in glob.glob(
                 os.path.join(config.CACHE_DIR, f"{sub_id}.*"))):
-            r["subsPending"] = True  # aún sin extraer: esta vez irán sin
+            r["subsPending"] = True  # not extracted yet: this time they'll go without
         return r
-    # externo (Show y compañía): si el perfil no digiere los códecs del
-    # fichero, o el contenedor no está en lo que el aparato sabe desmontar,
-    # normalizamos por /files/ — el mismo criterio que el proxy con Plex, pero
-    # sin proxy: va re-codifica vídeo a h264, aa solo el audio.
-    # En TS siempre: el fMP4 fragmentado no lo traga todo el hardware tonto.
-    # Sin sonda (ffprobe murió: NFS tosiendo, contenedor exótico) no se juega
-    # el directo: la base garantizada h264+AAC+TS es lo único que va siempre.
+    # external (Show and company): if the profile doesn't digest the file's
+    # codecs, or the container isn't in what the device knows how to unpack,
+    # we normalize through /files/ — the same criterion as the proxy with
+    # Plex, but without proxy: va re-encodes video to h264, aa only audio.
+    # Always in TS: not all dumb hardware swallows fragmented fMP4.
+    # Without probe (ffprobe died: NFS coughing, exotic container) direct
+    # isn't played: the guaranteed h264+AAC+TS base is the only thing that
+    # always goes.
     if player.kind != "browser":
         prof = players.profile_of(player)
         if not av:
@@ -320,19 +323,19 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
             if not force_norm and not (v_bad or deep or c_bad or a_bad or wide):
                 return {"url": url, "title": title, "via": "file", "duration": dur}
-            # va = base garantizada (h264+AAC+TS); aa basta si lo único que
-            # falla es el audio (el vídeo copiado ya es seguro para el aparato)
+            # va = guaranteed base (h264+AAC+TS); aa suffices if the only
+            # thing failing is audio (copied video is already safe for the device)
             mode = "aa" if (a_bad and not (v_bad or deep or c_bad or wide
                                            or force_norm)) else "va"
         url += f"?stream={mode}&fmt=ts"
         if mode == "va":
             url += f"&h={prof.get('maxh') or 720}"
             if av.get("hdr"):
-                url += "&hdr=1"      # idem: el horno de /files tone-mapea
+                url += "&hdr=1"      # same: /files' oven tone-maps
         return {"url": url, "title": title, "via": "file", "duration": dur}
-    # para el navegador: si algún códec no lo digiere (DTS, MP2, HEVC…) o el
-    # contenedor no está entre los demuxers nativos (AVI, FLV…), pedimos al
-    # endpoint un stream normalizado (vídeo copiado o re-codificado)
+    # for the browser: if some codec isn't digested (DTS, MP2, HEVC…) or the
+    # container isn't among the native demuxers (AVI, FLV…), we ask the
+    # endpoint for a normalized stream (video copied or re-encoded)
     if player.kind == "browser" and av:
         safe_v = set((caps or {}).get("video") or []) or BROWSER_SAFE_VIDEO
         safe_a = set((caps or {}).get("audio") or []) or BROWSER_SAFE_AUDIO
@@ -353,29 +356,29 @@ async def _resolve_darr(db: Session, request, target: dict,
                         player: Player) -> dict:
     src = db.get(Source, int(target["src_id"]))
     if not src or src.kind != "dispatcharr":
-        raise HTTPException(404, "fuente dispatcharr no encontrada")
+        raise HTTPException(404, "dispatcharr source not found")
     cfg = json.loads(src.config_json or "{}")
     try:
         chans = await dispatcharr.list_channels(cfg["url"], cfg["token"])
     except httpx.HTTPStatusError as e:
         if e.response.status_code != 401:
-            raise HTTPException(502, f"Dispatcharr respondió {e.response.status_code}")
-        # JWT caducado: refrescar con las credenciales y persistirlo
+            raise HTTPException(502, f"Dispatcharr answered {e.response.status_code}")
+        # JWT expired: refresh with the credentials and persist it
         tok, cfg = await dispatcharr.refresh_token(cfg)
         src.config_json = json.dumps(cfg)
         db.commit()
         chans = await dispatcharr.list_channels(cfg["url"], tok)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Dispatcharr no responde: {e}")
+        raise HTTPException(502, f"Dispatcharr doesn't respond: {e}")
     ch = next((c for c in chans if str(c["id"]) == str(target["channel_id"])), None)
     if not ch or not ch.get("uuid"):
-        raise HTTPException(404, "canal no encontrado")
-    # relay por VASS: el TS de Dispatcharr exige Bearer y el JWT caduca; el
-    # reproductor solo ve nuestra URL de LAN. El audio siempre pasa a AAC
-    # (muchos canales emiten MP2/AC-3 que Chrome no decodifica y que al Show
-    # le renquea en TS), y el vídeo se normaliza según el darr_norm del
-    # reproductor: el Show no traga los ~5 Mbps de un 1080p TDT por WiFi
-    # (audio a saltos), el navegador sí copia tal cual.
+        raise HTTPException(404, "channel not found")
+    # relay through VASS: Dispatcharr's TS demands Bearer and the JWT expires;
+    # the player only sees our LAN URL. Audio always goes to AAC
+    # (many channels broadcast MP2/AC-3 that Chrome doesn't decode and that
+    # limps on the Show in TS), and video is normalized according to the
+    # player's darr_norm: the Show doesn't swallow a 1080p TDT's ~5 Mbps over
+    # WiFi (audio in skips), the browser copies as-is.
     norm = players.darr_norm_of(player)
     url = (f"{stream_base(player, request)}/play/darr/{src.id}/{ch['uuid']}"
            f"?aa=1&ab={norm.get('ab', '160k')}")
@@ -390,24 +393,24 @@ async def _resolve_darr(db: Session, request, target: dict,
 async def _resolve_darr_vod(db: Session, request, target: dict,
                             player: Player, audio: str = "",
                             subs: str = "", force_norm: bool = False) -> dict:
-    """VOD de Dispatcharr: relay por VASS (su proxy pide un JWT que caduca y el
-    reproductor solo debe ver nuestra URL de LAN). Direct play por defecto
-    (el MKV del proveedor tal cual); el relay mete el horno ffmpeg cuando
-    hace falta: seek de aparatos sin Range, pista de audio elegida, o audio
-    que el navegador no decodifica (E-AC3/DTS)."""
+    """Dispatcharr VOD: relay through VASS (its proxy asks for a JWT that
+    expires and the player should only see our LAN URL). Direct play by
+    default (the provider's MKV as-is); the relay brings in the ffmpeg oven
+    when needed: seek of devices without Range, chosen audio track, or audio
+    the browser doesn't decode (E-AC3/DTS)."""
     src = db.get(Source, int(target["src_id"]))
     if not src or src.kind != "dispatcharr":
-        raise HTTPException(404, "fuente dispatcharr no encontrada")
+        raise HTTPException(404, "dispatcharr source not found")
     ctype = target.get("ctype") or "movie"
     if ctype not in ("movie", "episode", "series"):
-        raise HTTPException(400, "tipo de VOD desconocido")
+        raise HTTPException(400, "unknown VOD kind")
     url = (f"{stream_base(player, request)}/play/darrvod/{src.id}/"
            f"{ctype}/{target['uuid']}")
     pr = None
     if ctype in ("movie", "episode"):
         try:
             pr = await darrvod.probe(db, src, ctype, target["uuid"])
-        except Exception:          # noqa: BLE001 — sin sonda: directo y rezo
+        except Exception:          # noqa: BLE001 — no probe: direct and pray
             pr = None
     q = []
     dur = int(target.get("dur") or 0) or (pr or {}).get("duration_s", 0)
@@ -416,9 +419,9 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
     oven = False
     apos = None
     if audio and pr:
-        # la ficha manda índice de pista (darr) o idioma (Plex); ffmpeg mapa
-        # por posición. Si la pista elegida es la por defecto no hace falta
-        # el horno: el directo ya reproduce esa
+        # the card rules track index (darr) or language (Plex); ffmpeg maps
+        # by position. If the chosen track is the default the oven isn't
+        # needed: direct already plays that one
         apos = next((i for i, a in enumerate(pr["audio"])
                      if str(a.get("index")) == str(audio)
                      or a.get("languageTag") == audio), None)
@@ -426,11 +429,11 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
             q.append(f"aindex={apos}")
             oven = True
     if subs and pr and player.kind != "browser":
-        # en el navegador el subtítulo viaja de lado (<track> VTT, lo prepara
-        # la ficha); el aparato tonto lo recibe quemado: posición de pista +
-        # escala de normalización, porque quemar obliga a re-codificar el vídeo.
-        # La ficha manda el id de pista (como en Plex); se acepta también el
-        # idioma por si acaso
+        # in the browser the subtitle travels on the side (<track> VTT, the
+        # card prepares it); the dumb device receives it burned: track
+        # position + normalization scale, because burning forces re-encoding
+        # the video. The card rules the track id (like in Plex); the
+        # language is accepted too just in case
         pos = next((i for i, x in enumerate(pr["subs"])
                     if str(x.get("id")) == str(subs)
                     or x.get("languageTag") == subs), None)
@@ -438,9 +441,10 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
             q.append(f"sindex={pos}")
             q.append(f"vh={players.darr_norm_of(player).get('vh') or 540}")
             oven = True
-    # vídeo que el aparato no decodifica (HEVC en el Show, VP9 en un media_player
-    # conservador…) o mina aprendida: horno seguro a h264 con la altura del
-    # perfil. Sin sonda no se decide: directo y rezo (autoheal recogerá el cuerpo)
+    # video the device doesn't decode (HEVC on the Show, VP9 on a
+    # conservative media_player…) or learned mine: safe oven to h264 with the
+    # profile's height. Without probe it isn't decided: direct and pray
+    # (autoheal will pick up the body)
     if pr:
         vinfo = pr.get("video") or {}
         vcodec = vinfo.get("codec") or ""
@@ -456,24 +460,24 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
                 vh = players.darr_norm_of(player).get("vh")
                 if vh:
                     q.append(f"vh={vh}")
-    # la pista que va a sonar de verdad: la elegida, si no la por defecto,
-    # y si no la primera
+    # the track that will actually sound: the chosen one, if not the default,
+    # and if not the first
     eff = None
     if pr and pr["audio"]:
         eff = pr["audio"][apos] if apos is not None else \
             next((a for a in pr["audio"] if a.get("default")), pr["audio"][0])
     if player.kind == "browser" and eff and eff.get("codec") not in MKV_BROWSER_AUDIO:
-        q.append("norm=1")         # E-AC3/DTS (y AC-3 en MKV): horno o silencio
+        q.append("norm=1")         # E-AC3/DTS (and AC-3 in MKV): oven or silence
         oven = True
     if oven:
-        # el horno cambia el contenedor: el navegador recibe fMP4 y busca
-        # re-lanzando con start= (webplayer lo sabe por este marcador)
+        # the oven changes the container: the browser receives fMP4 and looks
+        # for it by relaunching with start= (webplayer knows it by this marker)
         q.append("oven=1")
         if player.kind == "browser":
             q.append("fmp4=1")
-        # canales de audio: cada reproductor declara su tope en darr_norm
-        # (ac: 0 = tal cual). Solo se recorta si la fuente lo pasa, y el
-        # bitrate escala con los canales finales (ab es la base estéreo)
+        # audio channels: each player declares its cap in darr_norm
+        # (ac: 0 = as-is). It's only trimmed if the source passes it, and the
+        # bitrate scales with the final channels (ab is the stereo base)
         norm = players.darr_norm_of(player)
         cap = int(norm.get("ac") or 0)
         src_ch = int((eff or {}).get("channels") or 0)
@@ -487,8 +491,8 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
         q.append(f"ab={base * max(1, -(-eff_ch // 2))}k")
     if q:
         url += "?" + "&".join(q)
-    # la sesión guarda esta duración: sin ella la barra del aparato no pinta
-    # el slider de seek (y el «quedan» del reanudar sale mudo)
+    # the session stores this duration: without it the device's bar doesn't
+    # paint the seek slider (and the resume's «remaining» comes out mute)
     return {"url": url, "title": target.get("title") or "VOD",
             "via": "darrvod", "duration": dur}
 
@@ -496,9 +500,9 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
 async def resolve(db: Session, request, target: dict, player: Player,
                   audio: str = "", subs: str = "",
                   caps: dict | None = None, force_proxy: bool = False) -> dict:
-    """URL jugable para un target en un reproductor. `force_proxy` es lo que
-    usa autoheal tras un fallo en directo: saltarse el directo y resolver ya
-    normalizado (proxy en Plex, stream=va en ficheros, horno en VOD)."""
+    """Playable URL for a target on a player. `force_proxy` is what autoheal
+    uses after a live failure: skip direct and resolve already normalized
+    (proxy on Plex, stream=va on files, oven on VOD)."""
     kind = target.get("kind")
     if kind == "plex":
         return await _resolve_plex(db, request, target, player, audio, subs,
@@ -513,17 +517,17 @@ async def resolve(db: Session, request, target: dict, player: Player,
                                        subs, force_norm=force_proxy)
     if kind == "plugin":
         return await _resolve_plugin(request, target, player, audio, subs)
-    raise HTTPException(400, f"target desconocido: {kind}")
+    raise HTTPException(400, f"unknown target: {kind}")
 
 
-# --- plugins: relay con cabeceras --------------------------------------------
-# Un plugin resuelve a {url, headers}: el reproductor (navegador o aparato) no
-# puede poner cabeceras a un stream, así que siempre pasamos por nuestro relay.
-# El token opaco ES la credencial (los /play/* van sin sesión, como los de
-# Dispatcharr); caduca para no dejar puertas abiertas indefinidas.
+# --- plugins: relay with headers --------------------------------------------
+# A plugin resolves to {url, headers}: the player (browser or device) can't
+# put headers on a stream, so we always go through our relay. The opaque
+# token IS the credential (the /play/* go without session, like Dispatcharr's);
+# it expires so as not to leave doors open indefinitely.
 
-_PLUGIN_TTL = 12 * 3600          # h hasta que un token de relay caduca
-_PLUGIN_MAX = 200                # tokens vivos (reciente manda)
+_PLUGIN_TTL = 12 * 3600          # h until a relay token expires
+_PLUGIN_MAX = 200                # live tokens (newest wins)
 _plugin_tokens: dict[str, dict] = {}
 
 
@@ -543,7 +547,7 @@ def _plugin_token(url: str, headers: dict, audio=None, subs=None) -> str:
 
 
 def plugin_relay(token: str) -> dict | None:
-    """La entrada viva de un token de relay (None si caducó o no existió)."""
+    """A relay token's live entry (None if it expired or never existed)."""
     import time as _t
     ent = _plugin_tokens.get(token)
     if not ent or _t.monotonic() - ent["ts"] > _PLUGIN_TTL:
@@ -557,39 +561,41 @@ async def _resolve_plugin(request, target: dict, player: Player,
     provider = str(target.get("provider") or "")
     ref = str(target.get("ref") or "")
     if not provider or not ref:
-        raise HTTPException(400, "un target de plugin necesita provider y ref")
+        raise HTTPException(400, "a plugin target needs provider and ref")
     try:
         r = await registry.resolve(provider, ref)
     except LookupError as e:
         raise HTTPException(404, str(e))
     url = str(r.get("url") or "")
     if not url.startswith(("http://", "https://")):
-        raise HTTPException(502, "el plugin no devolvió una URL jugable")
+        raise HTTPException(502, "the plugin didn't return a playable URL")
 
-    # pistas elegidas en la ficha: índice de la lista del master («0», «1»…)
-    # o código de idioma; el relay lo traduce a DEFAULT= al reescribir la lista
+    # tracks chosen on the card: index in the master's list («0», «1»…)
+    # or language code; the relay translates it to DEFAULT= when rewriting
+    # the list
     def _pick(v):
         v = str(v or "").strip()
         if not v:
             return None
         if v.lower() == "none":
-            return "none"       # «sin subtítulos» explícito (ver _rewrite_hls)
+            return "none"       # explicit «no subtitles» (see _rewrite_hls)
         return int(v) if v.isdigit() else v
 
     tok = _plugin_token(url, r.get("headers") or {},
                         _pick(audio), _pick(subs))
     base = stream_base(player, request)
     is_hls = urlparse(url).path.lower().endswith(".m3u8")
-    # la URL del relay lleva pista de formato: la SPA elige hls.js o <video>
-    # sin tener que mirar dentro del relay
-    # el Portal oficial (flag portal del descubrimiento) es un Android: come
-    # HLS nativo y no digiere el fMP4 del remux; el Show con firmware techo5,
-    # al revés — su add-on no traga el HLS del relay
+    # the relay URL carries a format track: the SPA chooses hls.js or <video>
+    # without having to look inside the relay
+    # the official Portal (discovery's portal flag) is an Android: it eats
+    # native HLS and doesn't digest the remux's fMP4; the Show with techo5
+    # firmware, the other way around — its add-on doesn't swallow the
+    # relay's HLS
     portal = bool(json.loads(getattr(player, "config_json", None) or "{}").get("portal"))
     if is_hls and player.kind == "techo5" and not portal:
-        # el add-on techo5 no digiere el HLS del relay (parsea el master y se
-        # queda ahí); con MP4 progresivo en cambio va perfecto: le servimos
-        # el stream remuxeado por copia (ver serve_plugin_mp4)
+        # the techo5 add-on doesn't digest the relay's HLS (it parses the
+        # master and stops there); with progressive MP4 instead it goes
+        # perfectly: we serve it the copy-remuxed stream (see serve_plugin_mp4)
         stream = f"{base}/play/plugin/{tok}/mp4"
     else:
         stream = f"{base}/play/plugin/{tok}{'?fmt=m3u8' if is_hls else ''}"
@@ -599,34 +605,36 @@ async def _resolve_plugin(request, target: dict, player: Player,
             "duration": int(target.get("duration") or 0)}
 
 
-# --- lanzamiento / parada / estado ---
+# --- launch / stop / status ---
 
 def _split_service(dotted: str) -> tuple[str, str]:
     domain, _, service = dotted.partition(".")
     if not service:
-        raise HTTPException(500, f"action de HA inválida: {dotted}")
+        raise HTTPException(500, f"invalid HA action: {dotted}")
     return domain, service
 
 
 def _raise_unsupported(err, verb: str):
-    """HA rechaza la orden porque el aparato no la soporta (típico: clientes
-    Plex cuya sesión no empezó VASS: HA los ve pero no los manda). Traducir a
-    algo accionable en vez de vomitar el error de validación."""
+    """HA rejects the order because the device doesn't support it (typical:
+    Plex clients whose session didn't start with VASS: HA sees them but
+    doesn't command them). Translate to something actionable instead of
+    vomiting the validation error."""
     if "does not support" in str(err):
-        raise HTTPException(400, f"HA no puede {verb}: este aparato no admite esa "
-                            "orden. Las sesiones de terceros (p. ej. clientes "
-                            "Plex que reproduce otra persona) son de solo "
-                            "lectura para VASS; si te estorba, bórralo de la "
-                            "lista con el icono de la papelera.")
-    raise HTTPException(502, f"HA no pudo {verb}: {err}")
+        raise HTTPException(400, f"HA can't {verb}: this device doesn't support that "
+                            "command. Third-party sessions (e.g. Plex clients "
+                            "playing someone else) are read-only for VASS; if "
+                            "it bothers you, delete it from the list with the "
+                            "trash icon.")
+    raise HTTPException(502, f"HA couldn't {verb}: {err}")
 
 
 async def _alive_check(label: str, *entities: str) -> None:
-    """¿Viven estas entities de HA? HA SE COME EN SILENCIO un play_media (o un
-    pause/volume) sobre una entity unavailable: sin esta comprobación el
-    usuario ve «todo OK» y el aparato ni se entera (nos pasó con el Panel: la
-    entity DLNA del Music Assistant llevaba días caída y VASS fingía reproducir).
-    Con HA inaccesible no bloqueamos: el fallo real ya saldrá de la llamada."""
+    """Are these HA entities alive? HA SILENTLY SWALLOWS a play_media (or a
+    pause/volume) on an unavailable entity: without this check the user
+    sees «all OK» and the device never learns (it happened to us with the
+    Panel: the Music Assistant DLNA entity had been down for days and VASS
+    feigned playing). With HA inaccessible we don't block: the real failure
+    will come out of the call anyway."""
     ents = [e for e in entities if e]
     if not ents or not (ha.ha_url() and ha.ha_token()):
         return
@@ -637,16 +645,16 @@ async def _alive_check(label: str, *entities: str) -> None:
         return
     dead = [e for e in ents if states.get(e) == "unavailable"]
     if dead:
-        raise HTTPException(409, f"{label} está caído en Home Assistant "
-                            f"({', '.join(dead)}): revisa su integración o "
-                            "arranca el aparato antes de reproducir.")
+        raise HTTPException(409, f"{label} is down in Home Assistant "
+                            f"({', '.join(dead)}): check its integration or "
+                            "power the device on before playing.")
 
 
 async def _play_media_on(entity: str, url: str, title: str) -> None:
-    """Ruta Android/DLNA: media_player.play_media, la puerta de siempre. Sirve
-    también de respaldo cuando la firmware del aparato perdió el componente de
-    vídeo (el Panel lo tuvo un tiempo y el descubrimiento lo ascendió a
-    techo5; el ascenso no se deshace solo)."""
+    """Android/DLNA path: media_player.play_media, the door of old. Also
+    serves as fallback when the device's firmware lost the video component
+    (the Panel had it for a while and discovery promoted it to techo5; the
+    promotion doesn't undo itself)."""
     await _alive_check(entity, entity)
     body = {"entity_id": entity,
             "media_content_id": url,
@@ -656,8 +664,9 @@ async def _play_media_on(entity: str, url: str, title: str) -> None:
         await ha.call_service(ha.ha_url(), ha.ha_token(),
                               "media_player", "play_media", body)
     except ha.HAError as e:
-        # Music Assistant no traga MIMEs («video/mp4» → 500 «data invalid»):
-        # pide el tipo genérico «video», que entienden él y los DLNA genéricos
+        # Music Assistant doesn't swallow MIMEs («video/mp4» → 500 «data
+        # invalid»): ask the generic type «video», which it and generic DLNA
+        # understand
         if "invalid" not in str(e).lower():
             raise
         body["media_content_type"] = "video"
@@ -666,10 +675,11 @@ async def _play_media_on(entity: str, url: str, title: str) -> None:
 
 
 async def _launch_on_ha(m: Player, url: str, title: str) -> None:
-    """Lanzar la reproducción en un reproductor externo vía HA.
+    """Launch playback on an external player via HA.
 
-    Dos sabores según cómo se descubrió/creó: action de ESPHome (Shows
-    TECHO5, reciben url+title) o media_player.play_media (genéricos)."""
+    Two flavors depending on how it was discovered/created: ESPHome action
+    (TECHO5 Shows, they receive url+title) or media_player.play_media
+    (generic)."""
     cfg = players.config_of(m)
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
         await _play_media_on(cfg["media_player_entity"], url, title)
@@ -680,25 +690,25 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
         await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service,
                               {"url": url, "title": title})
     except ha.HAError as e:
-        # firmware vieja o aparato renombrado: el servicio que guardamos en su
-        # día ya no existe en HA
+        # old firmware or renamed device: the service we stored in its day
+        # no longer exists in HA
         if "not found" in str(e):
             if cfg.get("media_player_entity"):
-                # el aparato tuvo el componente de vídeo y lo perdió (el
-                # descubrimiento lo ascendió a techo5): caer a la capa Android
-                log.info("%s: %s.%s no existe, cayendo a media_player",
+                # the device had the video component and lost it (discovery
+                # promoted it to techo5): fall to the Android layer
+                log.info("%s: %s.%s doesn't exist, falling back to media_player",
                          m.name, domain, service)
                 await _play_media_on(cfg["media_player_entity"], url, title)
                 return
-            raise HTTPException(400, f"HA no conoce «{domain}.{service}»: la "
-                f"firmware de {m.name} no trae el componente de vídeo "
-                "(hace falta la versión con reproducción de vídeo, como la "
-                "del Despacho). Actualiza la firmware del aparato.")
+            raise HTTPException(400, f"HA doesn't know «{domain}.{service}»: "
+                f"{m.name}'s firmware doesn't bring the video component "
+                "(the version with video playback is needed, like the one "
+                "in the Despacho). Update the device's firmware.")
         raise
 
 
 def group_members(db: Session, player: Player) -> list[Player]:
-    """Miembros efectivos de un reproductor: uno mismo, o la lista si es grupo."""
+    """A player's effective members: itself, or the list if it's a group."""
     if player.kind != "group":
         return [player]
     cfg = players.config_of(player)
@@ -706,9 +716,9 @@ def group_members(db: Session, player: Player) -> list[Player]:
 
 
 def targets_of(db: Session, player: Player, extra=None) -> list[Player]:
-    """A quién llega un mando: el reproductor, los miembros si es grupo, más
-    los miembros efímeros que la barra lleva marcados (agrupación al vuelo
-    estilo MA, que no crea ninguna entidad)."""
+    """Who a command reaches: the player, the members if it's a group, plus
+    the ephemeral members the bar has marked (on-the-fly grouping MA style,
+    which creates no entity)."""
     base = group_members(db, player)
     if not extra:
         return base
@@ -722,13 +732,14 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                       members: list[Player], target: dict, audio: str,
                       subs: str, caps: dict | None,
                       start: int = 0, watch_kind: str = "") -> dict:
-    """Play a un grupo (entidad o efímero): resolvemos PARA CADA MIEMBRO (cada
-    perfil traga una URL distinta: copia para el navegador, 540p para el Show)
-    y lanzamos en paralelo — sin clock sync (TECHO5 no acepta offset), el
-    desfase real es el de las llamadas, ~1 s. El miembro Web lo reproduce la
-    propia SPA si el play salió de esa pestaña; desde fuera queda muda."""
+    """Play a group (entity or ephemeral): we resolve FOR EACH MEMBER (each
+    profile swallows a different URL: copy for the browser, 540p for the
+    Show) and launch in parallel — without clock sync (TECHO5 doesn't accept
+    offset), the real skew is the calls', ~1 s. The Web member is played by
+    the SPA itself if the play came from that tab; from outside it stays
+    mute."""
     if not members:
-        raise HTTPException(400, "el grupo no tiene miembros")
+        raise HTTPException(400, "the group has no members")
     ikey = watch.item_key_of(target)
     resolved = []
     for m in members:
@@ -742,7 +753,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
 
     externals = [(m, r) for m, r in resolved if m.kind != "browser"]
     if externals and not (ha.ha_url() and ha.ha_token()):
-        raise HTTPException(503, "falta VASS_HA_URL/VASS_HA_TOKEN para controlar reproductores")
+        raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
     errs = []
     failed: set[int] = set()
     if externals:
@@ -753,17 +764,18 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                 errs.append(f"{m.name}: {o}")
                 failed.add(m.id)
         if len(errs) == len(externals):
-            raise HTTPException(502, "ningún miembro del grupo respondió: " + "; ".join(errs))
+            raise HTTPException(502, "no group member responded: " + "; ".join(errs))
     if start > 0:
         for m, r in externals:
             if m.id not in failed:
                 prime_pos(m.id, r["title"], start)
-    # sesiones: una por miembro lanzado con éxito (las viejas se dan por paradas)
+    # sessions: one per successfully launched member (the old ones are
+    # considered stopped)
     ok_members = [m for (m, _) in resolved
                   if m.kind == "browser" or m.id not in failed]
-    # sincronizar arranque (ajuste groupSync): el navegador no arranca hasta
-    # que las pantallas externas reporten movimiento — el Show bufferiza más
-    # y sin esto la tele va un paso por detrás del portátil
+    # synchronize start (groupSync setting): the browser doesn't start until
+    # the external screens report motion — the Show buffers more and without
+    # this the TV goes a step behind the laptop
     if (br_any := any(m.kind == "browser" for m, _ in resolved)) and externals \
             and settings.current().get("groupSync"):
         sensors = {m.id: players.config_of(m).get("state_sensor")
@@ -805,10 +817,11 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
         out["start"] = int(start)
     br = next((r for m, r in resolved if m.kind == "browser"), None)
     if br:
-        # esta pestaña es miembro: recibe SU resolución (copia directa si
-        # puede; el relé de 540p es solo para el Show). Cada URL de proxy
-        # lleva su token &s=, así que el navegador y el Show tienen sesiones
-        # ffmpeg distintas y no se pisan al deduplicar
+        # this tab is a member: it receives ITS resolution (direct copy if
+        # it can; the 540p relay is only for the Show). Each proxy URL
+        # carries its own &s= token, so the browser and the Show have
+        # different ffmpeg sessions and don't step on each other when
+        # deduplicating
         out.update(browser=True, url=br["url"], via=br["via"], title=br["title"],
                    duration=br.get("duration", 0))
         if br.get("cacheKey"):
@@ -824,7 +837,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
                start: int = 0, watch_kind: str = "") -> dict:
     player = db.get(Player, player_id)
     if not player:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     targets = targets_of(db, player, members)
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,
@@ -832,23 +845,23 @@ async def play(db: Session, request, user_id: int, player_id: int,
     r = await resolve(db, request, target, player, audio, subs, caps)
     ikey = watch.item_key_of(target)
     if player.kind == "browser":
-        # el reproductor es la propia SPA: no hay a quién llamar, devolvemos
-        # la URL resuelta y el frontend monta su <video> con ella
+        # the player is the SPA itself: there's nobody to call, we return
+        # the resolved URL and the frontend mounts its <video> with it
         r["browser"] = True
     else:
         if not (ha.ha_url() and ha.ha_token()):
-            raise HTTPException(503, "falta VASS_HA_URL/VASS_HA_TOKEN para controlar reproductores")
+            raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
         if start > 0:
             r = await _started(db, request, target, player, r, start,
                                audio, subs, caps)
         try:
             await _launch_on_ha(player, r["url"], r["title"])
         except ha.HAError as e:
-            raise HTTPException(502, f"HA no pudo lanzar la reproducción: {e}")
+            raise HTTPException(502, f"HA couldn't launch playback: {e}")
         if start > 0:
-            # el reloj estimado del aparato arranca del punto reanudado
+            # the device's estimated clock starts from the resumed point
             prime_pos(player_id, r["title"], start)
-    # la sesión anterior del reproductor se da por terminada
+    # the player's previous session is considered terminated
     for old in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id == player_id,
             PlaybackSession.state == "playing")).all():
@@ -871,8 +884,8 @@ async def play(db: Session, request, user_id: int, player_id: int,
     db.add(sess)
     db.commit()
     if ikey and start > 0:
-        # el arranque reanudado también cuenta (si no, cerrar a los 10 s no
-        # dejaría punto de reanudación hasta el primer latido del job)
+        # the resumed start counts too (otherwise closing at 10 s wouldn't
+        # leave a resume point until the job's first beat)
         watch.touch(db, user_id, ikey, start, sess.duration_s, r["title"],
                     watch_kind)
     out = {"ok": True, "title": r["title"], "via": r["via"],
@@ -892,7 +905,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
 async def stop(db: Session, player_id: int, members: list[int] | None = None) -> dict:
     player = db.get(Player, player_id)
     if not player:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     members = targets_of(db, player, members)
     if ha.ha_url() and ha.ha_token():
         async def one(m: Player):
@@ -903,8 +916,8 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
                     await ha.call_service(ha.ha_url(), ha.ha_token(),
                                           domain, service, {})
                 except ha.HAError as e:
-                    # firmware sin el componente de vídeo (Panel): parar por
-                    # la capa Android si la hay
+                    # firmware without the video component (Panel): stop via
+                    # the Android layer if there is one
                     if "not found" not in str(e) or not cfg.get("media_player_entity"):
                         raise
                     await ha.call_service(ha.ha_url(), ha.ha_token(),
@@ -921,11 +934,11 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
                                     return_exceptions=True)
         bad = [o for o in outs if isinstance(o, ha.HAError)]
         if bad and stoppables and len(bad) == len(stoppables):
-            _raise_unsupported(bad[0], "parar")
+            _raise_unsupported(bad[0], "stop")
     for s in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id.in_([m.id for m in members]),
             PlaybackSession.state == "playing")).all():
-        # el punto por el que lo dejamos queda apuntado para la próxima
+        # the point where we left it stays pointed for next time
         watch.persist_session(db, s, s.position_s)
         s.state = "stopped"
         db.add(s)
@@ -935,19 +948,19 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
 
 async def _transport(db: Session, player_id: int, key: str, verb: str,
                      members: list[int] | None = None) -> dict:
-    """Pausa/reanudar: una action de HA sin datos más (el Show las expone
-    así). En grupos se propaga a los miembros que la soportan; si ninguna
-    respuesta falla, 502, y los fallos parciales viajan en "errors"."""
+    """Pause/resume: an HA action with no more data (the Show exposes them
+    that way). In groups it propagates to the members that support it; if
+    none responds it fails, 502, and partial failures travel in "errors"."""
     player = db.get(Player, player_id)
     if not player:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     targets = [m for m in targets_of(db, player, members)
                if players.config_of(m).get(key)
                or players.config_of(m).get("media_player_entity")]
     if not targets:
-        raise HTTPException(400, f"{player.name} no soporta {verb}")
+        raise HTTPException(400, f"{player.name} doesn't support {verb}")
     if not (ha.ha_url() and ha.ha_token()):
-        raise HTTPException(503, "falta VASS_HA_URL/VASS_HA_TOKEN para controlar reproductores")
+        raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
     await _alive_check(player.name,
                        *[players.config_of(m).get("media_player_entity")
                          or players.config_of(m).get("state_sensor") or ""
@@ -959,7 +972,7 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
             domain, service = _split_service(cfg[key])
             await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service, {})
         else:
-            # genérico de HA sin actions propias: los servicios estándar
+            # HA generic without its own actions: the standard services
             svc = "media_pause" if key == "pause_service" else "media_play"
             await ha.call_service(ha.ha_url(), ha.ha_token(),
                                   "media_player", svc,
@@ -977,28 +990,28 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
 
 
 async def pause(db: Session, player_id: int, members: list[int] | None = None) -> dict:
-    return await _transport(db, player_id, "pause_service", "pausar", members)
+    return await _transport(db, player_id, "pause_service", "pause", members)
 
 
 async def resume(db: Session, player_id: int, members: list[int] | None = None) -> dict:
-    return await _transport(db, player_id, "resume_service", "reanudar", members)
+    return await _transport(db, player_id, "resume_service", "resume", members)
 
 
 async def set_volume(db: Session, player_id: int, level: float,
                      members: list[int] | None = None) -> dict:
-    """Volumen de un reproductor externo: su config dice a qué entity de HA
-    mandarle el volume_set (en el Show, el master media_player del TECHO5).
-    En grupos se propaga el mismo nivel a los miembros que lo soportan."""
+    """Volume of an external player: its config says which HA entity to send
+    the volume_set to (on the Show, the TECHO5's master media_player).
+    In groups the same level propagates to the members that support it."""
     player = db.get(Player, player_id)
     if not player:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     targets = [(m, players.config_of(m)["volume_entity"])
                for m in targets_of(db, player, members)
                if players.config_of(m).get("volume_entity")]
     if not targets:
-        raise HTTPException(400, f"{player.name} no tiene entity de volumen")
+        raise HTTPException(400, f"{player.name} has no volume entity")
     if not (ha.ha_url() and ha.ha_token()):
-        raise HTTPException(503, "falta VASS_HA_URL/VASS_HA_TOKEN para controlar reproductores")
+        raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
     await _alive_check(player.name, *[e for _, e in targets])
     level = min(max(float(level), 0.0), 1.0)
 
@@ -1009,33 +1022,33 @@ async def set_volume(db: Session, player_id: int, level: float,
     outs = await asyncio.gather(*(one(e) for _, e in targets), return_exceptions=True)
     errs = [f"{m.name}: {o}" for (m, _), o in zip(targets, outs) if isinstance(o, Exception)]
     if len(errs) == len(targets):
-        raise HTTPException(502, "HA no pudo ajustar el volumen: " + "; ".join(errs))
+        raise HTTPException(502, "HA couldn't adjust the volume: " + "; ".join(errs))
     out = {"ok": True, "player": player.name, "volume": level}
     if errs:
         out["errors"] = errs
     return out
 
 
-# posición estimada de reproductores tontos: no reportan por dónde van, así
-# que acumulamos tiempo de reloj mientras su sensor dice "playing" entre
-# sondeo y sondeo de now_playing. Vive en memoria: un reinicio de VASS la
-# devuelve a cero (cosmético: la barra del aparato real no se entera).
+# estimated position of dumb players: they don't report where they're at, so
+# we accumulate clock time while their sensor says "playing" between
+# now_playing's poll and poll. It lives in memory: a VASS restart sends it
+# back to zero (cosmetic: the real device's bar never learns).
 _pos: dict[int, dict] = {}
 
 
 def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
     now = time.time()
     e = _pos.get(player_id)
-    # un seek relanza el vídeo y el sensor pasa por "loading": si lo tratáramos
-    # como arranque nuevo la barra caería a 0 en cada salto. La ventana de
-    # gracia (prime_pos) dice "esto sigue siendo la misma reproducción"
+    # a seek relaunches the video and the sensor goes through "loading": if
+    # we treated it as a new start the bar would fall to 0 on every jump.
+    # The grace window (prime_pos) says "this is still the same playback"
     seek_grace = bool(e) and (now - e.get("seek_ts", 0)) < 30
     if (state in ("idle", "asking", "") or not e or e.get("title") != title
             or (state == "loading" and not seek_grace)):
-        e = {"title": title, "accum": 0.0}          # ítem nuevo o parado: a cero
+        e = {"title": title, "accum": 0.0}          # new item or stopped: to zero
     else:
-        # solo cuenta el reloj en "playing": en buffering el aparato no avanza
-        # (típico: los segundos de re-bufferize tras un seek)
+        # only the clock counts in "playing": in buffering the device doesn't
+        # advance (typical: the re-bufferize seconds after a seek)
         if e.get("state") == "playing":
             e["accum"] += max(0.0, now - e.get("ts", now))
     e["state"] = state
@@ -1045,22 +1058,22 @@ def _estimate_pos(player_id: int, state: str, title: str) -> int | None:
 
 
 def prime_pos(player_id: int, title: str, pos: float) -> None:
-    """Tras un seek el reloj estimado debe arrancar del punto nuevo, no de
-    cero: se planta aquí con la ventana de gracia del relanzamiento."""
+    """After a seek the estimated clock must start from the new point, not
+    from zero: it's planted here with the relaunch's grace window."""
     now = time.time()
     _pos[player_id] = {"title": title, "accum": float(pos),
                        "state": "buffering", "ts": now, "seek_ts": now}
 
 
 def _seek_grace(player_id: int) -> bool:
-    """True los segundos siguientes a un seek: el aparato está re-bufferizando,
-    no parado — la web no debe colapsar a «nada en reproducción» mientras."""
+    """True in the seconds following a seek: the device is re-bufferizing,
+    not stopped — the web must not collapse to «nothing playing» meanwhile."""
     e = _pos.get(player_id)
     return bool(e) and (time.time() - e.get("seek_ts", 0)) < 20
 
 
 def _target_from_ref(item_ref: str) -> dict | None:
-    """Target guardado por play() en claro dentro de item_ref ("plex:{...}")."""
+    """Target play() stored in the clear inside item_ref ("plex:{...}")."""
     import ast
     _, _, rest = item_ref.partition(":")
     try:
@@ -1071,8 +1084,8 @@ def _target_from_ref(item_ref: str) -> dict | None:
 
 
 def _with_start(url: str, position: int) -> str:
-    """URL con start= fijado (se quita el de un seek anterior); vale también
-    para URLs que no traían query (los /files/ crudos)."""
+    """URL with start= set (the one from a previous seek is removed); works
+    for URLs that didn't carry a query too (the raw /files/)."""
     url = re.sub(r"[&?]start=[^&]*", "", url)
     return url + f"{'&' if '?' in url else '?'}start={position}"
 
@@ -1080,11 +1093,11 @@ def _with_start(url: str, position: int) -> str:
 async def _started(db: Session, request, target: dict, player: Player,
                    r: dict, start: int, audio: str, subs: str,
                    caps: dict | None) -> dict:
-    """Resuelto con un corte de arranque (reanudar en aparatos tontos, que no
-    saben saltar solos): mismo recetario que _seek_one — si ya venía por proxy
-    o transcode se le añade start=; si iba crudo (fichero normalizable) se
-    pasa a stream copiado con start=; si iba directo de Plex se re-resuelve
-    forzando proxy."""
+    """Resolved with a start cut (resuming on dumb devices, which don't know
+    how to jump on their own): same recipe as _seek_one — if it was already
+    coming by proxy or transcode, start= is added to it; if it was going raw
+    (normalizable file) it goes to copied stream with start=; if it was
+    going direct from Plex it's re-resolved forcing proxy."""
     if start <= 0:
         return r
     url = r["url"]
@@ -1102,42 +1115,43 @@ async def _started(db: Session, request, target: dict, player: Player,
 
 
 async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
-    """Seek en un reproductor externo; devuelve si hubo que cambiar de
-    directo a proxy. El aparato no puede saltar dentro del stream: se para y
-    se relanza la misma URL con start= (el proxy mata la sesión ffmpeg vieja
-    al nacer la nueva — misma clave, core.start_session)."""
+    """Seek on an external player; returns whether it had to switch from
+    direct to proxy. The device can't jump inside the stream: it stops and
+    the same URL is relaunched with start= (the proxy kills the old ffmpeg
+    session as the new one is born — same key, core.start_session)."""
     s = db.exec(select(PlaybackSession).where(
         PlaybackSession.player_id == m.id,
         PlaybackSession.state == "playing").order_by(
         PlaybackSession.id.desc())).first()
     if not s:
-        raise HTTPException(400, "nada en reproducción")
+        raise HTTPException(400, "nothing playing")
     url = s.stream_url or ""
     downgraded = False
     if "/play/darrvod" in url:
-        # VOD de Dispatcharr: el relay hace el corte por su cuenta (-ss exacto)
+        # Dispatcharr VOD: the relay makes the cut on its own (-ss exact)
         new_url = _with_start(url, position)
     elif "/play/darr" in url:
-        raise HTTPException(400, "la TV en directo no se puede buscar")
+        raise HTTPException(400, "live TV can't be seeked")
     elif "/transcode" in url:
         new_url = _with_start(url, position)
     elif "/files/" in url:
-        # fichero (local/NFS/CIFS): el corte lo pone el endpoint con -ss al
-        # normalizar. Si iba crudo se pasa a stream=aa — vídeo COPIADO, cero
-        # pérdida de imagen; solo el audio se re-codifica a AAC. En TS: el
-        # Show no digiere el fMP4 fragmentado (moov vacío), y el TS es lo que
-        # ya traga del proxy de toda la vida
+        # file (local/NFS/CIFS): the endpoint sets the cut with -ss when it
+        # normalizes. If it was going raw it switches to stream=aa — video
+        # COPIED, zero picture loss; only the audio is re-encoded to AAC. In
+        # TS: the Show doesn't digest fragmented fMP4 (empty moov), and TS
+        # is what it already swallows from the proxy of old
         if "stream=" not in url:
             url += ("&" if "?" in url else "?") + "stream=aa"
         if "fmt=" not in url:
             url += "&fmt=ts"
         new_url = _with_start(url, position)
     else:
-        # iba en directo: el aparato no sabe saltar en el fichero crudo, así
-        # que el primer seek re-resuelve forzando proxy (baja algo la calidad)
+        # it was going direct: the device doesn't know how to jump in the
+        # raw file, so the first seek re-resolves forcing proxy (quality
+        # drops a bit)
         target = _target_from_ref(s.item_ref)
         if not target or target.get("kind") != "plex":
-            raise HTTPException(400, "esta fuente no admite seek en este aparato")
+            raise HTTPException(400, "this source doesn't support seek on this device")
         r = await resolve(db, request, target, m, "", "", None, force_proxy=True)
         new_url = _with_start(r["url"], position)
         downgraded = True
@@ -1158,18 +1172,18 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
 
 async def seek(db: Session, request, player_id: int, position: int,
                members: list[int] | None = None) -> dict:
-    """Seek en reproductores tontos (el Show): stop + relanzar con offset.
-    En grupos se propaga a los miembros externos (cada uno con su URL); el
-    navegador se mueve solo desde la SPA. El {downgraded} avisa de los que
-    iban en directo y ahora van por proxy."""
+    """Seek on dumb players (the Show): stop + relaunch with offset.
+    In groups it propagates to the external members (each with its URL);
+    the browser moves on its own from the SPA. The {downgraded} warns of
+    the ones that were going direct and now go by proxy."""
     player = db.get(Player, player_id)
     if not player:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     targets = [m for m in targets_of(db, player, members) if m.kind != "browser"]
     if not targets:
-        raise HTTPException(400, f"{player.name} no admite seek")
+        raise HTTPException(400, f"{player.name} doesn't support seek")
     if not (ha.ha_url() and ha.ha_token()):
-        raise HTTPException(503, "falta VASS_HA_URL/VASS_HA_TOKEN para controlar reproductores")
+        raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
     position = max(0, int(position))
     errs: list[str] = []
     downgraded = False
@@ -1181,7 +1195,7 @@ async def seek(db: Session, request, player_id: int, position: int,
         except ha.HAError as e:
             errs.append(f"{m.name}: {e}")
     if len(errs) == len(targets):
-        raise HTTPException(502, "no se pudo buscar: " + "; ".join(errs))
+        raise HTTPException(502, "could not seek: " + "; ".join(errs))
     out = {"ok": True, "player": player.name, "position": position}
     if downgraded:
         out["downgraded"] = True
@@ -1191,7 +1205,7 @@ async def seek(db: Session, request, player_id: int, position: int,
 
 
 async def now_playing(db: Session) -> list[dict]:
-    """Estado vivo por reproductor leyendo los sensores de HA (barato: un get_states)."""
+    """Live status per player reading HA's sensors (cheap: one get_states)."""
     out = []
     states: dict[str, str] = {}
     vols: dict[str, float] = {}
@@ -1216,29 +1230,29 @@ async def now_playing(db: Session) -> list[dict]:
         title = states.get(cfg.get("title_sensor", ""), "")
         error = states.get(cfg.get("error_sensor", ""), "")
         vol_ent = cfg.get("volume_state") or cfg.get("volume_entity")
-        # media_player genérico (descubierto): su propio entity es el sensor
+        # generic media_player (discovered): its own entity is the sensor
         mp = cfg.get("media_player_entity")
         if mp and not cfg.get("state_sensor"):
             state = states.get(mp, "")
             title = titles.get(mp, "")
-        # sesión viva del reproductor (la dejó play()): manda duración y da
-        # sentido a la gracia del seek
+        # the player's live session (play() left it): it dictates duration
+        # and gives meaning to the seek's grace
         live = None
         if cfg.get("state_sensor") or mp:
             live = db.exec(select(PlaybackSession).where(
                 PlaybackSession.player_id == p.id,
                 PlaybackSession.state == "playing").order_by(
                 PlaybackSession.id.desc())).first()
-        # tras un seek el aparato pasa por loading/asking/idle unos segundos:
-        # con sesión viva y dentro de la gracia se pinta como "buffering" —
-        # está reproduciendo, solo está re-bufferizando el relanzamiento
+        # after a seek the device goes through loading/asking/idle for a few
+        # seconds: with a live session and inside the grace it's painted as
+        # "buffering" — it's playing, it's just re-bufferizing the relaunch
         if (live and state not in ("playing", "paused", "buffering")
                 and _seek_grace(p.id)):
             state = "buffering"
         pos = _estimate_pos(p.id, state, title) if cfg.get("state_sensor") else None
-        # duración del ítem en reproducción: la sabe la sesión viva (la dejó
-        # play()); así la barra funciona aunque quien reproduce esté en otro
-        # sitio (voz, otro navegador, un curl…)
+        # duration of the item playing: the live session knows it (play()
+        # left it): that way the bar works even if whoever plays is
+        # elsewhere (voice, another browser, a curl…)
         dur = 0
         if state in ("playing", "paused", "buffering", "loading"):
             dur = live.duration_s if live else 0
@@ -1250,8 +1264,8 @@ async def now_playing(db: Session) -> list[dict]:
              "playing": state in ("playing", "buffering"),
              "paused": state == "paused"}
         if live:
-            # ficha de lo suena ahora (la dejó play()): la UI de HA pinta
-            # con ella tipo de contenido, serie/episodio y carátula
+            # card of what's sounding now (play() left it): the HA UI paints
+            # content kind, series/episode and cover art with it
             e.update(watch_kind=live.watch_kind or "", show=live.show or "",
                      season=live.season, ep=live.ep, thumb=live.thumb or "")
             if live.item_key.startswith("plex:"):
@@ -1261,8 +1275,8 @@ async def now_playing(db: Session) -> list[dict]:
                 e["rating_key"] = rk
         entries[p.id] = e
         out.append(e)
-    # los grupos no tienen sensor propio: su estado es el de sus miembros
-    # (jugando si alguno juega, en pausa si todos los activos están en pausa)
+    # groups have no sensor of their own: their state is their members'
+    # (playing if any plays, paused if all the active ones are paused)
     for p in db.exec(select(Player).where(Player.kind == "group")).all():
         e = entries.get(p.id)
         if not e:
