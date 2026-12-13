@@ -1,9 +1,9 @@
-"""Rutas /transcode y /health — contrato idéntico al proxy v0.1 para que
-integraciones antiguas sigan funcionando sin tocar nada.
+"""/transcode and /health routes — contract identical to proxy v0.1 so old
+integrations keep working without touching anything.
 
-Nota de seguridad: van SIN auth (igual que v0.1) porque el script de HA las
-usa; la protección real es que solo escucha en LAN. Endpoints propios van
-bajo /api/*.
+Security note: they go WITHOUT auth (same as v0.1) because the HA scripts use
+them; the real protection is that it only listens on LAN. Own endpoints go
+under /api/*.
 """
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -24,26 +24,26 @@ def health():
 def transcode(src: str = "", item: str = "", audio: str = "", subs: str = "",
               fmt: str = "ts", maxh: int | None = None, start: float = 0,
               s: str = ""):
-    # s: etiqueta de sesión del reproductor (cada miembro de un grupo pide el
-    # mismo stream; sin etiqueta el segundo mataría al primero al deduplicar)
+    # s: player session tag (each member of a group requests the same stream;
+    # without a tag the second one would kill the first when deduplicating)
     if not src:
-        return JSONResponse({"error": "falta src"}, status_code=400)
+        return JSONResponse({"error": "src is missing"}, status_code=400)
     if fmt not in ("ts", "mp4"):
-        return JSONResponse({"error": "fmt debe ser ts o mp4"}, status_code=400)
+        return JSONResponse({"error": "fmt must be ts or mp4"}, status_code=400)
     try:
         proc, sid, headers = core.start_session(
             src, item or None, audio, subs, fmt, maxh or config.DEF_MAXH,
             max(0.0, start), stag=s[:16])
     except Exception as e:
-        # sin log no hay forma de saber por qué un seek devuelve 502
+        # without a log there's no way to know why a seek returns 502
         print(f"[transcode] 502: {e}", flush=True)
         return JSONResponse({"error": str(e)}, status_code=502)
 
     async def stream():
-        # generator ASÍNCRONO a propósito: cuando el cliente se va, Starlette
-        # cancela la tarea y el CancelledError cae en el await → el finally
-        # siempre mata a ffmpeg. Con el generator sync clásico el hilo se
-        # quedaba bloqueado en read() y la sesión quedaba huérfana
+        # ASYNC generator on purpose: when the client leaves, Starlette
+        # cancels the task and the CancelledError lands on the await → the
+        # finally always kills ffmpeg. With the classic sync generator the
+        # thread stayed blocked in read() and the session was left orphaned
         try:
             while True:
                 chunk = await anyio.to_thread.run_sync(proc.stdout.read, 65536)
@@ -51,7 +51,7 @@ def transcode(src: str = "", item: str = "", audio: str = "", subs: str = "",
                     break
                 yield chunk
         finally:
-            # el cliente se fue (stop del reproductor) o terminó: matar ffmpeg
+            # the client left (player stop) or finished: kill ffmpeg
             core.stop_session(sid, proc)
 
     return StreamingResponse(
