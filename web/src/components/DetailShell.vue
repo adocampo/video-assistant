@@ -1,10 +1,10 @@
 <script setup>
-// La plantilla de ficha, una para todas las fuentes (Plex, Dispatcharr,
-// ficheros, plugins): héroe con fanart + póster + título + meta + acciones,
-// sinopsis, reparto, detalles y lista de episodios con paginación. El shell
-// NO llama a la API ni conoce fuentes: recibe datos normalizados y coloca
-// cada bloque; lo específico de cada fuente entra por slots (el contenido del
-// slot se compilea en la casa, así que sus estilos scoped viajan con ella).
+// The detail template, one for all sources (Plex, Dispatcharr, files,
+// plugins): hero with fanart + poster + title + meta + actions, synopsis,
+// cast, details and episode list with pagination. The shell does NOT call
+// the API nor know sources: it receives normalized data and places each
+// block; what is source-specific enters through slots (slot content is
+// compiled at the caller, so its scoped styles travel with it).
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fmtDuration } from '../lib/plex'
@@ -12,25 +12,25 @@ import ProviderBadge from './ProviderBadge.vue'
 import CastRow from './CastRow.vue'
 
 const props = defineProps({
-  page: Boolean,                    // ficha a pantalla completa (ruta) o diálogo
+  page: Boolean,                    // full-screen (route) or dialog
   open: Boolean,
   loading: Boolean,
-  canBack: Boolean,                 // botón atrás en la cabecera del diálogo
-  heroBg: String,                   // fanart/backdrop ya resuelto ('' = none)
-  poster: String,                   // póster ya resuelto ('' = fallback)
+  canBack: Boolean,                 // back button in the dialog header
+  heroBg: String,                   // fanart/backdrop already resolved ('' = none)
+  poster: String,                   // poster already resolved ('' = fallback)
   posterIcon: { type: String, default: 'mdi-filmstrip' },
   title: String,
-  provider: String,                 // chapa ProviderBadge ('' = ninguna)
+  provider: String,                 // ProviderBadge badge ('' = none)
   titleChips: { type: Array, default: () => [] },  // [{icon, color, label}]
-  metaLine: String,                 // «2026 · 1h 48m · TP»
+  metaLine: String,                 // e.g. "2026 · 1h 48m · TP"
   genres: { type: Array, default: () => [] },
-  genreAction: { type: Boolean, default: true },   // chips pinchables
+  genreAction: { type: Boolean, default: true },   // clickable chips
   summary: String,
   cast: { type: Array, default: () => [] },       // [{name, role?, thumb?}]
-  hasActions: Boolean,              // hueco de acciones (play + pistas)
-  hasMedia: Boolean,                // hueco de detalles técnicos
-  episodes: { type: Array, default: () => [] },   // filas normalizadas
-  epShown: { type: Number, default: 0 },          // paginación; 0 = todos
+  hasActions: Boolean,              // actions slot (play + tracks)
+  hasMedia: Boolean,                // technical details slot
+  episodes: { type: Array, default: () => [] },   // normalized rows
+  epShown: { type: Number, default: 0 },          // pagination; 0 = all
 })
 const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore'])
 const { t } = useI18n()
@@ -39,7 +39,7 @@ const EP_PAGE = 60
 const shownEps = computed(() => (props.epShown
   ? props.episodes.slice(0, props.epShown) : props.episodes))
 
-// póster roto: el fallback lo decide el shell, y se olvida al cambiar de item
+// broken poster: the fallback is decided by the shell, and forgotten on item change
 const posterBroken = ref(false)
 watch(() => props.poster, () => { posterBroken.value = false })
 const posterOk = computed(() => props.poster && !posterBroken.value)
@@ -53,7 +53,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
     <v-card variant="flat" color="surface" :class="['detail-card', page && 'page-card']">
       <v-progress-linear v-if="loading" indeterminate color="primary" />
 
-      <!-- ══ modo página: héroe a todo el ancho (calco de la ficha de serie) ══ -->
+      <!-- ══ page mode: full-width hero (modeled on the series detail page) ══ -->
       <div v-if="page" class="hero">
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
@@ -91,7 +91,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
         </div>
       </div>
 
-      <!-- secciones del modo página: reparto, detalles, extras, episodios -->
+      <!-- page-mode sections: cast, details, extras, episodes -->
       <template v-if="page">
         <template v-if="cast.length">
           <div class="section-head">{{ t('detail.cast') }}</div>
@@ -146,7 +146,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
         <slot name="after" />
       </template>
 
-      <!-- ══ modo diálogo: cabecera + póster a la izquierda ══ -->
+      <!-- ══ dialog mode: header + poster on the left ══ -->
       <template v-if="!page">
         <div class="detail-head">
           <v-btn v-if="canBack" icon variant="text" size="small"
@@ -240,13 +240,13 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 
 <style scoped>
 .detail-card { border-radius: 12px !important; overflow: hidden; }
-/* modo página (ruta /movie/…, /plugin-ficha/…): vista normal dentro del área
-   de contenido de la shell — nada de overlays: sidebar y toolbar a la vista */
+/* page mode (route /movie/…, /plugin-ficha/…): normal view inside the shell's
+   content area — no overlays: sidebar and toolbar on display */
 .movie-page { position: relative; }
 .page-card { position: static; background: transparent !important; border-radius: 0 !important; overflow: visible; }
 .page-body { padding: 0; }
 
-/* héroe: calco de la ficha de serie (ancho, banner, póster, botones) */
+/* hero: modeled on the series detail page (width, banner, poster, buttons) */
 .hero { position: relative; border-radius: 12px; overflow: hidden;
   background: rgb(var(--v-theme-surface)); min-height: 280px; }
 .hero-bg { position: absolute; inset: 0;
@@ -304,8 +304,8 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 
-/* lista de episodios plana (plugins y quien la use): póster pequeño, título,
-   duración y sinopsis; paginación de 60 en 60 para catálogos de miles */
+/* flat episode list (plugins and whoever uses it): small poster, title,
+   duration and synopsis; 60-at-a-time pagination for catalogs of thousands */
 .eps { margin-top: 16px; }
 .ep { display: flex; gap: 12px; align-items: center; padding: 8px 4px;
       cursor: pointer; border-radius: 8px; }

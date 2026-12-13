@@ -1,10 +1,10 @@
 <script setup>
-// Tarjeta de sección para los ajustes: look de «Fuentes de vídeo» (fondo
-// #232323, título con badge de color). Las vistas meten en el default slot
-// v-list-items o filas sueltas; en #actions, los botones de cabecera.
-// OJO: la cabecera es un div propio a propósito — v-card-title de Vuetify
-// trae white-space:nowrap + overflow:hidden y recorta en vertical cuanto
-// mete dos líneas (título + descripción) o un avatar algo alto.
+// Section card for settings: the "Video sources" look (#232323 background,
+// title with a color badge). Views put v-list-items or loose rows in the
+// default slot; header buttons go in #actions.
+// NOTE: the header is its own div on purpose — Vuetify's v-card-title brings
+// white-space:nowrap + overflow:hidden and clips vertically as soon as you
+// put two lines (title + description) or a slightly tall avatar.
 defineProps({
   icon: String,
   color: { type: String, default: '#2979ff' },

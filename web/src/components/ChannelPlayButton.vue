@@ -1,8 +1,8 @@
 <script setup>
-// Botón «poner canal» con el reparto de pantalla de siempre: con grupo
-// elegido el botón principal va al primario (+N) y el chevron deja elegir;
-// sin grupo, el menú pregunta pantalla cada vez. Lo usan la ficha del canal
-// y la ficha de la emisión a pantalla completa.
+// "Play channel" button with the usual screen split: with a group chosen the
+// main button goes to the primary (+N) and the chevron lets you pick; without
+// a group, the menu asks for the screen every time. Used by the channel detail
+// and the full-screen airing detail.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx, defaultPlayer } from '../lib/players'
@@ -11,7 +11,7 @@ const props = defineProps({
   srcId: [String, Number],
   channelId: [String, Number],
   channelName: String,
-  subtitle: String,   // p.ej. el programa de ahora
+  subtitle: String,   // e.g. the program on now
   thumb: String,
 })
 const emit = defineEmits(['played'])
@@ -106,7 +106,7 @@ refreshPlayers()
 
 <style scoped>
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-/* botón partido estilo MA: play + chevron pegados, un solo bloque */
+/* MA-style split button: play + chevron stuck together, one single block */
 .split-btn { display: inline-flex; align-items: center; height: 40px; }
 .split-btn .v-btn { border-radius: 0; min-width: 0; }
 .split-btn .split-main { border-radius: 8px 0 0 8px; }

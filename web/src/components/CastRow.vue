@@ -1,6 +1,6 @@
 <script setup>
-// Reparto con caras redondas, idéntico en todas las fichas (TMDB, Plex,
-// darr): cada entrada {name|tag, role, thumb}; sin foto, silueta.
+// Cast with round faces, identical on every detail page (TMDB, Plex, darr):
+// each entry {name|tag, role, thumb}; no photo, silhouette.
 import { computed } from 'vue'
 
 const props = defineProps({ cast: Array })

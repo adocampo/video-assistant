@@ -1,8 +1,8 @@
 <script setup>
-// Fila de ajuste estándar: label a la izquierda, control a la derecha (lo
-// protagonista), y debajo la descripción en pequeño y azul, con su recuadro
-// del mismo color. Todas las opciones de Ajustes siguen este patrón para que
-// el valor nunca compita en espacio con el texto.
+// Standard settings row: label on the left, control on the right (the star
+// of the show), and below the description small and blue, with a box of
+// the same color. All Settings options follow this pattern so the value
+// never competes for space with the text.
 defineProps({
   title: String,
   desc: String,

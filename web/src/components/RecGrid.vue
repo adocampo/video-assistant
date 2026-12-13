@@ -1,7 +1,7 @@
 <script setup>
-// «More like this» de las fichas: rejilla de pósters de TMDB. Cada fila
-// {tmdb_id, title, year, poster, owned?}; el clic lo decide la casa (cada
-// ficha sabe dónde lleva sus recomendaciones).
+// "More like this" of the detail pages: grid of TMDB posters. Each row
+// {tmdb_id, title, year, poster, owned?}; the click is decided by the caller
+// (each detail page knows where its recommendations go).
 defineProps({ items: { type: Array, default: () => [] },
              ownedLabel: { type: String, default: '' } })
 const emit = defineEmits(['open'])

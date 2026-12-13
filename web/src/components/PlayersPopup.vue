@@ -1,8 +1,8 @@
 <script setup>
-// Hoja «Reproductores» de la barra: lista con el estado de cada uno, selección
-// del reproductor que controla la barra y play/pausa por tarjeta. Los grupos
-// entidad (creados en Ajustes) traen editor de miembros persistente; la
-// agrupación efímera vive en el icono de grupo de la barra (GroupPopup).
+// Bar "Players" sheet: list with each one's state, selection of the player
+// the bar controls, and play/pause per card. Entity groups (created in
+// Settings) bring a persistent member editor; the ephemeral grouping lives in
+// the bar's group icon (GroupPopup).
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -40,14 +40,14 @@ async function cardPlay(p) {
     window.dispatchEvent(new CustomEvent('vass:toast', { detail: String(e.message || e) }))
   }
 }
-// un clic en la tarjeta (fuera de los botones) selecciona el reproductor que
-// la barra va a controlar, sin reproducir nada (como el selector de MA)
+// a click on the card (outside the buttons) selects the player the bar is
+// going to control, without playing anything (like MA's selector)
 function cardSelect(p) {
   setActivePlayer(p.id)
 }
 const isSelected = (p) => playCtx.playerId === p.id
 
-// --- edición de miembros de un grupo entidad ---
+// --- editing members of an entity group ---
 const groupEdit = ref(null)
 const busy = ref(false)
 async function toggleMember(g, m, on) {
@@ -56,7 +56,7 @@ async function toggleMember(g, m, on) {
   try {
     const ids = (g.members || []).slice()
     if (on) ids.push(m.id); else ids.splice(ids.indexOf(m.id), 1)
-    if (!ids.length) return   // un grupo entidad necesita un miembro
+    if (!ids.length) return   // an entity group needs one member
     const upd = await updatePlayer(g.id, { members: ids })
     const live = nowPlaying.value.find((x) => x.id === g.id)
     if (live) live.members = upd.members
@@ -125,7 +125,7 @@ const otherList = (g) => players.value.filter((m) => m.kind !== 'group'
           </v-menu>
         </div>
 
-        <!-- miembros del grupo entidad: se editan en el servidor -->
+        <!-- entity group members: edited on the server -->
         <div v-if="p.kind === 'group' && groupEdit === p.id" class="pl-group"
              @click.stop>
           <v-divider />

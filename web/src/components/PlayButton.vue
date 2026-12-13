@@ -1,8 +1,9 @@
 <script setup>
-// Botón de reproducir de las fichas (diálogo y ficha a pantalla completa):
-// con grupo en la barra, el botón principal reproduce directo al primario
-// (+N) y el chevron elige pantalla; sin grupo, elegir pantalla al reproducir
-// (como MA). Emit play(player) y fuera: la ficha sabe cómo reproducir.
+// Play button of the detail pages (dialog and full-screen page): with a
+// group on the bar, the main button plays straight to the primary (+N) and
+// the chevron picks the screen; without a group, pick the screen on play
+// (MA-style). Emits play(player) and that's it: the detail page knows how
+// to play.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { players, playerIcon, groupInfo, playCtx } from '../lib/players'
@@ -48,7 +49,7 @@ const groupTarget = computed(() => {
         </v-list>
       </v-menu>
     </div>
-    <!-- sin grupo: elegir pantalla al reproducir (como MA) -->
+    <!-- no group: pick the screen on play (MA-style) -->
     <v-menu v-else :offset="8" location="bottom start">
       <template #activator="{ props: mprops }">
         <v-btn v-bind="mprops" color="primary" variant="flat"
@@ -72,7 +73,7 @@ const groupTarget = computed(() => {
 </template>
 
 <style scoped>
-/* botón partido estilo MA: play + chevron pegados, un solo bloque */
+/* MA-style split button: play + chevron stuck together, one single block */
 .split-btn { display: inline-flex; align-items: center; height: 40px; }
 .split-btn .v-btn { border-radius: 0; min-width: 0; }
 .split-btn .split-main { border-radius: 8px 0 0 8px; }

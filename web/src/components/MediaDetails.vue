@@ -1,7 +1,7 @@
 <script setup>
-// Sección «media details» de las fichas: info del fichero (resolución, códec,
-// tamaño, bitrate, contenedor) y las pistas de audio y subtítulos. Compartida
-// por el popup y la ficha a pantalla completa para que se vean igual.
+// "Media details" section of the detail pages: file info (resolution, codec,
+// size, bitrate, container) and the audio and subtitle tracks. Shared by the
+// popup and the full-screen page so they look the same.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { streamLang } from '../lib/langs'
@@ -20,7 +20,7 @@ const { t } = useI18n()
 
 const PGS_SUBS = new Set(['hdmv_pgs_subtitle', 'pgs'])
 const isPgs = (s) => PGS_SUBS.has(s?.codec)
-// muchas ripificaciones no marcan el flag forced y lo dejan solo en el título
+// many rips don't set the forced flag and leave it only in the title
 const subForced = (s) => s.forced || /forc|forz/i.test(s.title || '')
 const anySubCached = () => props.subs.some((s) => props.cachedSubs.has(String(s.id)))
 const anySubPartial = () => props.subs.some((s) => props.partialSubs.has(String(s.id)))
@@ -33,7 +33,7 @@ const fmtSize = (bytes) => {
 const resLabel = (h) => (h >= 4320 ? '8K' : h >= 2160 ? '4K' : h >= 1440 ? '1440p'
   : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 576 ? '576p' : h >= 480 ? '480p' : '')
 
-// chips con lo que dice el primer Media (Plex) o la sonda de ffprobe (local)
+// chips with what the first Media (Plex) or the ffprobe probe (local) says
 const info = computed(() => {
   const m = props.media?.[0]
   if (!m) return []

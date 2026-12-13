@@ -1,7 +1,7 @@
 <script setup>
-// Chapa de origen del contenido: icono para pósters, nombre completo para
-// las fichas. Colores de marca: se distingue de un golpe de vista. En modo
-// icono el padre debe tener position: relative (los pósters ya lo tienen).
+// Content origin badge: icon for posters, full name for detail pages.
+// Brand colors: told apart at a glance. In icon mode the parent must have
+// position: relative (posters already have it).
 import { computed } from 'vue'
 
 const P = {
@@ -12,19 +12,19 @@ const P = {
   local:       { icon: 'mdi-harddisk',           name: 'Local',    bg: '#546e7a', fg: '#fff' },
   nfs:         { icon: 'mdi-server-network',     name: 'NFS',      bg: '#2e7d32', fg: '#fff' },
   cifs:        { icon: 'mdi-folder-network',     name: 'Samba',    bg: '#3949ab', fg: '#fff' },
-  file:        { icon: 'mdi-file-video-outline', name: 'Fichero',  bg: '#616161', fg: '#fff' },
+  file:        { icon: 'mdi-file-video-outline', name: 'File',     bg: '#616161', fg: '#fff' },
   plugin:      { icon: 'mdi-puzzle-outline',     name: 'Plugin',   bg: '#7e57c2', fg: '#fff' },
-  other:       { icon: 'mdi-help-circle-outline', name: '¿?',      bg: '#616161', fg: '#fff' },
+  other:       { icon: 'mdi-help-circle-outline', name: '?',       bg: '#616161', fg: '#fff' },
 }
 const props = defineProps({
   provider: { type: String, default: 'other' },
-  text: Boolean, // nombre completo (títulos de ficha) en vez del icono
+  text: Boolean, // full name (detail-page titles) instead of the icon
 })
 const p = computed(() => P[props.provider] || P.other)
 </script>
 
 <template>
-  <!-- en las fichas, origen desconocido: mejor no enseñar basura -->
+  <!-- on detail pages, unknown origin: better not show junk -->
   <span v-if="text && !P[provider]" />
   <span v-else-if="text" class="prov-text"
         :style="{ background: p.bg, color: p.fg }">
@@ -43,7 +43,7 @@ const p = computed(() => P[props.provider] || P.other)
   width: 20px; height: 20px; border-radius: 6px; line-height: 0;
   box-shadow: 0 1px 3px #00000070;
 }
-/* en em: la chapa escala con el tamaño del título (h1 de héroe, h5 de ficha) */
+/* in em: the badge scales with the title size (hero h1, detail-page h5) */
 .prov-text {
   display: inline-flex; align-items: center; gap: .35em;
   vertical-align: .12em; margin-right: .5em;

@@ -1,8 +1,8 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 
-// Resultado de vass/contentscan: veredicto (series/pelis/mixto), recuentos,
-// ejemplos y la pista de a qué librería conviene mandarlo.
+// Result of vass/contentscan: verdict (series/movies/mixed), counts,
+// examples and the hint of which library to send it to.
 const { t, n } = useI18n()
 defineProps({ res: { type: Object, required: true } })
 
