@@ -1,17 +1,17 @@
-"""Estado de visionado: qué se ha visto, qué a medias, y por dónde dejarlo.
+"""Watch state: what has been watched, what half-way, and where to leave it.
 
-Dos caminos alimentan el progreso:
+Two paths feed the progress:
 
-- **Reproductor Web**: la SPA manda la posición exacta del <video> cada 15 s
-  (POST /api/watch), también al pausar y al parar.
-- **Aparatos tontos (Show, media_players genéricos)**: nadie pregunta al
-  aparato dónde va — este trabajo acumula reloj mientras el sensor de estado
-  dice "playing" (el mismo reloj que now_playing usa para la barra) y lo
-  persiste cada 20 s, con el navegador cerrado.
+- **Web player**: the SPA sends the <video>'s exact position every 15 s
+  (POST /api/watch), also on pause and on stop.
+- **Dumb devices (Show, generic media_players)**: nobody asks the device
+  where it's at — this job accumulates clock while the state sensor says
+  "playing" (the same clock now_playing uses for the bar) and persists it
+  every 20 s, with the browser closed.
 
-Al llegar al final (o marcarlo a mano) el ítem queda "visto"; si se quedó a
-medias, el punto de reanudación espera al siguiente intento, en el aparato
-que sea: el estado es por usuario, no por reproductor.
+When it reaches the end (or is marked by hand) the item is "watched"; if it
+stopped half-way, the resume point waits for the next attempt, on whichever
+device: the state is per user, not per player.
 """
 import asyncio
 import json
@@ -26,22 +26,23 @@ from .db import Library, PlaybackSession, Player, WatchState, engine, utcnow
 
 log = logging.getLogger("vass.watch")
 
-_INTERVAL = 20          # s entre estimaciones de los reproductores externos
-_prog_last: dict[str, tuple[float, int]] = {}   # ítem → (mono, posición) último progreso a Plex
-_END_SLACK = 90         # a menos de estos segundos del final → visto
+_INTERVAL = 20          # s between estimates for external players
+_prog_last: dict[str, tuple[float, int]] = {}   # item → (mono, position) last progress to Plex
+_END_SLACK = 90         # within these seconds of the end → watched
 
 
 def item_key_of(target: dict) -> str:
-    """Señas estables del target para el visionado ('' si no aplica: TV en
-    directo, que no se reanuda)."""
+    """Stable signs of the target for watching ('' if not applicable: live
+    TV, which doesn't resume)."""
     k = target.get("kind")
     if k == "plex":
         return f"plex:{target.get('lib_id')}:{target.get('rating_key')}"
     if k == "darrvod":
-        # el VOD de Dispatcharr cuelga de una librería virtual (es una Library
-        # más): el visionado vive bajo plex:{lib}:{id}, la misma clave con la
-        # que la ficha reanuda y marca visto — si el play escribiera otra, la
-        # fila «Seguir viendo» nunca se enteraría de lo visto en VOD
+        # Dispatcharr VOD hangs off a virtual library (it's one more
+        # Library): watching lives under plex:{lib}:{id}, the same key with
+        # which the card resumes and marks watched — if play wrote another
+        # one, the «Continue watching» row would never learn what was
+        # watched in VOD
         if target.get("lib_id") and target.get("rating_key"):
             return f"plex:{target['lib_id']}:{target['rating_key']}"
     if k == "file":
@@ -50,8 +51,8 @@ def item_key_of(target: dict) -> str:
 
 
 def kind_for(db: Session, item_key: str) -> str:
-    """movie | episode según las señas (plex: el tipo de su librería;
-    fichero suelto: película salvo mejor evidencia)."""
+    """movie | episode from the signs (plex: its library's kind; loose
+    file: movie unless better evidence)."""
     parts = item_key.split(":")
     if parts[0] == "plex" and len(parts) > 1 and parts[1].isdigit():
         lib = db.get(Library, int(parts[1]))
@@ -67,9 +68,10 @@ def _plex_conn_for(db: Session, lib_id: int) -> tuple[str, str]:
 
 
 def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
-    """Lo visto POR AQUÍ se propaga a Plex (cuenta dueña de la librería: la
-    que metió el pin, que por ahora somos todos). Fire-and-forget en un hilo:
-    si Plex no está, el visionado de VASS sigue su vida sin enterarse."""
+    """Watched HERE propagates to Plex (the library owner's account: the one
+    that did the pin, which for now is all of us). Fire-and-forget in a
+    thread: if Plex isn't there, VASS's watching goes on living without
+    noticing."""
     parts = item_key.split(":", 2)
     if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
         return
@@ -82,7 +84,7 @@ def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
     def work():
         try:
             plex.push_watched(base, tok, cid, parts[2], watched)
-            log.info("plex: %s → %s", parts[2], "vista" if watched else "no vista")
+            log.info("plex: %s → %s", parts[2], "watched" if watched else "unwatched")
         except Exception as e:      # noqa: BLE001
             log.debug("plex sync %s: %s", item_key, e)
 
@@ -90,9 +92,9 @@ def _plex_sync(db: Session, item_key: str, watched: bool) -> None:
 
 
 def _plex_sync_many(db: Session, item_keys: list[str], watched: bool) -> None:
-    """Lo mismo pero en lote (marcar temporada/serie): un solo hilo que va
-    episodio a episodio, no un hilo por episodio — marcar «Los Simpson» no
-    puede soltar 774 hilos."""
+    """The same but in bulk (mark season/series): a single thread going
+    episode by episode, not a thread per episode — marking «Los Simpson»
+    can't release 774 threads."""
     from .routers.plex import client_id
     cid = client_id()
     jobs = []
@@ -117,13 +119,14 @@ def _plex_sync_many(db: Session, item_keys: list[str], watched: bool) -> None:
 
 
 def plex_progress(db: Session, item_key: str, position: int, duration: int) -> None:
-    """Deja el punto «a medias» en Plex (/:/progress, state=paused): es lo que
-    alimenta su «Seguir viendo», y de ahí lee VASS de vuelta si el progreso nació
-    fuera (otro aparato reproduciendo directo en Plex). Estrangulado a un envío
-    por minuto o cuando la posición avanza otro minuto: el corazón web llama
-    cada 15 s y a Plex no le vamos a martillear así.
-    TODO Jellyfin: POST /Sessions/Playing/Progress (ticks) y leer el respaldo
-    de UserData.PlaybackPositionTicks."""
+    """Leaves the «half-way» point in Plex (/:/progress, state=paused): it's
+    what feeds its «continue watching», and VASS reads back from there if the
+    progress was born outside (another device playing directly in Plex).
+    Throttled to one send per minute or when the position advances another
+    minute: the web heart calls every 15 s and we're not going to hammer
+    Plex like that.
+    TODO Jellyfin: POST /Sessions/Playing/Progress (ticks) and read the
+    backup from UserData.PlaybackPositionTicks."""
     parts = item_key.split(":", 2)
     if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
         return
@@ -150,10 +153,10 @@ def plex_progress(db: Session, item_key: str, position: int, duration: int) -> N
 
 
 def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
-    """Favorito VASS ↔ watchlist de Plex (la cuenta dueña de la librería).
-    Solo series y pelis (los episodios no van al watchlist).
-    TODO: con Jellyfin, el equivalente es su FavoriteItems (POST/DELETE
-    /Users/{userId}/FavoriteItems/{itemId}) cuando haya fuente Jellyfin."""
+    """VASS favorite ↔ Plex watchlist (the library owner's account).
+    Only series and movies (episodes don't go to the watchlist).
+    TODO: with Jellyfin, the equivalent is its FavoriteItems (POST/DELETE
+    /Users/{userId}/FavoriteItems/{itemId}) when there's a Jellyfin source."""
     parts = item_key.split(":", 2)
     if len(parts) != 3 or parts[0] != "plex" or not parts[1].isdigit():
         return
@@ -168,7 +171,7 @@ def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
     def work():
         try:
             plex.push_watchlist(base, tok, cid, parts[2], add)
-            log.info("plex watchlist: %s %s", parts[2], "añadida" if add else "quitada")
+            log.info("plex watchlist: %s %s", parts[2], "added" if add else "removed")
         except Exception as e:      # noqa: BLE001
             log.debug("plex watchlist %s: %s", item_key, e)
 
@@ -178,19 +181,21 @@ def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
 def touch(db: Session, user_id: int, item_key: str, position: int,
           duration: int = 0, title: str = "", kind: str = "",
           completed: bool | None = None, sync: bool = True) -> None:
-    """Apuntar progreso (o finalización) de un ítem. Auto-considera visto al
-    acercarse al final, y deja de considerarlo si se vuelve al principio."""
+    """Log an item's progress (or completion). Auto-consideres it watched as
+    it nears the end, and stops considering it if it goes back to the
+    beginning."""
     if not item_key:
         return
     row = db.get(WatchState, (user_id, item_key))
     if row is None:
         if not completed and position < 20:
-            return                      # recién empezado: no merece fila
+            return                      # just started: doesn't deserve a row
         row = WatchState(user_id=user_id, item_key=item_key,
                          kind=kind or kind_for(db, item_key))
     elif not completed and position <= 0:
-        # un cero sobre fila existente (stop de una sesión Web sin estimación)
-        # nunca pisa un punto guardado de verdad: eso lo hace el play desde cero
+        # a zero over an existing row (stop of a Web session without
+        # estimation) never overwrites a really stored point: that's what
+        # playing from scratch does
         return
     was = row.completed
     if title:
@@ -210,24 +215,24 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
                   or row.position_s >= d * 0.92):
             row.completed = True
         elif d and row.position_s < d * 0.9:
-            row.completed = False       # volvió al principio: de nuevo sin ver
+            row.completed = False       # went back to the start: unwatched again
     row.updated_at = utcnow()
     db.add(row)
     db.commit()
-    # lo que cambió de "visto" aquí, cambia también allí fuera
+    # what changed "watched" here, changes out there too
     if sync:
         if row.completed and not was:
             _plex_sync(db, item_key, True)
         elif was and not row.completed:
             _plex_sync(db, item_key, False)
         if not row.completed:
-            # el punto a-medias viaja siempre (por dentro lo estrangula plex_progress)
+            # the half-way point always travels (internally plex_progress throttles it)
             plex_progress(db, item_key, row.position_s, row.duration_s)
 
 
 def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
-    """Volcar la posición de una sesión viva al estado de visionado (el
-    trabajo de estimación y el stop() la usan)."""
+    """Dump a live session's position to the watch state (the estimation job
+    and stop() use it)."""
     if not s.item_key or pos is None or pos < 0:
         return
     done = bool(s.duration_s and pos >= s.duration_s - _END_SLACK)
@@ -237,9 +242,10 @@ def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
 
 def mark_unwatched(db: Session, user_id: int, item_key: str,
                    kind: str = "", title: str = "", sync: bool = True) -> None:
-    """Desmarcar a mano. Ojo: no borramos la fila, escribimos un "no vista"
-    EXPRESO (a cero) — si no, en ítems de Plex el viewCount de Plex volvería a
-    pintar el visto y el botón no se enteraría de que mandamos lo contrario."""
+    """Unmark by hand. Careful: we don't delete the row, we write an
+    EXPRESS "unwatched" (to zero) — otherwise, on Plex items, Plex's
+    viewCount would paint the watched again and the button would never
+    learn we sent the contrary."""
     if not item_key:
         return
     row = db.get(WatchState, (user_id, item_key))
@@ -255,16 +261,16 @@ def mark_unwatched(db: Session, user_id: int, item_key: str,
     row.updated_at = utcnow()
     db.add(row)
     db.commit()
-    # el desmarque manual también viaja a Plex (si estaba visto por allí, fuera)
+    # the manual unmark also travels to Plex (if it was watched over there, out it goes)
     if sync:
         _plex_sync(db, item_key, False)
 
 
 def bulk_apply(db: Session, user_id: int, entries: list[dict],
                watched: bool) -> int:
-    """Marcar visto/no visto en lote (temporada, serie, selección de la
-    rejilla). entries: [{item_key, title, duration, kind}]. El aviso a Plex
-    va en un único hilo secuencial, no uno por episodio."""
+    """Mark watched/unwatched in bulk (season, series, grid selection).
+    entries: [{item_key, title, duration, kind}]. The notice to Plex goes
+    in a single sequential thread, not one per episode."""
     keys = []
     for e in entries:
         ik = e.get("item_key") or ""
@@ -283,9 +289,9 @@ def bulk_apply(db: Session, user_id: int, entries: list[dict],
 
 
 async def tick() -> None:
-    """Una pasada: autoremplar los directos que el aparato rechazó, y avanzar
-    y persistir la posición estimada de las sesiones externas vivas; cerrar
-    las que el aparato ya dejó (swipe, final, apagón)."""
+    """One pass: auto-retry the lives the device rejected, and advance and
+    persist the estimated position of live external sessions; close the ones
+    the device already dropped (swipe, end, power cut)."""
     from . import autoheal, playback
     if not (ha.ha_url() and ha.ha_token()):
         return
@@ -301,12 +307,12 @@ async def tick() -> None:
     st = {e["entity_id"]: (e.get("state", ""), e.get("attributes") or {},
                            e.get("last_updated") or "")
           for e in states}
-    # primero el remedio: si el aparato rebotó el directo, mejor relanzarlo
-    # ya en este mismo latido que esperar al siguiente
+    # first the remedy: if the device bounced the live, better relaunch it
+    # right here in this same beat than wait for the next one
     try:
         await autoheal.tick(st)
-    except Exception:          # noqa: BLE001 — el remedio nunca debe tumbar el reloj
-        log.exception("autoheal falló")
+    except Exception:          # noqa: BLE001 — the remedy must never take the clock down
+        log.exception("autoheal failed")
     with Session(engine) as db:
         live = db.exec(select(PlaybackSession).where(
             PlaybackSession.state == "playing",
@@ -335,8 +341,8 @@ async def tick() -> None:
                 persist_session(db, s, pos)
             elif (state in ("idle", "off", "unavailable", "unknown", "")
                     and (now - s.started_at).total_seconds() > 60):
-                # el aparato lo paró él solito (o terminó): cierra la sesión y
-                # si estaba al final, cuenta como visto
+                # the device stopped it by itself (or it ended): close the
+                # session and if it was at the end, count it as watched
                 s.state = "stopped"
                 db.add(s)
                 persist_session(db, s, s.position_s)
@@ -357,10 +363,10 @@ async def stop():
 
 
 async def _loop():
-    await asyncio.sleep(12)     # con HA y las sesiones ya en pie
+    await asyncio.sleep(12)     # with HA and the sessions already up
     while True:
         try:
             await tick()
-        except Exception as e:      # noqa: BLE001 — un tick malo no mata el bucle
+        except Exception as e:      # noqa: BLE001 — a bad tick doesn't kill the loop
             log.debug("watch tick: %s", e)
         await asyncio.sleep(_INTERVAL)
