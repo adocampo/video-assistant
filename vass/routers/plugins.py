@@ -1,8 +1,8 @@
-"""Endpoints /api/plugins: estado de plugins, búsqueda fan-out, alta/baja,
-y marketplace (catálogo remoto + instalar/desinstalar/actualizar).
+"""/api/plugins endpoints: plugin status, fan-out search, install/uninstall,
+and marketplace (remote catalog + install/uninstall/update).
 
-Todo lo que aquí se toca pasa antes por las guardas del Registry: un plugin
-muerto se ve aquí, pero no puede tumbar ninguno de estos endpoints.
+Everything touched here goes through the Registry's guardrails first: a dead
+plugin shows up here, but it can't take any of these endpoints down.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -23,18 +23,18 @@ def list_plugins(user: User = Depends(require_user)):
 @api.get("/search")
 async def search(q: str, limit: int = 20, user: User = Depends(require_user)):
     if not q.strip():
-        raise HTTPException(400, "falta la consulta")
+        raise HTTPException(400, "query is missing")
     return await registry.search_all(q.strip(), max(1, min(limit, 50)))
 
 
 @api.get("/browse/{provider}")
 async def browse_provider(provider: str, q: str = "", limit: int = 60,
                           offset: int = 0, user: User = Depends(require_user)):
-    """Rejilla de un proveedor navegable (los que implementan `browse`):
-    Browse los trata como una fuente más, con su filtro opcional. Paginación
-    por offset (contrato browse(query, limit, offset=0)): `more` dice si cabe
-    esperar otra página — página llena y proveedor que pagina; los plugins
-    viejos sin offset devuelven siempre su única página con more=false."""
+    """Grid of a navigable provider (those implementing `browse`): Browse
+    treats them as one more source, with its optional filter. Offset paging
+    (contract browse(query, limit, offset=0)): `more` says whether another
+    page is worth waiting for — full page and paging provider; old plugins
+    without offset always return their single page with more=false."""
     lim, off = max(1, min(limit, 100)), max(0, offset)
     try:
         items = await registry.browse(provider, q.strip() or None, lim, off)
@@ -47,10 +47,10 @@ async def browse_provider(provider: str, q: str = "", limit: int = 60,
 @api.post("/{plugin_id}/providers/{provider}/enable")
 def enable_provider(plugin_id: str, provider: str,
                     user: User = Depends(require_admin)):
-    """Un proveedor de plugin puede quedarse apagado a mano (no sale en
-    Browse/Búsqueda/TV, no resuelve): el plugin sigue vivo lo demás."""
+    """A plugin provider can be turned off by hand (it doesn't show in
+    Browse/Search/TV, doesn't resolve): the rest of the plugin stays alive."""
     if registry.owner_of(provider) != plugin_id:
-        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     return registry.set_provider_enabled(provider, True)
 
 
@@ -58,17 +58,17 @@ def enable_provider(plugin_id: str, provider: str,
 def disable_provider(plugin_id: str, provider: str,
                      user: User = Depends(require_admin)):
     if registry.owner_of(provider) != plugin_id:
-        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     return registry.set_provider_enabled(provider, False)
 
 
 @api.get("/{plugin_id}/detail")
 async def detail(plugin_id: str, provider: str, ref: str,
                  user: User = Depends(require_user)):
-    """Ficha de un item de plugin (metadatos + pistas de audio/subtítulos).
-    `ref` es opaco: lo produce el plugin en search/browse y él mismo lo abre."""
+    """Card of a plugin item (metadata + audio/subtitle tracks).
+    `ref` is opaque: the plugin produces it in search/browse and opens it itself."""
     if registry.owner_of(provider) != plugin_id:
-        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     try:
         return await registry.detail(provider, ref)
     except LookupError as e:
@@ -78,9 +78,9 @@ async def detail(plugin_id: str, provider: str, ref: str,
 @api.get("/{plugin_id}/resolve")
 async def resolve(plugin_id: str, provider: str, ref: str,
                   user: User = Depends(require_user)):
-    """`ref` es opaco: lo produce el plugin en search y él mismo lo resuelve."""
+    """`ref` is opaque: the plugin produces it in search and resolves it itself."""
     if registry.owner_of(provider) != plugin_id:
-        raise HTTPException(404, f"el proveedor {provider} no pertenece a {plugin_id}")
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     try:
         return await registry.resolve(provider, ref)
     except LookupError as e:
@@ -92,7 +92,7 @@ def enable(plugin_id: str, user: User = Depends(require_admin)):
     try:
         return registry.set_enabled(plugin_id, True)
     except KeyError:
-        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+        raise HTTPException(404, f"unknown plugin: {plugin_id}")
 
 
 @api.post("/{plugin_id}/disable")
@@ -100,7 +100,7 @@ def disable(plugin_id: str, user: User = Depends(require_admin)):
     try:
         return registry.set_enabled(plugin_id, False)
     except KeyError:
-        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+        raise HTTPException(404, f"unknown plugin: {plugin_id}")
 
 
 class ConfigIn(BaseModel):
@@ -110,7 +110,7 @@ class ConfigIn(BaseModel):
 @api.get("/{plugin_id}/config")
 def get_config(plugin_id: str, user: User = Depends(require_admin)):
     if plugin_id not in registry.plugins:
-        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+        raise HTTPException(404, f"unknown plugin: {plugin_id}")
     return registry.get_config(plugin_id)
 
 
@@ -118,11 +118,11 @@ def get_config(plugin_id: str, user: User = Depends(require_admin)):
 def put_config(plugin_id: str, payload: ConfigIn,
                user: User = Depends(require_admin)):
     if plugin_id not in registry.plugins:
-        raise HTTPException(404, f"plugin desconocido: {plugin_id}")
+        raise HTTPException(404, f"unknown plugin: {plugin_id}")
     return registry.set_config(plugin_id, payload.patch)
 
 
-# ---- marketplace (catálogo remoto al estilo MA) ----------------------------
+# ---- marketplace (remote catalog in the MA style) ----------------------------
 
 
 @api.get("/marketplace")
@@ -154,7 +154,7 @@ async def marketplace_install(payload: DomainIn,
         return await marketplace.install(payload.domain)
     except LookupError as e:
         raise HTTPException(404, str(e))
-    except RuntimeError as e:  # el log de pip tal cual: es la respuesta útil
+    except RuntimeError as e:  # pip's log verbatim: it's the useful answer
         raise HTTPException(500, str(e))
 
 

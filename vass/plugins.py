@@ -1,25 +1,25 @@
-"""Sistema de plugins de Video Assistant (in-process, con guardas).
+"""Video Assistant plugin system (in-process, with guardrails).
 
-Un plugin es un módulo/paquete con una función `register(api)` que se descubre
-por entry-point (grupo `vass.plugins`) o por fichero .py en VASS_PLUGINS_DIR. El
-plugin solo conoce el `api` (PluginApi) que se le pasa: por ahí registra todo
-(proveedores de contenido, routers FastAPI, hooks de arranque/paro).
+A plugin is a module/package with a `register(api)` function discovered by
+entry-point (group `vass.plugins`) or by .py file in VASS_PLUGINS_DIR. The
+plugin only knows the `api` (PluginApi) it's handed: through it it registers
+everything (content providers, FastAPI routers, startup/shutdown hooks).
 
-El core NUNCA llama al código de un plugin a pelo: cada llamada pasa por el
-dispatcher, que garantiza que un plugin roto añade cero funcionalidad pero
-también cero disfunción:
+The core NEVER calls a plugin's code raw: every call goes through the
+dispatcher, which guarantees a broken plugin adds zero functionality but also
+zero dysfunction:
 
-  - import/register fallidos  → plugin en FAILED, el core arranca igual;
-  - cada llamada va envuelta en try/except + asyncio.wait_for (timeout);
-  - N fallos consecutivos     → circuit breaker: el plugin pasa a FAILED y
-    se salta (con reintentos half-open en frío) hasta reiniciar o reactivarlo
-    a mano desde /api/plugins;
-  - la búsqueda es fan-out: un proveedor que revienta solo aporta 0 resultados.
+  - failed import/register  → plugin in FAILED, the core starts anyway;
+  - every call is wrapped in try/except + asyncio.wait_for (timeout);
+  - N consecutive failures  → circuit breaker: the plugin goes to FAILED and
+    is skipped (with half-open retries when cold) until restart or manual
+    reactivation from /api/plugins;
+  - search is fan-out: a provider that blows up contributes only 0 results.
 
-Convenciones de datos (JSON-affinity, el core no las interpreta más allá):
-  item    = {"ref": str, "title": str, "poster": str|None, ...}  — `ref` es
-            opaco para el core: lo produce y lo consume el propio plugin.
-  resolve = {"url": str, "headers": {..}?} — lo que necesita un reproductor.
+Data conventions (JSON-affinity, the core doesn't interpret them further):
+  item    = {"ref": str, "title": str, "poster": str|None, ...}  — `ref` is
+            opaque to the core: the plugin itself produces and consumes it.
+  resolve = {"url": str, "headers": {..}?} — what a player needs.
 """
 from __future__ import annotations
 
@@ -44,39 +44,39 @@ from .db import KV, engine
 log = logging.getLogger("vass.plugins")
 
 ENTRY_GROUP = "vass.plugins"
-CALL_TIMEOUT = 15.0        # s por llamada a proveedor (search/resolve)
-DETAIL_TIMEOUT = 30.0      # s para detail(): puede paginar catálogos enteros
-                           # (un programa de RNE con 2400 episodios tarda ~10)
-HOOK_TIMEOUT = 30.0        # s por hook de arranque/paro
-FAIL_THRESHOLD = 5         # fallos consecutivos antes de desactivar
-COOLDOWN = 60.0            # s hasta el siguiente intento half-open
-CONFIG_PREFIX = "plugin."  # clave KV del config de cada plugin
-PROVIDERS_OFF_KEY = "plugin.providers_off"  # KV: proveedores apagados a mano
+CALL_TIMEOUT = 15.0        # s per provider call (search/resolve)
+DETAIL_TIMEOUT = 30.0      # s for detail(): it may paginate whole catalogs
+                           # (an RNE program with 2400 episodes takes ~10)
+HOOK_TIMEOUT = 30.0        # s per startup/shutdown hook
+FAIL_THRESHOLD = 5         # consecutive failures before disabling
+COOLDOWN = 60.0            # s until the next half-open attempt
+CONFIG_PREFIX = "plugin."  # KV key of each plugin's config
+PROVIDERS_OFF_KEY = "plugin.providers_off"  # KV: manually turned-off providers
 
 
 class State(str, Enum):
     OK = "ok"
-    DEGRADED = "degraded"   # vive, pero algún hook falló
-    FAILED = "failed"       # circuit breaker o fallo de carga
-    DISABLED = "disabled"   # apagado a mano
+    DEGRADED = "degraded"   # alive, but some hook failed
+    FAILED = "failed"       # circuit breaker or load failure
+    DISABLED = "disabled"   # turned off by hand
 
 
 class Provider(Protocol):
-    """Proveedor de contenido (lo que será YouTube: buscar y resolver).
+    """Content provider (what YouTube will be: search and resolve).
 
-    Opcionalmente puede exponer:
-      * `browse(query: str|None, limit, offset=0) -> list[item]`: si lo hace,
-        aparece como una fuente navegable más en /api/browse (la rejilla de
-        Browse trata igual lo nativo y lo aportado por plugins). El `offset`
-        es opcional: quien no lo declare sigue valiendo, pero su primera
-        página es la única que se puede pedir (la SPA no le ofrece «cargar
-        más»). Quien lo declare debe devolver el corte [offset, offset+limit)
-        de su catálogo, en un orden estable entre llamadas.
-      * `detail(ref) -> dict`: ficha completa de un item (sinopsis, cast,
-        pistas de audio/subtítulos…). La SPA abre ficha en vez de reproducir
-        a ciegas cuando el proveedor la tiene.
-    Y puede declarar `media` ('movie' | 'show' | 'tv') para que la SPA sepa
-    en qué filtro ofrecerlo sin adivinar."""
+    It may optionally expose:
+      * `browse(query: str|None, limit, offset=0) -> list[item]`: if it does,
+        it appears as one more navigable source in /api/browse (the Browse
+        grid treats native and plugin-provided the same). The `offset` is
+        optional: those who don't declare it still work, but only their first
+        page can be requested (the SPA doesn't offer them «load more»).
+        Those who declare it must return the [offset, offset+limit) slice of
+        their catalog, in a stable order between calls.
+      * `detail(ref) -> dict`: full card of an item (synopsis, cast,
+        audio/subtitle tracks…). The SPA opens a card instead of playing
+        blind when the provider has one.
+    And it may declare `media` ('movie' | 'show' | 'tv') so the SPA knows in
+    which filter to offer it without guessing."""
 
     id: str
     title: str
@@ -88,7 +88,7 @@ class Provider(Protocol):
 
 @dataclass
 class _Reg:
-    """Lo que un plugin registró (todo con el id del plugin pegado)."""
+    """What a plugin registered (everything tagged with the plugin id)."""
     providers: dict[str, tuple[Provider, float]] = field(default_factory=dict)
     routers: list[APIRouter] = field(default_factory=list)
     startup: list = field(default_factory=list)
@@ -100,11 +100,11 @@ class PluginInfo:
     id: str
     version: str = ""
     state: State = State.OK
-    error: str = ""            # último error visible (carga o circuit breaker)
-    fails: int = 0             # fallos consecutivos (circuit breaker)
-    last_error: str = ""       # último error en llamadas
+    error: str = ""            # last visible error (load or circuit breaker)
+    fails: int = 0             # consecutive failures (circuit breaker)
+    last_error: str = ""       # last error in calls
     last_fail_ts: float = 0.0
-    half_open: bool = False    # True mientras se prueba tras el cooldown
+    half_open: bool = False    # True while probing after the cooldown
     manifest: dict = field(default_factory=dict)
     reg: _Reg = field(default_factory=_Reg)
 
@@ -118,21 +118,21 @@ class PluginInfo:
             "provides": self.manifest.get("provides", []),
             "stage": self.manifest.get("stage", "stable"),
             "documentation": self.manifest.get("documentation", ""),
-            # schema de configuración que la SPA pinta como formulario genérico
-            # ([{key, type, label, required, help}]); el plugin lo declara en su
-            # manifest y lo lee por api.config()
+            # configuration schema the SPA renders as a generic form
+            # ([{key, type, label, required, help}]); the plugin declares it
+            # in its manifest and reads it via api.config()
             "config_schema": self.manifest.get("config", []),
-            # prefijo del router propio del plugin (/api/x-tve…): la SPA lo usa
-            # para la convención de login <router>/login + <router>/status
+            # prefix of the plugin's own router (/api/x-tve…): the SPA uses
+            # it for the <router>/login + <router>/status login convention
             "router": next((r.prefix for r in self.reg.routers if r.prefix), ""),
         }
 
 
 def _accepts_offset(fn) -> bool:
-    """¿El browse() del proveedor acepta un tercer argumento (offset)? Los
-    plugins viejos —browse(query, limit)— siguen valiendo: simplemente no
-    pagina y la SPA no les ofrece «cargar más». El contrato nuevo es
-    browse(query, limit, offset=0): tercer posicional, con o sin defecto."""
+    """Does the provider's browse() accept a third argument (offset)? Old
+    plugins —browse(query, limit)— still work: they simply don't paginate and
+    the SPA doesn't offer them «load more». The new contract is
+    browse(query, limit, offset=0): third positional, with or without default."""
     if not callable(fn):
         return False
     try:
@@ -146,9 +146,9 @@ def _accepts_offset(fn) -> bool:
 
 
 def _providers_off() -> set[str]:
-    """Proveedores apagados a mano desde la pantalla de fuentes. La lectura es
-    a prueba de todo: sin BD disponible (tests fríos) se hace como que no hay
-    ninguno apagado, que es el estado por defecto."""
+    """Providers turned off by hand from the sources screen. The read is
+    proof against everything: with no DB available (cold tests) it acts as if
+    none were off, which is the default state."""
     try:
         from sqlmodel import Session
         with Session(engine) as db:
@@ -164,13 +164,13 @@ def _record(info: PluginInfo, exc: BaseException) -> None:
     info.last_fail_ts = time.monotonic()
     if info.fails >= FAIL_THRESHOLD and info.state in (State.OK, State.DEGRADED):
         info.state = State.FAILED
-        info.error = (f"desactivado tras {info.fails} fallos "
-                      f"(último: {info.last_error})")
+        info.error = (f"disabled after {info.fails} failures "
+                      f"(last: {info.last_error})")
         log.warning("plugin %s: circuit breaker → %s", info.id, info.error)
 
 
 async def _run(fn, *args, timeout: float, **kwargs):
-    """Llama a fn (sync o async) con timeout; las cancelaciones pasan."""
+    """Calls fn (sync or async) with a timeout; cancellations pass through."""
     r = fn(*args, **kwargs)
     if inspect.isawaitable(r):
         return await asyncio.wait_for(r, timeout)
@@ -178,12 +178,12 @@ async def _run(fn, *args, timeout: float, **kwargs):
 
 
 def _read_manifest(module) -> dict:
-    """manifest.json al estilo Music Assistant: metadatos de cara a la UI.
+    """manifest.json in the Music Assistant style: metadata for the UI.
 
-    Paquetes: manifest.json dentro del paquete. Drop-in de un fichero:
-    <stem>.manifest.json a su lado. Campos: name, description, version,
-    provides, stage, documentation. Un manifest inválido no tumba al plugin:
-    se ignora con un aviso.
+    Packages: manifest.json inside the package. Single-file drop-in:
+    <stem>.manifest.json next to it. Fields: name, description, version,
+    provides, stage, documentation. An invalid manifest doesn't take the
+    plugin down: it's ignored with a warning.
     """
     try:
         f = Path(module.__file__).with_name("manifest.json")
@@ -193,23 +193,23 @@ def _read_manifest(module) -> dict:
             return {}
         data = json.loads(f.read_text())
         return data if isinstance(data, dict) else {}
-    except Exception as e:  # noqa: BLE001 — metadatos bonitos, no críticos
-        log.warning("plugin %s: manifest.json inválido: %s",
+    except Exception as e:  # noqa: BLE001 — pretty metadata, not critical
+        log.warning("plugin %s: invalid manifest.json: %s",
                     getattr(module, "__name__", "?"), e)
         return {}
 
 
 class Registry:
-    """Registro vivo de plugins + dispatcher con todas las guardas."""
+    """Live plugin registry + dispatcher with all the guardrails."""
 
     def __init__(self) -> None:
         self.plugins: dict[str, PluginInfo] = {}
         self._app: FastAPI | None = None
 
-    # ---- carga -------------------------------------------------------
+    # ---- loading -------------------------------------------------------
 
     async def load(self, app: FastAPI | None) -> None:
-        """Descubre y registra plugins. Un plugin roto jamás impide arrancar."""
+        """Discovers and registers plugins. A broken plugin never prevents startup."""
         self._app = app
         for pid, loader, version in self._discover():
             await self._load_one(pid, loader, version)
@@ -220,7 +220,7 @@ class Registry:
             module = loader()
             register = getattr(module, "register", None)
             if not callable(register):
-                raise AttributeError("el módulo no expone register(api)")
+                raise AttributeError("the module doesn't expose register(api)")
             api = PluginApi(pid, self)
             await _run(register, api, timeout=HOOK_TIMEOUT)
             info = self.plugins[pid]
@@ -229,23 +229,23 @@ class Registry:
                             or str(getattr(module, "__version__", "")))
             domain = info.manifest.get("domain")
             if domain and domain != pid:
-                log.warning("plugin %s: el domain del manifest (%s) no coincide",
+                log.warning("plugin %s: the manifest's domain (%s) doesn't match",
                             pid, domain)
-            log.info("plugin %s v%s cargado (%d proveedores)", pid,
+            log.info("plugin %s v%s loaded (%d providers)", pid,
                      info.version or "?", len(info.reg.providers))
             return info
-        except Exception as e:  # noqa: BLE001 — aislar es el trabajo
-            log.exception("plugin %s: fallo al cargar", pid)
+        except Exception as e:  # noqa: BLE001 — isolation is the job
+            log.exception("plugin %s: failed to load", pid)
             info = PluginInfo(id=pid, state=State.FAILED, version=version,
-                              error=f"no cargó: {type(e).__name__}: {e}")
+                              error=f"didn't load: {type(e).__name__}: {e}")
             self.plugins[pid] = info
             return info
 
     async def rescan(self) -> list[str]:
-        """Carga entry-points recién instalados (pip install en caliente)."""
+        """Loads freshly installed entry-points (pip install hot)."""
         import importlib
         importlib.invalidate_caches()
-        nuevos = []
+        newly = []
         for pid, loader, version in self._discover():
             if pid in self.plugins:
                 continue
@@ -257,11 +257,11 @@ class Registry:
                         await _run(fn, timeout=HOOK_TIMEOUT)
                     except Exception:  # noqa: BLE001
                         info.state = State.DEGRADED
-            nuevos.append(pid)
-        return nuevos
+            newly.append(pid)
+        return newly
 
     async def drop(self, pid: str) -> None:
-        """Descarga un plugin en caliente (antes de pip uninstall)."""
+        """Unloads a plugin hot (before pip uninstall)."""
         info = self.plugins.pop(pid, None)
         if not info:
             return
@@ -269,10 +269,10 @@ class Registry:
             try:
                 await _run(fn, timeout=HOOK_TIMEOUT)
             except Exception:  # noqa: BLE001
-                log.exception("plugin %s: hook de paro en drop", pid)
+                log.exception("plugin %s: shutdown hook in drop", pid)
 
     def _discover(self) -> list[tuple[str, Any, str]]:
-        """(id, callable-carga, versión) desde entry-points y ficheros sueltos."""
+        """(id, loading callable, version) from entry-points and loose files."""
         found: list[tuple[str, Any, str]] = []
         for ep in importlib.metadata.entry_points(group=ENTRY_GROUP):
             found.append((ep.name, ep.load, ""))
@@ -280,36 +280,36 @@ class Registry:
         if plug_dir.is_dir():
             for f in sorted(plug_dir.glob("*.py")):
                 if f.stem in {pid for pid, _, _ in found}:
-                    log.warning("plugin %s: el .py en disco ignora al ya cargado", f.stem)
+                    log.warning("plugin %s: the .py on disk ignores the already-loaded one", f.stem)
                     continue
 
                 def loader(f=f):
                     spec = importlib.util.spec_from_file_location(
                         f"vass_plugin_{f.stem}", f)
                     mod = importlib.util.module_from_spec(spec)
-                    sys.modules[spec.name] = mod  # dataclasses/pickle lo piden
+                    sys.modules[spec.name] = mod  # dataclasses/pickle demand it
                     spec.loader.exec_module(mod)
                     return mod
 
                 found.append((f.stem, loader, ""))
         return found
 
-    # ---- registro (lo que hace PluginApi) -----------------------------
+    # ---- registration (what PluginApi does) -----------------------------
 
     def add_provider(self, pid: str, provider: Provider, timeout: float) -> None:
         info = self.plugins[pid]
         if not getattr(provider, "id", ""):
-            raise ValueError("el proveedor necesita un `id`")
+            raise ValueError("the provider needs an `id`")
         if provider.id in self._provider_owner():
-            raise ValueError(f"proveedor duplicado: {provider.id}")
+            raise ValueError(f"duplicate provider: {provider.id}")
         info.reg.providers[provider.id] = (provider, timeout)
 
     def add_router(self, pid: str, router: APIRouter) -> None:
         if self._app is None:
-            raise RuntimeError("routers solo se registran durante load()")
-        # los plugins cargan en el lifespan, cuando el catch-all de la SPA ya
-        # está registrado; si no los insertáramos antes, la SPA se comería
-        # cualquier ruta de plugin (Starlette coincide en orden de registro).
+            raise RuntimeError("routers are only registered during load()")
+        # plugins load in the lifespan, when the SPA catch-all is already
+        # registered; if we didn't insert them before, the SPA would swallow
+        # any plugin route (Starlette matches in registration order).
         routes = self._app.router.routes
         before = len(routes)
         self._app.include_router(router)
@@ -321,7 +321,7 @@ class Registry:
 
     def add_hook(self, pid: str, kind: str, fn) -> None:
         if not callable(fn):
-            raise ValueError("el hook tiene que ser callable")
+            raise ValueError("the hook must be callable")
         getattr(self.plugins[pid].reg, kind).append(fn)
 
     def _provider_owner(self) -> dict[str, str]:
@@ -331,7 +331,7 @@ class Registry:
     def owner_of(self, provider_id: str) -> str | None:
         return self._provider_owner().get(provider_id)
 
-    # ---- ciclo de vida -------------------------------------------------
+    # ---- lifecycle -------------------------------------------------
 
     async def startup(self) -> None:
         for info in self.plugins.values():
@@ -342,7 +342,7 @@ class Registry:
                     await _run(fn, timeout=HOOK_TIMEOUT)
                 except Exception as e:  # noqa: BLE001
                     info.state = State.DEGRADED
-                    log.exception("plugin %s: hook de arranque falló", info.id)
+                    log.exception("plugin %s: startup hook failed", info.id)
                     info.last_error = f"startup: {type(e).__name__}: {e}"
 
     async def shutdown(self) -> None:
@@ -351,24 +351,24 @@ class Registry:
                 try:
                     await _run(fn, timeout=HOOK_TIMEOUT)
                 except Exception:  # noqa: BLE001
-                    log.exception("plugin %s: hook de paro falló", info.id)
+                    log.exception("plugin %s: shutdown hook failed", info.id)
 
-    # ---- dispatcher con circuit breaker ---------------------------------
+    # ---- dispatcher with circuit breaker -------------------------------
 
     def _usable(self, info: PluginInfo) -> bool:
-        """¿Se le puede llamar? El FAILED tiene reintentos half-open."""
+        """Can it be called? FAILED gets half-open retries."""
         if info.state is State.DISABLED:
             return False
         if info.state is State.FAILED:
             if time.monotonic() - info.last_fail_ts < COOLDOWN:
                 return False
-            info.half_open = True  # un intento en frío; si falla, vuelve a FAILED
+            info.half_open = True  # one cold attempt; if it fails, back to FAILED
         return True
 
     async def call(self, info: PluginInfo, coro, fallback: Any = None,
                    timeout: float = CALL_TIMEOUT):
         if not self._usable(info):
-            coro.close()  # si no le llamamos, no le dejamos sin esperar
+            coro.close()  # if we don't call it, don't leave it unawaited
             return fallback
         try:
             r = await asyncio.wait_for(coro, timeout)
@@ -381,20 +381,20 @@ class Registry:
                 _record(info, e)
             log.warning("plugin %s: %s", info.id, f"{type(e).__name__}: {e}")
             return fallback
-        if info.half_open:  # el intento en frío funcionó: de vuelta al servicio
+        if info.half_open:  # the cold attempt worked: back in service
             info.state, info.half_open, info.fails, info.error = \
                 State.OK, False, 0, ""
-            log.info("plugin %s: recuperado", info.id)
+            log.info("plugin %s: recovered", info.id)
         elif info.fails:
             info.fails = 0
         return r
 
-    # ---- API de alto nivel para el core ---------------------------------
+    # ---- high-level API for the core -----------------------------------
 
     async def search_all(self, query: str, limit: int = 20) -> list[dict]:
-        """Fan-out a todos los proveedores; los que revientan aportan nada.
-        Cada grupo lleva provider, plugin_id y detail (si el proveedor tiene
-        ficha) para que la SPA sepa si abre ficha o reproduce directo."""
+        """Fan-out to all providers; the ones that blow up contribute nothing.
+        Each group carries provider, plugin_id and detail (if the provider has
+        a card) so the SPA knows whether to open a card or play directly."""
         tasks, meta = [], []
         off = _providers_off()
         for info in self.plugins.values():
@@ -414,13 +414,13 @@ class Registry:
 
         r = await self.call(info, go(), fallback=None, timeout=timeout)
         if r is None:
-            why = info.last_error or "no disponible"
+            why = info.last_error or "unavailable"
             return {"title": prov.title, "items": [], "error": why}
         return {"title": prov.title, "items": r or []}
 
     async def resolve(self, provider_id: str, ref: str) -> dict:
         if provider_id in _providers_off():
-            raise LookupError(f"el proveedor {provider_id} está apagado")
+            raise LookupError(f"provider {provider_id} is turned off")
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if not entry:
@@ -432,14 +432,14 @@ class Registry:
 
             r = await self.call(info, go())
             if r is None:
-                raise LookupError(f"proveedor {provider_id} no disponible")
+                raise LookupError(f"provider {provider_id} unavailable")
             return r
-        raise LookupError(f"proveedor desconocido: {provider_id}")
+        raise LookupError(f"unknown provider: {provider_id}")
 
     async def detail(self, provider_id: str, ref: str) -> dict:
-        """Ficha de un item (metadatos + pistas), si el proveedor la tiene."""
+        """Card of an item (metadata + tracks), if the provider has one."""
         if provider_id in _providers_off():
-            raise LookupError(f"el proveedor {provider_id} está apagado")
+            raise LookupError(f"provider {provider_id} is turned off")
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if not entry:
@@ -447,27 +447,27 @@ class Registry:
             prov, timeout = entry
             fn = getattr(prov, "detail", None)
             if not callable(fn):
-                raise LookupError(f"el proveedor {provider_id} no tiene ficha")
+                raise LookupError(f"provider {provider_id} has no card")
 
             async def go():
                 return await fn(ref)
 
-            # el detail puede paginar catálogos enteros: holgura propia
+            # detail may paginate whole catalogs: its own headroom
             r = await self.call(info, go(), fallback=None,
                                 timeout=max(timeout, DETAIL_TIMEOUT))
             if r is None:
-                raise LookupError(f"proveedor {provider_id} no disponible")
+                raise LookupError(f"provider {provider_id} unavailable")
             return r
-        raise LookupError(f"proveedor desconocido: {provider_id}")
+        raise LookupError(f"unknown provider: {provider_id}")
 
-    # ---- navegación (fuente navegable para Browse) ------------------------
+    # ---- navigation (navigable source for Browse) ------------------------
 
     def browsable(self) -> list[dict]:
-        """Fuentes de plugin navegables: [{id, title, plugin, plugin_id,
-        media, detail}]. `media` ('movie' | 'show' | 'tv' | '') dice qué tipo
-        de contenido es lo suyo (la SPA lo ofrece en el filtro que toca);
-        `detail` dice si el proveedor tiene ficha (la SPA abre ficha en vez de
-        reproducir a ciegas). Los muertos y apagados no cuentan."""
+        """Navigable plugin sources: [{id, title, plugin, plugin_id,
+        media, detail}]. `media` ('movie' | 'show' | 'tv' | '') says what
+        type of content it is (the SPA offers it in the matching filter);
+        `detail` says whether the provider has a card (the SPA opens a card
+        instead of playing blind). The dead and turned-off ones don't count."""
         out = []
         off = _providers_off()
         for info in self.plugins.values():
@@ -488,9 +488,9 @@ class Registry:
         return out
 
     def browse_pages(self, provider_id: str) -> bool:
-        """¿El proveedor acepta offset en browse()? La SPA solo ofrece
-        «cargar más» si sí: los plugins viejos (browse(query, limit)) siguen
-        funcionando, pero su primera página es la única que hay."""
+        """Does the provider accept offset in browse()? The SPA only offers
+        «load more» if it does: old plugins (browse(query, limit)) keep
+        working, but their first page is the only one there is."""
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if entry:
@@ -500,7 +500,7 @@ class Registry:
     async def browse(self, provider_id: str, query: str | None,
                      limit: int, offset: int = 0) -> list[dict]:
         if provider_id in _providers_off():
-            raise LookupError(f"el proveedor {provider_id} está apagado")
+            raise LookupError(f"provider {provider_id} is turned off")
         for info in self.plugins.values():
             entry = info.reg.providers.get(provider_id)
             if not entry:
@@ -508,11 +508,11 @@ class Registry:
             prov, timeout = entry
             fn = getattr(prov, "browse", None)
             if not callable(fn):
-                raise LookupError(f"el proveedor {provider_id} no se puede navegar")
+                raise LookupError(f"provider {provider_id} cannot be browsed")
             paged = _accepts_offset(fn)
             if offset > 0 and not paged:
-                # el proveedor no pagina: más allá de la primera página no hay
-                # nada que darle (mejor vacío que repetirle la misma página)
+                # the provider doesn't paginate: past the first page there's
+                # nothing to give it (better empty than repeating the same page)
                 return []
 
             async def go():
@@ -520,11 +520,11 @@ class Registry:
 
             r = await self.call(info, go(), fallback=None, timeout=timeout)
             if r is None:
-                raise LookupError(f"proveedor {provider_id} no disponible")
+                raise LookupError(f"provider {provider_id} unavailable")
             return r or []
-        raise LookupError(f"proveedor desconocido: {provider_id}")
+        raise LookupError(f"unknown provider: {provider_id}")
 
-    # ---- estado / control manual ----------------------------------------
+    # ---- status / manual control ----------------------------------------
 
     def status(self) -> list[dict]:
         off = _providers_off()
@@ -541,10 +541,10 @@ class Registry:
             out.append(d)
         return out
 
-    # ---- interruptor por proveedor --------------------------------------
-    # El plugin se apaga entero con set_enabled; aquí se afina: cada proveedor
-    # puede quedarse apagado (no sale en Browse/Búsqueda/TV ni resuelve). Es
-    # preferencia del usuario, no del plugin: vive en el KV del core.
+    # ---- per-provider switch --------------------------------------
+    # The plugin is turned off whole with set_enabled; here it's refined: each
+    # provider can stay off (it doesn't show in Browse/Search/TV nor resolves).
+    # It's the user's preference, not the plugin's: it lives in the core's KV.
 
     def set_provider_enabled(self, provider_id: str, enabled: bool) -> dict:
         from sqlmodel import Session
@@ -575,7 +575,7 @@ class Registry:
             info.state = State.DISABLED
         return info.public()
 
-    # ---- config por plugin (KV, sin tocar los ajustes del core) ----------
+    # ---- per-plugin config (KV, without touching the core settings) ----------
 
     def get_config(self, pid: str) -> dict:
         from sqlmodel import Session
@@ -601,7 +601,7 @@ class Registry:
 
 
 class PluginApi:
-    """La única superficie que ve un plugin. Escopada a su id."""
+    """The only surface a plugin sees. Scoped to its id."""
 
     def __init__(self, plugin_id: str, registry: Registry) -> None:
         self.id = plugin_id
@@ -626,5 +626,5 @@ class PluginApi:
         return self._reg.set_config(self.id, patch)
 
 
-# registro global del proceso (lo puebla server.py en el lifespan)
+# process-global registry (populated by server.py in the lifespan)
 registry = Registry()
