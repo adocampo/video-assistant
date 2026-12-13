@@ -1,6 +1,6 @@
-"""Endpoints de fuentes de ficheros (local/NFS/CIFS) y Dispatcharr.
+"""Endpoints for file sources (local/NFS/CIFS) and Dispatcharr.
 
-Fuente = Source(kind=local|nfs|cifs|dispatcharr) con config_json:
+Source = Source(kind=local|nfs|cifs|dispatcharr) with config_json:
   local        {path}
   nfs          {server, export, options}
   cifs         {server, share, username, password, options}
@@ -49,7 +49,7 @@ def _json(s: Source) -> dict:
 def _get_source(db: Session, source_id: int, kind: str | None = None) -> Source:
     s = db.get(Source, source_id)
     if not s or (kind and s.kind != kind):
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     return s
 
 
@@ -58,14 +58,14 @@ def _fs_root(s: Source) -> Path:
     if s.kind == "local":
         root = Path(cfg["path"])
         if not root.is_dir():
-            raise HTTPException(404, "la ruta local no existe")
+            raise HTTPException(404, "the local path doesn't exist")
         return root
     mp = fsutil.mount_point(s.id)
     if not fsutil.is_mounted(mp):
-        # intento de remontaje perezoso
+        # lazy remount attempt
         ok, err = mount_source(s)
         if not ok:
-            raise HTTPException(502, f"montaje caído: {err}")
+            raise HTTPException(502, f"mount is down: {err}")
     return mp
 
 
@@ -83,7 +83,7 @@ def mount_source(s: Source) -> tuple[bool, str]:
     return True, ""
 
 
-# --- alta / baja ---
+# --- add / remove ---
 
 class LocalIn(BaseModel):
     name: str
@@ -117,7 +117,7 @@ class DarrIn(BaseModel):
 
 
 def _ph_in(raw: dict | None) -> dict | None:
-    """Bloque preheat del alta de fuente, saneado (None = no tocar)."""
+    """The preheat block of the source add, sanitized (None = don't touch)."""
     from .. import preheat as ph
     return ph.sanitize_cfg(raw) if raw else None
 
@@ -135,7 +135,7 @@ def add_local(payload: LocalIn, user: User = Depends(require_user),
               db: Session = Depends(get_session)):
     p = Path(payload.path)
     if not p.is_dir():
-        raise HTTPException(400, f"la ruta no existe: {payload.path}")
+        raise HTTPException(400, f"path doesn't exist: {payload.path}")
     cfg = {"path": str(p)}
     if (ph := _ph_in(payload.preheat)) is not None:
         cfg["preheat"] = ph
@@ -152,7 +152,7 @@ def add_nfs(payload: NfsIn, user: User = Depends(require_user),
     if not ok:
         db.delete(s)
         db.commit()
-        raise HTTPException(400, f"no se pudo montar el NFS: {err}")
+        raise HTTPException(400, f"could not mount the NFS: {err}")
     return _json(s)
 
 
@@ -166,7 +166,7 @@ def add_cifs(payload: CifsIn, user: User = Depends(require_user),
     if not ok:
         db.delete(s)
         db.commit()
-        raise HTTPException(400, f"no se pudo montar el CIFS: {err}")
+        raise HTTPException(400, f"could not mount the CIFS: {err}")
     return _json(s)
 
 
@@ -177,20 +177,20 @@ async def add_darr(payload: DarrIn, user: User = Depends(require_user),
     try:
         tok = await dispatcharr.get_token(base, payload.username, payload.password)
     except httpx.HTTPError as e:
-        raise HTTPException(400, f"no se pudo autenticar en Dispatcharr: {e}")
+        raise HTTPException(400, f"could not authenticate in Dispatcharr: {e}")
     return _json(_add(db, "dispatcharr", payload.name, {
         "url": base, "username": payload.username,
         "password": payload.password, "token": tok}))
 
 
 def _status(s: Source) -> str:
-    """Estado visible en la página de configuración de la fuente."""
+    """Status shown on the source's configuration page."""
     cfg = _cfg(s)
     if s.kind == "local":
         return "ok" if Path(cfg.get("path", "")).is_dir() else "missing"
     if s.kind in FS_KINDS:
         return "mounted" if fsutil.is_mounted(fsutil.mount_point(s.id)) else "down"
-    return "ok"  # dispatcharr: el token se comprueba al editar
+    return "ok"  # dispatcharr: the token is checked when editing
 
 
 def _safe_cfg(s: Source) -> dict:
@@ -202,7 +202,7 @@ def get_source(source_id: int, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     s = _get_source(db, source_id)
     if s.kind == "plex":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     return {**_json(s), "config": _safe_cfg(s), "status": _status(s)}
 
 
@@ -213,10 +213,10 @@ class SourceUpdate(BaseModel):
     export: str | None = None
     share: str | None = None
     username: str | None = None
-    password: str | None = None  # vacío = mantener la actual
+    password: str | None = None  # empty = keep the current one
     options: str | None = None
     url: str | None = None
-    preheat: dict | None = None  # bloque de precalentado (None = no tocar)
+    preheat: dict | None = None  # preheat block (None = don't touch)
 
 
 @router.put("/sources/{source_id}")
@@ -227,7 +227,7 @@ async def upd_source(source_id: int, payload: SourceUpdate,
 
     s = _get_source(db, source_id)
     if s.kind == "plex":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     new = _cfg(s)
     if payload.name.strip():
         s.name = payload.name.strip()
@@ -238,7 +238,7 @@ async def upd_source(source_id: int, payload: SourceUpdate,
         if payload.path is not None:
             new["path"] = payload.path.strip()
         if not Path(new.get("path", "")).is_dir():
-            raise HTTPException(400, f"la ruta no existe: {new.get('path')}")
+            raise HTTPException(400, f"path doesn't exist: {new.get('path')}")
     elif s.kind == "nfs":
         for k in ("server", "export", "options"):
             if getattr(payload, k) is not None:
@@ -247,7 +247,7 @@ async def upd_source(source_id: int, payload: SourceUpdate,
         for k in ("server", "share", "username", "options"):
             if getattr(payload, k) is not None:
                 new[k] = getattr(payload, k).strip()
-        if payload.password:  # vacío = mantener la contraseña guardada
+        if payload.password:  # empty = keep the stored password
             new["password"] = payload.password
     elif s.kind == "dispatcharr":
         if payload.url is not None:
@@ -261,14 +261,14 @@ async def upd_source(source_id: int, payload: SourceUpdate,
                 new.get("url", ""), new.get("username", ""),
                 new.get("password", ""))
         except httpx.HTTPError as e:
-            raise HTTPException(400, f"no se pudo autenticar en Dispatcharr: {e}")
+            raise HTTPException(400, f"could not authenticate in Dispatcharr: {e}")
 
     s.config_json = json.dumps(new)
     db.commit()
     db.refresh(s)
 
-    # NFS/CIFS: remontar con la config nueva (si falla, la fuente queda
-    # guardada y se reintentará al navegar; avisamos con el warning)
+    # NFS/CIFS: remount with the new config (if it fails, the source stays
+    # stored and it will be retried when browsing; we warn with the warning)
     warning = ""
     if s.kind in FS_KINDS:
         await run_in_threadpool(fsutil.umount, fsutil.mount_point(s.id))
@@ -293,8 +293,8 @@ def del_source(source_id: int, user: User = Depends(require_user),
     s = _get_source(db, source_id)
     if s.kind in FS_KINDS:
         fsutil.umount(fsutil.mount_point(s.id))
-    # las librerías hijas mueren con la fuente: si no quedan huérfanas, sus
-    # /items fallan y vaciaban la rejilla entera del catálogo
+    # child libraries die with the source: if they were left orphaned, their
+    # /items would fail and they emptied the catalog's whole grid
     for lib in db.exec(select(Library).where(Library.source_id == source_id)).all():
         db.delete(lib)
     db.delete(s)
@@ -302,22 +302,22 @@ def del_source(source_id: int, user: User = Depends(require_user),
     return {"ok": True}
 
 
-# --- navegador de ficheros para el alta de fuentes ---
+# --- file browser for adding sources ---
 
 @router.get("/fsdirs")
 def fs_dirs(path: str = "", user: User = Depends(require_user)):
-    """Lista de subdirectorios de una ruta del servidor: lo que usa el
-    navegador de carpetas del diálogo «Add source». Solo directorios, se
-    saltan ocultos; sin raíz fija (quien añade fuentes ya puede leer
-    cualquier ruta por el propio formulario)."""
+    """List of a server path's subdirectories: what the folder browser of
+    the «Add source» dialog uses. Directories only, hidden ones skipped;
+    no fixed root (whoever adds sources can already read any path through
+    the form itself)."""
     import os
     p = os.path.realpath(path.strip() or "/")
     if not os.path.isdir(p):
-        raise HTTPException(404, "no existe o no es un directorio")
+        raise HTTPException(404, "doesn't exist or isn't a directory")
     try:
         entries = sorted(os.scandir(p), key=lambda e: e.name.lower())
     except PermissionError:
-        raise HTTPException(403, "sin permiso para leer el directorio")
+        raise HTTPException(403, "no permission to read the directory")
     dirs = []
     for e in entries:
         if e.name.startswith("."):
@@ -326,33 +326,33 @@ def fs_dirs(path: str = "", user: User = Depends(require_user)):
             if e.is_dir(follow_symlinks=True):
                 dirs.append({"name": e.name, "path": os.path.join(p, e.name)})
         except OSError:
-            pass   # enlaces rotos, montones que pinchan…
+            pass   # broken symlinks, piles that poke…
     parent = os.path.dirname(p) or None
     if p == "/":
         parent = None
     return {"path": p, "parent": parent, "dirs": dirs}
 
 
-# --- navegación de ficheros ---
+# --- file browsing ---
 
 @router.get("/sources/{source_id}/content-scan")
 def source_content_scan(source_id: int, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
-    """¿Qué guarda esta fuente de ficheros? Series, pelis o una mezcla,
-    con ejemplos: basta para saber a qué librería conviene añadirla."""
+    """What does this file source hold? Series, movies or a mix, with
+    examples: enough to know which library to add it as."""
     from .. import contentscan
     s = _get_source(db, source_id)
     if s.kind not in ("local", "nfs", "cifs"):
-        raise HTTPException(400, "el análisis solo aplica a fuentes de ficheros")
+        raise HTTPException(400, "the scan only applies to file sources")
     root = _fs_root(s)
     return contentscan.scan(root)
 
 
-# --- librerías sobre fuentes de ficheros ---
+# --- libraries over file sources ---
 
 class FsLibIn(BaseModel):
     title: str
-    path: str = ""          # ruta relativa dentro de la fuente
+    path: str = ""          # relative path inside the source
     kind: str = "movie"     # movie | show
 
 
@@ -368,7 +368,7 @@ def fs_libraries(source_id: int, user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
     s = _get_source(db, source_id)
     if s.kind not in FS_KINDS:
-        raise HTTPException(400, "solo fuentes de ficheros")
+        raise HTTPException(400, "file sources only")
     libs = db.exec(select(Library).where(Library.source_id == source_id)
                    .order_by(col(Library.id))).all()
     return [_fslib_json(l, db) for l in libs]
@@ -380,21 +380,21 @@ def add_fs_library(source_id: int, payload: FsLibIn,
                    db: Session = Depends(get_session)):
     s = _get_source(db, source_id)
     if s.kind not in FS_KINDS:
-        raise HTTPException(400, "solo fuentes de ficheros")
+        raise HTTPException(400, "file sources only")
     if payload.kind not in ("movie", "show"):
-        raise HTTPException(400, "tipo de librería no válido")
+        raise HTTPException(400, "invalid library kind")
     rel = payload.path.strip().strip("/")
     target = fsutil.safe_join(_fs_root(s), rel)
     if not target.is_dir():
-        raise HTTPException(404, "la carpeta no existe en la fuente")
+        raise HTTPException(404, "the folder doesn't exist in the source")
     dup = db.exec(select(Library).where(Library.source_id == source_id,
                                         col(Library.source_key) == rel)).first()
     if dup:
-        raise HTTPException(409, "ya hay una librería en esa carpeta")
+        raise HTTPException(409, "there's already a library in that folder")
     lib = Library(source_id=source_id, source_key=rel, kind=payload.kind,
                   title=payload.title.strip() or target.name,
-                  # el nombre de la fuente en config_json: «Bibliotecas» lo
-                  # muestra como subtítulo sin consulta extra
+                  # the source's name in config_json: «Libraries» shows it
+                  # as a subtitle without an extra query
                   config_json=json.dumps({"server": s.name}))
     db.add(lib)
     db.commit()
@@ -410,13 +410,13 @@ def fs_ls(source_id: int, path: str = "",
           db: Session = Depends(get_session)):
     s = _get_source(db, source_id)
     if s.kind not in FS_KINDS:
-        raise HTTPException(400, "no es una fuente de ficheros")
+        raise HTTPException(400, "not a file source")
     root = _fs_root(s)
     try:
         entries = fsutil.ls(root, path)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    # marcamos los ficheros con los subtítulos ya extraídos (precalentado)
+    # we mark the files whose subtitles are already extracted (preheated)
     from ..db import PreheatItem
     done = {r.item_key for r in db.exec(select(PreheatItem).where(
         PreheatItem.scope == f"src:{source_id}",
@@ -434,18 +434,18 @@ def fs_ls(source_id: int, path: str = "",
 def fs_tracks(source_id: int, path: str,
               user: User = Depends(require_user),
               db: Session = Depends(get_session)):
-    """Pistas de audio y subtítulo de un fichero. Los subs llevan id
-    sintético y si están extraídos en caché; el audio lleva el índice
-    relativo (`aindex`) con el que /files/ lo selecciona."""
+    """Audio and subtitle tracks of a file. Subs carry a synthetic id and
+    whether they're extracted in cache; audio carries the relative index
+    (`aindex`) with which /files/ selects it."""
     s = _get_source(db, source_id)
     if s.kind not in FS_KINDS:
-        raise HTTPException(400, "no es una fuente de ficheros")
+        raise HTTPException(400, "not a file source")
     try:
         p = fsutil.safe_join(_fs_root(s), path)
     except ValueError:
-        raise HTTPException(400, "ruta inválida")
+        raise HTTPException(400, "invalid path")
     if not p.is_file():
-        raise HTTPException(404, "fichero no encontrado")
+        raise HTTPException(404, "file not found")
     from ..preheat import _probe_auds, _probe_subs
     from ..transcode import core as tcore
     try:
@@ -468,9 +468,9 @@ def fs_tracks(source_id: int, path: str,
 def meta_lookup(src: int, path: str, lang: str = "en",
                 user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Ficha de un fichero suelto (TMDB por nombre), en el idioma de la
-    interfaz con inglés de fallback. Cacheado; sin API key devuelve match:null
-    y la UI se apaña con el nombre del fichero."""
+    """Card of a loose file (TMDB by name), in the interface's language
+    with English as fallback. Cached; without an API key it returns
+    match:null and the UI makes do with the file name."""
     _get_source(db, src)
     from .. import metadata
     return metadata.lookup(db, path, key=f"src{src}:{path}", lang=lang)
@@ -482,7 +482,7 @@ _LOGO_DIR = DATA_DIR / "logocache"
 
 
 def _sniff_img(b: bytes) -> str:
-    """Tipo de imagen por firma mágica: la caché en disco no guarda cabeceras."""
+    """Image type by magic signature: the disk cache stores no headers."""
     if b[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
     if b[:3] == b"\xff\xd8\xff":
@@ -504,8 +504,8 @@ async def _darr(s: Source) -> tuple[str, str]:
 
 
 async def _darr_refresh(db: Session, s: Source) -> str:
-    """El JWT de Dispatcharr caduca: pedir token nuevo con las credenciales
-    guardadas y persistirlo."""
+    """Dispatcharr's JWT expires: ask for a new token with the stored
+    credentials and persist it."""
     cfg = _cfg(s)
     tok = await dispatcharr.get_token(cfg["url"], cfg["username"],
                                       cfg["password"])
@@ -518,18 +518,18 @@ async def _darr_refresh(db: Session, s: Source) -> str:
 @router.get("/tv/channels")
 async def tv_channels(q: str = "", user: User = Depends(require_user),
                       db: Session = Depends(get_session)):
-    """Canales IPTV por nombre, para la voz («pon la 1», «antena 3»).
+    """IPTV channels by name, for voice («pon la 1», «antena 3»).
 
-    Caché de un minuto por fuente: list_channels pagina contra Dispatcharr
-    y la voz repite consultas en segundos. Matching tolerante: «la 1» casa
-    con «La 1», «tele5» con «Telecinco» no — pero «telecinco» sí; el LLM
-    reintentará con el nombre de la lista que devolvemos vacía."""
+    One-minute cache per source: list_channels pages against Dispatcharr
+    and voice repeats queries within seconds. Tolerant matching: «la 1»
+    matches «La 1», «tele5» matches «Telecinco» doesn't — but «telecinco»
+    does; the LLM will retry with the list name we return empty."""
     import unicodedata
 
     def norm(t: str) -> str:
         t = unicodedata.normalize("NFKD", str(t).lower())
-        # las tildes descompuestas no son alnum: sin quitarlas antes,
-        # «Películas» salía partida en «peli culas» y nada casaba
+        # decomposed accents aren't alnum: without stripping them first,
+        # «Películas» came out split as «peli culas» and nothing matched
         t = "".join(c for c in t if not unicodedata.combining(c))
         return " ".join("".join(c if c.isalnum() else " "
                                 for c in t).split())
@@ -547,8 +547,8 @@ async def tv_channels(q: str = "", user: User = Depends(require_user),
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code != 401:
                         raise
-                    # JWT caducado: refrescar con credenciales y persistirlo,
-                    # como hace _resolve_darr al reproducir
+                    # JWT expired: refresh with credentials and persist it,
+                    # like _resolve_darr does when playing
                     tok, cfg = await dispatcharr.refresh_token(cfg)
                     s.config_json = json.dumps(cfg)
                     db.commit()
@@ -574,7 +574,7 @@ async def tv_channels(q: str = "", user: User = Depends(require_user),
                 elif set(nq.split()) and set(nq.split()) <= set(name.split()):
                     score = 1
                 elif nq == ngrp:
-                    # «los de noticias»: la categoría vale tanto como un canal
+                    # «los de noticias»: the category counts as much as a channel
                     score = 2
                 elif nq in ngrp or ngrp in nq:
                     score = 1
@@ -608,11 +608,11 @@ async def darr_channels(source_id: int, user: User = Depends(require_user),
                 return await dispatcharr.list_channels(base,
                                                        await _darr_refresh(db, s))
             except httpx.HTTPError:
-                raise HTTPException(401, "sesión de Dispatcharr caducada "
-                                         "(revisa usuario/contraseña)")
-        raise HTTPException(502, f"Dispatcharr respondió {e.response.status_code}")
+                raise HTTPException(401, "Dispatcharr session expired "
+                                         "(check username/password)")
+        raise HTTPException(502, f"Dispatcharr answered {e.response.status_code}")
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Dispatcharr no responde: {e}")
+        raise HTTPException(502, f"Dispatcharr doesn't respond: {e}")
 
 
 @router.get("/darr/{source_id}/logo/{logo_id}")
@@ -620,9 +620,9 @@ async def darr_logo(source_id: int, logo_id: int,
                     user: User = Depends(require_user),
                     db: Session = Depends(get_session)):
     s = _get_source(db, source_id, "dispatcharr")
-    # cache permanente en VASS: los picons de GitHub son lentos y Dispatcharr
-    # solo cachea bajo demanda; un 404 transitorio quedaría grabado a fuego
-    # en el navegador (lo marca como roto y no vuelve a intentarlo)
+    # permanent cache in VASS: GitHub picons are slow and Dispatcharr only
+    # caches on demand; a transient 404 would be branded into the browser
+    # (it marks it broken and never tries again)
     f = _LOGO_DIR / f"{source_id}_{logo_id}.img"
     if f.is_file() and (b := f.read_bytes()):
         return Response(content=b, media_type=_sniff_img(b),
@@ -632,14 +632,14 @@ async def darr_logo(source_id: int, logo_id: int,
         r = await dispatcharr.get_logo(base, tok, logo_id)
     except httpx.HTTPStatusError as e:
         if e.response.status_code != 401:
-            raise HTTPException(404, "logo no disponible")
+            raise HTTPException(404, "logo not available")
         try:
             r = await dispatcharr.get_logo(base, await _darr_refresh(db, s),
                                            logo_id)
         except httpx.HTTPError:
-            raise HTTPException(404, "logo no disponible")
+            raise HTTPException(404, "logo not available")
     except httpx.HTTPError:
-        raise HTTPException(404, "logo no disponible")
+        raise HTTPException(404, "logo not available")
     if r.content:
         _LOGO_DIR.mkdir(parents=True, exist_ok=True)
         f.write_bytes(r.content)
@@ -648,16 +648,16 @@ async def darr_logo(source_id: int, logo_id: int,
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
-# --- EPG (guía de programación) ---
-# El grid de Dispatcharr es una sola petición (~300 KB) que cubre desde ahora
-# hasta +24 h para todos los canales; se cachea un minuto en memoria para no
-# martillear a Dispatcharr cada vez que alguien abre la lista de TV.
-# Ojo al emparejamiento: el `tvg_id` del grid es el uuid del canal (o su
-# tvg_id de texto en canales antiguos); los que no casan es que Dispatcharr
-# no les tiene guía asignada. El almacenamiento y el refresco viven en
-# vass/epg.py (tabla `airings`); estos endpoints ya solo leen la BD, así que
-# son instantáneos y responden aunque Dispatcharr esté caído (con datos de
-# hasta 30 min).
+# --- EPG (program guide) ---
+# Dispatcharr's grid is a single request (~300 KB) covering from now to +24 h
+# for all channels; it's cached for a minute in memory so we don't hammer
+# Dispatcharr every time someone opens the TV list.
+# Careful with the matching: the grid's `tvg_id` is the channel's uuid (or
+# its text tvg_id on old channels); the ones that don't match are the ones
+# Dispatcharr has no guide assigned. Storage and refresh live in
+# vass/epg.py (`airings` table); these endpoints now only read the DB, so
+# they're instant and answer even with Dispatcharr down (with data up to
+# 30 min old).
 
 def _iso(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -666,7 +666,7 @@ def _iso(t: float) -> str:
 @router.get("/darr/{source_id}/epg")
 async def darr_epg_now(source_id: int, user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
-    """Programa en emisión y siguiente de cada canal, de una sola pasada."""
+    """Each channel's airing and next program, in a single pass."""
     s = _get_source(db, source_id, "dispatcharr")
     now = time.time()
     rows = db.exec(select(Airing).where(
@@ -676,7 +676,7 @@ async def darr_epg_now(source_id: int, user: User = Depends(require_user),
     for a in rows:
         slot = out.setdefault(str(a.channel_id), {"now": None, "next": None})
         if a.start <= now:
-            # puede haber solapados (la EPG reajusta horas): gana el último
+            # there may be overlaps (the EPG readjusts hours): the latest wins
             slot["now"] = epg.slim(a)
         elif slot["now"] is not None and slot["next"] is None:
             slot["next"] = epg.slim(a)
@@ -688,9 +688,9 @@ async def darr_epg_search(source_id: int, q: str,
                           days: int = Query(0, le=365),
                           user: User = Depends(require_user),
                           db: Session = Depends(get_session)):
-    """«¿Cuándo dan X?» — busca en lo almacenado (futuro + últimos 7 días).
+    """«When is X on?» — searches what's stored (future + last 7 days).
 
-    `days=0` (el default) = todo lo que guarda el refresco (ajuste epgDays)."""
+    `days=0` (the default) = everything the refresh stores (epgDays setting)."""
     s = _get_source(db, source_id, "dispatcharr")
     return {"results": await epg.search(db, q, source_id=s.id, days=days)}
 
@@ -699,27 +699,27 @@ async def darr_epg_program(source_id: int, channel_id: int, start: float,
                            lang: str = "es",
                            user: User = Depends(require_user),
                            db: Session = Depends(get_session)):
-    """Ficha de una emisión (ruta /airing/…): programa + canal + match TMDB
-    (+ ficha del episodio si la EPG lo identifica)."""
+    """Card of an airing (/airing/… route): program + channel + TMDB match
+    (+ episode card if the EPG identifies it)."""
     s = _get_source(db, source_id, "dispatcharr")
     d = await epg.program_detail(db, s, channel_id, start, lang)
     if not d:
-        raise HTTPException(404, "emisión no encontrada en la guía")
+        raise HTTPException(404, "airing not found in the guide")
     return d
 
 @router.get("/darr/{source_id}/epg/{channel_id}")
 async def darr_epg_schedule(source_id: int, channel_id: int,
                             user: User = Depends(require_user),
                             db: Session = Depends(get_session)):
-    """Programación del canal: lo que se está emitiendo (aunque llevara
-    horas) + lo que viene por delante."""
+    """The channel's schedule: what's airing (even if it's been for hours)
+    + what comes ahead."""
     s = _get_source(db, source_id, "dispatcharr")
     now = time.time()
     rows = db.exec(select(Airing).where(
         Airing.source_id == s.id, Airing.channel_id == channel_id,
         Airing.end > now - 3600).order_by(Airing.start)).all()
     if not rows:
-        raise HTTPException(404, "sin guía para ese canal")
+        raise HTTPException(404, "no guide for that channel")
     ch_name = ""
     try:
         chans = await dispatcharr.list_channels(*await _darr(s))
@@ -736,10 +736,10 @@ async def darr_guide(source_id: int, from_: int = Query(0, alias="from"),
                      hours: int = Query(6, le=48),
                      user: User = Depends(require_user),
                      db: Session = Depends(get_session)):
-    """Parrilla: todos los canales con emisiones en la ventana pedida.
+    """Grid: all channels with airings in the requested window.
 
-    `from` es epoch (0 = ahora). Devuelve por canal sus emisiones que
-    tocan la ventana, recortadas mentalmente por el frontend."""
+    `from` is epoch (0 = now). Returns per channel its airings that touch
+    the window, mentally trimmed by the frontend."""
     s = _get_source(db, source_id, "dispatcharr")
     t0 = from_ or int(time.time())
     t1 = t0 + hours * 3600
@@ -749,9 +749,9 @@ async def darr_guide(source_id: int, from_: int = Query(0, alias="from"),
     by_ch: dict[int, list] = {}
     for a in rows:
         by_ch.setdefault(a.channel_id, []).append(epg.slim(a))
-    # nombres/logos: la pedimos directa (la parrilla es acción explícita,
-    # no un poll each 60 s como la lista de canales). El JWT puede haber
-    # caducado desde el último refresco del job: reintentar con token nuevo.
+    # names/logos: we ask directly (the grid is an explicit action, not a
+    # 60 s poll like the channel list). The JWT may have expired since the
+    # job's last refresh: retry with a new token.
     base, tok = await _darr(s)
     try:
         chans = await dispatcharr.list_channels(base, tok)
@@ -773,8 +773,9 @@ async def darr_guide(source_id: int, from_: int = Query(0, alias="from"),
 @router.post("/darr/{source_id}/epg/refresh")
 async def darr_epg_refresh(source_id: int, user: User = Depends(require_user),
                            db: Session = Depends(get_session)):
-    """Refresco manual de la EPG (el botón de «ahora mismo» en la parrilla).
-    Comparte lock con el job periódico: si coincide, espera y no duplica."""
+    """Manual EPG refresh (the «right now» button on the grid). Shares the
+    lock with the periodic job: if it coincides, it waits and doesn't
+    duplicate."""
     s = _get_source(db, source_id, "dispatcharr")
     n = await epg.refresh_source(db, s)
     return {"stored": n, "updated": epg.last_refresh(db, s.id)}
@@ -782,14 +783,14 @@ async def darr_epg_refresh(source_id: int, user: User = Depends(require_user),
 
 
 
-# --- raíz unificada del explorador ---
+# --- unified root of the explorer ---
 
 @router.get("/browse")
 def browse_root(user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Todo lo navegable: librerías Plex + fuentes de ficheros + Dispatcharr
-    + los proveedores de plugins que se dejan navegar (fuente más, sin trato
-    especial: Browse los pinta en su propia rejilla)."""
+    """Everything navigable: Plex libraries + file sources + Dispatcharr
+    + plugin providers that allow browsing (one more source, no special
+    treatment: Browse paints them in their own grid)."""
     from ..plugins import registry
     out = []
     for l in db.exec(select(Library)).all():
