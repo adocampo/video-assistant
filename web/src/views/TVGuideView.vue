@@ -143,10 +143,15 @@ function openProgram(c, p) {
 // the card opens full-screen or as a popup, like every other detail
 const asPage = computed(() => gsettings.value.movieDetail !== 'popup')
 // a click on the channel — row, logo or name — opens the program card when
-// there's a current program; the old dialogs (Dispatcharr detail, plugin
-// screen-pick) are only the fallback for channels without EPG data
+// there's a current program; plugin channels open it always, bare-boned when
+// the channel has no EPG (an event stream is still a program worth a card).
+// The old dialogs (Dispatcharr detail, plugin screen-pick) are only the
+// fallback for Dispatcharr channels without EPG data
 function openChannel(c) {
-  c.now ? openProgram(c, c.now) : open(c)
+  if (c.src.kind === 'plugin')
+    openProgram(c, c.now || { title: c.name, start: NaN, end: NaN })
+  else
+    c.now ? openProgram(c, c.now) : open(c)
 }
 
 // light detail dialog for plugin channels: logo, what's on, and the list of
