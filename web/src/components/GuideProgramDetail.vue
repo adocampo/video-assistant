@@ -112,7 +112,7 @@ async function loadMatch() {
   match.value = null
   try {
     const r = await api.get('/api/tv/match', {
-      title: props.program.title,
+      title: props.program.titulo_completo || props.program.title,
       year: props.program.year || '',
       date: Number.isFinite(props.program.start)
         ? new Date(props.program.start).toISOString() : '',

@@ -476,6 +476,11 @@ def _match_fresh(db, title: str, year: str, day: str, lang: str) -> dict | None:
     q = metadata._strip_year(q)
     q = re.sub(r"\(\s*\)|\[\s*\]", " ", q)
     q = re.sub(r"\s{2,}", " ", q).strip(" -–—()[]") or q
+    # branded blocks ride in the EPG title («La película de la semana X»):
+    # noise for TMDB. Spanish literals: data, not prose.
+    q = re.sub(r"^(?:la\s+pel[ií]cula\s+de\s+la\s+semana|cine\s+de\s+barrio"
+               r"|pelicul[óo]n|cine\s+de\s+la\s+2|gran\s+pel[ií]cula)[\s:·—-]+",
+               "", q, flags=re.I).strip() or q
     langs = _search_langs(lang)
     best = None                      # (key, kind, hit)
     for kind in ("tv", "movie") if (season or episode) else ("movie", "tv"):
