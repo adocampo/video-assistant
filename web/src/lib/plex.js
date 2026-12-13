@@ -1,14 +1,14 @@
-// Helpers de datos Plex para la SPA.
+// Plex data helpers for the SPA.
 
-// Pósters/fondos servidos por nuestro proxy: el token de Plex nunca ve el navegador
+// Posters/backdrops served by our proxy: the Plex token never sees the browser
 export function imgUrl(libId, path) {
   if (!path) return ''
-  // las librerías de ficheros traen miniaturas de TMDB (URL absoluta): tal cual
+  // file libraries bring TMDB thumbnails (absolute URL): as-is
   if (/^https?:\/\//.test(path)) return path
   return `/api/plex/image/${libId}?path=${encodeURIComponent(path)}`
 }
 
-// duración en ms → "1h 42m" / "23m"
+// duration in ms → "1h 42m" / "23m"
 export function fmtDuration(ms) {
   if (!ms) return ''
   const s = Math.round(ms / 1000)

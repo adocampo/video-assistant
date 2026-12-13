@@ -1,20 +1,20 @@
-// Reproductor web integrado (el «Web» de la lista de reproductores, estilo MA).
-// Estado reactivo + un <video> que monta PlayerBar. El TS del proxy y de
-// Dispatcharr va por mpegts.js (MSE, modo directo); el HLS de los plugins por
-// hls.js; lo demás, <video> nativo.
+// Integrated web player (the "Web" entry in the player list, MA-style).
+// Reactive state + a <video> element mounted by PlayerBar. TS from the proxy
+// and Dispatcharr goes through mpegts.js (MSE, direct mode); plugin HLS goes
+// through hls.js; everything else uses the native <video>.
 import { reactive } from 'vue'
 import mpegts from 'mpegts.js'
 import Hls from 'hls.js'
 import { api } from './api'
 
 export const webPlayer = reactive({
-  active: false,       // hay algo cargado (la barra se muestra)
+  active: false,       // something is loaded (the bar is shown)
   playing: false,
   title: '',
   via: '',             // direct | proxy | file | darr
   url: '',
-  seekable: false,     // falso en directo (TS sin duración)
-  duration: 0,         // segundos
+  seekable: false,     // false for live (TS without duration)
+  duration: 0,         // seconds
   currentTime: 0,
   volume: Number(localStorage.getItem('vass-webvolume') ?? 0.8),
   muted: false,
@@ -22,16 +22,16 @@ export const webPlayer = reactive({
 })
 
 let video = null
-let tsPlayer = null    // instancia mpegts.js cuando vamos en modo TS
-let hlsPlayer = null   // instancia hls.js cuando el stream es M3U8 (plugins)
-let cacheTimer = null  // polling del remux en background
-let startAt = 0        // segundos del metraje donde arranca el stream en vivo
-let liveStream = false // stream vivo (proxy o fichero normalizado): seek = re-lanzar
-let pendingSeek = 0    // arranque reanudado en fichero nativo: se aplica al metadata
+let tsPlayer = null    // mpegts.js instance when we are in TS mode
+let hlsPlayer = null   // hls.js instance when the stream is M3U8 (plugins)
+let cacheTimer = null  // background remux polling
+let startAt = 0        // seconds of footage where the live stream starts
+let liveStream = false // live stream (proxy or normalized file): seek = relaunch
+let pendingSeek = 0    // resumed start on a native file: applied on metadata
 
-// mpegts llama a media.play() sin capturar: si un seek/stop llega antes de que
-// resuelva, el navegador lanza AbortError («play interrupted by pause»). Es
-// benigno (la siguiente reproducción manda), lo tragamos aquí de forma global.
+// mpegts calls media.play() without catching: if a seek/stop arrives before it
+// resolves, the browser throws AbortError ("play interrupted by pause"). It is
+// benign (the next playback wins), so we swallow it here globally.
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (e) => {
     if (e.reason?.name === 'AbortError') e.preventDefault()
@@ -47,8 +47,8 @@ export function attachVideo(el) {
   for (const ev of ['waiting', 'stalled', 'playing', 'canplay', 'canplaythrough', 'suspend'])
     video.addEventListener(ev, evDbg)
   const sync = () => {
-    // en streams vivos (proxy, fichero normalizado) el elemento arranca
-    // siempre en ~0: la posición real es startAt + t
+    // on live streams (proxy, normalized file) the element always starts at
+    // ~0: the real position is startAt + t
     const t = video.currentTime || 0
     webPlayer.currentTime = liveStream ? startAt + t : t
     const d = Number.isFinite(video.duration) ? video.duration : 0
@@ -56,14 +56,14 @@ export function attachVideo(el) {
       webPlayer.duration = d
       webPlayer.seekable = true
     }
-    // sin duración del elemento (directo/remux): conservamos la de metadatos
+    // no element duration (live/remux): keep the metadata one
   }
   video.addEventListener('timeupdate', sync)
   video.addEventListener('durationchange', sync)
   video.addEventListener('loadedmetadata', () => {
     sync()
     if (pendingSeek) {
-      try { video.currentTime = pendingSeek } catch { /* sin duration aún */ }
+      try { video.currentTime = pendingSeek } catch { /* no duration yet */ }
       pendingSeek = 0
     }
   })
@@ -76,18 +76,18 @@ export function attachVideo(el) {
 function destroyTs() {
   stopStallWatch()
   if (!tsPlayer) return
-  try { tsPlayer.pause(); tsPlayer.unload(); tsPlayer.detachMediaElement(); tsPlayer.destroy() } catch { /* ya muerto */ }
+  try { tsPlayer.pause(); tsPlayer.unload(); tsPlayer.detachMediaElement(); tsPlayer.destroy() } catch { /* already dead */ }
   tsPlayer = null
 }
 
 function destroyHls() {
   if (!hlsPlayer) return
-  try { hlsPlayer.destroy() } catch { /* ya muerto */ }
+  try { hlsPlayer.destroy() } catch { /* already dead */ }
   hlsPlayer = null
 }
 
-// HLS de plugins (RTVE y compañía): hls.js salvo en Safari, que lo digiere
-// nativo. Los segmentos ya vienen apuntando al relay de VASS (cabeceras fuera).
+// Plugin HLS (RTVE and friends): hls.js except on Safari, which handles it
+// natively. Segments already point at the VASS relay (headers handled there).
 function createHls(url) {
   if (Hls.isSupported()) {
     hlsPlayer = new Hls({ lowLatencyMode: false, backBufferLength: 90 })
@@ -100,11 +100,11 @@ function createHls(url) {
     })
     hlsPlayer.attachMedia(video)
     hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () =>
-      video.play().catch(() => { /* autoplay bloqueado: que pulse el usuario */ }))
+      video.play().catch(() => { /* autoplay blocked: let the user press play */ }))
     hlsPlayer.loadSource(url)
   } else {
     video.src = url
-    video.play().catch(() => { /* autoplay bloqueado */ })
+    video.play().catch(() => { /* autoplay blocked */ })
   }
 }
 
@@ -112,8 +112,8 @@ function stopCacheWatch() {
   if (cacheTimer) { clearInterval(cacheTimer); cacheTimer = null }
 }
 
-// El backend remuxea en background; cuando el MP4 con moov al frente está,
-// saltamos a él (con Range → avance rápido) sin perder el punto ni el play.
+// The backend remuxes in the background; once the MP4 with moov up front is
+// ready, we switch to it (with Range → fast start) without losing position or playback.
 function watchCache(key) {
   stopCacheWatch()
   cacheTimer = setInterval(async () => {
@@ -122,8 +122,8 @@ function watchCache(key) {
       if (r.status !== 200 && r.status !== 206) return
       stopCacheWatch()
       if (!video || !webPlayer.active) return
-      // en streams vivos el elemento va contados desde startAt: el fichero
-      // completo que entra ahora se seeka desde la posición real
+      // on live streams the element counts from startAt: the full file coming
+      // in now is seeked from the real position
       const t = (liveStream ? startAt : 0) + video.currentTime
       const wasPlaying = !video.paused
       destroyTs()
@@ -133,13 +133,13 @@ function watchCache(key) {
         if (wasPlaying) video.play().catch(() => {})
       }, { once: true })
       video.load()
-    } catch { /* servidor caído o corte: seguimos con el streaming */ }
+    } catch { /* server down or disconnect: keep streaming */ }
   }, 5000)
 }
 
 let tsUrl = ''
 let tsRetried = false
-let stallTimer = null    // watchdog de congelación del directo
+let stallTimer = null    // freeze watchdog for the live stream
 let stallSeen = -1
 let stallStrikes = 0
 let stallRebuilds = 0
@@ -149,12 +149,12 @@ function stopStallWatch() {
   if (stallTimer) { clearInterval(stallTimer); stallTimer = null }
 }
 
-// baliza de diagnóstico: el servidor apunta en su log lo que ve el navegador
-// (así no dependemos de que el usuario abra la consola)
+// diagnostic beacon: the server logs what the browser sees (so we don't depend
+// on the user opening the console)
 function dbg(ev, extra = {}) {
   try { api.post('/api/debug/webplayer',
                   { ev, now: new Date().toISOString().slice(11, 23), ...extra })
-          .catch(() => {}) } catch { /* sin sesión */ }
+          .catch(() => {}) } catch { /* no session */ }
 }
 
 function bufState() {
@@ -167,11 +167,12 @@ function bufState() {
            rs: video.readyState, paused: !!video.paused }
 }
 
-// mpegts.js a veces se atasca en TS directo y no avisa: el transmuxer (más
-// con worker) deja de volcar a MSE y la imagen se queda helada con la
-// conexión viva. Si habiendo datos y reproducción en marcha el reloj no
-// avanza ~6 s, se reconstruye el player: la nueva entrada cae en un
-// keyframe y engancha. Tras varias reconstrucciones se declara el error.
+// mpegts.js sometimes stalls on direct TS without warning: the transmuxer
+// (especially with a worker) stops flushing to MSE and the picture freezes
+// while the connection stays alive. If data is flowing and playback is running
+// but the clock doesn't advance for ~6 s, the player is rebuilt: the new
+// input lands on a keyframe and hooks back in. After several rebuilds the
+// error is declared.
 function startStallWatch() {
   stopStallWatch()
   stallSeen = -1
@@ -179,7 +180,7 @@ function startStallWatch() {
   stallTimer = setInterval(() => {
     hbTick = (hbTick + 1) % 3
     if (hbTick === 0 && tsPlayer && video && video.readyState >= 2)
-      dbg('hb', bufState())   // latido: deja ver cuándo deja de crecer el buffer
+      dbg('hb', bufState())   // heartbeat: shows when the buffer stops growing
     if (!video || !tsPlayer || video.paused || video.ended
         || video.readyState < 2 || !video.buffered.length) {
       stallSeen = -1
@@ -197,10 +198,10 @@ function startStallWatch() {
         return
       }
       stallStrikes = 0
-      console.warn('[vass] directo congelado: reconstruyendo player',
+      console.warn('[vass] live stream frozen: rebuilding player',
                    { rebuild: stallRebuilds, t: t.toFixed(1) })
       dbg('rebuild', { ...bufState(), rebuild: stallRebuilds })
-      destroyTs()          // también apaga este timer
+      destroyTs()          // also stops this timer
       createTs(tsUrl, true)
       return
     }
@@ -211,33 +212,33 @@ function startStallWatch() {
 
 function createTs(url, autoplay = true) {
   tsUrl = url
-  // sin liveBufferLatencyChasing: con streams a ráfagas (Dispatcharr)
-  // perseguir el borde del directo provoca microcortes y saltos
+  // no liveBufferLatencyChasing: with bursty streams (Dispatcharr), chasing
+  // the live edge causes micro-stutters and jumps
   tsPlayer = mpegts.createPlayer(
     { type: 'mpegts', isLive: true, url },
-    // enableWorker:false: el transmuxer en worker se atasca en silencio en
-    // algún navegador (Safari sobre todo) y la imagen se hiela sin ERROR;
-    // a 2 Mbps la main thread va sobrada. liveSync:false: Dispatcharr entrega
-    // el TS a ráfagas de 1-1.5 s y liveSync (por defecto ON) persigue el borde
-    // del directo acelerando/frenando el reloj — con el borde saltando a
-    // tirones el player se atasca (misma familia que liveBufferLatencyChasing,
-    // que ya venía OFF por lo mismo)
+    // enableWorker:false: the worker transmuxer stalls silently in some
+    // browsers (Safari especially) and the picture freezes without an ERROR;
+    // at 2 Mbps the main thread is plenty. liveSync:false: Dispatcharr delivers
+    // TS in 1-1.5 s bursts and liveSync (ON by default) chases the live edge
+    // by speeding up/slowing down the clock — with the edge jumping around
+    // the player stalls (same family as liveBufferLatencyChasing, which was
+    // already OFF for the same reason)
     { enableWorker: false, lazyLoadMaxDuration: 60, fixAudioTimestampGap: true,
       liveSync: false })
   const me = tsPlayer
   tsPlayer.on(mpegts.Events.ERROR, () => {
-    // un player abortado por un seek nuevo también lanza NetworkError al
-    // morir su fetch: si ya no es el actual, ignorarlo (si no, la barra
-    // muestra «playback error» en cuanto saltas durante una carga)
+    // a player aborted by a new seek also throws NetworkError when its fetch
+    // dies: if it is no longer the current one, ignore it (otherwise the bar
+    // shows "playback error" as soon as you jump during a load)
     if (me !== tsPlayer) return
     dbg('ts-error', bufState())
     if (!tsRetried) {
-      // el primer intento puede caer por una carrera con la sesión anterior
-      // (ffmpeg recién matado en el server o probe lento): uno de reintento
-      // casi siempre entra sin molestar al usuario
+      // the first attempt can fail due to a race with the previous session
+      // (ffmpeg just killed on the server or a slow probe): one retry almost
+      // always gets through without bothering the user
       tsRetried = true
       setTimeout(() => {
-        if (me !== tsPlayer) return   // mientras tanto llegó otro seek/stop
+        if (me !== tsPlayer) return   // meanwhile another seek/stop arrived
         destroyTs()
         createTs(tsUrl, true)
       }, 1200)
@@ -263,14 +264,14 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
   tsRetried = false
   stallRebuilds = 0
   dbg('start', { via, url: url.slice(0, 140) })
-  // el TS del proxy y el fMP4 normalizado de /files/ son "directos" para el
-  // navegador pero viven en vivo: seek = reiniciar el stream en el punto
-  // pedido (start= en el servidor). Los ficheros crudos se seekan nativos
+  // Proxy TS and the normalized fMP4 from /files/ are "live" for the browser
+  // but they are live streams: seek = restart the stream at the requested
+  // point (start= on the server). Raw files are seeked natively
   liveStream = via === 'proxy' || (via === 'file' && url.includes('stream='))
-    || (via === 'darrvod' && url.includes('oven=1'))   // VOD re-codificado
+    || (via === 'darrvod' && url.includes('oven=1'))   // re-encoded VOD
   webPlayer.seekable = liveStream && duration > 0
-  // arranque reanudado: en vivo se corta en el servidor (la URL base queda
-  // limpia para los seeks siguientes); en nativo, salto al tener metadatos
+  // resumed start: on live the server cuts (the base URL stays clean for the
+  // following seeks); on native, jump once metadata is available
   let src = url
   if (start > 0) {
     if (liveStream) {
@@ -292,15 +293,15 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
     createHls(src)
   } else {
     video.src = src
-    video.play().catch(() => { /* autoplay bloqueado: el usuario pulsa play */ })
+    video.play().catch(() => { /* autoplay blocked: the user presses play */ })
   }
-  // webPlayer.playing lo fijará el evento 'play' del elemento
+  // webPlayer.playing will be set by the element's 'play' event
 }
 
 let subTrack = null
 export function setSubTrack(url) {
-  // WebVTT lateral para el <video>: las VS incrustadas en el MKV de un VOD
-  // de Dispatcharr Chrome las ignora; un <track> y asunto arreglado.
+  // Sidecar WebVTT for the <video>: Chrome ignores embedded subs in the MKV of
+  // a Dispatcharr VOD; a <track> fixes it.
   if (subTrack) { subTrack.remove(); subTrack = null }
   if (!video || !url) return
   subTrack = document.createElement('track')
@@ -342,15 +343,15 @@ let seekT = null
 export function seekTo(sec) {
   if (!video || !webPlayer.seekable) return
   if (liveStream) {
-    // stream en vivo: no se puede scrapear, se relanza en el punto pedido
-    // (-ss en la entrada de ffmpeg). Un pelín de corte, igual que hace Plex
-    // con sus transcodificaciones
+    // live stream: cannot be scrubbed, it is relaunched at the requested point
+    // (-ss on the ffmpeg input). A slight cut, same as Plex does with its
+    // transcodings
     webPlayer.currentTime = sec
-    webPlayer.error = ''   // un salto nuevo borra el error del intento viejo
-    tsRetried = false      // y concede un reintento nuevo a esta sesión
-    // coalescer: si llegan varios seeks seguidos (flechas, slider nervioso)
-    // solo relanzamos una vez, y damos tiempo al destroy() anterior a
-    // desmontar del todo el MSE antes de re-adjuntar el reproductor nuevo
+    webPlayer.error = ''   // a new jump clears the old attempt's error
+    tsRetried = false      // and grants this session a fresh retry
+    // coalesce: if several seeks arrive in a row (arrows, jittery slider),
+    // we relaunch only once, and give the previous destroy() time to fully
+    // tear down MSE before re-attaching the new player
     clearTimeout(seekT)
     const target = sec
     seekT = setTimeout(() => {
@@ -360,7 +361,7 @@ export function seekTo(sec) {
         destroyTs()
         setTimeout(() => createTs(`${webPlayer.url}&start=${target.toFixed(1)}`, wasPlaying), 80)
       } else {
-        // fichero normalizado: el endpoint corta con -ss donde le digas
+        // normalized file: the endpoint cuts with -ss wherever you tell it
         const base = webPlayer.url.replace(/[&?]start=[^&]*/, '')
         video.src = `${base}&start=${target.toFixed(1)}`
         video.load()

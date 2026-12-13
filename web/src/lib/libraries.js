@@ -1,11 +1,11 @@
 import { ref } from 'vue'
 import { api } from './api'
 
-// Caché de librerías dada de alta, compartida por toda la SPA: el toolbar
-// necesita saber la categoría (series/pelis) del libId de la ruta desde el
-// primer fotograma, sin esperar a que la ficha cargue (nada de «Películas»
-// mientras llega un episodio de una serie). loadLibraries() es idempotente:
-// las llamadas concurrentes comparten viaje y un refresco fresco no repite.
+// Cache of registered libraries, shared by the whole SPA: the toolbar needs
+// to know the category (series/movies) of the route's libId from the first
+// frame, without waiting for the detail to load (no "Movies" while a series
+// episode is arriving). loadLibraries() is idempotent: concurrent calls share
+// the trip and a fresh refresh doesn't repeat.
 export const libraries = ref([])
 let inflight = null
 let lastLoad = 0
@@ -24,7 +24,7 @@ export function loadLibraries(force = false) {
   return inflight
 }
 
-// libId de ruta (string) → librería o null; null si aún no la conocemos
+// Route libId (string) → library or null; null if we don't know it yet
 export function libraryOf(libId) {
   if (libId === undefined || libId === null || libId === '') return null
   const id = Number(libId)

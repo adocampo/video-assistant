@@ -1,7 +1,7 @@
-// Fuentes aportadas por plugins, compartidas por Browse/Búsqueda/Movies/
-// Series/TV. Un proveedor navegable aparece en /api/browse con kind='plugin';
-// `media` ('movie' | 'show' | 'tv') dice lo suyo — si el plugin no lo declara,
-// tiramos de heurística sobre id/título hasta que lo declaren.
+// Sources contributed by plugins, shared by Browse/Search/Movies/Series/TV.
+// A browsable provider shows up in /api/browse with kind='plugin'; `media`
+// ('movie' | 'show' | 'tv') says what it is — if the plugin doesn't declare
+// it, we fall back to heuristics on id/title until it does.
 import { api } from './api'
 
 export function guessMedia(r) {
@@ -13,11 +13,11 @@ export function guessMedia(r) {
   return ''
 }
 
-// En qué filtros de la rejilla (Movies / TV Shows) ofrece el core a un
-// proveedor: lo declarado (`media`) manda; si no declara, se adivina — y un
-// proveedor puede tener sentido en varios (Documentales se busca tanto con
-// las pelis como con las series). Clave: kinds; `media` se mantiene para lo
-// que solo entiende de uno (la guía de TV).
+// Which grid filters (Movies / TV Shows) the core offers a provider in: the
+// declared one (`media`) wins; if it doesn't declare, it is guessed — and a
+// provider can make sense in several (Documentaries is searched both with
+// movies and with series). Key: kinds; `media` is kept for what only
+// understands one (the TV guide).
 export function guessKinds(r) {
   if (r.media) return [r.media]
   const s = `${r.id} ${r.title || ''}`.toLowerCase()
@@ -29,7 +29,7 @@ export function guessKinds(r) {
   return []
 }
 
-// fuentes de plugin navegables: [{id, title, plugin, pluginId, media, detail}]
+// browsable plugin sources: [{id, title, plugin, pluginId, media, detail}]
 export async function loadPluginSources() {
   try {
     const browsable = await api.get('/api/browse')
@@ -42,7 +42,7 @@ export async function loadPluginSources() {
   }
 }
 
-// estado de los plugins instalados, por si hace falta el interruptor:
+// State of installed plugins, in case the toggle is needed:
 // {id: {name, enabled, providers}}
 export async function loadPluginStatus() {
   try {
@@ -58,7 +58,7 @@ export async function loadPluginStatus() {
   }
 }
 
-// fecha RTVE («06-12-2026 02:20:00») → epoch ms; NaN si no se reconoce
+// RTVE date ("06-12-2026 02:20:00") → epoch ms; NaN if not recognized
 export function parseRtveDate(s) {
   const m = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(s || '')
   if (!m) return NaN

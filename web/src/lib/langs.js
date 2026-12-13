@@ -1,5 +1,5 @@
-// Nombre de idioma en el idioma de la UI: 'es' → 'español' (es) / 'Spanish'
-// (en). Intl.DisplayNames cubre todo ISO 639 sin mantener diccionarios.
+// Language name in the UI language: 'es' → 'español' (es) / 'Spanish' (en).
+// Intl.DisplayNames covers all of ISO 639 without maintaining dictionaries.
 import { i18n } from '../i18n'
 
 const byLocale = new Map()
@@ -11,7 +11,7 @@ function names (loc) {
   return byLocale.get(loc)
 }
 
-// 'es-419' → base 'es'; si el código no existe, devuelve el tag en mayúsculas
+// 'es-419' → base 'es'; if the code doesn't exist, returns the tag uppercased
 export function langName (tag) {
   if (!tag) return ''
   const base = String(tag).split(/[-_]/)[0].toLowerCase()
@@ -20,7 +20,7 @@ export function langName (tag) {
   return n.charAt(0).toUpperCase() + n.slice(1)
 }
 
-// para objetos Stream de Plex (audio o subtítulo): etiqueta legible siempre
+// for Plex Stream objects (audio or subtitle): always a readable label
 export function streamLang (s) {
   return langName(s?.languageTag) || s?.language || '?'
 }

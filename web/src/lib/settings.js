@@ -1,9 +1,9 @@
 import { ref } from 'vue'
 import { api } from './api'
 
-// Ajustes globales del servidor (Ajustes → Sistema). Reactivos: cualquier
-// vista los lee tras loadSettings(); el toggle PGS cambia el comportamiento
-// de selección de subtítulos en toda la app.
+// Global server settings (Settings → System). Reactive: any view reads them
+// after loadSettings(); the PGS toggle changes subtitle selection behavior
+// across the whole app.
 export const gsettings = ref({ pgsSubs: false })
 
 export async function loadSettings() {
