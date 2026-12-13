@@ -274,7 +274,8 @@
     "empty": "Aún no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de TV.",
     "guidePrev": "Anteriores",
     "guideNow": "Ahora",
-    "guideNext": "Siguientes"
+    "guideNext": "Siguientes",
+    "nextOnTv": "Próximas emisiones"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",

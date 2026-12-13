@@ -166,6 +166,9 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
           </div>
           <div class="detail-info">
+            <!-- source-specific top line (e.g. the guide card's channel band):
+                 the hero has no dialog counterpart, so crumbs render here too -->
+            <slot name="crumbs" />
             <div class="text-h5 detail-title">
               <ProviderBadge v-if="provider" text :provider="provider" />{{ title }}
               <v-chip v-for="c in titleChips" :key="c.label" size="x-small"

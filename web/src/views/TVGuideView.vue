@@ -7,6 +7,7 @@ import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu } from '../lib/toolbar'
+import { gsettings } from '../lib/settings'
 import { loadPluginSources, parseRtveDate } from '../lib/plugins'
 import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
@@ -30,15 +31,19 @@ const hm = (ms) => (Number.isFinite(ms)
 
 // homogenized EPG: {title, start, end} in epoch ms (the rest of the fields —
 // description, genres, season/episode — ride along: the program card falls
-// back to them when TMDB doesn't know the program)
+// back to them when TMDB doesn't know the program). A program without title
+// or with unparseable times is no program: null, so the channel degrades to
+// its old dialog instead of opening a hollow card.
 function fromIso(p) {
   if (!p) return null
-  return { ...p, start: Date.parse(p.start), end: Date.parse(p.end) }
+  const o = { ...p, start: Date.parse(p.start), end: Date.parse(p.end) }
+  return o.title && Number.isFinite(o.start) && Number.isFinite(o.end) ? o : null
 }
 function fromRtve(p) {
   if (!p) return null
-  return { ...p, title: p.titulo, description: p.descripcion || p.sinopsis || '',
-           start: parseRtveDate(p.inicio), end: parseRtveDate(p.fin) }
+  const o = { ...p, title: p.titulo, description: p.descripcion || p.sinopsis || '',
+              start: parseRtveDate(p.inicio), end: parseRtveDate(p.fin) }
+  return o.title && Number.isFinite(o.start) && Number.isFinite(o.end) ? o : null
 }
 function pctOf(now) {
   if (!now || !Number.isFinite(now.start) || !Number.isFinite(now.end) || now.end <= now.start)
@@ -129,6 +134,14 @@ function openProgram(c, p) {
       ? { kind: 'plugin', provider: c.src.provider, item: c.item }
       : { kind: 'darr', srcId: c.src.srcId, channelId: c.raw?.id },
   }
+}
+// the card opens full-screen or as a popup, like every other detail
+const asPage = computed(() => gsettings.value.movieDetail !== 'popup')
+// a click on the channel — row, logo or name — opens the program card when
+// there's a current program; the old dialogs (Dispatcharr detail, plugin
+// screen-pick) are only the fallback for channels without EPG data
+function openChannel(c) {
+  c.now ? openProgram(c, c.now) : open(c)
 }
 
 // light detail dialog for plugin channels: logo, what's on, and the list of
@@ -233,6 +246,14 @@ const guideRows = computed(() => {
       || c.programs.some((p) => (p.title || '').toLowerCase().includes(needle)))
 })
 
+// clicking a channel's name in the guide opens the card of whatever is on
+// air right now (the old dialogs only when the lane has nothing live)
+function openGuideChan(c) {
+  const n = Date.now()
+  const p = (c.programs || []).find((x) => x.start <= n && n < x.end)
+  p ? openProgram(c, p) : open(c)
+}
+
 // --- toolbar: manual refresh ---
 let myMenu = null
 watchEffect(() => {
@@ -269,11 +290,12 @@ onUnmounted(() => {
       </div>
     </v-snackbar>
 
-    <!-- program card: full screen, replaces the lists while open -->
+    <!-- program card: full screen (replaces the lists) or a popup over them,
+         per the global movieDetail setting -->
     <GuideProgramDetail v-if="prog" :program="prog.program" :channel="prog.channel"
                         :play="prog.play" @close="prog = null" />
 
-    <template v-else>
+    <template v-if="!prog || !asPage">
     <div class="d-flex align-center flex-wrap mb-3" style="gap: 12px">
       <v-text-field v-model="q" density="compact" variant="outlined" hide-details
                     :placeholder="t('tv.search')" prepend-inner-icon="mdi-magnify"
@@ -309,15 +331,15 @@ onUnmounted(() => {
       <div class="rows">
         <div v-for="(c, i) in shown.filter((x) => x.src.key === s.key)"
              :key="`${s.key}-${i}`" class="row"
-             @click="c.now ? openProgram(c, c.now) : open(c)">
-          <div class="ch-logo" @click.stop="open(c)">
+             @click="openChannel(c)">
+          <div class="ch-logo" @click.stop="openChannel(c)">
             <img v-if="c.logo && !broken.has(`${s.key}-${i}`)" :src="c.logo"
                  loading="lazy" :alt="c.name" @error="broken.add(`${s.key}-${i}`)" />
             <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
             <span class="ch-badge" :class="s.kind">{{ s.title }}</span>
           </div>
           <div class="ch-main">
-            <div class="ch-name" @click.stop="open(c)">
+            <div class="ch-name" @click.stop="openChannel(c)">
               <span v-if="c.number != null" class="ch-num">{{ c.number }}</span>
               {{ c.name }}
             </div>
@@ -367,7 +389,7 @@ onUnmounted(() => {
                  :style="{ width: HOUR_PX + 'px' }">{{ fmtHour(h) }}</div>
           </div>
           <template v-for="(c, i) in guideRows" :key="`${c.src.key}-${i}`">
-            <div class="g-chan" @click="open(c)">
+            <div class="g-chan" @click="openGuideChan(c)">
               <img v-if="c.logo && !broken.has(`g-${i}`)" :src="c.logo"
                    loading="lazy" :alt="c.name" @error="broken.add(`g-${i}`)" />
               <span class="g-chan-name">

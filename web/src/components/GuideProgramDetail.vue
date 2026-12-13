@@ -1,13 +1,20 @@
 <script setup>
-// Full-screen card for a guide program (Dispatcharr or plugin channel): the
-// same DetailShell template as movies/series/plugins, fed with the EPG and
-// finished with /api/tv/match. When TMDB doesn't recognize the program — or
-// the endpoint isn't there yet, the backend deploys separately — the card
-// shows with the EPG data alone: title, channel, time slot and progress.
+// Card for a guide program (Dispatcharr or plugin channel): the same
+// DetailShell template as movies/series/plugins, fed with the EPG and
+// finished with /api/tv/match. Whether it opens full-screen or as a popup
+// follows the global movieDetail setting, like every other detail.
+// Each source contributes its own metadata: the EPG description rules the
+// synopsis (in Dispatcharr it is the episode's), TMDB fills poster, cast,
+// rating, genres and the episode title, and only backs up where the EPG is
+// silent. When TMDB matches, the card also shows «Next on TV» (future
+// airings of the program, /api/tv/upcoming) and «More like this» (TMDB
+// recommendations, linking to the global TMDB card).
 // Playing a guide program means playing its channel on the chosen screen.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
+import { gsettings } from '../lib/settings'
 import { players, playerIcon, refreshPlayers, playPluginItem } from '../lib/players'
 import DetailShell from './DetailShell.vue'
 import ChannelPlayButton from './ChannelPlayButton.vue'
@@ -23,6 +30,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 const { t, locale } = useI18n()
+const router = useRouter()
+
+// global setting: 'page' (default) → full screen, 'popup' → dialog
+const asPage = computed(() => gsettings.value.movieDetail !== 'popup')
 
 const match = ref(null)
 const loading = ref(true)
@@ -52,7 +63,8 @@ const progress = computed(() => {
   return Math.min(100, Math.max(0, ((now.value - p.start) / (p.end - p.start)) * 100))
 })
 
-// TMDB fills what it matched; the EPG covers the rest
+// TMDB fills what it matched (poster, cast, rating, genres); the EPG covers
+// the rest
 const m = computed(() => match.value)
 const title = computed(() => m.value?.title || props.program.title)
 const poster = computed(() => m.value?.poster || '')
@@ -62,23 +74,36 @@ const metaLine = computed(() => [
   m.value?.votes ? t('tmdbd.votesN', { n: m.value.votes }) : '',
   props.channel.source,
 ].filter(Boolean).join(' · '))
-const summary = computed(() => m.value?.synopsis || props.program.description || '')
+// the source's own synopsis rules: the EPG description is the episode's in
+// Dispatcharr (and whatever the plugin brings); TMDB's show overview is the
+// fallback for when the EPG says nothing
+const summary = computed(() => props.program.description || m.value?.synopsis || '')
 const genres = computed(() => (m.value?.genres?.length ? m.value.genres
   : props.program.genres) || [])
 const cast = computed(() => m.value?.cast || [])
 const ep = computed(() => {
   const e = m.value?.episode
-  if (e)
+  if (e) {
+    // the episode title comes from TMDB; the EPG's sub_title is the fallback
+    const title = e.title || props.program.sub_title || ''
     return {
-      line: e.title
-        ? t('tv.episodeLine', { s: e.season, e: e.episode, title: e.title })
+      line: title
+        ? t('tv.episodeLine', { s: e.season, e: e.episode, title })
         : t('tv.episodeTE', { s: e.season, e: e.episode }),
-      synopsis: e.synopsis || '',
+      // the EPG episode synopsis already rules the summary: the TMDB episode
+      // one only adds something when the summary fell back to the show's
+      synopsis: props.program.description ? '' : (e.synopsis || ''),
     }
+  }
   // no TMDB episode, but the EPG itself carried season/episode
   const p = props.program
   if (p.season && p.episode)
-    return { line: t('tv.episodeTE', { s: p.season, e: p.episode }), synopsis: '' }
+    return {
+      line: p.sub_title
+        ? t('tv.episodeLine', { s: p.season, e: p.episode, title: p.sub_title })
+        : t('tv.episodeTE', { s: p.season, e: p.episode }),
+      synopsis: '',
+    }
   return null
 })
 
@@ -99,6 +124,44 @@ async function loadMatch() {
 }
 watch(() => [props.program.title, props.program.start, locale.value],
       loadMatch, { immediate: true })
+
+// «More like this»: TMDB recommendations of the matched card, the same row
+// the global TMDB detail paints; each poster opens that global card
+const recs = ref([])
+async function loadRecs() {
+  recs.value = []
+  const mm = match.value
+  if (!mm) return
+  try {
+    recs.value = await api.get(`/api/tmdb/${mm.type}/${mm.tmdb_id}/recommendations`,
+                               { lang: locale.value }) || []
+  } catch { recs.value = [] }
+}
+watch(match, loadRecs)
+
+// «Next on TV»: future airings of this same program on any Dispatcharr
+// channel, whether or not TMDB matched — for series these are the upcoming
+// episodes/parts, for movies the reruns on this or other channels
+const upcoming = ref([])
+async function loadUpcoming() {
+  upcoming.value = []
+  if (!props.program.title) return
+  try {
+    const r = await api.get('/api/tv/upcoming',
+                            { title: props.program.title, days: 7 })
+    upcoming.value = r?.items || []
+  } catch { upcoming.value = [] }   // old backend: no section, no error
+}
+watch(() => [props.program.title, locale.value], loadUpcoming, { immediate: true })
+const upWhen = (iso) => {
+  const d = new Date(iso)
+  return `${d.toLocaleDateString(locale.value,
+      { weekday: 'short', day: 'numeric', month: 'short' })} · ${hm(d.getTime())}`
+}
+function openUpcoming(u) {
+  router.push(`/airing/${u.src_id}/${u.channel_id}`
+              + `/${Math.floor(Date.parse(u.start) / 1000)}`)
+}
 
 // plugin channels play through the provider's live ref (the pick popup's
 // gesture); Dispatcharr reuses ChannelPlayButton's screen menu
@@ -124,7 +187,7 @@ onUnmounted(() => clearInterval(ticker))
 </script>
 
 <template>
-  <DetailShell page :loading="loading"
+  <DetailShell :page="asPage" :open="true" :loading="loading"
                :hero-bg="m?.backdrop || channel.thumb || ''" :poster="poster"
                poster-icon="mdi-television-classic"
                :title="title" :meta-line="metaLine"
@@ -148,8 +211,16 @@ onUnmounted(() => clearInterval(ticker))
         {{ t('tv.endsAt', { time: hm(program.end) }) }}
       </div>
     </template>
-    <template #ratings>
-      <div v-if="ep" class="ep-line">
+    <!-- episode line: inside the hero on the page, inside the dialog body
+         when the card is a popup -->
+    <template v-if="ep && asPage" #ratings>
+      <div class="ep-line">
+        <div>{{ ep.line }}</div>
+        <p v-if="ep.synopsis" class="ep-syn">{{ ep.synopsis }}</p>
+      </div>
+    </template>
+    <template v-if="ep && !asPage" #extra>
+      <div class="ep-line">
         <div>{{ ep.line }}</div>
         <p v-if="ep.synopsis" class="ep-syn">{{ ep.synopsis }}</p>
       </div>
@@ -181,6 +252,44 @@ onUnmounted(() => clearInterval(ticker))
       </template>
       <span v-if="playMsg" class="play-msg">{{ playMsg }}</span>
     </template>
+    <template #body>
+      <!-- when they show it again: future airings on any Dispatcharr channel -->
+      <template v-if="upcoming.length">
+        <div class="section-head">{{ t('tv.nextOnTv') }}</div>
+        <div class="up-list">
+          <div v-for="(u, i) in upcoming" :key="i" class="up-row"
+               @click="openUpcoming(u)">
+            <div class="up-logo">
+              <img v-if="u.logo_id" :src="`/api/darr/${u.src_id}/logo/${u.logo_id}`"
+                   :alt="u.channel" loading="lazy" />
+              <v-icon v-else size="20" color="#6d6d6d">mdi-television-classic</v-icon>
+            </div>
+            <div class="up-main">
+              <div class="up-ch">
+                <span v-if="u.number != null" class="up-num">{{ u.number }}</span>
+                {{ u.channel }}
+              </div>
+              <div v-if="u.sub_title" class="up-sub text-truncate">{{ u.sub_title }}</div>
+            </div>
+            <div class="up-when">{{ upWhen(u.start) }}</div>
+            <v-icon size="16" color="rgba(var(--v-theme-on-surface), 0.4)"
+                    flex-none>mdi-chevron-right</v-icon>
+          </div>
+        </div>
+      </template>
+      <!-- TMDB matched: the related titles, same row as the global card -->
+      <template v-if="recs.length">
+        <div class="section-head">{{ t('tmdbd.related') }}</div>
+        <div class="rec-grid">
+          <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
+               @click="router.push(`/tmdb/${m.type}/${r.tmdb_id}`)">
+            <div class="rec-img"><img :src="r.poster" loading="lazy" :alt="r.title" /></div>
+            <div class="rec-title text-truncate">{{ r.title }}</div>
+            <div class="rec-year">{{ r.year || '' }}</div>
+          </div>
+        </div>
+      </template>
+    </template>
   </DetailShell>
 </template>
 
@@ -210,4 +319,41 @@ onUnmounted(() => clearInterval(ticker))
   max-width: 760px;
 }
 .play-msg { color: #8fd19e; font-size: 13px; }
+
+.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }
+
+/* «Next on TV»: one row per future airing (channel, episode/part, when) */
+.up-list { display: flex; flex-direction: column; }
+.up-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 4px; border-radius: 8px; cursor: pointer;
+}
+.up-row:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
+.up-logo {
+  width: 44px; height: 30px; flex: none; border-radius: 4px;
+  background: rgb(var(--v-theme-surface));
+  display: flex; align-items: center; justify-content: center;
+}
+.up-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.up-main { flex: 1; min-width: 0; }
+.up-ch { font-size: 13px; }
+.up-num { font-size: 11px; color: rgba(var(--v-theme-on-surface), 0.5); margin-right: 6px; }
+.up-sub { font-size: 11.5px; color: rgba(var(--v-theme-on-surface), 0.55); }
+.up-when { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.7); flex: none; }
+
+/* «More like this»: the same poster row as the global TMDB detail */
+.rec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
+  gap: 18px 14px;
+}
+.rec-card { cursor: pointer; min-width: 0; }
+.rec-img {
+  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
+  background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
+}
+.rec-card:hover .rec-img { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rec-title { margin-top: 8px; font-size: 13.5px; }
+.rec-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
 </style>
