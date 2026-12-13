@@ -1,14 +1,14 @@
-"""Proveedores de metadatos para ficheros (TMDB).
+"""Metadata providers for files (TMDB).
 
-Sin fichero de metadatos junto al vídeo no hay más misterio que el de los
-gestores de biblioteca: parsear el nombre (título, año, SxxExx, carpeta
-contenedora como pista de serie) y preguntar a TMDB. El resultado se cachea
-en KV por ruta — la respuesta no va a cambiar — y con la API key vacía el
-lookup devuelve match:null y la UI se apaña con el nombre del fichero.
+Without a metadata file next to the video there's no mystery beyond library
+managers': parse the name (title, year, SxxExx, container folder as a series
+hint) and ask TMDB. The result is cached in KV by path — the answer isn't
+going to change — and with an empty API key the lookup returns match:null
+and the UI makes do with the file name.
 
-TMDB en vez de TVDB/IMDB: API abierta y gratuita, buena cobertura de series
-y pelis, y las imágenes (póster/fanart/still) se enlazan directas desde su
-CDN sin autenticación. IMDB no tiene API pública; TVDB exige cuenta.
+TMDB instead of TVDB/IMDB: open and free API, good coverage of series and
+movies, and the images (poster/fanart/still) link directly from their CDN
+without authentication. IMDB has no public API; TVDB demands an account.
 """
 import json
 import re
@@ -24,41 +24,41 @@ from . import settings
 TMDB_API = "https://api.themoviedb.org/3"
 TMDB_IMG = "https://image.tmdb.org/t/p"
 
-# basura de nomenclatura de releases: se quita antes de buscar
+# release-naming junk: stripped before searching
 _JUNK = re.compile(
     r"\b(1080p|2160p|720p|480p|360p|4k|x264|x265|h264|h265|hevc|av1|xvid|divx|"
     r"web[-.]?dl\d*|webrip|web[-.]?rip|bluray|bdrip|brrip|dvdrip|hdtv|hdcam|hdrip|"
     r"remux|remastered|remaster|extended|directors?.?cut|proper|repack|"
     r"aac\d?(\.\d)?|ac3|eac3|dts(?:[-.]?hd)?|truehd|atmos|ddp?\d?(\.\d)?|"
     r"multi|dual|inglés|espanol|español|lat|castellano|esp\b|versi[oó]n|"
-    # restos que sí vemos en el NAS: calidad suelta, partes, webs de descargas
+    # leftovers we do see on the NAS: loose quality, parts, download sites
     r"sdtv|dvds?cr|telesync|telesine|camrip|workprint|unrated|uncut|converted|"
     r"m\d{3,4}p?|brm\d{3,4}|subs?|final[\s.]*alternativo|"
     r"v[\s.]*extendida|extendida|subtitulada?|alternativo|"
     r"www|pct\d*\w*|hdo|mbaro|sadpanda|microhd|latino|org|sample|"
     r"[\w-]+\.(com|net|org|es))\b"
     r"[\s._-]*", re.I)
-# manejos de grupos tipo «@cinepalomitas»: fuera siempre
+# group tags like «@cinepalomitas»: always out
 _AT = re.compile(r"@[\w.-]+")
 _EP = re.compile(r"\b[sS](\d{1,2})[eE](\d{1,2})\b")
 _YEAR = re.compile(r"\b(19\d{2}|20\d{2})\b")
-# carpetas que nombran temporada, no serie: al buscar hay que saltárselas
+# folders that name a season, not a series: searching must skip them
 _SEASON_DIR = re.compile(r"(season|staffel|temporada)\s*\d+|^\d{1,2}$", re.I)
-# grupos entre corchetes/paréntesis: [FILMN WEB-DL 1080p ...], (2022), [HDO]
+# bracketed/parenthesized groups: [FILMN WEB-DL 1080p ...], (2022), [HDO]
 _BRACKET = re.compile(r"\[[^\]]*\]|\([^)]*\)")
-# restos de temporada sueltos tras limpiar: «Black Snow S01», «Temporada 3»
+# loose season leftovers after cleaning: «Black Snow S01», «Temporada 3»
 _SEASON_TOKEN = re.compile(r"\b(?:[sS](?:eason)?\s*\d{1,2}|[tT]emporada\s*\d{1,2})\b")
 
 
-# años plausibles: «Blade Runner 2049» no es de 2049
+# plausible years: «Blade Runner 2049» isn't from 2049
 _MAX_YEAR = __import__("datetime").date.today().year + 1
 
 
 def _pick_year(s: str) -> int | None:
-    """Año del nombre: si va entre paréntesis es el de estreno casi siempre y
-    manda («Wonder Woman 1984 (2020)» es de 2020); si no, el primer año
-    plausible (1880..mañana), que descarta los 2049 que llevan algunos
-    títulos dentro del nombre."""
+    """Year in the name: if it's in parentheses it's almost always the
+    release year and it rules («Wonder Woman 1984 (2020)» is from 2020);
+    otherwise the first plausible year (1880..tomorrow), which rules out the
+    2049s some titles carry inside the name."""
     for m in re.finditer(r"\((\d{4})\)", s):
         y = int(m.group(1))
         if 1880 <= y <= _MAX_YEAR:
@@ -71,8 +71,8 @@ def _pick_year(s: str) -> int | None:
 
 
 def _strip_year(s: str) -> str:
-    """Fuera el año de cara a la consulta, pero solo si es un año de verdad:
-    «Blade Runner 2049» debe conservarse entero."""
+    """Year out as far as the query is concerned, but only if it's a real
+    year: «Blade Runner 2049» must be kept whole."""
     return _YEAR.sub(lambda m: " " if 1880 <= int(m.group(1)) <= _MAX_YEAR
                      else m.group(0), s)
 
@@ -81,8 +81,8 @@ _UJ_CACHE: dict = {}
 
 
 def _user_junk_rx():
-    """Basura extra de Ajustes (grupos de release, calidades…) que cada
-    despliegue añade sin tocar código; vacía o rota = nada."""
+    """Extra junk from Settings (release groups, qualities…) that each
+    deployment adds without touching code; empty or broken = nothing."""
     pat = (settings.current().get("junkRegex") or "").strip()
     if not pat:
         return None
@@ -97,8 +97,8 @@ def _user_junk_rx():
 
 
 def _clean(s: str) -> str:
-    """Del nombre sucio a la consulta TMDB: fuera año, grupos entre
-    paréntesis/corchetes, basura de release y restos de temporada."""
+    """From dirty name to TMDB query: year out, groups in parentheses/
+    brackets, release junk and season leftovers out."""
     s = _strip_year(s)
     s = _BRACKET.sub(" ", s)
     s = _AT.sub(" ", s)
@@ -107,21 +107,21 @@ def _clean(s: str) -> str:
     if uj:
         s = uj.sub(" ", s)
     s = _SEASON_TOKEN.sub(" ", s)
-    # «RedadaAsesina10980»: fuera colas de cifras pegadas a letras y separo
-    # camelCase de títulos pegados («Redada Asesina»)
+    # «RedadaAsesina10980»: digit tails glued to letters out, and I split
+    # camelCase titles glued together («Redada Asesina»)
     s = re.sub(r"(?<=[a-z])\d{4,}\b", " ", s, flags=re.I)
     s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
     return re.sub(r"\s{2,}", " ", s).strip(" -–—()[]")
 
 
 def parse_name(path: str) -> dict:
-    """De la ruta relativa dentro de la fuente a {title, year, season,
+    """From the relative path inside the source to {title, year, season,
     episode, show_hint}. "The.Office.2005.S02E03.1080p.WEB-DL.mkv" →
     title The Office, year 2005, S2E3.
 
-    En episodios importa saber si el título va ANTES del SxxExx (entonces es
-    la serie: "The Office S02E03") o DETRÁS (entonces es el título del
-    episodio: "S02E03 - 100 Jahre", y la serie vive en la carpeta)."""
+    For episodes it matters whether the title comes BEFORE the SxxExx (then
+    it's the series: "The Office S02E03") or AFTER (then it's the episode
+    title: "S02E03 - 100 Jahre", and the series lives in the folder)."""
     path = path.replace("\\", "/")
     name = path.rsplit("/", 1)[-1]
     parent = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -137,7 +137,7 @@ def parse_name(path: str) -> dict:
     s = s.replace(".", " ").replace("_", " ")
     year = _pick_year(s)
     if year is None:
-        # muchas carpetas llevan el año aunque el fichero no: «X (2012)/X.mkv»
+        # many folders carry the year even when the file doesn't: «X (2012)/X.mkv»
         year = _pick_year(parent) if parent else None
     return {"title": _clean(s), "year": year, "season": season,
             "episode": episode, "show_hint": parent,
@@ -145,9 +145,9 @@ def parse_name(path: str) -> dict:
 
 
 def _lang_chain(lang: str) -> str:
-    """TMDB admite cadena de idiomas separados por comas y devuelve el primero
-    con datos: castellano si existe, inglés si no. Un código raro o vacío
-    siempre acaba en inglés."""
+    """TMDB accepts a comma-separated language chain and returns the first
+    one with data: Spanish if it exists, English otherwise. A weird or empty
+    code always ends up in English."""
     base = (lang or "").split("-")[0].lower()
     return base if base and base != "en" else "en"
 
@@ -158,9 +158,9 @@ def _tmdb(path: str, params: dict, lang: str = "en") -> dict:
                                 **params})
     req = urllib.request.Request(f"{TMDB_API}{path}?{q}",
                                  headers={"Accept": "application/json"})
-    # TMDB recorta a ráfagas (429) y a veces da un 503 de paso: una ficha
-    # externa dispara varias llamadas juntas y la primera visita fallaba
-    # dejando la pantalla vacía. Reintentos cortos antes de rendirse.
+    # TMDB rate-limits in bursts (429) and sometimes throws a passing 503:
+    # an external card fires several calls together and the first visit
+    # failed leaving the screen empty. Short retries before giving up.
     last: Exception | None = None
     for attempt in range(4):
         try:
@@ -171,7 +171,7 @@ def _tmdb(path: str, params: dict, lang: str = "en") -> dict:
             if e.code not in (429, 500, 502, 503, 504):
                 raise
             _time.sleep(0.8 * (attempt + 1))
-        except OSError as e:  # timeouts y compañía
+        except OSError as e:  # timeouts and company
             last = e
             _time.sleep(0.8 * (attempt + 1))
     raise last
@@ -182,8 +182,8 @@ def _img(p: str, size: str) -> str:
 
 
 def _cast(d: dict) -> list:
-    """Reparto (los 12 con más pantalla) desde un detalle con credits
-    añadido vía append_to_response; con su foto para lucirlo en la ficha."""
+    """Cast (the 12 with the most screen time) from a detail with credits
+    added via append_to_response; with its photo to display in the card."""
     return [{"name": c.get("name"), "role": c.get("character") or "",
              "thumb": _img(c.get("profile_path"), "w185")}
             for c in ((d.get("credits") or {}).get("cast") or [])[:12]]
@@ -224,9 +224,9 @@ def _tv_detail(id_: int, season=None, episode=None, lang: str = "en") -> dict:
 
 
 def _tv_candidates(p: dict) -> list:
-    """De qué candilejas sacar el nombre de la serie, en orden: el título del
-    fichero si abre por él ("Black Snow S01E01"), y si no o no cuaja, las
-    carpetas de dentro afuera descartando las que son temporada."""
+    """Where to fish the series name from, in order: the file's title if it
+    opens with it ("Black Snow S01E01"), and if not or it doesn't stick,
+    the folders from inside out discarding the ones that are seasons."""
     cands = []
     if p.get("title_is_show") and len(p["title"]) >= 3:
         cands.append(p["title"])
@@ -237,22 +237,22 @@ def _tv_candidates(p: dict) -> list:
     return cands
 
 
-_ROMANOS = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6",
-            "vii": "7", "viii": "8", "ix": "9", "x": "10"}
+_ROMANS = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6",
+           "vii": "7", "viii": "8", "ix": "9", "x": "10"}
 
 
 def _norm(s: str) -> str:
-    """minúsculas, sin acentos ni símbolos: para comparar títulos. Los
-    numerales romanos sueltos pasan a dígitos (en los dos lados de la
-    comparación, así que no puede inventar parecidos): «Clerks 2» es «Clerks II»."""
+    """lowercase, no accents or symbols: for comparing titles. Loose roman
+    numerals become digits (on both sides of the comparison, so it can't
+    invent lookalikes): «Clerks 2» is «Clerks II»."""
     s = unicodedata.normalize("NFD", (s or "").lower())
     s = "".join(c for c in s if not unicodedata.combining(c))
     s = re.sub(r"[^a-z0-9 ]", " ", s)
-    return " ".join(_ROMANOS.get(w, w) for w in s.split())
+    return " ".join(_ROMANS.get(w, w) for w in s.split())
 
 
-# vacías que no identifican nada: no deben inflalar el parecido
-# («Leyendas de Pasión» no es «Leyendas de Hidros» por compartir «de»)
+# empties that identify nothing: they mustn't inflate similarity
+# («Leyendas de Pasión» isn't «Leyendas de Hidros» for sharing «de»)
 _STOP = {"el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "de",
          "del", "al", "en", "y", "o", "a", "que", "for", "the", "of", "and",
          "in", "on", "at", "le", "les", "des", "du", "der", "den", "das",
@@ -260,28 +260,28 @@ _STOP = {"el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "de",
 
 
 def _similar(q: str, t: str) -> float:
-    """Qué parte de las palabras de la consulta aparecen en el título
-    encontrado — y al revés: «Nadie» no es «La vida de Nadie» por mucho
-    que la contenga, así que pedimos parecido en las dos direcciones.
-    Compara también sin espacios: «Hog Father» (camelCase partido) es
-    «Hogfather» para TMDB."""
+    """What share of the query's words appear in the found title — and
+    vice versa: «Nadie» isn't «La vida de Nadie» no matter how much it
+    contains it, so we ask for similarity in both directions.
+    Also compares without spaces: «Hog Father» (split camelCase) is
+    «Hogfather» to TMDB."""
     qt = {w for w in _norm(q).split() if w not in _STOP}
     tt = {w for w in _norm(t).split() if w not in _STOP}
     if not qt:
         return 1.0
     inter = len(qt & tt)
     tok = min(inter / len(qt), inter / len(tt) if tt else 1.0)
-    # pegadas, exactas: «Hog Father» (camelCase partido) es «Hogfather» para
-    # TMDB. Solo igualdad: si admitimos trozos, «Terry» cabría en «Scary Terry»
+    # glued, exact: «Hog Father» (split camelCase) is «Hogfather» to TMDB.
+    # Equality only: if we accepted fragments, «Terry» would fit «Scary Terry»
     joined = 1.0 if qt and \
         _norm(q).replace(" ", "") == _norm(t).replace(" ", "") else 0.0
     return max(tok, joined)
 
 
 def _score(x: dict, year: int | None) -> int:
-    """Papeleta de un resultado de búsqueda: póster y año cercano valen. El
-    año clavado vale más que el aproximado: si no, «Los juegos del hambre
-    (2012)» pierde contra «Catching Fire (2013)» por popularidad."""
+    """Ballot for a search result: poster and close year count. An exact
+    year counts more than an approximate one: otherwise «Los juegos del
+    hambre (2012)» would lose to «Catching Fire (2013)» on popularity."""
     s = 1 if x.get("poster_path") else 0
     ry = ((x.get("release_date") or x.get("first_air_date") or "")[:4])
     if year and ry:
@@ -293,10 +293,10 @@ def _score(x: dict, year: int | None) -> int:
 
 
 def _convincing(x: dict, p: dict) -> bool:
-    """TMDB es difuso y las homónimas cuelan pósters equivocados: no aceptes
-    nada que no se parezca a lo preguntado (contra el título de aquí o el
-    original, que «London Has Fallen» llega como «Londres ha caído») ni un
-    año torcido si el nombre traía uno."""
+    """TMDB is fuzzy and homonyms let wrong posters slip in: don't accept
+    anything that doesn't resemble what was asked (against the title here or
+    the original one, since «London Has Fallen» arrives as «Londres ha
+    caído») nor a skewed year if the name carried one."""
     sim = max(_similar(p["title"], x.get("title") or ""),
               _similar(p["title"], x.get("original_title") or ""))
     if sim < 0.6:
@@ -308,7 +308,7 @@ def _convincing(x: dict, p: dict) -> bool:
 
 
 def _tv_lookup(p: dict, lang: str) -> dict:
-    """Búsqueda directa en la parte de TV (series y miniseries)."""
+    """Direct search in the TV side (series and miniseries)."""
     tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
     good = [x for x in tv
             if max(_similar(p["title"], x.get("name") or ""),
@@ -321,8 +321,8 @@ def _tv_lookup(p: dict, lang: str) -> dict:
 
 
 def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
-    """TMDB en frío: primera pista razonable de la búsqueda. `kind` ('movie'
-    o 'tv') estrecha el tiro cuando ya sabemos qué es (catálogo VOD)."""
+    """TMDB cold: first reasonable lead from the search. `kind` ('movie' or
+    'tv') narrows the shot when we already know what it is (VOD catalog)."""
     if p["season"] is not None:
         for q in _tv_candidates(p):
             res = (_tmdb("/search/tv", {"query": q}, lang) or {}).get("results") or []
@@ -334,10 +334,10 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
         return {"match": None}
     if kind == "tv":
         return _tv_lookup(p, lang)
-    # tandas de consulta: con el año del nombre, sin él (a veces es el de
-    # emisión en el país), sin vacías gramaticales («Irreversible by» no lo
-    # encuentra ni TMDB) y pegadas por si el camelCase partió un título que
-    # TMDB conoce junto («Hog Father» → «Hogfather»)
+    # query batches: with the year from the name, without it (sometimes it's
+    # the country's broadcast year), without grammatical empties («Irreversible
+    # by» isn't found even by TMDB) and glued in case camelCase split a title
+    # TMDB knows together («Hog Father» → «Hogfather»)
     tries = [p["title"]]
     sw = " ".join(w for w in p["title"].split()
                   if w.lower() not in _STOP)
@@ -355,14 +355,14 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
             res = (_tmdb("/search/movie", {"query": t}, lang) or {}).get("results") or []
         if not res:
             continue
-        # el primero no siempre es el bueno, ni siquiera el primero de la
-        # tanda: TMDB responde basura a «Irreversible by» y hay que seguir
-        # probando variantes. Cruzamos con el otro idioma (castellano↔inglés)
-        # y mezclamos las pistas: un fichero «Leyendas de Pasión» visto en
-        # inglés jamás parecerá «Legends of the Fall», «Nadie» solo se parece
-        # a «Nobody» en español, y la coreana «A tale of two sisters» solo
-        # existe en inglés (su original es «장화, 홍련»). Entre las que
-        # convencen puntúan póster, año y — para homónimas — popularidad
+        # the first isn't always the good one, nor even the first of the
+        # batch: TMDB answers junk to «Irreversible by» and we have to keep
+        # trying variants. We cross with the other language (Spanish↔English)
+        # and mix the leads: a «Leyendas de Pasión» file seen in English
+        # will never look like «Legends of the Fall», «Nadie» only resembles
+        # «Nobody» in Spanish, and the Korean «A tale of two sisters» only
+        # exists in English (its original is «장화, 홍련»). Among the ones
+        # that convince we score poster, year and — for homonyms — popularity
         other = "en" if _lang_chain(lang) == "es" else "es"
         extra = []
         if p["year"]:
@@ -378,12 +378,12 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
         if good:
             best = max(good.values(),
                        key=lambda x: (_score(x, p["year"]),
-                                      x.get("popularity") or 0.0))
+                                     x.get("popularity") or 0.0))
             return {"match": _movie_detail(best["id"], lang)}
-    # queda basura que la limpieza no conoce: recortar el título por la
-    # derecha (palabra a palabra) y exigir parecido para no casar torcido.
-    # Nunca hasta dejar una sola palabra: «Terry» casaría con cualquier
-    # peli que se llame «Terry»
+    # junk left that the cleaning doesn't know: trim the title from the
+    # right (word by word) and demand similarity so we don't match skewed.
+    # Never down to a single word: «Terry» would match any movie called
+    # «Terry»
     toks = p["title"].split()
     for i in range(len(toks) - 1, 1, -1):
         q2 = " ".join(toks[:i])
@@ -393,9 +393,9 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
         other = "en" if _lang_chain(lang) == "es" else "es"
         res += (_tmdb("/search/movie", {"query": q2},
                       other) or {}).get("results") or []
-        # el parecido se mide también contra el título original: en
-        # castellano «The Fantastic Four» sale como «Los 4 Fantásticos»
-        # y contra el traducido nunca parecería
+        # similarity is also measured against the original title: in Spanish
+        # «The Fantastic Four» comes out as «Los 4 Fantásticos» and against
+        # the translated one it would never resemble
         good: dict = {}
         for x in res:
             if _convincing(x, dict(p, title=q2)):
@@ -403,13 +403,13 @@ def _lookup_fresh(p: dict, lang: str = "en", kind: str | None = None) -> dict:
         if good:
             best = max(good.values(),
                        key=lambda x: (_score(x, p["year"]),
-                                      x.get("popularity") or 0.0))
+                                     x.get("popularity") or 0.0))
             ry = (best.get("release_date") or "")[:4]
             if not (p["year"] and ry and abs(int(ry) - p["year"]) > 2):
                 return {"match": _movie_detail(best["id"], lang)}
-    # miniseries y especiales viven en la parte de TV (Going Postal…):
-    # sin esto se quedan sin póster aunque TMDB los tenga. Si ya sabíamos
-    # que era peli, no se intenta: homónimas de TV roban pósters
+    # miniseries and specials live on the TV side (Going Postal…): without
+    # this they stay without poster even though TMDB has them. If we already
+    # knew it was a movie, we don't try: TV homonyms steal posters
     if kind == "movie":
         return {"match": None}
     return _tv_lookup(p, lang)
@@ -435,22 +435,21 @@ def _cache_put(db, key: str, obj) -> None:
 
 def tv_details(db, tmdb_id: int, lang: str = "en",
                force: bool = False) -> dict | None:
-    """Ficha TMDB de una serie con sus temporadas (póster y sinopsis de cada
-    una). Cacheada en KV: es la pantalla que más se repite. `force` se salta
-    la caché (la usa el precalentado para pillar cancelaciones y cambios de
-    estado de fichas ya guardadas)."""
+    """TMDB card of a series with its seasons (poster and synopsis of each
+    one). Cached in KV: it's the most-repeated screen. `force` skips the
+    cache (the preheater uses it to catch cancellations and status changes
+    of already-stored cards)."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
-    # tv3: la ficha ganó estado, imdb_id y episodios próximo/anterior; la v3
-    # añade el reparto (para que la ficha de la emisión se vea igual que la
-    # de las series propias)
+    # tv3: the card gained status, imdb_id and next/previous episodes; v3
+    # adds the cast (so the airing card looks the same as the own-series one)
     ck = f"tmdb:tv3:{tmdb_id}:{lang}"
     hit = None if force else _cache_get(db, ck)
     if hit is not None:
         return hit
-    # imdb_id no viene en la cabecera de la serie: viaja en external_ids
-    # (append_to_response); lo necesitamos para IMDb/RT y para el enlace
+    # imdb_id doesn't come in the series header: it travels in external_ids
+    # (append_to_response); we need it for IMDb/RT and for the link
     d = _tmdb(f"/tv/{tmdb_id}",
               {"append_to_response": "external_ids,credits"}, lang)
     imdb = (d.get("imdb_id")
@@ -473,8 +472,8 @@ def tv_details(db, tmdb_id: int, lang: str = "en",
         "runtime": next(iter(d.get("episode_run_time") or []), None),
         "lang": (d.get("original_language") or "").upper(),
         "country": (d.get("origin_country") or [""])[0],
-        # con esto la UI distingue «en emisión» de «esperando temporada»:
-        # serie viva sin próxima fecha = renovada pero aún sin estrenar
+        # with this the UI tells «airing» from «waiting for season»:
+        # live series without a next date = renewed but not yet premiered
         "next_ep": _ep_brief(d.get("next_episode_to_air")),
         "last_ep": _ep_brief(d.get("last_episode_to_air")),
         "poster": _img(d.get("poster_path"), "w500"),
@@ -493,7 +492,7 @@ def tv_details(db, tmdb_id: int, lang: str = "en",
 
 
 def tv_season(db, tmdb_id: int, season: int, lang: str = "en") -> dict | None:
-    """Temporada TMDB con sinopsis, póster y episodios (still + sinopsis)."""
+    """TMDB season with synopsis, poster and episodes (still + synopsis)."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
@@ -511,7 +510,7 @@ def tv_season(db, tmdb_id: int, season: int, lang: str = "en") -> dict | None:
         "episodes": [
             {"episode": e.get("episode_number"), "title": e.get("name"),
              "overview": e.get("overview") or "",
-             # tamaños válidos de still en TMDB: w300, w780, original
+             # valid still sizes on TMDB: w300, w780, original
              "still": _img(e.get("still_path"), "w780"),
              "air_date": e.get("air_date"),
              "runtime": e.get("runtime"),
@@ -524,7 +523,7 @@ def tv_season(db, tmdb_id: int, season: int, lang: str = "en") -> dict | None:
 
 
 def _ep_brief(e: dict | None) -> dict | None:
-    """Lo justo de un episodio próximo/anterior para el estado de la serie."""
+    """Just enough of a next/previous episode for the series status."""
     if not e:
         return None
     return {"season": e.get("season_number"), "episode": e.get("episode_number"),
@@ -533,8 +532,8 @@ def _ep_brief(e: dict | None) -> dict | None:
 
 def tv_episode(db, tmdb_id: int, season: int, episode: int,
                lang: str = "en") -> dict | None:
-    """Episodio TMDB (título, sinopsis, still) cacheado: la ficha de la
-    emisión lo pide una vez por episodio y no vuelve a preguntar."""
+    """TMDB episode (title, synopsis, still) cached: the airing card asks
+    for it once per episode and never asks again."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
@@ -545,7 +544,7 @@ def tv_episode(db, tmdb_id: int, season: int, episode: int,
     try:
         e = _tmdb(f"/tv/{tmdb_id}/season/{season}/episode/{episode}", {}, lang)
     except Exception:
-        return None               # TMDB no lo tiene (o cayó): no se cachea
+        return None               # TMDB doesn't have it (or it fell): not cached
     out = {"season": season, "episode": episode,
            "title": e.get("name") or "", "overview": e.get("overview") or "",
            "still": _img(e.get("still_path"), "w780"),
@@ -557,9 +556,9 @@ def tv_episode(db, tmdb_id: int, season: int, episode: int,
 
 def movie_details(db, tmdb_id: int, lang: str = "en",
                   force: bool = False) -> dict | None:
-    """Ficha TMDB de una peli (la que abre una recomendación que no tienes):
-    ficha normal + las películas de su colección si la tiene. `force` igual
-    que en tv_details: se salta la caché."""
+    """TMDB card of a movie (the one a recommendation you don't own opens):
+    normal card + the movies of its collection if it has one. `force` same
+    as in tv_details: skips the cache."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
@@ -612,9 +611,9 @@ _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 
 
 def _rt_slug(title: str) -> str:
-    """«American Horror Story!» → «american_horror_story»: el formato de
-    los slugs de Rotten Tomatoes (minúsculas, sin acentos, no-alfanumérico
-    guion bajo)."""
+    """«American Horror Story!» → «american_horror_story»: the format of
+    Rotten Tomatoes slugs (lowercase, no accents, non-alphanumeric to
+    underscore)."""
     s = unicodedata.normalize("NFD", title.lower())
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "_", s).strip("_")
@@ -625,8 +624,8 @@ def _rt_norm(s: str) -> str:
 
 
 def _rt_obj(html: str, name: str) -> dict:
-    """Saca scorePercent y averageRating del JSON que RT embebe en la
-    página ({"criticsScore":{...}} / {"audienceScore":{...}})."""
+    """Pulls scorePercent and averageRating out of the JSON RT embeds in
+    the page ({"criticsScore":{...}} / {"audienceScore":{...}})."""
     m = re.search(r'"%s":\{([^}]*)\}' % name, html)
     if not m:
         return {}
@@ -642,13 +641,13 @@ def _rt_obj(html: str, name: str) -> dict:
 
 
 def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
-    """Ficha Rotten Tomatoes cuando OMDb no la trae (solo la tiene para
-    media de títulos). RT no tiene API pública: queda raspar. El slug se
-    deduce del título (las pelis llevan el año para desambiguar) y la
-    página se verifica por título antes de fiarse. Devuelve Tomatometer
-    (`score`), media de las críticas (`avg`, sobre 10), Palomimeter
-    (`aud`) y la `url` — de la que cuelgan las temporadas. Cacheado 7
-    días; si no hay coincidencia, dict vacío y la ficha sale sin chip."""
+    """Rotten Tomatoes card when OMDb doesn't bring it (RT only has it for
+    title media). RT has no public API: scraping it is. The slug is deduced
+    from the title (movies carry the year to disambiguate) and the page is
+    verified by title before trusting it. Returns Tomatometer (`score`),
+    average of the reviews (`avg`, out of 10), Palomimeter (`aud`) and the
+    `url` — the seasons hang off it. Cached 7 days; if there's no match,
+    empty dict and the card comes out without the chip."""
     ck = f"rt:{kind}:{tmdb_id}"
     hit = _cache_get(db, ck)
     if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
@@ -669,7 +668,7 @@ def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
             continue
         m = re.search(r"<title>([^<]*)", html)
         if not m or not _rt_norm(m.group(1)).startswith(want):
-            continue                       # slug ocupado por otro título
+            continue                       # slug taken by another title
         crit = _rt_obj(html, "criticsScore")
         aud = _rt_obj(html, "audienceScore")
         if crit.get("score"):
@@ -684,9 +683,9 @@ def rt_rating(db, kind: str, tmdb_id: int, title: str, year) -> dict:
 
 
 def rt_season(db, tmdb_id: int, series_url: str, season: int) -> dict:
-    """Tomatometer y Palomimeter de una temporada: cuelgan de la página de
-    la serie ({url}/s07). Como lo otro, verificación mínima y caché de una
-    semana; si RT no la tiene, vacío."""
+    """Tomatometer and Palomimeter of a season: they hang off the series'
+    page ({url}/s07). Like the rest, minimal verification and a week of
+    cache; if RT doesn't have it, empty."""
     ck = f"rt:tv:{tmdb_id}:s{season}"
     hit = _cache_get(db, ck)
     if hit is not None and hit.get("fresh", 0) > _time.time() - 7 * 86400:
@@ -712,9 +711,9 @@ def rt_season(db, tmdb_id: int, series_url: str, season: int) -> dict:
 
 
 def external_ratings(db, imdb_id: str) -> dict:
-    """Valoraciones de IMDb y Rotten Tomatoes vía OMDb (la API pública de
-    TMDB no las da). Sin clave de OMDb o sin imdb_id, solo TMDB: la UI se
-    apaña con lo que haya. Cacheado 7 días: OMDb es de 1000 llamadas/día."""
+    """IMDb and Rotten Tomatoes ratings via OMDb (TMDB's public API doesn't
+    give them). Without an OMDb key or without imdb_id, only TMDB: the UI
+    makes do with what's there. Cached 7 days: OMDb is 1000 calls/day."""
     out: dict = {}
     key = (settings.current().get("omdbApiKey") or "").strip()
     if not (key and imdb_id):
@@ -744,10 +743,10 @@ def external_ratings(db, imdb_id: str) -> dict:
 
 def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
            lang: str = "en") -> dict | None:
-    """Materia TMDB para una ficha cuyo origen no es TMDB (plugins): a partir
-    de un id de IMDb (o de un TMDB ya conocido) resuelve el id TMDB y reúne
-    valoración propia, reparto con fotos, valoraciones externas (OMDb) y
-    relacionadas. None si no hay forma de casarlo."""
+    """TMDB material for a card whose origin isn't TMDB (plugins): from an
+    IMDb id (or an already-known TMDB one) it resolves the TMDB id and
+    gathers own rating, cast with photos, external ratings (OMDb) and
+    related. None if there's no way to match it."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
@@ -781,7 +780,7 @@ def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
 
 
 def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
-    """«Series relacionadas» de la ficha, al estilo de Similares de MA."""
+    """«Related series» of the card, in the style of MA's Similares."""
     if not tmdb_configured():
         return []
     lang = _lang_chain(lang)
@@ -802,7 +801,7 @@ def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
 
 
 def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
-    """«Películas relacionadas» de la ficha, igual que en las series."""
+    """«Related movies» of the card, same as for series."""
     if not tmdb_configured():
         return []
     lang = _lang_chain(lang)
@@ -824,22 +823,22 @@ def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
 
 def lookup(db, path: str, key: str = "", lang: str = "en",
            kind: str | None = None) -> dict:
-    """{match: {...} | None} para la ruta; cacheado por ruta e idioma (la
-    ficha en castellano no vale si mañana cambias la interfaz a inglés). El
-    negativo también se cachea: si manana cae en TMDB otra vez, no lo
-    machacamos. `key` permite cualificar la caché (src:4:peli.mkv) cuando la
-    ruta sola es ambigua. `kind` ('movie'|'tv') estrecha la búsqueda cuando
-    el catálogo ya dice qué es."""
+    """{match: {...} | None} for the path; cached by path and language (the
+    card in Spanish isn't valid if tomorrow you switch the interface to
+    English). The negative is cached too: if TMDB falls again tomorrow, we
+    don't hammer it. `key` qualifies the cache (src:4:peli.mkv) when the
+    path alone is ambiguous. `kind` ('movie'|'tv') narrows the search when
+    the catalog already says what it is."""
     if not (settings.current().get("tmdbApiKey") or ""):
         return {"match": None, "configured": False}
     lang = _lang_chain(lang)
-    # v2: la limpieza de nombres admitió más basura (SDTV, M1080, pt1…); al
-    # subir la versión los negativos viejos se re-buscan con el parser nuevo
-    # v3: el reparto ahora viaja con la foto de TMDB — las fichas cacheadas
-    # sin fotos se re-buscan perezosamente (una por visita, no todas de golpe)
+    # v2: name cleaning admitted more junk (SDTV, M1080, pt1…); bumping the
+    # version re-searches old negatives with the new parser
+    # v3: the cast now travels with TMDB's photo — cards cached without
+    # photos are re-searched lazily (one per visit, not all at once)
     ck = f"tmdb:v3:{lang}:{key or path}"
-    # asignación manual («corregir match» en la ficha): manda sobre cualquier
-    # caché automática y sobre cualquier idioma
+    # manual assignment («fix match» on the card): rules over any automatic
+    # cache and over any language
     pin = db.get(KV, f"tmdb:pin:{key or path}")
     if pin:
         try:
@@ -855,7 +854,7 @@ def lookup(db, path: str, key: str = "", lang: str = "en",
     try:
         out = _lookup_fresh(parse_name(path), lang, kind)
     except Exception:
-        return {"match": None}       # caída de TMDB: no cacheamos el error
+        return {"match": None}       # TMDB down: we don't cache the error
     out["parsed"] = parse_name(path)
     kv_put(db, ck, json.dumps(out))
     return out
