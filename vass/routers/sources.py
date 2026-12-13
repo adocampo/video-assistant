@@ -608,6 +608,18 @@ async def tv_match(title: str, year: str = "", date: str = "", lang: str = "en",
     return await epg.match_program(db, title, year, date, lang)
 
 
+@router.get("/tv/upcoming")
+async def tv_upcoming(title: str, days: int = Query(7, ge=1, le=30),
+                      limit: int = Query(24, ge=1, le=100),
+                      user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
+    """«Next on TV»: future airings of this program title on any Dispatcharr
+    channel (the guide card's «when do they show it again?»). Titles are
+    compared normalized, so reruns on other channels count too; ordered by
+    start, empty list when nothing is coming."""
+    return {"items": await epg.upcoming(db, title, days, limit)}
+
+
 @router.get("/darr/{source_id}/channels")
 async def darr_channels(source_id: int, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):

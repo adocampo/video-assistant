@@ -196,6 +196,58 @@ async def search(db: Session, q: str, source_id: int | None = None,
     return out
 
 
+# a cheap SQL pre-filter for the title: the longest run of plain ASCII letters
+# in the request is surely inside any title whose normalized form matches
+# («Fútbol» keeps «tbol»… and «directo» stays whole), while accents and
+# punctuation only differ between channels' spellings. The real test is the
+# _norm equality done in Python over the (much smaller) candidate set.
+_UP_WORDS = re.compile(r"[a-z0-9]{4,}")
+
+
+async def upcoming(db: Session, title: str, days: int = 7,
+                   limit: int = 24) -> list[dict]:
+    """Future airings of a program on any Dispatcharr channel: the guide
+    card's «Next on TV» («when do they show it again?»). Titles are compared
+    normalized (metadata._norm), so the same strip written slightly
+    differently by another channel still counts; for a series that brings
+    the upcoming episodes/parts, for a movie the reruns wherever they are.
+    Empty list when nothing is coming: never an error."""
+    from . import metadata
+    want = metadata._norm(title)
+    if not want:
+        return []
+    days = max(1, min(int(days or 7), 30))
+    now = time.time()
+    runs = _UP_WORDS.findall((title or "").lower())
+    like = f"%{max(runs, key=len)}%" if runs else f"%{(title or '').strip()}%"
+    out: list[dict] = []
+    for s in db.exec(select(Source).where(Source.kind == "dispatcharr",
+                                          Source.enabled == True)).all():  # noqa: E712
+        rows = db.exec(select(Airing).where(
+            Airing.source_id == s.id, Airing.start >= now,
+            Airing.start < now + days * 86400,
+            col(Airing.title).ilike(like)).order_by(Airing.start)).all()
+        if not rows:
+            continue
+        chans = await _chans(db, s)
+        seen = set()
+        for a in rows:
+            if metadata._norm(a.title) != want:
+                continue
+            # the grid sometimes stores the same airing twice
+            dk = (a.channel_id, a.start, a.end)
+            if dk in seen:
+                continue
+            seen.add(dk)
+            c = chans.get(a.channel_id, {})
+            out.append(slim(a) | {"src_id": s.id, "channel_id": a.channel_id,
+                                   "channel": c.get("name", ""),
+                                   "number": c.get("number"),
+                                   "logo_id": c.get("logo_id")})
+    out.sort(key=lambda x: x["start"])
+    return out[:max(1, limit)]
+
+
 async def tmdb_match(db: Session, s: Source, a: Airing,
                      lang: str = "es") -> dict | None:
     """{kind, tmdb_id} for the program title, or None. lookup caches positive
