@@ -1,14 +1,13 @@
-"""Dispatcharr VOD: el catálogo del proveedor, disfrazado de librería Plex.
+"""Dispatcharr VOD: the provider's catalog, disguised as a Plex library.
 
-Dispatcharr se come el X-Tream del proveedor (pelis y series con episodios)
-y lo sirve por REST con JWT; la reproducción pasa por su proxy propio
-(/proxy/vod/{movie|episode}/{uuid}), que en LAN no pide credenciales
-X-Tream: o JWT o lista blanca de redes, como el directo de canales.
+Dispatcharr swallows the provider's X-Tream (movies and series with episodes)
+and serves it over REST with JWT; playback goes through its own proxy
+(/proxy/vod/{movie|episode}/{uuid}), which on LAN doesn't ask for X-Tream
+credentials: either JWT or a network whitelist, like live channels.
 
-Aquí traducimos ese catálogo a la forma Plex que ya digieren rejillas y
-fichas — el mismo truco que fslib hizo con los ficheros sueltos. Las
-librerías virtuales cuelgan de la fuente dispatcharr con source_key
-"vod:movie" / "vod:tv".
+Here we translate that catalog into the Plex shape grids and cards already
+digest — the same trick fslib did with loose files. The virtual libraries
+hang off the dispatcharr source with source_key "vod:movie" / "vod:tv".
 """
 import asyncio
 import json
@@ -27,14 +26,14 @@ from . import config, dispatcharr, metadata
 MOVIE_KEY = "vod:movie"
 TV_KEY = "vod:tv"
 
-# ffprobe habla ISO-639-2 y la SPA espera códigos cortos para lucirlos
+# ffprobe speaks ISO-639-2 and the SPA expects short codes to display them
 _LANG2 = {"spa": "es", "eng": "en", "fre": "fr", "fra": "fr", "ger": "de",
           "deu": "de", "ita": "it", "por": "pt", "rus": "ru", "jpn": "ja",
           "cat": "ca", "glg": "gl", "eus": "eu"}
 
 
 def ensure_libs(db: Session) -> None:
-    """Una librería de pelis y una de series por fuente Dispatcharr."""
+    """One movies library and one series library per Dispatcharr source."""
     for src in db.exec(select(Source).where(Source.kind == "dispatcharr")).all():
         for key, kind, title in ((MOVIE_KEY, "movie", f"{src.name} Pelis"),
                                  (TV_KEY, "show", f"{src.name} Series")):
@@ -46,7 +45,7 @@ def ensure_libs(db: Session) -> None:
                                title=title, kind=kind, added=True,
                                config_json="{}"))
         db.commit()
-    # primera vez: arranque de la pasada TMDB de todo el catálogo (idempotente)
+    # first time: kick off the TMDB pass over the whole catalog (idempotent)
     start_preheat(db)
 
 
@@ -64,13 +63,13 @@ def _ctype(lib: Library) -> str:
 def _src_of(db: Session, lib: Library) -> Source:
     src = db.get(Source, lib.source_id)
     if not src:
-        raise ValueError("fuente dispatcharr no encontrada")
+        raise ValueError("dispatcharr source not found")
     return src
 
 
 async def _vod_get(db: Session, src: Source, path: str,
                    params: dict | None = None):
-    """GET contra la API de Dispatcharr, refrescando el JWT si caducó."""
+    """GET against the Dispatcharr API, refreshing the JWT if it expired."""
     cfg = json.loads(src.config_json or "{}")
 
     async def go(tok):
@@ -113,21 +112,20 @@ def _genres(s: str) -> list[str]:
     return [g.strip() for g in (s or "").split(",") if g.strip()]
 
 
-# ── metadatos TMDB ─────────────────────────────────────────────────────────
-# El catálogo X-Tream llega pelado o mentiroso: sin póster decente, sin
-# sinopsis, géneros de relleno. TMDB pone la ficha digna; se cachea por uuid
-# en KV (la copia no va a cambiar de peli) y una pasada en segundo plano
-# rellena el catálogo entero para que las rejillas salgan guapas desde el
-# primer día.
+# ── TMDB metadata ───────────────────────────────────────────────────────────
+# The X-Tream catalog arrives bare or lying: no decent poster, no synopsis,
+# filler genres. TMDB provides the dignified card; it's cached by uuid in KV
+# (the copy isn't going to change movies) and a background pass fills the
+# whole catalog so the grids look good from day one.
 
-# v2: el reparto ahora incluye foto TMDB; las fichas viejas (sin fotos) se
-# re-buscan perezosamente al visitar cada ítem
+# v2: the cast now includes the TMDB photo; old cards (without photos) get
+# lazily re-searched when visiting each item
 META = "darr:meta:v2:"
 
 
 def meta_get(db: Session, uuid: str) -> dict | None:
-    """Ficha TMDB guardada de una copia: None si no se ha buscado aún,
-    {} si se buscó y no hubo match (negativo cacheado)."""
+    """Stored TMDB card of a copy: None if not searched yet, {} if searched
+    and there was no match (cached negative)."""
     if not uuid:
         return None
     r = db.get(KV, META + uuid)
@@ -141,8 +139,8 @@ def meta_get(db: Session, uuid: str) -> dict | None:
 
 async def enrich(db: Session, uuid: str, kind: str, title: str,
                  year, lang: str) -> dict | None:
-    """Ficha TMDB de una copia (movie|series), cacheada. Busca en un hilo:
-    son varios HTTP por título y la pasada completa habla de miles."""
+    """TMDB card of a copy (movie|series), cached. Searches in a thread:
+    it's several HTTP calls per title and the full pass speaks of thousands."""
     if not uuid or not (title or "").strip():
         return None
     hit = meta_get(db, uuid)
@@ -156,8 +154,8 @@ async def enrich(db: Session, uuid: str, kind: str, title: str,
         "tv" if kind == "series" else "movie")
     m = r.get("match")
     if not m:
-        # negativo solo si la búsqueda fue real (lookup añade "parsed" al
-        # encontrar): si TMDB cayó o la clave es mala, no nos cerramos la puerta
+        # negative only if the search was real (lookup adds "parsed" when it
+        # finds one): if TMDB fell or the key is bad, we don't close the door
         if "parsed" in r:
             db.add(KV(key=META + uuid, value="{}"))
             db.commit()
@@ -173,8 +171,8 @@ async def enrich(db: Session, uuid: str, kind: str, title: str,
 
 
 def merge_meta(d: dict, m: dict | None) -> None:
-    """Pega la ficha TMDB sobre el ítem con forma Plex: manda TMDB donde la
-    tiene (póster, sinopsis, géneros) y el proveedor solo cubre huecos."""
+    """Pastes the TMDB card over the Plex-shaped item: TMDB wins where it has
+    it (poster, synopsis, genres) and the provider only covers gaps."""
     if not m:
         return
     if m.get("poster"):
@@ -192,16 +190,16 @@ def merge_meta(d: dict, m: dict | None) -> None:
     if m.get("cast"):
         d["Roles"] = [{"tag": c["name"], "role": c.get("role") or ""}
                       for c in m["cast"]]
-        # y en la forma Plex (cast con thumb) para que la ficha luzca el
-        # reparto igual que en las pelis de Plex
+        # and in the Plex shape (cast with thumb) so the card shows the cast
+        # just like Plex movies
         d["cast"] = [{"name": c["name"], "role": c.get("role") or "",
                       "thumb": c.get("thumb") or ""} for c in m["cast"]]
 
 
 async def ep_tmdb_map(db: Session, show_meta: dict | None, eps: list[dict],
                       lang: str) -> dict:
-    """{(temporada, episodio): {title, overview, still}} desde TMDB, para
-    bautizar episodios huérfanos. Una llamada por temporada, cacheada."""
+    """{(season, episode): {title, overview, still}} from TMDB, to name
+    orphan episodes. One call per season, cached."""
     if not show_meta or not show_meta.get("tmdb_id"):
         return {}
     out: dict = {}
@@ -232,10 +230,10 @@ _preheat = {"running": False}
 
 
 def start_preheat(db: Session) -> None:
-    """Pasada única en segundo plano: ficha TMDB para todo el catálogo VOD.
-    Idempotente (marca en KV al terminar); lo llama /api/libraries. Ojo:
-    ensure_libs corre en el hilo del route síncrono, sin loop: entonces se
-    deja pendiente y items() (que sí es async) la arranca a la primera."""
+    """Single background pass: TMDB card for the whole VOD catalog.
+    Idempotent (KV mark when done); called by /api/libraries. Careful:
+    ensure_libs runs in the sync route's thread, without a loop: so it's
+    left pending and items() (which is async) starts it on the first call."""
     if _preheat["running"] or _preheat.get("pending"):
         return
     if db.get(KV, "darr:preheat:done"):
@@ -269,9 +267,9 @@ async def _preheat_bg() -> None:
                             try:
                                 await enrich(db, u, kind, it["title"],
                                              it.get("year") or "", "es")
-                            except Exception:      # noqa: BLE001 — una mal no para la pasada
+                            except Exception:      # noqa: BLE001 — one bad one doesn't stop the pass
                                 pass
-                            await asyncio.sleep(0.05)   # TMDB agradece calma
+                            await asyncio.sleep(0.05)   # TMDB appreciates calm
                     if (page + 1) * size >= (r.get("total") or 0):
                         break
                     page += 1
@@ -291,7 +289,7 @@ def _ffprobe(url: str, tok: str) -> dict | None:
     except (subprocess.TimeoutExpired, OSError):
         return None
     if r.returncode != 0:
-        return None                       # 401, corte…: el llamante decide
+        return None                       # 401, cut…: the caller decides
     try:
         return json.loads(r.stdout or b"{}")
     except json.JSONDecodeError:
@@ -299,11 +297,11 @@ def _ffprobe(url: str, tok: str) -> dict | None:
 
 
 async def probe(db: Session, src: Source, ctype: str, uuid: str) -> dict | None:
-    """Duración + pistas de audio/VS de una copia VOD, leídas con ffprobe a
-    través del proxy (el índice del MKV vive al final: el Range hace el resto
-    y son ~1 s). Cacheado en KV por uuid — la copia no cambia; si el proveedor
-    la reemplaza, a aguantarse—. Con el JWT caducado, refrescar y una segunda
-    intentona."""
+    """Duration + audio/subtitle tracks of a VOD copy, read with ffprobe
+    through the proxy (the MKV index lives at the end: Range does the rest
+    and it's ~1 s). Cached in KV by uuid — the copy doesn't change; if the
+    provider replaces it, tough luck—. With the JWT expired, refresh and one
+    more attempt."""
     if not uuid:
         return None
     key = f"darrvod:probe3:{uuid}"
@@ -336,8 +334,8 @@ async def probe(db: Session, src: Source, ctype: str, uuid: str) -> dict | None:
              "default": bool((s.get("disposition") or {}).get("default")),
              "forced": bool((s.get("disposition") or {}).get("forced"))}
         if s.get("codec_type") == "video" and not video:
-            # la primera pista de vídeo (las demás suelen ser portadas): la
-            # resolución necesita saber si el aparato la decodifica
+            # the first video track (the others are usually covers): the
+            # resolution needs to know whether the device decodes it
             video = {"codec": (s.get("codec_name") or "").lower(),
                      "width": s.get("width") or 0,
                      "pix_fmt": s.get("pix_fmt") or ""}
@@ -360,7 +358,7 @@ async def probe(db: Session, src: Source, ctype: str, uuid: str) -> dict | None:
 
 
 def _media_json(pr: dict) -> list[dict]:
-    """La sonda en forma Plex, que es como la ficha digesta las pistas."""
+    """The probe in Plex shape, which is how the card digests tracks."""
     return [{"duration": pr["duration_s"] * 1000,
              "bitrate": 0,
              "parts": [{"audio_streams": pr["audio"],
@@ -375,14 +373,15 @@ def sub_key(cache_id: str, sindex: int) -> str:
 
 
 def sub_cached(cache_id: str, sindex: int) -> Path | None:
-    """ASS en caché, sin arrancar nada: el relay lo pregunta para decidir si
-    puede quemar ya (si no, sirve sin VS y extrae de fondo)."""
+    """ASS in cache, without starting anything: the relay asks to decide
+    whether it can burn already (if not, it serves without subs and extracts
+    in the background)."""
     p = Path(config.CACHE_DIR) / f"darrvod-{cache_id}-{sindex}.ass"
     return p if p.exists() and p.stat().st_size else None
 
 
 def _shift_time(t: str, back: int) -> str:
-    """'H:MM:SS.cc' restándole `back` segundos (negativo = hacia atrás)."""
+    """'H:MM:SS.cc' minus `back` seconds (negative = backwards)."""
     h, m, rest = t.split(":", 2)
     s, _, cs = rest.partition(".")
     tot = max(0, int(h) * 3600 + int(m) * 60 + int(s) - back)
@@ -390,10 +389,10 @@ def _shift_time(t: str, back: int) -> str:
 
 
 def shifted_ass(ass: Path, start: int) -> Path:
-    """ASS con las marcas temporales corridas a -start. Con `-ss` antes del
-    `-i` ffmpeg reinicia los PTS a cero, y libass pinta por PTS: sin desplazar
-    el fichero, tras un seek los subtítulos salen desincronizados el salto.
-    Son unos pocos KB: se reescribe por vuelo y se cachea por corte."""
+    """ASS with the time marks shifted to -start. With `-ss` before the `-i`
+    ffmpeg restarts the PTS at zero, and libass paints by PTS: without
+    shifting the file, after a seek the subtitles come out desynchronized by
+    the jump. It's a few KB: rewritten on the fly and cached per cut."""
     out = ass.with_name(f"{ass.stem}-{start}.shift.ass")
     if out.exists():
         return out
@@ -411,13 +410,13 @@ def shifted_ass(ass: Path, start: int) -> Path:
 
 def _ffmpeg_sub(url: str, tok: str, sindex: int, out: Path,
                 job: dict | None = None, dur_s: int = 0) -> int:
-    """Extrae la pista de subtítulo. Con pistas ASS la copia vuela; con SRT el
-    muxer de .ass la rechaza en cabecera (solo admite codec ass), así que si
-    el copy falla se reintenta convirtiendo a ASS: el rechazo de muxer es
-    inmediato, no se pierde el demux. Lleva el progreso a `job` vía -progress:
-    leer las VS exige demuxear la peli entera por la red del proveedor
-    (varios minutos), y el usuario merece un %.
-    Ojo: out_time_ms de ffmpeg viene en microsegundos, no en ms."""
+    """Extracts the subtitle track. With ASS tracks the copy flies; with SRT
+    the .ass muxer rejects it in the header (it only accepts the ass codec),
+    so if the copy fails it retries converting to ASS: the muxer rejection
+    is immediate, the demux isn't lost. It carries progress to `job` via
+    -progress: reading the subs requires demuxing the whole movie over the
+    provider's network (several minutes), and the user deserves a %.
+    Careful: ffmpeg's out_time_ms comes in microseconds, not ms."""
     for codec in ("copy", "ass"):
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
                "-headers", f"Authorization: Bearer {tok}\r\n",
@@ -448,16 +447,16 @@ def _ffmpeg_sub(url: str, tok: str, sindex: int, out: Path,
 async def ensure_subs(db: Session, src: Source, url: str, cache_id: str,
                       sindex: int, fmt: str = "ass",
                       job: dict | None = None, dur_s: int = 0) -> Path:
-    """Pista de subtítulo de una copia VOD en la caché: ASS tal cual para
-    quemar a libass, y VTT convertido en local desde el ASS (una sola lectura
-    remota, dos formatos). Cacheado por uuid+pista para siempre."""
+    """A VOD copy's subtitle track in cache: ASS as-is for burning with
+    libass, and VTT converted locally from the ASS (a single remote read,
+    two formats). Cached by uuid+track forever."""
     ass = Path(config.CACHE_DIR) / f"darrvod-{cache_id}-{sindex}.ass"
     if not (ass.exists() and ass.stat().st_size > 0):
         cfg = json.loads(src.config_json or "{}")
         rc = await run_in_threadpool(_ffmpeg_sub, url, cfg.get("token", ""),
                                      sindex, ass, job, dur_s)
         if rc != 0:
-            try:   # JWT caducado a media extracción (caduca a los 30 min...)
+            try:   # JWT expired mid-extraction (it expires at 30 min…)
                 tok, cfg = await dispatcharr.refresh_token(cfg)
                 src.config_json = json.dumps(cfg)
                 db.commit()
@@ -468,7 +467,7 @@ async def ensure_subs(db: Session, src: Source, url: str, cache_id: str,
                                              sindex, ass, job, dur_s)
         if rc != 0 or not ass.exists() or not ass.stat().st_size:
             ass.unlink(missing_ok=True)
-            raise RuntimeError("ffmpeg no pudo extraer el subtítulo")
+            raise RuntimeError("ffmpeg could not extract the subtitle")
     if fmt == "ass":
         return ass
     vtt = Path(config.CACHE_DIR) / f"darrvod-{cache_id}-{sindex}.vtt"
@@ -479,14 +478,14 @@ async def ensure_subs(db: Session, src: Source, url: str, cache_id: str,
             capture_output=True, timeout=60).returncode)
         if rc != 0 or not vtt.exists() or not vtt.stat().st_size:
             vtt.unlink(missing_ok=True)
-            raise RuntimeError("no se pudo convertir el subtítulo a VTT")
+            raise RuntimeError("could not convert the subtitle to VTT")
     return vtt
 
 
 def start_extract(src_id: int, url: str, cache_id: str, sindex: int,
                   dur_s: int) -> str:
-    """Extracción en segundo plano (la ficha la pide al elegir subtítulo):
-    idempotente — si ya hay tarea en marcha o terminada, esa se devuelve."""
+    """Background extraction (the card asks for it when choosing a subtitle):
+    idempotent — if a task is already running or done, that one is returned."""
     key = sub_key(cache_id, sindex)
     job = _subs_jobs.get(key)
     if job and job["state"] in ("running", "ready"):
@@ -500,11 +499,11 @@ def start_extract(src_id: int, url: str, cache_id: str, sindex: int,
                 src = db.get(Source, src_id)
                 await ensure_subs(db, src, url, cache_id, sindex, "ass",
                                   job, dur_s)
-                # de paso el VTT para el navegador: conversión local del ASS,
-                # instantánea, así el <track> también vuela cuando toca play
+                # the VTT too for the browser: local conversion of the ASS,
+                # instant, so the <track> also flies when play comes
                 await ensure_subs(db, src, url, cache_id, sindex, "vtt")
             job["state"], job["pct"] = "ready", 100
-        except Exception:          # noqa: BLE001 — el estado lo cuenta arriba
+        except Exception:          # noqa: BLE001 — the state is reported above
             job["state"] = "error"
 
     asyncio.create_task(bg())
@@ -515,7 +514,7 @@ def sub_status(key: str) -> dict:
     j = _subs_jobs.get(key)
     if j:
         return j
-    # VASS reiniciado: el estado en vivo se perdió, pero la caché manda
+    # VASS restarted: the live state was lost, but the cache rules
     cid, _, si = key.rpartition(":")
     try:
         if cid and sub_cached(cid, int(si)):
@@ -558,8 +557,8 @@ def _series_item(s: dict, src_id: int) -> dict:
 
 async def items(db: Session, lib: Library, start: int, size: int,
                 sort: str, q: str | None, lang: str) -> dict:
-    """Página del catálogo con la forma del /items de Plex."""
-    if _preheat.get("pending"):        # el arranque quedó pendiente (route sync)
+    """Catalog page in the shape of Plex's /items."""
+    if _preheat.get("pending"):        # the startup was left pending (sync route)
         _preheat["pending"] = False
         start_preheat(db)
     src = _src_of(db, lib)
@@ -585,9 +584,9 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
         d = _movie_item(await _vod_get(db, src, f"/api/vod/movies/{rk}/"), src.id)
         pctype = "movie"
     else:
-        # en la librería de series caen también los episodios (ratingKey
-        # numérico = id de episodio): probar por él antes que por la serie,
-        # que los ids son de tablas distintas y colisionan
+        # the series library also receives episodes (numeric ratingKey =
+        # episode id): try by it before the series, since the ids come from
+        # different tables and collide
         try:
             e = await _vod_get(db, src, f"/api/vod/episodes/{rk}/")
         except httpx.HTTPStatusError:
@@ -601,20 +600,20 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
     d["library_id"] = lib.id
     d["media"] = []
     d["guids"] = []
-    # duración y pistas reales, sondando el stream del proxy (cacheado): sin
-    # esto las pelis X-Tream no tienen duración (el catálogo no la trae) y la
-    # ficha no puede decir nada de audio/VS
+    # real duration and tracks, probing the proxy's stream (cached): without
+    # this the X-Tream movies have no duration (the catalog doesn't bring it)
+    # and the card can't say anything about audio/subs
     if pctype:
         try:
             pr = await probe(db, src, pctype, d["_darr"]["uuid"])
-        except Exception:          # noqa: BLE001 — sonda fallida: ficha flaca pero viva
+        except Exception:          # noqa: BLE001 — failed probe: thin card but alive
             pr = None
         if pr:
             d["media"] = _media_json(pr)
             if pr["duration_s"]:
                 d["duration"] = pr["duration_s"] * 1000
-    # ficha TMDB: póster, sinopsis, géneros y reparto los pone TMDB (el
-    # catálogo del proveedor llega pelado o mentiroso); cacheado por uuid
+    # TMDB card: poster, synopsis, genres and cast come from TMDB (the
+    # provider's catalog arrives bare or lying); cached by uuid
     try:
         if pctype == "episode":
             m = await enrich(db, show.get("uuid"), "series",
@@ -628,7 +627,7 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
                              "movie" if pctype == "movie" else "series",
                              d["title"], d.get("year") or "", lang)
             merge_meta(d, m)
-    except Exception:              # noqa: BLE001 — TMDB caído: ficha pelada pero viva
+    except Exception:              # noqa: BLE001 — TMDB down: bare card but alive
         pass
     return d
 
@@ -637,11 +636,11 @@ _EP_PREFIX = re.compile(r"^.*?\bS\d{1,2}\s*E\d{1,3}\s*[-–]\s*", re.IGNORECASE)
 
 
 async def resume_info(db: Session, lib: Library, rk: str) -> dict:
-    """Lo justo para la fila «Seguir viendo» de una copia VOD: título, carátula
-    y temporada/episodio a partir del id de catálogo que guarda la clave de
-    visionado. Un solo HTTP al catálogo (hace falta el uuid para la ficha
-    TMDB), y la ficha solo se lee de la caché: sin ffprobe ni TMDB en vivo,
-    que la fila no se queda esperando."""
+    """Just enough for the «Continue watching» row of a VOD copy: title,
+    cover art and season/episode from the catalog id the watch key stores.
+    A single HTTP call to the catalog (the uuid is needed for the TMDB
+    card), and the card is only read from cache: no live ffprobe or TMDB,
+    the row doesn't keep waiting."""
     src = _src_of(db, lib)
     if _ctype(lib) == "movie":
         d = _movie_item(await _vod_get(db, src, f"/api/vod/movies/{rk}/"), src.id)
@@ -656,7 +655,7 @@ async def resume_info(db: Session, lib: Library, rk: str) -> dict:
         d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
         m = meta_get(db, show.get("uuid") or "")
         if m and m.get("poster"):
-            d["thumb"] = m["poster"]   # la del show, como hace la fila con Plex
+            d["thumb"] = m["poster"]   # the show's, like the row does with Plex
         return d
     d = _series_item(await _vod_get(db, src, f"/api/vod/series/{rk}/"), src.id)
     merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
@@ -675,7 +674,7 @@ def _ep_item(e: dict, src_id: int, show_title: str, poster: str) -> dict:
         "thumb": still,
         "parentIndex": e.get("season_number") or 1,
         "index": e.get("episode_number") or 0,
-        "parentTitle": f"Temporada {e.get('season_number') or 1}",
+        "parentTitle": f"Season {e.get('season_number') or 1}",
         "grandparentRatingKey": str((e.get("series") or {}).get("id") or ""),
         "grandparentTitle": show_title,
         "duration": int((e.get("duration_secs") or 0)) * 1000,
@@ -686,8 +685,8 @@ def _ep_item(e: dict, src_id: int, show_title: str, poster: str) -> dict:
 
 
 async def _episodes(db: Session, src: Source, sid: str) -> list[dict]:
-    """Episodios de una serie. Dispatcharr los importa perezosamente: si el
-    catálogo llegó sin ellos, provider-info se los arranca al proveedor."""
+    """Episodes of a series. Dispatcharr imports them lazily: if the catalog
+    arrived without them, provider-info pulls them from the provider."""
     eps = await _vod_get(db, src, f"/api/vod/series/{sid}/episodes/")
     if isinstance(eps, dict):
         eps = eps.get("results", [])
@@ -704,7 +703,7 @@ async def _episodes(db: Session, src: Source, sid: str) -> list[dict]:
 
 
 async def children(db: Session, lib: Library, rk: str, lang: str) -> list[dict]:
-    """Temporadas de una serie, o los episodios de una temporada (rk "s|sid|n")."""
+    """Seasons of a series, or the episodes of a season (rk "s|sid|n")."""
     src = _src_of(db, lib)
     if rk.startswith("s|"):
         _, sid, n = rk.split("|", 2)
@@ -725,7 +724,7 @@ async def children(db: Session, lib: Library, rk: str, lang: str) -> list[dict]:
                 by_season.get(e.get("season_number") or 1, 0) + 1
         out = [{
             "ratingKey": f"s|{rk}|{n}", "kind": "season", "type": "season",
-            "title": f"Temporada {n}", "parentIndex": n, "childCount": c,
+            "title": f"Season {n}", "parentIndex": n, "childCount": c,
             "parentRatingKey": rk, "thumb": poster,
         } for n, c in sorted(by_season.items())]
     for it in out:
@@ -734,7 +733,7 @@ async def children(db: Session, lib: Library, rk: str, lang: str) -> list[dict]:
 
 
 async def leaves(db: Session, lib: Library, rk: str, lang: str) -> list[dict]:
-    """Todos los episodios de la serie, de una pieza (vista «todos»)."""
+    """All the series' episodes, in one piece («all» view)."""
     src = _src_of(db, lib)
     if rk.startswith("s|"):
         return await children(db, lib, rk, lang)
