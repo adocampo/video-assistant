@@ -28,8 +28,8 @@ export default createVuetify({
       light: {
         dark: false,
         colors: {
-          // el azul del dark pierde contraste sobre blanco: un escalón más
-          // oscuro hace de texto legible en el recuadro azul de SettingRow
+          // The dark-mode blue loses contrast on white: one step darker
+          // makes it readable as text inside SettingRow's blue box
           primary: '#0288d1',
           background: '#f2f3f5',
           surface: '#ffffff',

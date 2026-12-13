@@ -5,8 +5,8 @@
 </template>
 
 <style>
-/* Estilo MA: botones en minúsculas (solo la primera letra) y radio 8px
-   (shadcn rounded-md con --radius .625rem); los de icono siguen circulares */
+/* MA style: lowercase buttons (only the first letter capitalized) and 8px
+   radius (shadcn rounded-md with --radius .625rem); icon buttons stay circular */
 .v-btn {
   text-transform: none !important;
   letter-spacing: normal !important;
@@ -15,7 +15,7 @@
   border-radius: 8px !important;
 }
 
-/* Dos únicos estados: habilitado (color del tema) y apagado (sin clic) */
+/* Only two states: enabled (theme color) and off (no click) */
 .v-btn:disabled {
   opacity: 1 !important;
   pointer-events: none;
@@ -24,15 +24,15 @@
   box-shadow: none !important;
 }
 
-/* popups de la barra: en pantallas estrechas el ancho fijo no cabe */
+/* Bar popups: on narrow screens the fixed width doesn't fit */
 .vass-popup { max-width: calc(100vw - 16px) !important; }
-/* los diálogos también: 860px no cabe en un móvil */
+/* Dialogs too: 860px doesn't fit on a phone */
 .v-dialog .vass-dialog-fluid > .v-card { max-width: calc(100vw - 16px); margin: 8px; }
 
-/* Diálogos estilo MA: fondo de la página desenfocado detrás.
-   Ojo: el scrim de Vuetify trae opacity < 1 y Firefox entonces ignora
-   backdrop-filter; hay que forzarlo a 1 con fondo translúcido propio.
-   Cubrimos también .v-overlay--dialog por si el orden de clases cambia */
+/* MA-style dialogs: the page behind is blurred out.
+   Note: Vuetify's scrim has opacity < 1 and Firefox then ignores
+   backdrop-filter; it has to be forced to 1 with its own translucent
+   background. We also cover .v-overlay--dialog in case the class order changes */
 .v-dialog > .v-overlay__scrim,
 .v-overlay--dialog > .v-overlay__scrim {
   opacity: 1 !important;
@@ -40,8 +40,8 @@
   backdrop-filter: blur(6px);
 }
 
-/* popups anclados de la barra (volumen, reproductores): son v-menus con scrim
-   propio desenfocado; el contenido se deja transparente (el card pone su fondo) */
+/* Anchored bar popups (volume, players): v-menus with their own blurred
+   scrim; the content is left transparent (the card provides its own background) */
 .v-overlay:has(.vass-blur-content) > .v-overlay__scrim {
   opacity: 1 !important;
   background: rgba(0, 0, 0, 0.45) !important;
@@ -53,9 +53,9 @@
   border-radius: 16px !important;
 }
 
-/* Textboxes estilo MA (valores extraídos de su CSS real):
-   fondo blanco al 5%, foco teñido de primario, radio 10px, borde #3d3d3d,
-   altura ~40px */
+/* MA-style textboxes (values taken from their real CSS):
+   white 5% background, primary-tinted focus, 10px radius, #3d3d3d border,
+   ~40px height */
 .v-field {
   border-radius: 10px !important;
 }
@@ -76,29 +76,29 @@
   color: #3d3d3d !important;
   --v-field-border-opacity: 1 !important;
 }
-/* Altura del campo: el hueco vertical vive en el padding del input
-   (las variables --v-field-padding-* no aplican con density comfortable) */
+/* Field height: the vertical space lives in the input padding
+   (the --v-field-padding-* variables don't apply with density comfortable) */
 .v-field--variant-outlined .v-field__input {
   min-height: 24px !important;
   padding-top: 8px !important;
   padding-bottom: 8px !important;
 }
 
-/* Toasts estilo MA: verde menta con texto verde oscuro. En Vuetify 3.13 la
-   caja del snackbar es .v-snackbar__wrapper (no existe __surface) */
+/* MA-style toasts: mint green with dark green text. In Vuetify 3.13 the
+   snackbar box is .v-snackbar__wrapper (there is no __surface) */
 .v-snackbar .v-snackbar__wrapper {
   background: #e4f6e8 !important;
   color: #1e7d37 !important;
   border-radius: 8px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
 }
-/* el timer nativo del snackbar, abajo en vez de arriba */
+/* The native snackbar timer, at the bottom instead of the top */
 .v-snackbar__timer {
   top: auto !important;
   bottom: 0 !important;
 }
 
-/* Cards estilo MA: #232323 sobre #181818, radius 12, padding simétrico */
+/* MA-style cards: #232323 on #181818, radius 12, symmetric padding */
 .vass-card {
   background: rgb(var(--v-theme-surface)) !important;
   border-radius: 12px !important;

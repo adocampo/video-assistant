@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// El build va a vass/static: el propio FastAPI sirve la SPA (mismo origen,
-// sin CORS). En dev, el proxy redirige API y transcode al backend local.
+// The build goes to vass/static: FastAPI itself serves the SPA (same origin,
+// no CORS). In dev, the proxy forwards API and transcode to the local backend.
 export default defineConfig({
   plugins: [vue()],
   build: {

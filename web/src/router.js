@@ -67,16 +67,16 @@ const routes = [
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
       { path: 'browse/:libId/:key/:key2', component: BrowseView,
         meta: { icon: 'mdi-folder-outline', lucide: 'folder', titleKey: 'nav.browse' } },
-      // Catálogo estilo MA: Películas (ficha en diálogo) y Series
-      // (lista → ficha → temporada)
+      // MA-style catalog: Movies (detail in a dialog) and Series
+      // (list → detail → season)
       { path: 'library/movies', redirect: '/movies' },
       { path: 'movies', component: MediaListView, props: { kind: 'movie' },
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
-      // ficha de peli a pantalla completa (ajuste global movieDetail)
+      // Full-screen movie detail page (global movieDetail setting)
       { path: 'movie/:libId/:ratingKey', component: MovieDetailView,
         meta: { icon: 'mdi-movie-open-outline', lucide: 'clapperboard', titleKey: 'nav.movies' } },
-      // ficha de item de plugin a pantalla completa (mismo ajuste); la ref
-      // viaja en el query — puede traer dos puntos (vod:…), no en la ruta
+      // Full-screen plugin item detail page (same setting); the ref travels
+      // in the query — it may contain colons (vod:…), not in the path
       { path: 'plugin-ficha/:pluginId/:provider', component: PluginDetailView,
         meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.browse' } },
       { path: 'library/shows', redirect: '/series' },
@@ -88,10 +88,10 @@ const routes = [
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
       { path: 'series/:libId/:showKey/season/:seasonKey', component: SeasonView, props: true,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'nav.shows' } },
-      // ficha TMDB de lo que aún no tienes (relaciones → pedir por Seerr)
+      // TMDB detail for content you don't own yet (relations → request via Seerr)
       { path: 'tmdb/:kind/:tmdbId', component: TmdbDetailView,
         meta: { icon: 'mdi-information-outline', lucide: 'info', titleKey: 'nav.discover' } },
-      // ficha de una emisión de la guía (canal + cuándo + TMDB si lo conoce)
+      // Detail for a guide airing (channel + when + TMDB if known)
       { path: 'airing/:srcId/:channelId/:start', component: AiringDetailView,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
       { path: 'library/libraries', component: LibrariesView,
@@ -144,10 +144,10 @@ router.beforeEach(async (to) => {
   try {
     status = await api.get('/api/auth/status')
   } catch {
-    return true // backend caído: no bloqueamos la navegación
+    return true // backend down: don't block navigation
   }
   if (status.needs_setup) return to.path === '/setup' ? true : '/setup'
-  // /setup ya hizo su función: se despublica, quien lo pida va al login
+  // /setup has done its job: unpublished; anyone asking for it goes to login
   if (to.path === '/setup') return '/login'
   if (to.meta.public) {
     if (to.path === '/login') {
