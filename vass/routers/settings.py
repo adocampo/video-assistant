@@ -1,6 +1,6 @@
-"""Ajustes globales: hoy solo el quemado de subtítulos PGS (escondido en
-Ajustes → Sistema). Se aplica en caliente: transcode y precalentado leen el
-flag en memoria que sincroniza vass/settings.py."""
+"""Global settings: today only PGS subtitle burning (hidden in
+Settings → System). Applied hot: transcode and preheat read the in-memory
+flag that vass/settings.py synchronizes."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, delete
@@ -16,8 +16,8 @@ router = APIRouter(prefix="/api", tags=["settings"])
 def get_settings(user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
     d = settings_mod.load(db)
-    # los patrones internos de referencia para que la UI los muestre como
-    # placeholder cuando el usuario deja el campo vacío
+    # the internal reference patterns so the UI can show them as
+    # placeholders when the user leaves the field empty
     d["partRegexDefault"] = settings_mod.PART_RX_DEFAULT
     d["cutRegexDefault"] = settings_mod.CUT_RX_DEFAULT
     return d
@@ -52,9 +52,9 @@ def put_settings(payload: SettingsIn, user: User = Depends(require_user),
 @router.post("/settings/clear_match_cache")
 def clear_match_cache(user: User = Depends(require_user),
                       db: Session = Depends(get_session)):
-    """Fuera la caché de matches TMDB: las librerías de ficheros vuelven a
-    buscarse desde cero con los patrones de ahora. Las coincidencias
-    manuales (tmdb:pin:…) no se tocan."""
+    """Clears the TMDB matches cache: file libraries get searched from
+    scratch again with the current patterns. Manual matches (tmdb:pin:…)
+    are not touched."""
     r = db.exec(delete(KV).where(KV.key.like("tmdb:v2:%")))
     db.commit()
     return {"cleared": r.rowcount if hasattr(r, "rowcount") else 0}
