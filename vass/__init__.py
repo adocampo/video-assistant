@@ -4,7 +4,7 @@
 # In a git checkout, version_string() also asks git for the real tag, so the
 # UI always shows what is actually running (e.g. «1.0.0+3-gabc1234» three
 # commits after the v1.0.0 tag).
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 _git_ver: str | None = None
 
