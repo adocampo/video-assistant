@@ -132,10 +132,10 @@ onUnmounted(() => {
     </v-snackbar>
 
     <div v-if="groups.length > 1" class="d-flex flex-wrap mb-3" style="gap: 8px">
-      <v-chip :variant="!group ? 'flat' : 'outlined'" size="small" @click="group = null">
+      <v-chip color="primary" :variant="!group ? 'flat' : 'outlined'" size="small" @click="group = null">
         {{ t('browse.allLibraries') }}
       </v-chip>
-      <v-chip v-for="g in groups" :key="g" size="small"
+      <v-chip v-for="g in groups" :key="g" size="small" color="primary"
               :variant="group === g ? 'flat' : 'outlined'" @click="group = g">
         {{ g }}
       </v-chip>

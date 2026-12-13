@@ -263,7 +263,16 @@
     "schedule": "Schedule",
     "noEpg": "This channel has no programme guide in Dispatcharr.",
     "live": "Live",
-    "endsAt": "ends at {time}"
+    "endsAt": "ends at {time}",
+    "search": "Search channels",
+    "allSources": "All sources",
+    "tabChannels": "Channels",
+    "tabGuide": "Guide",
+    "then": "Then",
+    "empty": "No TV sources yet: add a Dispatcharr source or install a TV plugin.",
+    "guidePrev": "Earlier",
+    "guideNow": "Now",
+    "guideNext": "Later"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",
@@ -618,6 +627,10 @@
     "homeassistant": {
       "title": "Home Assistant",
       "desc": "Connection to Home Assistant for players and sign-in"
+    },
+    "plugins": {
+      "title": "Plugins",
+      "desc": "Installed plugins and the community catalog"
     },
     "interface": {
       "title": "User interface",

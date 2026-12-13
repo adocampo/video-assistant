@@ -8,7 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources, parseRtveDate } from '../lib/plugins'
-import { playPluginItem } from '../lib/players'
+import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 
 const { t, locale } = useI18n()
@@ -101,10 +101,30 @@ const shown = computed(() => {
 
 function open(c) {
   if (c.src.kind === 'plugin') {
-    playPluginItem(c.src.provider, c.item).catch((e) =>
-      toast(e.message || String(e)))
+    // El mismo reparto de pantalla que Dispatcharr: un toque en un canal de
+    // plugin pregunta en qué pantalla reproduce, en vez de ir a la activa.
+    pick.value = { src: c.src, item: c.item, name: c.name, logo: c.logo, now: c.now }
+    playMsg.value = ''
   } else {
     detail.value = { srcId: c.src.srcId, channel: c.raw }
+  }
+}
+
+// ficha ligera de los canales de plugin: logo, lo que dan, y la lista de
+// pantallas (como el menú de ChannelPlayButton en la ficha de Dispatcharr)
+const pick = ref(null)
+const playMsg = ref('')
+const picking = ref(false)
+async function playPicked(p) {
+  picking.value = true
+  playMsg.value = ''
+  try {
+    await playPluginItem(pick.value.src.provider, pick.value.item, { player: p })
+    pick.value = null      // playPluginItem ya despacha el toast
+  } catch (e) {
+    playMsg.value = e.message || String(e)
+  } finally {
+    picking.value = false
   }
 }
 
@@ -206,6 +226,7 @@ watchEffect(() => {
 let timer = null
 let nowTimer = null
 onMounted(async () => {
+  refreshPlayers()
   await load()
   timer = setInterval(load, 5 * 60000)   // la guía envejece rápido
   nowTimer = setInterval(() => { now.value = Date.now() }, 30000)
@@ -231,11 +252,11 @@ onUnmounted(() => {
       <v-text-field v-model="q" density="compact" variant="outlined" hide-details
                     :placeholder="t('tv.search')" prepend-inner-icon="mdi-magnify"
                     clearable style="max-width: 320px" />
-      <v-chip size="small" :variant="!active ? 'flat' : 'outlined'"
+      <v-chip size="small" color="primary" :variant="!active ? 'flat' : 'outlined'"
               @click="active = null">
         {{ t('tv.allSources') }}
       </v-chip>
-      <v-chip v-for="s in srcs" :key="s.key" size="small"
+      <v-chip v-for="s in srcs" :key="s.key" size="small" color="primary"
               :variant="active === s.key ? 'flat' : 'outlined'"
               @click="active = s.key">
         {{ s.title }}
@@ -347,6 +368,39 @@ onUnmounted(() => {
     <ChannelDetailDialog :open="!!detail" :src-id="detail?.srcId"
                          :channel="detail?.channel"
                          @update:open="detail = null" />
+
+    <!-- canal de plugin: elegir pantalla antes de reproducir (como Dispatcharr) -->
+    <v-dialog :model-value="!!pick" max-width="380" @update:model-value="pick = null">
+      <v-card v-if="pick" rounded="lg">
+        <div class="d-flex align-center px-4 pt-4" style="gap: 12px">
+          <div class="ch-logo">
+            <img v-if="pick.logo" :src="pick.logo" :alt="pick.name" />
+            <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
+          </div>
+          <div style="min-width: 0">
+            <div class="text-subtitle-1 text-truncate">{{ pick.name }}</div>
+            <div v-if="pick.now" class="text-caption text-medium-emphasis text-truncate">
+              {{ pick.now.title }} · {{ hm(pick.now.start) }}–{{ hm(pick.now.end) }}
+            </div>
+          </div>
+        </div>
+        <v-list density="compact" class="pt-2 pb-1">
+          <div class="text-caption text-medium-emphasis px-4 pb-1">
+            {{ t('play.playOn') }}
+          </div>
+          <v-list-item v-for="p in players" :key="p.id"
+                       :prepend-icon="playerIcon(p)" :disabled="picking"
+                       @click="playPicked(p)">
+            <v-list-item-title>{{ p.name }}</v-list-item-title>
+            <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+          </v-list-item>
+          <div v-if="!players.length" class="text-body-2 text-medium-emphasis px-4 py-2">
+            {{ t('play.noPlayers') }}
+          </div>
+        </v-list>
+        <div v-if="playMsg" class="text-body-2 play-msg px-4 pb-3">{{ playMsg }}</div>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -396,6 +450,7 @@ onUnmounted(() => {
   background: rgba(var(--v-theme-on-surface), 0.12);
 }
 .ch-prog > div { height: 100%; border-radius: 2px; background: rgb(var(--v-theme-primary)); }
+.play-msg { color: #8fd19e; }
 .ch-next {
   font-size: 11.5px; color: rgba(var(--v-theme-on-surface), 0.55);
 }
