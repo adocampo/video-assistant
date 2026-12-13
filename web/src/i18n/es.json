@@ -263,7 +263,16 @@
     "schedule": "Programación",
     "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
     "live": "En directo",
-    "endsAt": "termina a las {time}"
+    "endsAt": "termina a las {time}",
+    "search": "Buscar canales",
+    "allSources": "Todas las fuentes",
+    "tabChannels": "Canales",
+    "tabGuide": "Guía",
+    "then": "A continuación",
+    "empty": "Aún no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de TV.",
+    "guidePrev": "Anteriores",
+    "guideNow": "Ahora",
+    "guideNext": "Siguientes"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",
@@ -618,6 +627,10 @@
     "homeassistant": {
       "title": "Home Assistant",
       "desc": "Conexión con Home Assistant para reproductores y login"
+    },
+    "plugins": {
+      "title": "Plugins",
+      "desc": "Plugins instalados y catálogo de la comunidad"
     },
     "plugins": {
       "title": "Plugins",

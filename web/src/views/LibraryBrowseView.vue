@@ -139,11 +139,11 @@ function openItem(it) {
                     prepend-inner-icon="mdi-magnify" clearable
                     style="max-width: 340px" />
       <template v-if="libs.length > 1">
-        <v-chip :variant="!activeLib ? 'flat' : 'outlined'" size="small"
+        <v-chip color="primary" :variant="!activeLib ? 'flat' : 'outlined'" size="small"
                 @click="setLib(null)">
           {{ t('browse.allLibraries') }}
         </v-chip>
-        <v-chip v-for="l in libs" :key="l.id" size="small"
+        <v-chip v-for="l in libs" :key="l.id" size="small" color="primary"
                 :variant="activeLib === l.id ? 'flat' : 'outlined'"
                 @click="setLib(l.id)">
           {{ l.title }}
