@@ -10,6 +10,7 @@ import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources, parseRtveDate } from '../lib/plugins'
 import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
+import GuideProgramDetail from '../components/GuideProgramDetail.vue'
 
 const { t, locale } = useI18n()
 
@@ -27,14 +28,17 @@ const hm = (ms) => (Number.isFinite(ms)
   ? new Date(ms).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   : '')
 
-// homogenized EPG: {title, start, end} in epoch ms
+// homogenized EPG: {title, start, end} in epoch ms (the rest of the fields —
+// description, genres, season/episode — ride along: the program card falls
+// back to them when TMDB doesn't know the program)
 function fromIso(p) {
   if (!p) return null
-  return { title: p.title, start: Date.parse(p.start), end: Date.parse(p.end) }
+  return { ...p, start: Date.parse(p.start), end: Date.parse(p.end) }
 }
 function fromRtve(p) {
   if (!p) return null
-  return { title: p.titulo, start: parseRtveDate(p.inicio), end: parseRtveDate(p.fin) }
+  return { ...p, title: p.titulo, description: p.descripcion || p.sinopsis || '',
+           start: parseRtveDate(p.inicio), end: parseRtveDate(p.fin) }
 }
 function pctOf(now) {
   if (!now || !Number.isFinite(now.start) || !Number.isFinite(now.end) || now.end <= now.start)
@@ -110,6 +114,22 @@ function open(c) {
   }
 }
 
+// full-screen card for a program (Dispatcharr or plugin alike): the same
+// DetailShell as movies/series, finished with /api/tv/match on the backend.
+// Playing the program = playing its channel on the chosen screen.
+const prog = ref(null)
+function openProgram(c, p) {
+  if (!p) return open(c)
+  prog.value = {
+    program: p,
+    channel: { name: c.name, number: c.number, logo: c.logo,
+               source: c.src.title, kind: c.src.kind },
+    play: c.src.kind === 'plugin'
+      ? { kind: 'plugin', provider: c.src.provider, item: c.item }
+      : { kind: 'darr', srcId: c.src.srcId, channelId: c.raw?.id },
+  }
+}
+
 // light detail dialog for plugin channels: logo, what's on, and the list of
 // screens (like ChannelPlayButton's menu on the Dispatcharr detail page)
 const pick = ref(null)
@@ -174,7 +194,7 @@ async function loadGuide() {
             logo: c.logo_id ? `/api/darr/${s.id}/logo/${c.logo_id}` : '',
             raw: c,
             programs: (c.programs || [])
-              .map((p) => ({ title: p.title, start: Date.parse(p.start), end: Date.parse(p.end) }))
+              .map((p) => ({ ...p, start: Date.parse(p.start), end: Date.parse(p.end) }))
               .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end)),
           })),
         })
@@ -248,6 +268,11 @@ onUnmounted(() => {
       </div>
     </v-snackbar>
 
+    <!-- program card: full screen, replaces the lists while open -->
+    <GuideProgramDetail v-if="prog" :program="prog.program" :channel="prog.channel"
+                        :play="prog.play" @close="prog = null" />
+
+    <template v-else>
     <div class="d-flex align-center flex-wrap mb-3" style="gap: 12px">
       <v-text-field v-model="q" density="compact" variant="outlined" hide-details
                     :placeholder="t('tv.search')" prepend-inner-icon="mdi-magnify"
@@ -282,15 +307,16 @@ onUnmounted(() => {
       </div>
       <div class="rows">
         <div v-for="(c, i) in shown.filter((x) => x.src.key === s.key)"
-             :key="`${s.key}-${i}`" class="row" @click="open(c)">
-          <div class="ch-logo">
+             :key="`${s.key}-${i}`" class="row"
+             @click="c.now ? openProgram(c, c.now) : open(c)">
+          <div class="ch-logo" @click.stop="open(c)">
             <img v-if="c.logo && !broken.has(`${s.key}-${i}`)" :src="c.logo"
                  loading="lazy" :alt="c.name" @error="broken.add(`${s.key}-${i}`)" />
             <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
             <span class="ch-badge" :class="s.kind">{{ s.title }}</span>
           </div>
           <div class="ch-main">
-            <div class="ch-name">
+            <div class="ch-name" @click.stop="open(c)">
               <span v-if="c.number != null" class="ch-num">{{ c.number }}</span>
               {{ c.name }}
             </div>
@@ -350,7 +376,7 @@ onUnmounted(() => {
             </div>
             <div class="g-lane" :style="{ width: winPx + 'px' }">
               <div v-for="(p, j) in c.programs" :key="j" class="g-box"
-                   :class="c.src.kind" :style="boxFor(p)" @click="open(c)">
+                   :class="c.src.kind" :style="boxFor(p)" @click="openProgram(c, p)">
                 <span class="g-box-title">{{ p.title }}</span>
                 <span class="g-box-time">{{ fmtHour(p.start) }}</span>
               </div>
@@ -363,6 +389,7 @@ onUnmounted(() => {
            class="text-body-2 text-medium-emphasis mt-8 text-center">
         {{ t('browse.noResults') }}
       </div>
+    </template>
     </template>
 
     <ChannelDetailDialog :open="!!detail" :src-id="detail?.srcId"

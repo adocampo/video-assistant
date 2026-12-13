@@ -264,6 +264,8 @@
     "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
     "live": "En directo",
     "endsAt": "termina a las {time}",
+    "episodeLine": "T{s}·E{e} — {title}",
+    "episodeTE": "T{s} · E{e}",
     "search": "Buscar canales",
     "allSources": "Todas las fuentes",
     "tabChannels": "Canales",
