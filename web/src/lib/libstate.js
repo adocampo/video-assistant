@@ -1,25 +1,25 @@
 import { reactive } from 'vue'
 import { api } from './api'
 
-// Estado de posesión de una tanda de series, calculado en el servidor en
-// UN solo viaje (/api/libstate): cruza las temporadas locales (campo
-// `seasons` de /api/inlibrary) con la ficha TMDB (total y estado).
-// states[tmdb_id] = { state, complete, total, have } con:
-//   state 'airing'   → en emisión
-//   state 'ended'    → finalizada (terminó su historia)
-//   state 'canceled' → cancelada
-// Y `complete` dice si tienes todas las temporadas. Los cinco colores del
-// marco (azul=al día, lila=faltan, verde=finalizada y entera, naranja=
-// cancelada y entera, rojo=cancelada y faltan) se tejen en cada vista con
-// la pareja state+complete.
-//   sin estado      → sin datos: se queda el badge verde de siempre
-// Ojo: `states` es reactive (no ref) a propósito — lo devolvemos dentro de
-// un objeto plano y Vue sólo desenvuelve refs en el nivel raíz del setup;
-// con ref, `libState.states[id]` sería siempre undefined.
+// Ownership state of a batch of series, computed on the server in a single
+// trip (/api/libstate): it crosses local seasons (the `seasons` field of
+// /api/inlibrary) with the TMDB detail (total and status).
+// states[tmdb_id] = { state, complete, total, have } with:
+//   state 'airing'   → currently airing
+//   state 'ended'    → finished (its story ended)
+//   state 'canceled' → canceled
+// And `complete` says whether you have all the seasons. The five colors of
+// the frame (blue=current, purple=missing, green=finished and complete,
+// orange=canceled and complete, red=canceled and missing) are woven into
+// each view with the state+complete pair.
+//   no state      → no data: the usual green badge stays
+// Note: `states` is reactive (not a ref) on purpose — we return it inside a
+// plain object and Vue only unwraps refs at the root level of setup; with a
+// ref, `libState.states[id]` would always be undefined.
 export function useSeriesState() {
   const states = reactive({})
   const seen = new Set()
-  async function check(pairs) {   // [[tmdb_id, temporadas_locales], ...]
+  async function check(pairs) {   // [[tmdb_id, local_seasons], ...]
     const todo = []
     for (const [id, have] of pairs) {
       const k = String(id || '')
@@ -31,7 +31,7 @@ export function useSeriesState() {
     try {
       const r = await api.get('/api/libstate', { tv: todo.join(',') })
       Object.assign(states, r || {})
-    } catch { /* sin datos TMDB: verde de siempre */ }
+    } catch { /* no TMDB data: the usual green */ }
   }
   return { states, check }
 }

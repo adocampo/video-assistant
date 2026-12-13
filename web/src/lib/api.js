@@ -1,4 +1,4 @@
-// Cliente HTTP mínimo: same-origin + cookies de sesión.
+// Minimal HTTP client: same-origin + session cookies.
 async function req(method, path, body) {
   const res = await fetch(path, {
     method,
@@ -6,11 +6,11 @@ async function req(method, path, body) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
-  // un backend viejo responde el HTML del SPA a rutas /api que no conoce:
-  // si no es JSON, mejor petar aquí que propagar un objeto raro a las vistas
+  // an old backend answers the SPA's HTML to /api routes it doesn't know:
+  // if it's not JSON, better to fail here than propagate a weird object to the views
   const ct = res.headers.get('content-type') || ''
   if (res.ok && !ct.includes('json')) {
-    const err = new Error(`el servidor no devolvió JSON (${path})`)
+    const err = new Error(`server did not return JSON (${path})`)
     err.status = res.status
     throw err
   }

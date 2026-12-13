@@ -1,6 +1,6 @@
-// Mapa id → proveedor (plex | jellyfin | local | nfs | cifs…) para los badges
-// de las fichas, que no siempre viajan con la librería a cuestas. Un par de
-// peticiones para toda la SPA: rejillas y fichas comparten los mapas.
+// id → provider map (plex | jellyfin | local | nfs | cifs…) for the badges
+// on detail pages, which don't always carry the library along. A couple of
+// requests for the whole SPA: grids and detail pages share the maps.
 import { ref } from 'vue'
 import { api } from './api'
 

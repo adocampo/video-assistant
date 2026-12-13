@@ -1,4 +1,4 @@
-// Estado compartido de reproductores: lista + "reproduciendo ahora" (polling).
+// Shared player state: list + "now playing" (polling).
 import { reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { playWeb, stopWeb, setSubTrack, webPlayer } from './webplayer'
@@ -11,19 +11,19 @@ export const players = ref([])
 export const nowPlaying = ref([])
 let timer = null
 
-// Contexto de la última reproducción lanzada desde este navegador: el target
-// (para poder cambiarla de reproductor) + metadatos para la barra (título,
-// línea secundaria, póster). Persistido: sobrevive a recargas de página.
+// Context of the last playback launched from this browser: the target (so it
+// can be moved to another player) + metadata for the bar (title, subtitle
+// line, poster). Persisted: survives page reloads.
 export const playCtx = reactive(JSON.parse(localStorage.getItem('vass-playctx') || 'null')
   || { target: null, title: '', subtitle: '', thumb: '', art: '', audio: '', subs: '', playerId: null, duration: 0, meta: null })
 if (playCtx.meta === undefined) playCtx.meta = null
 if (playCtx.itemKey === undefined) playCtx.itemKey = ''
 if (playCtx.watchKind === undefined) playCtx.watchKind = ''
-// agrupación efímera de la barra (como MA): reproductores extra que mandamos
-// juntos con el primario. No es una entidad: no ensucia la lista de reproductores.
+// Ephemeral bar grouping (MA-style): extra players we send together with the
+// primary one. Not an entity: it doesn't pollute the player list.
 if (!Array.isArray(playCtx.group)) playCtx.group = []
 function saveCtx() {
-  try { localStorage.setItem('vass-playctx', JSON.stringify(playCtx)) } catch { /* lleno */ }
+  try { localStorage.setItem('vass-playctx', JSON.stringify(playCtx)) } catch { /* full */ }
 }
 
 export function setGroup(ids) {
@@ -31,8 +31,8 @@ export function setGroup(ids) {
   saveCtx()
 }
 
-// a quién mandamos junto con este reproductor: si el mando sale del primario
-// o de cualquier efímero, viajan todos (el servidor filtra quién soporta)
+// whom we send along with this player: if the command comes from the primary
+// or from any ephemeral member, all travel (the server filters who supports it)
 function withMembers(playerId) {
   const g = playCtx.group || []
   if (playerId === playCtx.playerId || g.includes(playerId))
@@ -40,8 +40,8 @@ function withMembers(playerId) {
   return []
 }
 
-// miembros efectivos del reproductor controlado: si es un grupo entidad,
-// los suyos; si no, él más los efímeros marcados en la barra
+// Effective members of the controlled player: if it is an entity group, its
+// own; otherwise it plus the ephemerals marked on the bar
 export function groupInfo() {
   const p = players.value.find((x) => x.id === playCtx.playerId) || null
   if (p?.kind === 'group') return { primary: p, ids: [...(p.members || [])] }
@@ -49,9 +49,9 @@ export function groupInfo() {
   return { primary: p, ids: [...new Set(ids)] }
 }
 
-// estado combinado de varios reproductores (lo que pinta la barra cuando hay
-// grupo): jugando si alguno juega, en pausa si no juega ninguno y alguno está
-// en pausa; metadatos del miembro activo
+// Combined state of several players (what the bar paints when there is a
+// group): playing if any is playing, paused if none is playing and one is
+// paused; metadata of the active member
 export function aggNow(ids) {
   const es = nowPlaying.value.filter((n) => ids.includes(n.id))
   if (!es.length) return null
@@ -92,7 +92,7 @@ export async function removePlayer(id) {
   players.value = players.value.filter((x) => x.id !== id)
 }
 
-// icono según tipo: pantalla suelta, grupo de pantallas, o esta pestaña
+// Icon by type: standalone screen, group of screens, or this tab
 export function playerIcon(p) {
   if (!p) return 'mdi-television'
   return p.kind === 'browser' ? 'mdi-web'
@@ -100,8 +100,8 @@ export function playerIcon(p) {
     : 'mdi-television'
 }
 
-// ¿está este reproductor activo (sonando o en pausa)? El Web se mira en el
-// propio <video>; los externos, en el sondeo de now_playing.
+// Is this player active (playing or paused)? The Web one is checked on the
+// <video> itself; external ones via the now_playing poll.
 export function isActiveOn(p) {
   return p.kind === 'browser'
     ? webPlayer.active
@@ -111,8 +111,8 @@ export function isActiveOn(p) {
 export async function refreshNow() {
   try {
     const list = await api.get('/api/play/now')
-    // sellamos cuándo llegó: la barra interpola la posición desde ahí (el
-    // servidor solo puede contar entre sondeos; el navegador, en vivo)
+    // we stamp when it arrived: the bar interpolates the position from there
+    // (the server can only count between polls; the browser, live)
     const ts = Date.now()
     for (const n of list) n._posTs = ts
     nowPlaying.value = list
@@ -127,16 +127,16 @@ export function startNowPolling() {
   startWatchHb()
 }
 
-// --- corazón de visionado del reproductor Web -------------------------------
-// La posición del <video> es la única exacta que tenemos: la mandamos cada 15 s
-// mientras juega y también al pausar/parar (el "ended" llega como pausa con el
-// contador al final, y el servidor lo convierte en "visto").
+// --- Web player watch heartbeat ----------------------------------------------
+// The <video> position is the only exact one we have: we send it every 15 s
+// while playing and also on pause/stop (the "ended" arrives as a pause with
+// the counter at the end, and the server turns it into "watched").
 function reportWebPos() {
   if (!playCtx.itemKey) return
   const p = players.value.find((x) => x.id === playCtx.playerId)
   if (p?.kind !== 'browser') return
-  // ojo: al parar, active ya es false — el contador del <video> sigue en su
-  // último sitio y es justo el último latido que queremos mandar
+  // note: on stop, active is already false — the <video> counter stays where
+  // it was and that is exactly the last heartbeat we want to send
   reportWatch({ itemKey: playCtx.itemKey, kind: playCtx.watchKind || 'movie',
                 title: playCtx.title, position: webPlayer.currentTime,
                 duration: webPlayer.duration })
@@ -149,14 +149,14 @@ function startWatchHb() {
   watch(() => webPlayer.active, (now, prev) => { if (prev && !now) reportWebPos() })
 }
 
-// el reproductor por defecto es el de la propia pestaña (como MA)
+// the default player is this tab's own (MA-style)
 export function defaultPlayer() {
   return players.value.find((p) => p.kind === 'browser') || players.value[0] || null
 }
 
 export async function playOn(playerId, target, audio = '', subs = '', meta = {}, start = 0) {
-  // el envío puede tardar (remux, horno, subs quemados): la barra global lo
-  // enseña aunque el usuario cambie de sección mientras
+  // the send can take a while (remux, encoding, burned-in subs): the global
+  // bar shows it even if the user switches sections meanwhile
   const pname = players.value.find((p) => p.id === playerId)?.name || `#${playerId}`
   startTask('send', i18n.global.t('play.sendingTo', { player: pname }))
   try {
@@ -171,12 +171,12 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
     { player_id: playerId, target, audio, subs, caps: browserCaps(),
       members: withMembers(playerId), start: Math.round(start || 0),
       watch_kind: meta.watchKind || '' })
-  if (playerId !== playCtx.playerId) playCtx.group = []   // cambiar de destino desagrupa
+  if (playerId !== playCtx.playerId) playCtx.group = []   // changing target ungroups
   if (r.browser) {
     playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0)
-    setSubTrack(meta.subsVtt || '')   // VS de VOD Dispatcharr: track VTT lateral
+    setSubTrack(meta.subsVtt || '')   // Dispatcharr VOD subs: sidecar VTT track
   }
-  else stopWeb()   // cambiar a un reproductor externo para el vídeo de esta pestaña
+  else stopWeb()   // switching to an external player for this tab's video
   playCtx.target = target
   playCtx.audio = audio
   playCtx.subs = subs
@@ -188,17 +188,17 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   playCtx.art = meta.art || ''
   playCtx.itemKey = r.item_key || ''
   playCtx.watchKind = meta.watchKind || ''
-  // ficha TMDB de ficheros sueltos: la barra ampliada la pinta igual que la
-  // de Plex (que esta vez viene de la API, no del servidor de medios)
+  // TMDB detail for loose files: the expanded bar paints it just like the
+  // Plex one (this time it comes from the API, not the media server)
   playCtx.meta = meta.ficha || null
   saveCtx()
   if (r.subsPending) {
-    // los subs pedidos se están extrayendo: esta vez irán sin ellos
+    // the requested subs are being extracted: this time they go without them
     window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: i18n.global.t('play.subsPending'),
     }))
   }
-  // en grupos, si algún miembro no respondió el resto sí lo hicieron: avisar
+  // in groups, if some member didn't respond the rest did: notify
   if (r.errors?.length) {
     window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: i18n.global.t('play.groupPartial', { errors: r.errors.join('; ') }),
@@ -207,11 +207,11 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   return r
 }
 
-// reproducir un item de plugin ({ref, title, poster…}): el target kind='plugin'
-// lo resuelve el backend (registry.resolve) y lo sirve por su relay. Lo usan
-// la búsqueda y las fuentes de plugins en Browse — mismo gesto que lo nativo.
-// opts.audio / opts.subs: pista elegida en la ficha (índice del master o
-// idioma); viajan como aindex/sindex viajan para los aparatos.
+// Play a plugin item ({ref, title, poster…}): the kind='plugin' target is
+// resolved by the backend (registry.resolve) and served through its relay.
+// Used by search and plugin sources in Browse — same gesture as native.
+// opts.audio / opts.subs: track chosen on the detail page (master index or
+// language); they travel as aindex/sindex travel for devices.
 export async function playPluginItem(provider, item, opts = {}) {
   const p = opts.player || players.value.find((x) => x.id === playCtx.playerId)
                 || defaultPlayer()
@@ -229,10 +229,10 @@ export async function playPluginItem(provider, item, opts = {}) {
   return r
 }
 
-// reproducir el último target en otro reproductor (la hoja «Reproductores»):
-// se lleva también el punto por donde íbamos — cambiar de sofá no es empezar de nuevo
+// Play the last target on another player (the "Players" sheet): it also
+// carries the position we were at — changing sofa is not starting over
 export async function switchTo(playerId) {
-  if (!playCtx.target) return Promise.reject(new Error('nada que reproducir'))
+  if (!playCtx.target) return Promise.reject(new Error('nothing to play'))
   let start = resumeAt(playCtx.itemKey)
   if (webPlayer.active && webPlayer.playing) start = Math.round(webPlayer.currentTime)
   return playOn(playerId, playCtx.target, playCtx.audio, playCtx.subs,
@@ -240,7 +240,7 @@ export async function switchTo(playerId) {
       art: playCtx.art, ficha: playCtx.meta, watchKind: playCtx.watchKind }, start)
 }
 
-// cambiar el destino por defecto sin reproducir nada (agrupar desde la barra)
+// change the default target without playing anything (group from the bar)
 export function setActivePlayer(id) {
   playCtx.playerId = id
   saveCtx()
@@ -256,14 +256,14 @@ export async function stopOn(playerId) {
   } finally { refreshNow() }
 }
 
-// La acción de HA es casi instantánea, pero el icono salía del polling de
-// now_playing (5 s): parece que va lenta. Cambiamos el estado local al pulsar
-// (optimista) y el sondeo de fondo solo corrige la verdad.
+// The HA action is almost instant, but the icon came from the now_playing
+// poll (5 s): it looks slow. We change the local state on press (optimistic)
+// and the background poll only corrects the truth.
 function markOne(playerId, state) {
   const n = nowPlaying.value.find((x) => x.id === playerId)
   if (!n) return
-  // al congelar (pausa/stop), la posición queda en el punto interpolado
-  // actual, no en el del último sondeo: si no, la barra saltaría hacia atrás
+  // on freeze (pause/stop), the position stays at the current interpolated
+  // point, not the last poll's: otherwise the bar would jump backwards
   if (n.position != null && n.playing) {
     n.position = Math.round(n.position + (Date.now() - (n._posTs || Date.now())) / 1000)
   }
@@ -272,7 +272,7 @@ function markOne(playerId, state) {
   n.playing = state === 'playing'
   n.paused = state === 'paused'
 }
-// el mando llega al primario y a todos los controlados (grupo entidad o efímero)
+// the command reaches the primary and all controlled ones (entity or ephemeral group)
 function markControlled(playerId, state) {
   const ids = new Set([playerId, ...withMembers(playerId)])
   if (playerId === playCtx.playerId) for (const i of groupInfo().ids) ids.add(i)
@@ -295,10 +295,10 @@ export async function resumeOn(playerId) {
   } finally { refreshNow() }
 }
 
-// Seek en reproductores tontos (el Show): el servidor para y relanza con
-// offset. Optimista: la barra salta al destino mientras el proxy arranca;
-// la posición estimada de cada miembro viaja con ella o el sondeo la
-// devolvería al punto viejo.
+// Seek on dumb players (the Show): the server stops and relaunches with an
+// offset. Optimistic: the bar jumps to the target while the proxy starts;
+// each member's estimated position travels with it or the poll would send it
+// back to the old point.
 export async function seekOn(playerId, position) {
   const ids = new Set([playerId, ...withMembers(playerId)])
   if (playerId === playCtx.playerId) for (const i of groupInfo().ids) ids.add(i)
@@ -307,8 +307,8 @@ export async function seekOn(playerId, position) {
     if (n && n.position != null) {
       n.position = Math.round(position)
       n._posTs = Date.now()
-      // el aparato pasará por loading unos segundos: pintamos buffering ya
-      // para que la barra no colapse antes del primer sondeo
+      // the device will go through loading for a few seconds: we paint
+      // buffering right away so the bar doesn't collapse before the first poll
       n.state = 'buffering'
       n.playing = true
       n.paused = false
@@ -321,8 +321,8 @@ export async function seekOn(playerId, position) {
   } finally { refreshNow() }
 }
 
-// volumen: con grupo manda el nivel a primario y miembros; solo=true es el
-// slider individual de la hoja de volumen (no arrastra a los demás)
+// volume: with a group the level goes to the primary and members; solo=true
+// is the individual slider of the volume sheet (it doesn't drag the others)
 export async function setVolOn(playerId, level, solo = false) {
   return api.post('/api/play/volume',
     { player_id: playerId, level, members: solo ? [] : withMembers(playerId) })

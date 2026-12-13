@@ -1,32 +1,31 @@
 import { ref, shallowRef } from 'vue'
 
-// Acción opcional del toolbar: { icon, title, onClick }
-// La vista que la necesite la registra al montar y la limpia al desmontar.
-// shallowRef: con ref() normal el objeto se envuelve en un proxy reactivo y
-// `toolbarAction.value === miObjeto` nunca es cierto — las guardas de limpieza
-// del estilo «solo borro si sigue siendo el mío» no funcionarían jamás.
+// Optional toolbar action: { icon, title, onClick }
+// The view that needs it registers it on mount and clears it on unmount.
+// shallowRef: with a normal ref() the object gets wrapped in a reactive proxy
+// and `toolbarAction.value === myObject` would never be true — the cleanup
+// guards of the "only clear if it's still mine" style would never work.
 export const toolbarAction = shallowRef(null)
 
-// Menú de tres puntos del toolbar: { items: [{ icon, label, onClick, checked }] }
-// Un item puede tener `children: [...]` → se renderiza como submenú (igual que
-// los «Filtrar por género» / «Opciones de ordenación» de MA).
+// Toolbar three-dot menu: { items: [{ icon, label, onClick, checked }] }
+// An item can have `children: [...]` → rendered as a submenu (like MA's
+// "Filter by genre" / "Sort options").
 export const toolbarMenu = shallowRef(null)
 
-// Subtítulo dinámico del toolbar (p. ej. la miga de pan del explorador)
+// Dynamic toolbar subtitle (e.g. the explorer's breadcrumb)
 export const toolbarCrumb = ref('')
 
-// Título e icono del toolbar que una vista puede secuestrar (guía, ficha
-// TMDB…). Para las rutas con libId (/movie/…, /series/…) ya no hace falta:
-// el caparazón resuelve la CATEGORÍA de la librería (Series/Películas) desde
-// la caché de librerías y la muestra desde el primer fotograma. Vacío = lo
-// que diga la ruta o su librería.
+// Toolbar title and icon a view can hijack (guide, TMDB detail…). No longer
+// needed for routes with libId (/movie/…, /series/…): the shell resolves the
+// library's CATEGORY (Series/Movies) from the libraries cache and shows it
+// from the first frame. Empty = whatever the route or its library says.
 export const toolbarTitle = ref('')
 export const toolbarIcon = ref('')
 
-// Miga de pan navegable del toolbar: [{ title, to }]. Cuando una vista la
-// rellena, sustituye al subtítulo simple: cada tramo con `to` es clicable
-// (Series → Nombre → Temporada). La vista la fija al cargar y la limpia al irse.
-// shallowRef, como toolbarAction: con ref() el array se envuelve en un proxy
-// y la guarda de limpieza «solo borro si crumbs.value sigue siendo MI array»
-// no se cumpliría jamás — la miga quedaría huérfana en la vista siguiente.
+// Navigable toolbar breadcrumb: [{ title, to }]. When a view fills it, it
+// replaces the simple subtitle: each segment with `to` is clickable
+// (Series → Name → Season). The view sets it on load and clears it on leave.
+// shallowRef, like toolbarAction: with ref() the array gets wrapped in a proxy
+// and the cleanup guard "only clear if crumbs.value is still MY array" would
+// never hold — the crumb would be orphaned on the next view.
 export const crumbs = shallowRef([])

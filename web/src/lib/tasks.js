@@ -1,14 +1,14 @@
-// Tareas en segundo plano (preparar subtítulos, enviar a pantalla, refrescar
-// librerías…): la barra encima del avatar las enseña desde cualquier sección,
-// así que cerrar la ficha o cambiar de vista no deja al usuario a ciegas.
-// La tarea la vive quien la lanza (su bucle async sigue corriendo aunque el
-// componente que la empezó se desmonte); este store solo es el escaparate.
+// Background tasks (prepare subtitles, send to screen, refresh libraries…):
+// the bar above the avatar shows them from any section, so closing the detail
+// page or switching views doesn't leave the user in the dark. The task lives
+// in whoever launched it (its async loop keeps running even if the component
+// that started it unmounts); this store is just the showcase.
 import { computed, ref } from 'vue'
 
-// [{ id, label, pct }] — pct null = spinner indeterminado; con pct, porcentaje
+// [{ id, label, pct }] — pct null = indeterminate spinner; with pct, percentage
 const tasks = ref([])
-// tareas que el usuario pidió cancelar: el bucle que las vive lo comprueba
-// en cada vuelta (el diálogo que las lanzó puede ya no existir)
+// tasks the user asked to cancel: the loop that lives them checks on every
+// turn (the dialog that launched them may no longer exist)
 const cancelled = new Set()
 
 export function startTask(id, label, pct = null) {
@@ -35,10 +35,10 @@ export function endTask(id) {
   tasks.value = tasks.value.filter((t) => t.id !== id)
 }
 
-// Un solo bucle vivo por id: si el usuario reabre la ficha y vuelve a darle a
-// play mientras la preparación sigue corriendo (su bucle vive en el cierre de
-// la instancia vieja, no en el DOM), el segundo llamador espera al MISMO
-// resultado en vez de lanzar una extracción y un envío paralelos.
+// One single live loop per id: if the user reopens the detail and presses
+// play again while the preparation is still running (its loop lives in the
+// closure of the old instance, not in the DOM), the second caller waits for
+// the SAME result instead of launching a parallel extraction and send.
 const runners = new Map()
 export function sharedRun(id, fn) {
   if (runners.has(id)) return runners.get(id)
@@ -49,5 +49,5 @@ export function sharedRun(id, fn) {
   return p
 }
 
-// la barra pinta la primera tarea viva (lo demás puede esperar su turno)
+// the bar paints the first live task (the rest can wait their turn)
 export const currentTask = computed(() => tasks.value[0] || null)

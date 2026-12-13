@@ -1,6 +1,6 @@
-// Estado de visionado: qué visto, qué a medias, y dónde reanudar.
-// Un mapa reactivo (item_key → estado) cargado al arrancar; los corazones del
-// reproductor Web y el job de estimación del servidor lo mantienen al día.
+// Watch state: what is watched, what is half-watched, and where to resume.
+// A reactive map (item_key → state) loaded at startup; the Web player's
+// heartbeat and the server's estimation job keep it up to date.
 import { ref } from 'vue'
 import { api } from './api'
 
@@ -10,7 +10,7 @@ export async function loadWatch() {
   try {
     const list = await api.get('/api/watch')
     watchMap.value = Object.fromEntries(list.map((w) => [w.item_key, w]))
-  } catch { /* sin sesión aún */ }
+  } catch { /* no session yet */ }
 }
 
 export function plexKey(libId, ratingKey) { return `plex:${libId}:${ratingKey}` }
@@ -20,18 +20,18 @@ export function watchOf(key) { return (key && watchMap.value[key]) || null }
 
 export function isWatched(key) { return !!watchOf(key)?.completed }
 
-// El estado de VASS manda; si VASS no sabe nada del ítem, caemos al viewCount de
-// Plex (lo ya visto por Plex cuenta sin obligar a marcarlo a mano). Un
-// «desmarcar» nuestro escribe fila a cero, así que también puede ganar la
-// contraria: decir «no vista» sobre un capítulo visto por Plex vale.
+// VASS state wins; if VASS knows nothing about the item, we fall back to
+// Plex's viewCount (what Plex already saw counts without forcing a manual
+// mark). Our "unmark" writes a zero row, so the opposite can win too:
+// saying "unseen" about an episode Plex saw is valid.
 export function seenFor(key, plexSeen = false) {
   const w = watchOf(key)
   return w ? !!w.completed : !!plexSeen
 }
 
-// segundos a reanudar (0 = desde cero): ni los arranques tímidos ni lo casi-terminado
-// Si VASS no sabe nada del ítem, usamos el offset que Plex guarda para los que
-// se empezaron fuera de VASS (viewOffset en ms).
+// Seconds to resume (0 = from scratch): neither timid starts nor nearly-finished
+// If VASS knows nothing about the item, we use the offset Plex stores for
+// items started outside VASS (viewOffset in ms).
 export function resumeAt(key, plexMs = 0) {
   const w = watchOf(key)
   if (!w) {
@@ -61,7 +61,7 @@ export async function reportWatch({ itemKey, kind = 'movie', title = '',
   try {
     await api.post('/api/watch', { item_key: itemKey, kind, title,
       position: Math.round(position), duration: Math.round(duration), completed })
-  } catch { /* el servidor ya tiene su propia estimación */ }
+  } catch { /* the server has its own estimation */ }
 }
 
 export async function markSeen({ itemKey, kind = 'movie', title = '', duration = 0 }) {
@@ -71,24 +71,24 @@ export async function markSeen({ itemKey, kind = 'movie', title = '', duration =
 
 export async function markUnseen(itemKey) {
   await api.delete(`/api/watch?item_key=${encodeURIComponent(itemKey)}`)
-  // el servidor guarda un «no vista» expreso (véase mark_unwatched): local igual
+  // the server stores an explicit "unseen" (see mark_unwatched): mirror locally
   const prev = watchMap.value[itemKey] || {}
   watchMap.value = { ...watchMap.value,
                      [itemKey]: { ...prev, item_key: itemKey, position: 0,
                                   completed: false } }
 }
 
-// Marcar visto/no visto en lote: la selección de la rejilla, una temporada
-// entera o una serie. El servidor expande series/temporadas a sus episodios.
+// Mark seen/unseen in bulk: the grid selection, a whole season or a series.
+// The server expands series/seasons into their episodes.
 export async function bulkWatch(libId, keys, watched) {
   if (!keys.length) return
   await api.post('/api/watch/bulk', { lib_id: Number(libId), keys, watched })
-  await loadWatch()   // badges al día
+  await loadWatch()   // badges up to date
 }
 
-// Pistas elegidas por ítem (idioma de audio / id de subtítulo): se guardan al
-// reproducir y la ficha las precarga la próxima vez. El servidor las guarda en
-// su tabla clave-valor, así que viajan con la sesión de usuario.
+// Tracks chosen per item (audio language / subtitle id): saved on playback
+// and the detail page preloads them next time. The server stores them in its
+// key-value table, so they travel with the user session.
 export const playPrefs = ref({})
 let prefsReady_ = false
 export function prefsReady() { return prefsReady_ }
@@ -98,7 +98,7 @@ export async function loadPrefs() {
     const d = await api.get('/api/watch/prefs')
     playPrefs.value = d && typeof d === 'object' ? d : {}
     prefsReady_ = true
-  } catch { /* sin sesión aún */ }
+  } catch { /* no session yet */ }
 }
 
 export function savePrefs(itemKey, audio, sub) {

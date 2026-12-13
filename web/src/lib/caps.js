@@ -1,6 +1,6 @@
-// Códecs que este navegador digiere de verdad (canPlayType). Se envía con
-// cada play() para que el backend no nos mande vídeo mudo (p. ej. AC-3 en
-// Firefox) ni transcode lo que ya reproduce bien.
+// Codecs this browser really handles (canPlayType). Sent with every play() so
+// the backend doesn't send us silent video (e.g. AC-3 in Firefox) nor transcode
+// what it already plays fine.
 let cached = null
 
 export function browserCaps() {
