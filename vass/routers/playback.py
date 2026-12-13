@@ -1,8 +1,8 @@
-"""Endpoints F2: reproductores y reproducción.
+"""F2 endpoints: players and playback.
 
-Los /api/* van con sesión. /files y /play/darr van SIN auth (igual que
-/transcode): los consumen los reproductores tontos de la LAN, que no pueden
-mandar cookies ni tokens; la protección real es que solo escucha en LAN.
+The /api/* go with a session. /files and /play/darr go WITHOUT auth (same as
+/transcode): the dumb LAN players consume them and can't send cookies or
+tokens; the real protection is that it only listens on the LAN.
 """
 import asyncio
 import base64
@@ -35,7 +35,7 @@ router = APIRouter(tags=["playback"])
 api = APIRouter(prefix="/api", tags=["playback"])
 
 
-# --- reproductores ---
+# --- players ---
 
 @api.get("/players")
 def list_players(user: User = Depends(require_user),
@@ -47,10 +47,10 @@ def list_players(user: User = Depends(require_user),
 class PlayerIn(BaseModel):
     name: str
     kind: str = "generic"
-    play_service: str = ""   # p. ej. "esphome.salon_play_video"
+    play_service: str = ""   # e.g. "esphome.salon_play_video"
     stop_service: str = ""
-    darr_norm: dict = {}     # normalización TV; vacío = default del perfil
-    members: list[int] = []  # solo kind=group: ids de reproductores miembros
+    darr_norm: dict = {}     # TV normalization; empty = profile's default
+    members: list[int] = []  # only kind=group: ids of member players
 
 
 class PickIn(BaseModel):
@@ -61,7 +61,7 @@ class PickIn(BaseModel):
 def add_player(payload: PlayerIn, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     if payload.kind not in players_mod.PROFILES:
-        raise HTTPException(400, "perfil desconocido")
+        raise HTTPException(400, "unknown profile")
     try:
         norm = players_mod.clean_darr_norm(payload.darr_norm)
     except ValueError as e:
@@ -86,17 +86,18 @@ def add_player(payload: PlayerIn, user: User = Depends(require_user),
 class PlayerPatch(BaseModel):
     darr_norm: dict | None = None
     members: list[int] | None = None
-    # sync HA→VA (sentido único, pedido del mantenedor): la integración llama
-    # aquí al renombrar el aparato en HA. «services» re-deriva los servicios
-    # esphome del slug nuevo (renombrar cambia el slug: despacho_play_video →
-    # salon_play_video) para que el player no quede apuntando a la puerta vieja.
-    # Sin sync inverso: renombrar en VA no toca HA.
+    # HA→VA sync (one-way, maintainer's request): the integration calls
+    # here when the device is renamed in HA. «services» re-derives the
+    # esphome services from the new slug (renaming changes the slug:
+    # despacho_play_video → salon_play_video) so the player doesn't keep
+    # pointing at the old door. No reverse sync: renaming in VA doesn't
+    # touch HA.
     name: str | None = None
     services: dict[str, str] | None = None
 
 
-# claves del dict «services» → campo de config_json; las de servicio admiten
-# el nombre pelado (se prefija esphome.) y las de entidad van tal cual
+# keys of the «services» dict → config_json field; the service ones accept
+# the bare name (esphome. gets prefixed) and the entity ones go as-is
 _SVC_KEYS = {"play": "play_service", "stop": "stop_service",
              "pause": "pause_service", "resume": "resume_service",
              "volume": "volume_entity", "volume_state": "volume_state",
@@ -108,26 +109,26 @@ _SVC_KEYS = {"play": "play_service", "stop": "stop_service",
 def patch_player(player_id: int, payload: PlayerPatch,
                  user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    """Ajustes avanzados por reproductor (darr_norm; members en grupos).
-    Vale también para los builtin: el override vive en config_json, que
-    seed_builtin no toca."""
+    """Advanced per-player settings (darr_norm; members in groups).
+    Works for builtins too: the override lives in config_json, which
+    seed_builtin doesn't touch."""
     p = db.get(Player, player_id)
     if not p:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     cfg = players_mod.config_of(p)
     if payload.name is not None:
         name = payload.name.strip()
         if not name:
-            raise HTTPException(400, "el nombre no puede quedar vacío")
-        # el nombre llega de HA: se registra como ha_name para que el próximo
-        # renombrado de HA siga sincronizando (la lógica de descubrimiento da
-        # intocable todo nombre que no coincida con el de HA)
+            raise HTTPException(400, "the name cannot be empty")
+        # the name comes from HA: it's recorded as ha_name so the next HA
+        # rename keeps syncing (the discovery logic leaves untouched any
+        # name that doesn't match the one in HA)
         p.name = name
         cfg["ha_name"] = name
     if payload.services is not None:
         bad = sorted(k for k in payload.services if k not in _SVC_KEYS)
         if bad:
-            raise HTTPException(400, f"servicios desconocidos: {', '.join(bad)}")
+            raise HTTPException(400, f"unknown services: {', '.join(bad)}")
         for k, v in payload.services.items():
             field = _SVC_KEYS[k]
             v = str(v).strip()
@@ -136,7 +137,7 @@ def patch_player(player_id: int, payload: PlayerPatch,
             if v:
                 cfg[field] = v
             else:
-                cfg.pop(field, None)     # servicio retirado: fuera, no vacío
+                cfg.pop(field, None)     # service retired: out, not empty
     if payload.darr_norm is not None:
         try:
             cfg["darr_norm"] = players_mod.clean_darr_norm(payload.darr_norm)
@@ -144,7 +145,7 @@ def patch_player(player_id: int, payload: PlayerPatch,
             raise HTTPException(400, str(e))
     if payload.members is not None:
         if p.kind != "group":
-            raise HTTPException(400, "solo los grupos tienen miembros")
+            raise HTTPException(400, "only groups have members")
         try:
             cfg["members"] = players_mod.clean_members(db, payload.members)
         except ValueError as e:
@@ -160,11 +161,11 @@ def del_player(player_id: int, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     p = db.get(Player, player_id)
     if not p:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     if p.builtin:
-        raise HTTPException(400, "los reproductores builtin no se borran")
+        raise HTTPException(400, "builtin players can't be deleted")
     from .. import hadiscover
-    hadiscover.dismiss(db, p)   # si lo descubrió HA, no resucitarlo nunca más
+    hadiscover.dismiss(db, p)   # if HA discovered it, never resurrect it again
     db.delete(p)
     db.commit()
     return {"ok": True}
@@ -174,43 +175,44 @@ def del_player(player_id: int, user: User = Depends(require_user),
 async def player_pick(player_id: int, payload: PickIn,
                       user: User = Depends(require_user),
                       db: Session = Depends(get_session)):
-    """Picker táctil: despliega la lista de resultados en el Show (add-on
-    techo5-vass). El flujo de voz la llama cuando una búsqueda da varios
-    candidatos; si el aparato no tiene el add-on o falla, ok:false y la voz
-    sigue leyendo la lista por altavoz — nunca rompe el envío."""
+    """Touch picker: unfolds the result list on the Show (techo5-vass
+    add-on). The voice flow calls it when a search yields several
+    candidates; if the device lacks the add-on or it fails, ok:false and
+    the voice keeps reading the list over the speaker — it never breaks
+    the submission."""
     p = db.get(Player, player_id)
     if not p:
-        raise HTTPException(404, "reproductor no encontrado")
+        raise HTTPException(404, "player not found")
     q = payload.query.strip()
     if not q:
-        raise HTTPException(400, "falta la consulta")
+        raise HTTPException(400, "the query is missing")
     return {"ok": await vasspick.show_pick(p, q)}
 
 
 @api.post("/players/scan")
 async def scan_players(user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
-    """Barrido inmediato de reproductores en HA (sin esperar al ciclo de 2 min)."""
+    """Immediate sweep of players in HA (without waiting for the 2-min cycle)."""
     from .. import hadiscover
     try:
         added = await hadiscover.discover(db)
-    except Exception as e:                    # HA caído: lo contamos, no petamos
-        raise HTTPException(502, f"HA no responde: {e}")
+    except Exception as e:                    # HA down: we count it, we don't crash
+        raise HTTPException(502, f"HA doesn't respond: {e}")
     return {"ok": True, "added": added}
 
 
-# --- reproducción ---
+# --- playback ---
 
 class PlayIn(BaseModel):
     player_id: int
     target: dict            # {kind: plex|file|darr, ...}
     audio: str = ""
     subs: str = ""
-    caps: dict = {}         # códecs que digiere el navegador (player Web)
-    members: list[int] = []  # agrupación efímera de la barra: reproductores
-                            # extra que deben reproducir a la vez
-    start: int = 0          # reanudar desde este segundo (0 = desde cero)
-    watch_kind: str = ""    # movie | episode (para el badge)
+    caps: dict = {}         # codecs the browser digests (Web player)
+    members: list[int] = []  # ephemeral grouping from the bar: extra
+                            # players that must play at the same time
+    start: int = 0          # resume from this second (0 = from scratch)
+    watch_kind: str = ""    # movie | episode (for the badge)
 
 
 @api.post("/play")
@@ -226,14 +228,14 @@ async def play(payload: PlayIn, request: Request,
 
 class StopIn(BaseModel):
     player_id: int
-    members: list[int] = []   # idem: mando conjunto a varios a la vez
+    members: list[int] = []   # same: joint command to several at once
 
 
 @api.post("/debug/webplayer")
 async def debug_webplayer(payload: dict, user: User = Depends(require_user)):
-    """Baliza del reproductor web: el watchdog manda aquí sus incidencias para
-    poder diagnosticar congelados desde el servidor sin pedirle al usuario que
-    lea la consola del navegador."""
+    """Beacon for the web player: its watchdog sends incidents here so
+    freezes can be diagnosed from the server without asking the user to
+    read the browser console."""
     logging.getLogger("vass.webplayer").warning("debug: %s", payload)
     return {"ok": True}
 
@@ -258,8 +260,8 @@ async def resume(payload: StopIn, user: User = Depends(require_user),
 
 class SeekIn(BaseModel):
     player_id: int
-    position: int             # segundos desde el principio del ítem
-    members: list[int] = []   # idem
+    position: int             # seconds from the item's start
+    members: list[int] = []   # same
 
 
 @api.post("/play/seek")
@@ -273,7 +275,7 @@ async def seek(payload: SeekIn, request: Request,
 class VolumeIn(BaseModel):
     player_id: int
     level: float
-    members: list[int] = []   # idem
+    members: list[int] = []   # same
 
 
 @api.post("/play/volume")
@@ -298,27 +300,27 @@ class SubsPrepareIn(BaseModel):
 
 
 def _prepare_file_subs(db: Session, payload) -> dict:
-    """Preparación de subtítulos de fichero suelto: la extracción es una
-    lectura completa (minuto largo por red), así que el diálogo muestra
-    progreso y espera en vez de reproducir en seco. Mismos {ready}/{job}."""
+    """Subtitle preparation for a loose file: extraction is a full read
+    (a long minute per network), so the dialog shows progress and waits
+    instead of playing dry. Same {ready}/{job}."""
     from .. import fsutil
     from ..preheat import _probe_subs
     from ..transcode import core as tcore
     s = db.get(Source, payload.src)
     if not s or s.kind not in ("local", "nfs", "cifs"):
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     cfg = json.loads(s.config_json or "{}")
     root = Path(cfg["path"]) if s.kind == "local" else fsutil.mount_point(s.id)
     try:
         p = fsutil.safe_join(root, payload.path)
     except ValueError:
-        raise HTTPException(400, "ruta inválida")
+        raise HTTPException(400, "invalid path")
     if not p.is_file():
-        raise HTTPException(404, "fichero no encontrado")
+        raise HTTPException(404, "file not found")
     try:
         info = _probe_subs(str(p))
     except Exception:
-        return {"ready": True}          # sin pistas de texto: a reproducir
+        return {"ready": True}          # no text tracks: let it play
     want = payload.subs
     text = [t for t in info["subs"] if t.get("codec") in tcore.TEXT_SUBS]
     tr = next((t for t in text if t["id"] == want), None)
@@ -345,24 +347,23 @@ def _prepare_file_subs(db: Session, payload) -> dict:
 @api.post("/subs/prepare")
 async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
-    """Calienta la caché de subtítulos antes de reproducir: la extracción es
-    una lectura completa del fichero (lento la primera vez), así que el
-    frontend muestra progreso y espera con esto en vez de arrancar sin subs.
-    Devuelve {ready} o {ready: false, job} para consultar /subs/status/{job}.
-    Con {src, path} es un fichero suelto; con {lib_id, rating_key}, un ítem
-    de Plex."""
+    """Warms the subtitle cache before playing: extraction is a full read
+    of the file (slow the first time), so the frontend shows progress and
+    waits with this instead of starting without subs.
+    Returns {ready} or {ready: false, job} to poll /subs/status/{job}.
+    With {src, path} it's a loose file; with {lib_id, rating_key}, a Plex item."""
     from ..transcode import core as tcore
     if payload.src is not None and payload.path:
         return _prepare_file_subs(db, payload)
     if not (payload.lib_id and payload.rating_key):
-        raise HTTPException(400, "lib_id+rating_key o src+path")
+        raise HTTPException(400, "lib_id+rating_key or src+path")
     lib = db.get(Library, payload.lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     from .plex import client_id
     d = await plex.get_item(base, tok, client_id(), payload.rating_key)
     media = (d.get("media") or [{}])[0]
@@ -376,20 +377,20 @@ async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user
                  if (s.get("languageTag") or "").startswith(want)
                  and s.get("codec") in tcore.TEXT_SUBS]
         cands = [s for s in cands if not tcore.sub_forced(s)] or cands
-    # las PGS no se preparan ni se cachean: se queman in-stream al reproducir
+    # PGS aren't prepared nor cached: they're burned in-stream while playing
     cands = [s for s in cands if (s.get("codec") or "") not in tcore.PGS_CODECS]
     if not cands:
-        return {"ready": True}          # nada que preparar: a reproducir
+        return {"ready": True}          # nothing to prepare: let it play
     dur_ms = d.get("duration") or 0
-    # "completa" ≈ un cue cada 2 min de metraje (pistas de créditos no pasan)
+    # "complete" ≈ one cue per 2 min of footage (credit tracks don't pass)
     min_cues = max(2, dur_ms // 120000)
     for s in cands:
         h = tcore.sub_cached(s)
         if h and tcore.sub_cue_count(h) >= min_cues:
-            return {"ready": True}      # ya en caché (y completa)
+            return {"ready": True}      # already cached (and complete)
     if want.isdigit():
-        # pista exacta cacheada pero incompleta (créditos/forzada): re-extraer
-        # la misma pista no va a dar más de sí; avisamos de que es parcial
+        # exact track cached but incomplete (credits/forced): re-extracting
+        # the same track won't give more; we flag it as partial
         for s in cands:
             if tcore.sub_cached(s):
                 return {"ready": True, "partial": True}
@@ -409,13 +410,13 @@ async def subs_prepare(payload: SubsPrepareIn, user: User = Depends(require_user
 
 @api.get("/subs/status/{key}")
 def subs_status(key: str, user: User = Depends(require_user)):
-    """Progreso de un prepare: {state: running|ready|error, pct: 0-100}."""
+    """Progress of a prepare: {state: running|ready|error, pct: 0-100}."""
     from ..transcode import core as tcore
     if not key.isalnum():
-        raise HTTPException(400, "clave inválida")
+        raise HTTPException(400, "invalid key")
     job = tcore.sub_jobs.get(key)
     if not job:
-        raise HTTPException(404, "sin trabajo")
+        raise HTTPException(404, "no job")
     return {"state": job["state"], "pct": job.get("pct", 0)}
 
 
@@ -431,14 +432,14 @@ def history(user: User = Depends(require_user),
              "show": s.show, "season": s.season, "ep": s.ep} for s in rows]
 
 
-# --- URLs jugables para reproductores (sin auth, LAN) ---
+# --- playable URLs for players (no auth, LAN) ---
 
 _RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)$")
 
 
 def _range_or_full(p: Path, request: Request):
-    """FileResponse no entiende Range y los <video> del navegador necesitan
-    206 para poder hacer seek/avance rápido."""
+    """FileResponse doesn't understand Range and the browser's <video>
+    need 206 to be able to seek/fast-forward."""
     ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     size = p.stat().st_size
     m = _RANGE_RE.match(request.headers.get("range", ""))
@@ -448,7 +449,7 @@ def _range_or_full(p: Path, request: Request):
     if m.group(1):
         start = int(m.group(1))
         end = int(m.group(2)) if m.group(2) else size - 1
-    else:  # sufijo: últimos N bytes
+    else:  # suffix: last N bytes
         start = max(0, size - int(m.group(2)))
         end = size - 1
     end = min(end, size - 1)
@@ -477,19 +478,20 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
                    sub_file: str | None = None,
                    aud: int | None = None, hdr: bool = False,
                    h: int = 0) -> list[str]:
-    """ffmpeg (sin salida) para normalizar un fichero: aa = vídeo copiado +
-    audio AAC (barato); va = re-codificar también el vídeo (HEVC etc.).
-    `start` = segundos de seek: -ss antes de -i, corte por índice (mp4/mkv
-    van instantáneos; contenedores sin índice decodifican hasta el punto).
-    `sub_file` quema subtítulos de texto desde caché: obliga a va (el filtro
-    subtitles compone: no cabe stream copy). `aud` = índice relativo de la
-    pista de audio a elegir (por defecto se copian todas). `hdr` = la fuente
-    es PQ/HLG: se tone-mapea a SDR (sin eso la salida conserva los tags HDR
-    y en cualquier pantalla normal se ve casi negra)."""
+    """ffmpeg (no output) to normalize a file: aa = video copied +
+    AAC audio (cheap); va = re-encode the video too (HEVC etc.).
+    `start` = seek seconds: -ss before -i, index-based cut (mp4/mkv are
+    instant; containers without an index decode up to the point).
+    `sub_file` burns text subtitles from cache: it forces va (the
+    subtitles filter composes: no stream copy fits). `aud` = relative
+    index of the audio track to pick (by default all are copied).
+    `hdr` = the source is PQ/HLG: it gets tone-mapped to SDR (without
+    that the output keeps the HDR tags and on any normal screen it looks
+    nearly black)."""
     from ..transcode import core as tcore
     gpu = tcore.GPU.get("nvenc")
-    # la altura la pide el reproductor (su perfil via ?h=); sin eso, con GPU a
-    # 1080: el tone-map HDR en CPU solo mantiene el directo bajito de altura
+    # the height is requested by the player (its profile via ?h=); without
+    # it, with GPU at 1080: CPU HDR tone-map only holds direct at low height
     maxh = h or (1080 if gpu else 720)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
     if start > 0:
@@ -501,22 +503,22 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
     if mode == "va":
         vf = [f"scale=-2:'min({maxh},ih)'"]
         if hdr:
-            # después del scale: el pipeline float de la wiki en 4K desangra
-            # hasta una CPU con GPU; en la altura de salida es calderilla
+            # after the scale: the wiki's float pipeline in 4K bleeds even
+            # a GPU'd CPU; at the output height it's pocket change
             vf += tcore.TONEMAP_VF
         if sub_file:
-            # tras -ss en la entrada los PTS salen rebasados a ~0 pero el SRT
-            # conserva sus tiempos absolutos: desplazamos la línea de tiempo
-            # para el filtro y la devolvemos justo después (como el proxy Plex)
+            # after -ss on the input the PTS come out overshot at ~0 but the
+            # SRT keeps its absolute times: we shift the timeline for the
+            # filter and give it back right after (like the Plex proxy)
             if start > 0:
                 vf.append(f"setpts=PTS+{start:.3f}/TB")
             vf += ["format=yuv420p", f"subtitles=filename={sub_file}"]
             if start > 0:
                 vf.append(f"setpts=PTS-{start:.3f}/TB")
         else:
-            # siempre a 8 bits: una fuente de 10 (HEVC Main10) saldría en
-            # h264 High10 y el hardware tonto lo demuxea pero no lo pinta:
-            # pantalla negra con el reproductor en «playing»
+            # always 8-bit: a 10-bit source (HEVC Main10) would come out as
+            # h264 High10 and dumb hardware demuxes it but doesn't paint it:
+            # black screen with the player in «playing»
             vf.append("format=yuv420p")
         if gpu:
             cmd += ["-vf", ",".join(vf), "-c:v", "h264_nvenc", "-preset", "p4",
@@ -529,7 +531,7 @@ def _norm_cmd_file(p: Path, mode: str, start: float = 0.0,
 
 
 def _stream_ffmpeg(cmd: list[str], mime: str, headers: dict | None = None):
-    """Ejecuta ffmpeg y saca su stdout por el response (cmd debe acabar en pipe:1)."""
+    """Runs ffmpeg and pipes its stdout through the response (cmd must end in pipe:1)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def gen():
@@ -546,8 +548,8 @@ def _stream_ffmpeg(cmd: list[str], mime: str, headers: dict | None = None):
 
 
 def _reap(proc) -> None:
-    """kill + wait: sin el wait el hijo se queda como zombi y, si eran ffmpeg
-    a plena CPU, el scheduler los sigue contando hasta el reaper."""
+    """kill + wait: without the wait the child stays a zombie and, if they
+    were full-CPU ffmpeg, the scheduler keeps counting them until the reaper."""
     try:
         proc.kill()
         proc.wait(timeout=2)
@@ -566,20 +568,20 @@ def _cache_cmd(cmd: list[str]) -> list[str]:
 
 @router.get("/play/cached/{key}")
 def serve_cached(key: str, request: Request):
-    """El frontend pregunta aquí si el remux en background ya terminó
-    (206 con Range = listo y seekable; 404 = sigue el streaming original)."""
+    """The frontend asks here whether the background remux finished yet
+    (206 with Range = ready and seekable; 404 = keep the original streaming)."""
     if not key.isalnum():
-        raise HTTPException(400, "clave inválida")
+        raise HTTPException(400, "invalid key")
     p = remuxcache.cached(key)
     if not p:
-        raise HTTPException(404, "sin caché")
+        raise HTTPException(404, "no cache")
     return _range_or_full(p, request)
 
 
 def _file_sub_cached(sub_id: str) -> str | None:
-    """Fichero de subtítulo en caché para un id sintético ("" si no está).
-    El id ya lleva la extensión decidida al extraer (.srt/.ass): basta mirar
-    qué hay en la caché con ese nombre."""
+    """Subtitle file in cache for a synthetic id ("" if not there).
+    The id already carries the extension decided at extraction
+    (.srt/.ass): just look what's in the cache under that name."""
     import glob
     for x in glob.glob(os.path.join(config.CACHE_DIR, f"{sub_id}.*")):
         if os.path.getsize(x) > 0:
@@ -588,10 +590,10 @@ def _file_sub_cached(sub_id: str) -> str | None:
 
 
 def _file_sub_burn(sub_id: str, p: Path):
-    """Prepara el quemado de una pista de fichero: devuelve el .srt/.ass de
-    caché o None si aún no está extraída (lanza la extracción en background
-    para que la próxima reproducción sí la tenga — nunca hacer esperar al
-    reproductor, misma política que el proxy de Plex)."""
+    """Prepares the burn of a file track: returns the cached .srt/.ass or
+    None if it isn't extracted yet (it launches the extraction in the
+    background so the NEXT playback has it — never make the player wait,
+    same policy as the Plex proxy)."""
     hit = _file_sub_cached(sub_id)
     if hit:
         return hit
@@ -614,29 +616,30 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
                start: float = 0, fmt: str = "mp4", sub: str = "",
                aud: int = -1, hdr: int = 0, h: int = 0,
                db: Session = Depends(get_session)):
-    """Fichero de una fuente local/NFS/CIFS tal cual (direct play), con Range,
-    o normalizado (?stream=aa|va) para navegadores sin el códec de turno.
-    ?start=N (solo con stream) corta el fichero en N segundos: así el seek de
-    aparatos tontos (Show) re-lanza el stream ya avanzado, igual que /transcode
-    con Plex. Sin stream no hay corte: el Range lo maneja el propio <video>.
-    ?fmt=ts saca MPEG-TS en vez de fMP4: es lo que traga el Show (los
-    fragmentados con moov vacío no los digiere todo reproductor tonto).
-    ?sub=id quema el subtítulo de texto cacheado de esa pista (obliga a
-    re-codificar vídeo: es un transcodificado vivo, sin caché de remux).
-    ?aud=N elige la pista de audio (índice relativo) y la pasa a AAC."""
+    """File from a local/NFS/CIFS source as-is (direct play), with Range,
+    or normalized (?stream=aa|va) for browsers lacking the codec in question.
+    ?start=N (only with stream) cuts the file at N seconds: that way the
+    seek of dumb devices (Show) relaunches the stream already advanced,
+    just like /transcode with Plex. Without stream there's no cut: the
+    <video> itself handles Range.
+    ?fmt=ts serves MPEG-TS instead of fMP4: that's what the Show swallows
+    (fragmented with empty moov isn't digested by every dumb player).
+    ?sub=id burns the cached text subtitle of that track (forces video
+    re-encode: it's a live transcode, no remux cache).
+    ?aud=N picks the audio track (relative index) and converts it to AAC."""
     s = db.get(Source, source_id)
     if not s or s.kind not in ("local", "nfs", "cifs"):
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     cfg = json.loads(s.config_json or "{}")
     root = Path(cfg["path"]) if s.kind == "local" else fsutil.mount_point(s.id)
     if not fsutil.is_mounted(root) and s.kind != "local":
-        raise HTTPException(502, "montaje caído")
+        raise HTTPException(502, "mount down")
     try:
         p = fsutil.safe_join(root, path)
     except ValueError:
-        raise HTTPException(400, "ruta inválida")
+        raise HTTPException(400, "invalid path")
     if not p.is_file():
-        raise HTTPException(404, "fichero no encontrado")
+        raise HTTPException(404, "file not found")
     if sub and stream in ("aa", "va"):
         sub_file = _file_sub_burn(sub, p)
         cmd = _norm_cmd_file(p, "va", start, sub_file=sub_file,
@@ -647,18 +650,18 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
                                   "video/mp2t", headers)
         return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4", headers)
     if stream in ("aa", "va"):
-        # elegir audio cambia el remux: cada combinación su caché
+        # picking audio changes the remux: one cache entry per combination
         key = remuxcache.key_for(f"file:{source_id}:{path}:{stream}:{aud}:{hdr}")
         hit = remuxcache.cached(key)
         a = aud if aud >= 0 else None
         if hit and not start and fmt != "ts":
-            return _range_or_full(hit, request)   # remux listo: con seek
-        # seek o primer arranque: ffmpeg corta con -ss; si el remux ya está
-        # hecho se sirve desde él (mp4 limpio, corte instantáneo). El cacheo
-        # en background siempre parte de cero, ignoremos start ahí. Y en TS no
-        # se cachea nada: ese fichero fMP4 no lo pide jamás un aparato tonto
-        # (solo se sirve con fmt!=ts) y el ffmpeg de fondo re-codificando se
-        # comería el CPU/GPU que el stream en vivo necesita para mantener el 1x
+            return _range_or_full(hit, request)   # remux ready: with seek
+        # seek or first start: ffmpeg cuts with -ss; if the remux is already
+        # done it's served from it (clean mp4, instant cut). The background
+        # caching always starts from zero, let's ignore start there. And in
+        # TS nothing is cached: that fMP4 file is never asked for by a dumb
+        # device (it's only served with fmt!=ts) and the background ffmpeg
+        # re-encoding would eat the CPU/GPU the live stream needs to hold 1x
         if fmt != "ts":
             remuxcache.start(key, _cache_cmd(_norm_cmd_file(p, stream, aud=a,
                                                             hdr=bool(hdr), h=h)))
@@ -674,16 +677,17 @@ def serve_file(source_id: int, path: str, request: Request, stream: str = "",
 async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
                            audio: str = "",
                            db: Session = Depends(get_session)):
-    """Remux de Plex para el navegador: vídeo copiado tal cual + audio a AAC.
-    Barato (no re-codifica vídeo); mientras se remuxeaba en background no hay
-    seek, y cuando el fichero está listo el frontend salta a él y lo recupera."""
+    """Plex remux for the browser: video copied as-is + audio to AAC.
+    Cheap (no video re-encode); while it was being remuxed in the
+    background there's no seek, and when the file is ready the frontend
+    jumps to it and recovers it."""
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     from .plex import client_id
     d = await plex.get_item(base, tok, client_id(), rating_key)
     media = (d.get("media") or [{}])[0]
@@ -714,30 +718,30 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
 async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
                      vh: str = "", vb: str = "", vmr: str = "", ab: str = "",
                      db: Session = Depends(get_session)):
-    """Relay del TS de Dispatcharr (exige Bearer; el reproductor no tiene).
-    ?aa=1 normaliza el audio a AAC (?ab= bitrate): muchos canales emiten
-    MP2/AC-3 que el navegador no decodifica y se oiría mudo.
-    ?vh=N añade además re-codificar el vídeo a N px de alto con tope de
-    bitrate (?vb nominal, ?vmr máximo): el TS crudo de un canal 1080p
-    (~5 Mbps) desangra al Show por WiFi y el audio renquea; con 540p
-    capado va limpio. Los valores vienen del darr_norm del reproductor."""
+    """Relay of Dispatcharr's TS (demands Bearer; the player doesn't have it).
+    ?aa=1 normalizes the audio to AAC (?ab= bitrate): many channels broadcast
+    MP2/AC-3 that the browser doesn't decode and it would be heard mute.
+    ?vh=N adds re-encoding the video to N px high with a bitrate cap
+    (?vb nominal, ?vmr max): the raw TS of a 1080p channel (~5 Mbps) bleeds
+    the Show over WiFi and the audio limps; capped at 540p it goes clean.
+    The values come from the player's darr_norm."""
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
 
-    # lecturas en múltiplos de 188 (paquete TS): si un trozo acaba a mitad de
-    # paquete y el pad() mete nulos justo ahí, el desmontador del navegador
-    # (mpegts.js) pierde la alineación y muere con "sync_byte != 0x47" para
-    # siempre. Con lecturas alineadas los nulos siempre caen entre paquetes.
+    # reads in multiples of 188 (TS packet): if a piece ends mid-packet and
+    # pad() injects nulls right there, the browser's demuxer (mpegts.js)
+    # loses alignment and dies with "sync_byte != 0x47" forever. With
+    # aligned reads the nulls always land between packets.
     TS_CHUNK = 188 * 348  # 65424
 
     async def open_ts(c: httpx.AsyncClient):
-        """Yielda el TS del canal. El JWT de Dispatcharr caduca a los 30 min:
-        si da 401 lo refresca (persistiéndolo) y reabre una vez.
-        Compartida por las dos ramas: sin esto, el navegador (aa=1) se quedaba
-        mudo en cuanto el token caducaba desde el último refresco."""
+        """Yields the channel's TS. Dispatcharr's JWT expires after 30 min:
+        on a 401 it refreshes it (persisting it) and reopens once.
+        Shared by both branches: without this, the browser (aa=1) went
+        mute as soon as the token expired since the last refresh."""
         tok = cfg["token"]
         for attempt in (1, 2):
             async with c.stream("GET", url,
@@ -758,23 +762,24 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             except Exception:
                 return
 
-    # Relleno nulo MPEG-TS (PID 0x1FFF): hay canales de Dispatcharr que tardan
-    # 20 s o más en producir el primer byte. Si el relay no responde con datos
-    # hasta que el upstream arranca, el Show (que hace play_video y espera la
-    # cabecera del HTTP) se rinde antes y nunca reproduce. Con nulos intercalados
-    # la respuesta y el TS empiezan al instante; el sintonizador del Show ignora
-    # el PID nulo y engancha el programa cuando llega.
+    # MPEG-TS null padding (PID 0x1FFF): there are Dispatcharr channels that
+    # take 20 s or more to produce the first byte. If the relay doesn't
+    # answer with data until the upstream starts, the Show (which does
+    # play_video and waits for the HTTP header) gives up first and never
+    # plays. With nulls interleaved the response and the TS start instantly;
+    # the Show's tuner ignores the null PID and hooks the program when it
+    # arrives.
     NULL_TS = bytes.fromhex("471fff10") + b"\x10" * 184  # 7 packets = 1316 B
 
     async def pad(inner, max_wait=180.0):
-        """Yielda `inner`; mientras no produzca, emite nulos cada ~150 ms.
-        Tras `max_wait` s SIN DATOS deja de emitir (el Show da error en vez
-        de esperar eternamente): el reloj se reinicia con cada chunk — si se
-        midiera desde el inicio de la sesión, cualquier hueco normal de las
-        ráfagas de Dispatcharr mataría el stream al cumplir max_wait.
-        Los nulos solo se intercalan en frontera de paquete TS (múltiplo de
-        188 del medio ya emitido): metidos a mitad de paquete, mpegts.js
-        pierde la sincronía y congela para siempre."""
+        """Yields `inner`; while it doesn't produce, emits nulls every
+        ~150 ms. After `max_wait` s WITHOUT DATA it stops emitting (the
+        Show errors instead of waiting forever): the clock restarts with
+        each chunk — if it were measured from the session's start, any
+        normal gap in Dispatcharr's bursts would kill the stream at
+        max_wait. The nulls are only interleaved at TS packet boundaries
+        (multiple of 188 of the media already emitted): injected mid-
+        packet, mpegts.js loses sync and freezes forever."""
         queue: asyncio.Queue = asyncio.Queue()
 
         async def feed():
@@ -787,7 +792,7 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         task = asyncio.create_task(feed())
         loop = asyncio.get_running_loop()
         last_data = loop.time()
-        mod = 0   # bytes de medio emitidos módulo 188
+        mod = 0   # media bytes emitted modulo 188
         try:
             while True:
                 try:
@@ -813,10 +818,11 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         except ValueError as e:
             raise HTTPException(400, str(e))
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-               # sin esto ffmpeg sondea la entrada 5 s (sin emitir nada: el
-               # navegador traga nulos) y luego vomita de golpe esos 5 s de
-               # medios; mpegts.js se atraganta con ese patrón y congela
-               # justo al acabar el volcamiento. Sonda corta = arranque ya
+               # without this ffmpeg probes the input for 5 s (emitting
+               # nothing: the browser swallows nulls) and then vomits those
+               # 5 s of media in one gulp; mpegts.js chokes on that pattern
+               # and freezes right after the dump ends. Short probe =
+               # instant start
                "-probesize", "1M", "-analyzeduration", "500000",
                "-i", "pipe:0",
                "-map", "0:v:0", "-map", "0:a?", "-sn"]
@@ -834,8 +840,8 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         proc = subprocess.Popen(cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-        # contadores de flujo para diagnosticar congelados: si `in` crece pero
-        # `out` no, ffmpeg se atasca; si ninguno crece, Dispatcharr dejó de dar
+        # flow counters to diagnose freezes: if `in` grows but `out` doesn't,
+        # ffmpeg is stuck; if neither grows, Dispatcharr stopped feeding
         flow = {"in": 0, "out": 0}
         lg = logging.getLogger("vass.darr")
 
@@ -844,34 +850,34 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
             try:
                 while True:
                     await asyncio.sleep(5)
-                    lg.warning("flujo %s t=%.0fs in=%dKB out=%dKB",
+                    lg.warning("stream %s t=%.0fs in=%dKB out=%dKB",
                                channel_uuid[:8], time.time() - t0,
                                flow["in"] // 1024, flow["out"] // 1024)
             except asyncio.CancelledError:
                 pass
 
         async def pump():
-            # si el upstream muere a mitad (el proveedor corta, el VPN tose),
-            # reabrir un par de veces: el Show aguanta con nulos mientras y
-            # el espectador no ve más que un arañazo
+            # if the upstream dies midway (the provider cuts, the VPN
+            # coughs), reopen a couple of times: the Show endures with
+            # nulls meanwhile and the viewer only sees a scratch
             try:
-                for intento in (1, 2, 3):
+                for attempt in (1, 2, 3):
                     try:
                         async with httpx.AsyncClient(timeout=None) as c:
                             async for chunk in open_ts(c):
                                 flow["in"] += len(chunk)
                                 await asyncio.to_thread(proc.stdin.write, chunk)
-                        lg.warning("flujo %s: upstream EOF in=%dKB",
+                        lg.warning("stream %s: upstream EOF in=%dKB",
                                    channel_uuid[:8], flow["in"] // 1024)
                         return
                     except (BrokenPipeError, OSError) as e:
-                        lg.warning("flujo %s: tubería rota (%s) in=%dKB",
+                        lg.warning("stream %s: broken pipe (%s) in=%dKB",
                                    channel_uuid[:8], type(e).__name__, flow["in"] // 1024)
-                        return   # el cliente/ffmpeg se fue: no hay a quién reabrir
+                        return   # the client/ffmpeg left: nobody to reopen to
                     except httpx.HTTPError as e:
-                        lg.warning("flujo %s: upstream caído (%s) in=%dKB, "
-                                   "reabriendo (%d/3)", channel_uuid[:8],
-                                   type(e).__name__, flow["in"] // 1024, intento)
+                        lg.warning("stream %s: upstream down (%s) in=%dKB, "
+                                   "reopening (%d/3)", channel_uuid[:8],
+                                   type(e).__name__, flow["in"] // 1024, attempt)
                         await asyncio.sleep(1)
             except asyncio.CancelledError:
                 pass
@@ -882,11 +888,12 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         async def gen_aa():
             try:
                 while True:
-                    # lectura en hilo: gen_aa la consume pad() con `async for`
-                    # dentro del event loop, y proc.stdout.read es bloqueante
+                    # read in a thread: gen_aa is consumed by pad() with
+                    # `async for` inside the event loop, and proc.stdout.read
+                    # is blocking
                     chunk = await asyncio.to_thread(proc.stdout.read, 1 << 16)
                     if not chunk:
-                        lg.warning("flujo %s: ffmpeg cerró out=%dKB",
+                        lg.warning("stream %s: ffmpeg closed out=%dKB",
                                    channel_uuid[:8], flow["out"] // 1024)
                         break
                     flow["out"] += len(chunk)
@@ -899,8 +906,8 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
         return StreamingResponse(pad(gen_aa()), media_type="video/mp2t")
 
     async def pipe():
-        # el JWT puede haber caducado con el reproductor mirando: open_ts
-        # refresca y reabre una vez si eso pasa
+        # the JWT may have expired while the player was watching: open_ts
+        # refreshes and reopens once if that happens
         async with httpx.AsyncClient(timeout=None) as c:
             async for chunk in open_ts(c):
                 yield chunk
@@ -912,13 +919,13 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
                           aindex: int, sindex: int = -1, vh: int = 0,
                           fmp4: int = 0, ac: int = 0, ab: str = "",
                           venc: int = 0):
-    """Rama con horno del relay VOD: seek exacto (-ss antes del -i), pista de
-    audio posicional elegida (o la primera) re-codificada a AAC y, si piden
-    subtítulo, quemado a libass — lo que obliga a re-codificar el vídeo (copiado
-    a tope de resolución si no; escalado a vh si el aparato es pequeño, como en
-    el directo). Salida TS: el formato que el aparato ya digiere del directo.
-    `venc=1` fuerza la re-codificación a h264 aunque no haya VS que quemar:
-    es el horno seguro para códecs que el aparato no decodifica (HEVC etc.)."""
+    """Oven branch of the VOD relay: exact seek (-ss before the -i), chosen
+    positional audio track (or the first one) re-encoded to AAC and, if
+    asked, subtitle burned with libass — which forces re-encoding the video
+    (copied at full resolution if not; scaled to vh if the device is small,
+    like in live). TS output: the format the device already digests from
+    live. `venc=1` forces re-encoding to h264 even with no subs to burn:
+    it's the safe oven for codecs the device doesn't decode (HEVC etc.)."""
     cfg = json.loads(s.config_json or "{}")
     tok = cfg.get("token", "")
     try:
@@ -932,11 +939,11 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
     except httpx.HTTPError:
         pass
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-           # el índice del MKV está al final: sondeo generoso o no lo ve
+           # the MKV's index is at the end: generous probe or it doesn't see it
            "-probesize", "30M", "-analyzeduration", "30M",
-           # los proveedores X-Tream cortan la HTTP cuando les sale (límites
-           # por conexión, balanceo, microcortes): sin reconnect el ffmpeg
-           # moría en silencio y el aparato lo contaba como «vídeo terminado»
+           # X-Tream providers cut the HTTP when it suits them (per-connection
+           # limits, balancing, micro-cuts): without reconnect the ffmpeg died
+           # silently and the device counted it as «video finished»
            "-reconnect", "1", "-reconnect_streamed", "1",
            "-reconnect_delay_max", "10"]
     if start:
@@ -944,14 +951,14 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
     cmd += ["-headers", f"Authorization: Bearer {tok}\r\n",
             "-i", url,
             "-map", "0:v:0",
-            "-dn",     # los MKV X-Tream arrastran basura binaria que no hace falta
+            "-dn",     # X-Tream MKVs drag binary junk nobody needs
             *(["-map", f"0:a:{aindex}"] if aindex >= 0 else ["-map", "0:a:0?"])]
     burn_sub = None
     if sindex >= 0:
-        # si la pista ya está extraída, se quema; si no, se arranca la
-        # extracción en segundo plano y esta vez se sirve sin VS (una peli
-        # tarda ~4 min en demuxeársele la pista: el aparato no puede esperar
-        # aquí, y al siguiente seek/resume ya estará lista)
+        # if the track is already extracted, it burns; if not, the extraction
+        # starts in the background and this time it's served without subs (a
+        # movie takes ~4 min to demux the track: the device can't wait here,
+        # and by the next seek/resume it'll be ready)
         burn_sub = darrvod.sub_cached(Path(url).name, sindex)
         if not burn_sub:
             darrvod.start_extract(s.id, url, Path(url).name, sindex, 0)
@@ -960,8 +967,8 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
         vf = []
         if burn_sub:
             if start:
-                # tras un -ss de entrada los PTS arrancan a cero: hay que
-                # correr las marcas del ASS o los VS salen desincronizados
+                # after an input -ss the PTS start at zero: the ASS cues must
+                # be shifted or the subs come out desynchronized
                 burn_sub = darrvod.shifted_ass(burn_sub, start)
             vf.append(f"subtitles='{burn_sub}'")
         if vh:
@@ -970,23 +977,23 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
     else:
         cmd += ["-c:v", "copy"]
-    # audio a AAC: el tope de canales (ac) y el bitrate (ab) los decide la
-    # resolución según el perfil del reproductor; aquí solo se aplican,
-    # validados — esta ruta la llama el aparato sin autenticación
+    # audio to AAC: the channel cap (ac) and the bitrate (ab) are decided
+    # upstream according to the player's profile; here they're only applied,
+    # validated — this route is called by the device without authentication
     cmd += ["-c:a", "aac",
             "-b:a", ab if re.fullmatch(r"\d{1,6}k", ab or "") else "192k"]
     if 0 < ac <= 8:
         cmd += ["-ac", str(ac)]
     if fmp4:
-        # para el navegador: fMP4 fragmentado, como el stream= de /files/
+        # for the browser: fragmented fMP4, like /files/'s stream=
         cmd += ["-f", "mp4", "-movflags",
                 "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
         mime = "video/mp4"
     else:
         cmd += ["-f", "mpegts", "pipe:1"]
         mime = "video/mp2t"
-    # el stderr a la vista: la última vez que este horno murió lo hizo en
-    # silencio (DEVNULL) y tardamos media mañana en encontrar el cadáver
+    # stderr in view: the last time this oven died it died silently
+    # (DEVNULL) and it took us half a morning to find the corpse
     err: list[str] = []
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -1008,7 +1015,7 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
             died = proc.poll() is not None
             _reap(proc)
             if died:
-                log.warning("horno darrvod acabó solo (rc=%s): %s",
+                log.warning("darrvod oven ended by itself (rc=%s): %s",
                             proc.returncode, " | ".join(err[-3:])[:300])
 
     return StreamingResponse(pipe(), media_type=mime)
@@ -1021,28 +1028,29 @@ async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
                         norm: int = 0, oven: int = 0, fmp4: int = 0,
                         ac: int = 0, ab: str = "", venc: int = 0,
                         db: Session = Depends(get_session)):
-    """Relay del proxy VOD de Dispatcharr: el reproductor solo debe ver la
-    URL de VASS; el JWT (que caduca) y el 302 del proxy corren de nuestra
-    cuenta. Con Range tal cual va directo (el navegador busca solo); sin él,
-    si piden start, pista de audio concreta o norm, pasa por ffmpeg: -ss
-    exacto, audio a AAC y vídeo copiado a TS — el formato que el aparato ya
-    digiere del directo y el navegador via mpegts.js."""
+    """Relay of Dispatcharr's VOD proxy: the player should only see VASS's
+    URL; the JWT (which expires) and the proxy's 302 run on our account.
+    With Range it goes straight through (the browser seeks by itself);
+    without it, if start, a specific audio track or norm are asked, it goes
+    through ffmpeg: exact -ss, audio to AAC and video copied to TS — the
+    format the device already digests from live and the browser via
+    mpegts.js."""
     if ctype not in ("movie", "episode", "series"):
-        raise HTTPException(400, "tipo de VOD desconocido")
+        raise HTTPException(400, "unknown VOD kind")
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/vod/{ctype}/{content_uuid}"
 
     rng = request.headers.get("range") or ""
-    # «bytes=0-» no es un seek: es un aparato (los Show incluidos) pidiendo la
-    # peli desde el principio; si además trae start/aindex/sindex/norm/oven,
-    # manda el horno
+    # «bytes=0-» isn't a seek: it's a device (Shows included) asking for the
+    # movie from the start; if it also brings start/aindex/sindex/norm/oven,
+    # the oven rules
     seek_rng = rng and not rng.startswith("bytes=0-")
     if not seek_rng and (start or aindex >= 0 or sindex >= 0 or norm or oven):
         return await _darrvod_ffmpeg(db, s, url, start, aindex, sindex,
-                                      vh, fmp4, ac, ab, venc)
+                                     vh, fmp4, ac, ab, venc)
     hdrs = {"Authorization": f"Bearer {cfg.get('token', '')}"}
     if rng:
         hdrs["Range"] = rng
@@ -1057,7 +1065,7 @@ async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
                 client.build_request("GET", url, headers=hdrs), stream=True)
         except httpx.HTTPError:
             await client.aclose()
-            raise HTTPException(502, "Dispatcharr no respondió")
+            raise HTTPException(502, "Dispatcharr didn't respond")
         if upstream.status_code != 401:
             break
         await upstream.aclose()
@@ -1065,7 +1073,7 @@ async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
         upstream = client = None
         if attempt == 2:
             break
-        try:   # JWT caducado con el reproductor mirando: refrescar y reintentar
+        try:   # JWT expired while the player was watching: refresh and retry
             with Session(engine) as d:
                 src2 = d.get(Source, source_id)
                 new_cfg = json.loads(src2.config_json)
@@ -1074,14 +1082,14 @@ async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
                 d.commit()
             hdrs["Authorization"] = f"Bearer {tok}"
         except Exception:
-            raise HTTPException(502, "no se pudo refrescar el token de Dispatcharr")
+            raise HTTPException(502, "couldn't refresh the Dispatcharr token")
     if upstream is None:
-        raise HTTPException(502, "Dispatcharr no respondió")
+        raise HTTPException(502, "Dispatcharr didn't respond")
     if upstream.status_code not in (200, 206):
         code = upstream.status_code
         await upstream.aclose()
         await client.aclose()
-        raise HTTPException(502, f"Dispatcharr respondió {code}")
+        raise HTTPException(502, f"Dispatcharr responded {code}")
 
     out = {"Accept-Ranges": "bytes",
            "Content-Type": upstream.headers.get("content-type",
@@ -1106,13 +1114,14 @@ async def serve_darrvod(source_id: int, ctype: str, content_uuid: str,
 async def darrvod_subs_cached(source_id: int, ctype: str, content_uuid: str,
                               user: User = Depends(require_user),
                               db: Session = Depends(get_session)):
-    """Qué pistas de VS de la copia están ya extraídas (la ficha las marca
-    con ✓ como con Plex). La sonda dice cuántas hay; aquí solo se mira disco."""
+    """Which of the copy's sub tracks are already extracted (the card marks
+    them with ✓ like with Plex). The probe says how many there are; here we
+    only look at disk."""
     if ctype not in ("movie", "episode", "series"):
-        raise HTTPException(400, "tipo de VOD desconocido")
+        raise HTTPException(400, "unknown VOD kind")
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     pr = await darrvod.probe(db, s, ctype, content_uuid)
     if not pr:
         return {"cached": [], "partial": []}
@@ -1126,15 +1135,15 @@ async def darrvod_subs_prepare(source_id: int, ctype: str, content_uuid: str,
                                sindex: int, dur: int = 0,
                                user: User = Depends(require_user),
                                db: Session = Depends(get_session)):
-    """Arranca (o reanuda) la extracción de una pista de VS de una copia VOD.
-    Leer la pista exige demuxear la peli entera desde el proveedor (~4 min),
-    así que va en segundo plano y la ficha pregunta por el progreso, igual
-    que con los subtítulos de Plex."""
+    """Launches (or resumes) the extraction of a VOD copy's sub track.
+    Reading the track requires demuxing the whole movie from the provider
+    (~4 min), so it goes in the background and the card polls the progress,
+    same as with Plex's subtitles."""
     if ctype not in ("movie", "episode", "series"):
-        raise HTTPException(400, "tipo de VOD desconocido")
+        raise HTTPException(400, "unknown VOD kind")
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     url = f"{json.loads(s.config_json or '{}')['url']}/proxy/vod/{ctype}/{content_uuid}"
     key = darrvod.start_extract(source_id, url, content_uuid, sindex, dur)
     return {"job": key, "state": darrvod.sub_status(key)["state"]}
@@ -1142,7 +1151,7 @@ async def darrvod_subs_prepare(source_id: int, ctype: str, content_uuid: str,
 
 @api.get("/darrvod/subs/status/{key}")
 def darrvod_subs_status(key: str, user: User = Depends(require_user)):
-    """Progreso de una extracción VOD: {state: running|ready|error, pct}."""
+    """Progress of a VOD extraction: {state: running|ready|error, pct}."""
     return darrvod.sub_status(key)
 
 
@@ -1150,24 +1159,25 @@ def darrvod_subs_status(key: str, user: User = Depends(require_user)):
 async def darrvod_subs_vtt(source_id: int, ctype: str, content_uuid: str,
                            sindex: int, user: User = Depends(require_user),
                            db: Session = Depends(get_session)):
-    """El WebVTT ya extraído, para el <track> del navegador. 404 si aún se
-    está extrayendo: la ficha espera al estado 'ready' antes de colgarlo."""
+    """The already-extracted WebVTT, for the browser's <track>. 404 if it's
+    still being extracted: the card waits for the 'ready' state before
+    hanging it."""
     if ctype not in ("movie", "episode", "series"):
-        raise HTTPException(400, "tipo de VOD desconocido")
+        raise HTTPException(400, "unknown VOD kind")
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
-        raise HTTPException(404, "fuente no encontrada")
+        raise HTTPException(404, "source not found")
     vtt = Path(config.CACHE_DIR) / f"darrvod-{content_uuid}-{sindex}.vtt"
     if not (vtt.exists() and vtt.stat().st_size):
-        raise HTTPException(404, "subtítulo en preparación")
+        raise HTTPException(404, "subtitle still being prepared")
     return FileResponse(vtt, media_type="text/vtt")
 
 
-# --- relay de plugins ---------------------------------------------------------
-# Un plugin resuelve a {url, headers} (UA/Referer que ningún reproductor puede
-# poner por su cuenta). El token del relay ES la credencial: los /play/* van
-# sin sesión para los aparatos tontos de la LAN. Si el origen es HLS se reescribe
-# la lista para que segmentos y claves pasen también por aquí (mismo host).
+# --- plugin relay ----------------------------------------------------------------
+# A plugin resolves to {url, headers} (UA/Referer no player can set on its
+# own). The relay's token IS the credential: the /play/* go without a session
+# for the dumb LAN devices. If the origin is HLS the list is rewritten so
+# segments and keys also pass through here (same host).
 
 def _plugin_b64u(s: str) -> str:
     return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
@@ -1178,17 +1188,18 @@ def _plugin_unb64u(s: str) -> str:
 
 
 def _plugin_seg_url(token: str, abs_url: str) -> str:
-    # ffmpeg (y el add-on techo5 detrás) mira la extensión del path y rechaza
-    # segmentos sin ella («not in allowed_segment_extensions»): le ponemos la
-    # del recurso original en el path del relay. A hls.js y mpv les da igual.
+    # ffmpeg (and the techo5 add-on behind) looks at the path's extension
+    # and rejects segments without one («not in allowed_segment
+    # extensions»): we give it the original resource's extension in the
+    # relay's path. hls.js and mpv don't care.
     ext = urlparse(abs_url).path.lower().rsplit(".", 1)[-1]
     ext = ext if re.fullmatch(r"[a-z0-9]{1,5}", ext) else "bin"
     return f"/play/plugin/{token}/seg.{ext}?u={_plugin_b64u(abs_url)}"
 
 
 def _plugin_host_ok(ent: dict, u: str) -> bool:
-    """El relay no es un proxy abierto: solo sirve recursos del dominio (o
-    subdominios) del stream que el propio plugin resolvió."""
+    """The relay isn't an open proxy: it only serves resources from the
+    domain (or subdomains) of the stream the plugin itself resolved."""
     try:
         h1 = urlparse(ent["url"]).hostname
         h2 = urlparse(u).hostname
@@ -1198,25 +1209,26 @@ def _plugin_host_ok(ent: dict, u: str) -> bool:
 
 
 def _hls_hit(line: str, idx: int, sel) -> bool:
-    """¿La línea EXT-X-MEDIA es la pista pedida? Por índice en el orden del
-    master (lo mismo que numeró el detail() del plugin) o por idioma."""
+    """Is this EXT-X-MEDIA line the requested track? By index in the master's
+    order (what the plugin's detail() numbered) or by language."""
     if isinstance(sel, int):
         return sel == idx
     return bool(re.search(rf'\bLANGUAGE="{re.escape(str(sel))}"', line, re.I))
 
 
 def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> str:
-    """Lista M3U8 → lista servida por nosotros: cada URI (segmento, sub-lista,
-    EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) apunta al seg-relay con su URL absoluta.
-    Si el token lleva pista elegida (audio/subs), se fuerza DEFAULT/AUTOSELECT
-    en la elegida y se quita a las demás: así los reproductores tontos (y
-    hls.js en su primer golpe) arrancan con el idioma pedido. Un subs «none»
-    apaga los subtítulos de verdad: hay masters (RTVE) con un grupo marcado
-    DEFAULT=YES que el reproductor enciende solo si no se le dice lo contrario.
+    """M3U8 list → list served by us: every URI (segment, sub-list,
+    EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) points at the seg-relay with its
+    absolute URL. If the token carries a chosen track (audio/subs),
+    DEFAULT/AUTOSELECT is forced on the chosen one and removed from the
+    rest: that way dumb players (and hls.js on its first hit) start with
+    the requested language. A subs «none» really turns subtitles off: there
+    are masters (RTVE) with a group marked DEFAULT=YES that the player
+    switches on by itself unless told otherwise.
     """
     lines = text.splitlines()
     subs_off = bool(ent) and ent.get("subs") == "none"
-    # primera pasada: ¿la selección existe de verdad? si no, no tocamos nada
+    # first pass: does the selection actually exist? if not, we touch nothing
     hits = {"AUDIO": False, "SUBTITLES": False}
     if ent:
         counts = {"AUDIO": 0, "SUBTITLES": 0}
@@ -1240,8 +1252,8 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
         if s.startswith("#"):
             m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
             if m and subs_off and m.group(1) == "SUBTITLES":
-                # «sin subtítulos» explícito: apagamos hasta los DEFAULT=YES
-                # que el origen traía puestos (si no, el player los elige solo)
+                # explicit «no subtitles»: we turn off even the DEFAULT=YES
+                # the origin came with (otherwise the player picks them alone)
                 line = re.sub(r"\b(DEFAULT|AUTOSELECT)=YES", r"\1=NO", line)
             if m and ent and hits[m.group(1)]:
                 sel = ent.get("audio" if m.group(1) == "AUDIO" else "subs")
@@ -1249,8 +1261,8 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
                 line = re.sub(
                     r"\b(DEFAULT|AUTOSELECT)=(YES|NO)",
                     lambda a: f"{a.group(1)}={'YES' if hit else 'NO'}", line)
-                # las pistas no por defecto suelen no declarar DEFAULT: hay que
-                # escribírselo, si no nos quedamos sin ninguna por defecto
+                # non-default tracks often don't declare DEFAULT: it has to
+                # be written in, or we end up with none as default
                 if hit and "DEFAULT=" not in line:
                     line += ",DEFAULT=YES,AUTOSELECT=YES"
             if m:
@@ -1276,15 +1288,16 @@ async def _plugin_pipe(url: str, headers: dict, request: Request) -> Response:
                                stream=True)
     except httpx.HTTPError:
         await client.aclose()
-        raise HTTPException(502, "el origen del plugin no respondió")
+        raise HTTPException(502, "the plugin's origin didn't respond")
     if up.status_code not in (200, 206):
         code = up.status_code
         await up.aclose()
         await client.aclose()
-        raise HTTPException(502, f"el origen del plugin respondió {code}")
-    # aiter_bytes entrega el cuerpo DECODIFICADO: si el origen comprime, el
-    # content-length (cifra comprimida) no cuadra con lo que soltamos y uvicorn
-    # corta la respuesta a media — con gzip en juego, ni longitud ni rango.
+        raise HTTPException(502, f"the plugin's origin responded {code}")
+    # aiter_bytes hands over the DECODED body: if the origin compresses, the
+    # content-length (compressed figure) doesn't add up with what we release
+    # and uvicorn cuts the response midway — with gzip in play, neither
+    # length nor range work.
     gzipped = "content-encoding" in up.headers
     resp_h = {}
     for k, v in up.headers.items():
@@ -1307,24 +1320,25 @@ async def _plugin_pipe(url: str, headers: dict, request: Request) -> Response:
 
 async def _plugin_m3u8(url: str, headers: dict, token: str,
                        ent: dict | None = None) -> Response:
-    """Lista M3U8 (maestra o de medios) traída y reescrita entera: cada URI
-    pasa por el seg-relay, resuelta contra la URL final (RTVE redirige)."""
+    """M3U8 list (master or media) fetched and rewritten whole: every URI
+    passes through the seg-relay, resolved against the final URL (RTVE
+    redirects)."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
                                  follow_redirects=True) as client:
         try:
             r = await client.get(url, headers=headers)
         except httpx.HTTPError:
-            raise HTTPException(502, "el origen del plugin no respondió")
+            raise HTTPException(502, "the plugin's origin didn't respond")
         if r.status_code != 200:
-            raise HTTPException(502, f"el origen del plugin respondió {r.status_code}")
+            raise HTTPException(502, f"the plugin's origin responded {r.status_code}")
     return Response(_rewrite_hls(r.text, str(r.url), token, ent),
                     media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache"})
 
 
 def _stream_ctype(url: str) -> str:
-    """MIME por extensión para los sondeos HEAD: Media Assistant y los DLNA
-    deciden con eso si siquiera se molestan en pedir la URL."""
+    """MIME by extension for the HEAD probes: Media Assistant and DLNA
+    decide with that whether they even bother asking for the URL."""
     ext = urlparse(url).path.lower().rsplit(".", 1)[-1]
     return {"m3u8": "application/vnd.apple.mpegurl", "mp3": "audio/mpeg",
             "m4a": "audio/mp4", "aac": "audio/aac", "ogg": "audio/ogg",
@@ -1336,12 +1350,13 @@ def _stream_ctype(url: str) -> str:
 async def serve_plugin(token: str, request: Request):
     ent = playback.plugin_relay(token)
     if not ent:
-        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+        raise HTTPException(404, "plugin session expired: hit play again")
     url = ent["url"]
     if request.method == "HEAD":
-        # Media Assistant y los DLNA sondan con HEAD antes de jugar nada: con
-        # 405 no llegan a pedir la URL (y el log queda limpio, que fue el
-        # misterio de «los plugins no suenan fuera del navegador»)
+        # Media Assistant and DLNA probe with HEAD before playing anything:
+        # with a 405 they never get to ask for the URL (and the log stays
+        # clean, which was the mystery of «plugins don't sound outside the
+        # browser»)
         return Response(status_code=200, media_type=_stream_ctype(url))
     if urlparse(url).path.lower().endswith(".m3u8"):
         return await _plugin_m3u8(url, ent["headers"], token, ent)
@@ -1353,28 +1368,28 @@ async def serve_plugin(token: str, request: Request):
 async def serve_plugin_seg(token: str, request: Request, ext: str = "", u: str = ""):
     ent = playback.plugin_relay(token)
     if not ent:
-        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+        raise HTTPException(404, "plugin session expired: hit play again")
     try:
         target = _plugin_unb64u(u)
     except Exception:
-        raise HTTPException(400, "recurso inválido")
+        raise HTTPException(400, "invalid resource")
     if not target.startswith(("http://", "https://")) or not _plugin_host_ok(ent, target):
-        raise HTTPException(403, "recurso fuera del dominio del stream")
+        raise HTTPException(403, "resource outside the stream's domain")
     if request.method == "HEAD":
         return Response(status_code=200, media_type=_stream_ctype(target))
-    # las sub-listas también se reescriben: si no, sus segmentos relativos
-    # resolverían contra nuestra URL de relay y se perderían
+    # sub-lists are rewritten too: otherwise their relative segments would
+    # resolve against our relay URL and get lost
     if urlparse(target).path.lower().endswith(".m3u8"):
         return await _plugin_m3u8(target, ent["headers"], token, ent)
     return await _plugin_pipe(target, ent["headers"], request)
 
 
 async def _plugin_is_ts(ent: dict) -> bool:
-    """¿El HLS del plugin va en TS (directos) o en fMP4 (CMAF de VOD)? Lo
-    mira ffmpeg al abrir, pero nosotros lo necesitamos antes de arrancar: el
-    MP4 exige el AAC en ASC y el TS lo trae en ADTS — sin el filtro
-    aac_adtstoasc el muxer aborta con «Malformed AAC bitstream». El CMAF ya
-    trae ASC, y meterle el filtro lo estropearía: hay que saber, no adivinar."""
+    """Is the plugin's HLS in TS (live) or fMP4 (VOD's CMAF)? ffmpeg looks
+    at it when opening, but we need it before starting: MP4 demands AAC in
+    ASC and TS brings it in ADTS — without the aac_adtstoasc filter the
+    muxer aborts with «Malformed AAC bitstream». CMAF already brings ASC,
+    and applying the filter to it would ruin it: we must know, not guess."""
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
             r = await c.get(ent["url"], headers=ent["headers"])
@@ -1394,25 +1409,26 @@ async def _plugin_is_ts(ent: dict) -> bool:
 
 @router.api_route("/play/plugin/{token}/mp4", methods=["GET", "HEAD"])
 async def serve_plugin_mp4(token: str, request: Request):
-    """MP4 progresivo para aparatos tontos (Echo Show/techo5): su ffmpeg
-    parsea el master del relay, pide las variantes y no pide un segmento —
-    no digiere el HLS; el MP4 progresivo en cambio le va de sobra. Aquí
-    ffmpeg lee nuestro propio master reescrito (la pista de audio elegida ya
-    sale marcada DEFAULT, así que la selección de la ficha viaja sola) y
-    copia los streams a un fMP4: el CMAF de RTVE es fMP4 (init+moof+mdat),
-    no hay nada que recodificar. Los subtítulos se caen (-sn): el aparato no
-    los pinta y wvtt→mp4 solo trae ruidos."""
+    """Progressive MP4 for dumb devices (Echo Show/techo5): their ffmpeg
+    parses the relay's master, asks for the variants and doesn't ask for a
+    segment — it doesn't digest HLS; progressive MP4 on the other hand is
+    plenty for it. Here ffmpeg reads our own rewritten master (the chosen
+    audio track already comes marked DEFAULT, so the card's selection
+    travels on its own) and copies the streams into an fMP4: RTVE's CMAF is
+    fMP4 (init+moof+mdat), there's nothing to re-encode. Subtitles are
+    dropped (-sn): the device doesn't paint them and wvtt→mp4 only brings
+    noise."""
     ent = playback.plugin_relay(token)
     if not ent:
-        raise HTTPException(404, "sesión de plugin caducada: vuelve a darle a play")
+        raise HTTPException(404, "plugin session expired: hit play again")
     if request.method == "HEAD":
         return Response(status_code=200, media_type="video/mp4")
     master = f"{str(request.base_url).rstrip('/')}/play/plugin/{token}?fmt=m3u8"
-    # un solo vídeo (la primera variante del master: la que RTVE recomienda,
-    # y de sobra para la pantalla del aparato) y el audio elegido en la ficha
-    # — el índice del token es el orden del master, que es el orden de los
-    # streams que ve ffmpeg. Copiar todos los renditions sería descargarlos
-    # todos y regalarle al aparato un av1 que no sabe decodificar.
+    # a single video (the master's first variant: the one RTVE recommends,
+    # and more than enough for the device's screen) and the audio chosen on
+    # the card — the token's index is the master's order, which is the order
+    # of the streams ffmpeg sees. Copying every rendition would download all
+    # of them and gift the device an av1 it doesn't know how to decode.
     a = ent.get("audio")
     aidx = a if isinstance(a, int) else 0
     bsf = ["-bsf:a", "aac_adtstoasc"] if await _plugin_is_ts(ent) else []
@@ -1422,11 +1438,11 @@ async def serve_plugin_mp4(token: str, request: Request):
            "-map", "0:v:0?", "-map", f"0:a:{aidx}?", "-sn",
            *bsf,
            "-c", "copy", "-max_interleave_delta", "0",
-           # fragmentos de 1 s: con frag_keyframe miden lo que el GOP del
-           # source (5 s ≈ 750 KB en la peli) y el player del add-on se
-           # atraganta; cortando por duración (los cortes caen en no-keyframe,
-           # legal en fMP4 para reproducción secuencial) imitamos el ritmo
-           # natural de los streams que digiere bien (~150 KB/s)
+           # 1 s fragments: with frag_keyframe they measure as much as the
+           # source's GOP (5 s ≈ 750 KB in the movie) and the add-on's player
+           # chokes; cutting by duration (the cuts land on non-keyframes,
+           # legal in fMP4 for sequential playback) imitates the natural
+           # rhythm of the streams it digests well (~150 KB/s)
            "-frag_duration", "1000000",
            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
            "-f", "mp4", "pipe:1"]
@@ -1434,7 +1450,7 @@ async def serve_plugin_mp4(token: str, request: Request):
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except OSError as e:
-        raise HTTPException(500, f"ffmpeg no está disponible: {e}")
+        raise HTTPException(500, f"ffmpeg is not available: {e}")
 
     err = bytearray()
 
@@ -1455,7 +1471,7 @@ async def serve_plugin_mp4(token: str, request: Request):
             await proc.wait()
             await task
             if proc.returncode:
-                log.warning("remux mp4 del relay (rc=%s): %s", proc.returncode,
+                log.warning("relay mp4 remux (rc=%s): %s", proc.returncode,
                             err.decode(errors="replace")[-400:])
 
     return StreamingResponse(pipe(), media_type="video/mp4")
