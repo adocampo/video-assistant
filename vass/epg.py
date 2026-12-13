@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from sqlmodel import Field, Session, SQLModel, col, delete, select
 
-from .db import KV, Source, engine
+from .db import KV, Source, engine, kv_put
 
 log = logging.getLogger("vass.epg")
 
@@ -251,6 +251,207 @@ async def program_detail(db: Session, s: Source, channel_id: int,
             ep = await run_in_threadpool(metadata.tv_episode, db,
                                          match["tmdb_id"], sn, en, lang)
     return {"program": program, "match": match, "episode": ep}
+
+
+# --- guide program → TMDB (the unified full-screen card) -----------------
+# The guide card works with any source's EPG (Dispatcharr or a plugin's), so
+# it can't lean on the stored Airing rows: it receives title/year/date as
+# text and asks TMDB directly. matched:false is a normal answer (news and
+# magazines have no TMDB card): the UI then shows the card with EPG data.
+
+_MATCH_TTL = 86400          # s the answer lives in KV (positive and negative)
+
+# episode hints the EPG puts inside the title: «T3/E5», «T3 · E5», «S02E05»
+_EP_TE = re.compile(r"\b[TS](\d{1,2})\s*[/·.\-]?\s*E(?:P(?:isodio)?)?\s*(\d{1,2})\b",
+                    re.I)
+
+
+def _ep_hint(title: str) -> tuple[int | None, int | None, str]:
+    """(season, episode, title without the hint) parsed from the EPG title.
+    (None, None, title) when it carries none."""
+    m = _EP_TE.search(title or "")
+    if not m:
+        return None, None, (title or "").strip()
+    return int(m.group(1)), int(m.group(2)), \
+        re.sub(r"\s{2,}", " ", _EP_TE.sub(" ", title)).strip(" -–—()[]")
+
+
+def _date_str(s: str) -> str:
+    """EPG date (ISO datetime or plain date) normalized to YYYY-MM-DD for
+    comparing with TMDB air_dates; '' when it isn't a date at all."""
+    s = (s or "").strip()
+    if not s:
+        return ""
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return s[:10] if re.match(r"\d{4}-\d{2}-\d{2}$", s) else ""
+
+
+def _match_out(det: dict, votes=None, episode=None) -> dict:
+    """Normalized card the frontend consumes: show-level fields plus the
+    episode block when one was pinned."""
+    return {"matched": True,
+            "type": "movie" if det.get("type") == "movie" else "tv",
+            "tmdb_id": det.get("tmdb_id"), "title": det.get("title"),
+            "year": det.get("year"), "rating": det.get("rating"),
+            "votes": votes, "poster": det.get("poster") or "",
+            "backdrop": det.get("backdrop") or "",
+            "synopsis": det.get("overview") or "",
+            "genres": det.get("genres") or [], "cast": det.get("cast") or [],
+            "episode": episode}
+
+
+def _match_movie(q: str, year: int | None, lang: str) -> dict | None:
+    """Movie side: same similarity guard as the file matcher (the guide also
+    airs movies, and news or magazines won't pass it)."""
+    from . import metadata
+    params = {"query": q}
+    if year:
+        params["year"] = year
+    res = (metadata._tmdb("/search/movie", params, lang) or {}).get("results") or []
+    if not res and year:
+        res = (metadata._tmdb("/search/movie", {"query": q}, lang) or {}).get("results") or []
+    good = [x for x in res
+            if metadata._convincing(x, {"title": q, "year": year})]
+    if not good:
+        return None
+    best = max(good, key=lambda x: (metadata._score(x, year),
+                                    x.get("popularity") or 0.0))
+    return _match_out(metadata._movie_detail(best["id"], lang),
+                      best.get("vote_count"))
+
+
+def _ep_from_season(db, tmdb_id: int, season: int, episode: int,
+                    lang: str) -> dict | None:
+    """{season, episode, title, still, synopsis} of one episode (TMDB cached
+    by episode: the same airing repeats all week)."""
+    from . import metadata
+    e = metadata.tv_episode(db, tmdb_id, season, episode, lang)
+    if not e:
+        return None
+    return {"season": season, "episode": episode, "title": e.get("title") or "",
+            "still": e.get("still") or "", "synopsis": e.get("overview") or ""}
+
+
+def _ep_by_air_date(db, tmdb_id: int, day: str, lang: str) -> dict | None:
+    """Episode whose TMDB air_date falls on the EPG date (±1 day: the guide
+    date is the broadcast day and timezones blur it). Only the season that
+    was on air at that date is fetched — two calls at most, both cached."""
+    from datetime import date
+    from . import metadata
+    det = metadata.tv_details(db, tmdb_id, lang)
+    if not det:
+        return None
+    seasons = [s for s in (det.get("seasons") or [])
+               if s.get("season") and s.get("air_date")]
+    before = [s for s in seasons if s["air_date"] <= day]
+    pick = max(before, key=lambda s: s["air_date"]) if before else \
+        (min(seasons, key=lambda s: s["air_date"]) if seasons else None)
+    if not pick:
+        return None
+    sdata = metadata.tv_season(db, tmdb_id, pick["season"], lang)
+    if not sdata:
+        return None
+    d0 = date.fromisoformat(day)
+    for e in sdata.get("episodes") or []:
+        if not e.get("air_date") or e.get("episode") is None:
+            continue
+        try:
+            delta = abs((date.fromisoformat(e["air_date"]) - d0).days)
+        except ValueError:
+            continue
+        if delta <= 1:
+            return {"season": pick["season"], "episode": e["episode"],
+                    "title": e.get("title") or "", "still": e.get("still") or "",
+                    "synopsis": e.get("overview") or ""}
+    return None
+
+
+def _match_tv(db, q: str, year: int | None, day: str,
+              season: int | None, episode: int | None,
+              lang: str) -> dict | None:
+    """Series side: the episode is pinned by the title hint when it carries
+    one (T3/E5), otherwise by the EPG date against the air_dates."""
+    from . import metadata
+    res = (metadata._tmdb("/search/tv", {"query": q}, lang) or {}).get("results") or []
+    good = [x for x in res
+            if max(metadata._similar(q, x.get("name") or ""),
+                   metadata._similar(q, x.get("original_name") or "")) >= 0.6]
+    if not good:
+        return None
+    best = max(good, key=lambda x: (metadata._score(x, year),
+                                    x.get("popularity") or 0.0))
+    det = metadata._tv_detail(best["id"], lang=lang)
+    ep = None
+    if season and episode:
+        ep = _ep_from_season(db, best["id"], season, episode, lang)
+    if ep is None and day:
+        ep = _ep_by_air_date(db, best["id"], day, lang)
+    return _match_out(det, best.get("vote_count"), ep)
+
+
+def _match_fresh(db, title: str, year: str, day: str, lang: str) -> dict | None:
+    """Cold TMDB: the title as a movie first unless it betrays a series
+    (a T3/E5 hint): the guide airs both and the similarity guard filters
+    whatever is neither."""
+    from . import metadata
+    season, episode, q = _ep_hint(title)
+    if not q:
+        return None
+    y = None
+    if year:
+        try:
+            y = int(year)
+        except ValueError:
+            y = None
+    if y is None:
+        y = metadata._pick_year(q)
+    # year out of the query («Gladiator (2000)» searches as «Gladiator», and
+    # the empty parentheses must not stay behind)
+    q = metadata._strip_year(q)
+    q = re.sub(r"\(\s*\)|\[\s*\]", " ", q)
+    q = re.sub(r"\s{2,}", " ", q).strip(" -–—()[]") or q
+    lang = metadata._lang_chain(lang)
+    kinds = ("tv", "movie") if (season or episode) else ("movie", "tv")
+    for kind in kinds:
+        out = (_match_movie(q, y, lang) if kind == "movie"
+               else _match_tv(db, q, y, day, season, episode, lang))
+        if out:
+            return out
+    return None
+
+
+async def match_program(db, title: str, year: str = "", date: str = "",
+                        lang: str = "es") -> dict:
+    """Guide program → TMDB card, whatever source its EPG came from. Cached
+    24 h by normalized title+year+date (positives and negatives: the guide
+    repeats the same programs all week). Without a TMDB key, without a
+    match, or with TMDB down, matched:false — never an error: the card must
+    still open with the EPG data."""
+    from starlette.concurrency import run_in_threadpool
+    from . import metadata
+    title = (title or "").strip()
+    if not title or not metadata.tmdb_configured():
+        return {"matched": False}
+    day = _date_str(date)
+    ck = f"epgmatch:v1:{metadata._norm(title)}:{year or ''}:{day}"
+    r = db.get(KV, ck)
+    if r:
+        try:
+            hit = json.loads(r.value)
+            if hit.get("fresh", 0) > time.time() - _MATCH_TTL:
+                return hit["data"]
+        except ValueError:
+            pass
+    try:
+        out = await run_in_threadpool(_match_fresh, db, title, year, day, lang)
+    except Exception as e:      # noqa: BLE001 — TMDB down: the card degrades
+        log.warning("TMDB match %r failed: %s", title, e)
+        return {"matched": False}       # the error isn't cached
+    out = out or {"matched": False}
+    kv_put(db, ck, json.dumps({"fresh": time.time(), "data": out}))
+    return out
 
 
 async def refresh_source(db: Session, s: Source) -> int:

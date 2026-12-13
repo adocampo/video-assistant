@@ -595,6 +595,19 @@ async def tv_channels(q: str = "", user: User = Depends(require_user),
 _ch_cache: dict[int, tuple[float, list]] = {}
 
 
+@router.get("/tv/match")
+async def tv_match(title: str, year: str = "", date: str = "", lang: str = "en",
+                   user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    """Guide program → TMDB card for the full-screen program detail. Source-
+    agnostic (Dispatcharr or plugin EPG): it receives the EPG text and asks
+    TMDB — as a movie and as a series (the guide airs both); the year helps
+    and the date pins the episode (air_date match or a «T3/E5» in the
+    title). matched:false when nothing matches or TMDB has no key: the card
+    then shows with the EPG data alone. Cached 24 h."""
+    return await epg.match_program(db, title, year, date, lang)
+
+
 @router.get("/darr/{source_id}/channels")
 async def darr_channels(source_id: int, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
