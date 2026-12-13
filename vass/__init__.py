@@ -1,17 +1,17 @@
-"""Video Assistant — agregador de vídeo con perfiles de reproductor."""
-# Fuente de verdad de la versión: este literal. pyproject lo lee de aquí
-# (setuptools.dynamic) y scripts/bump_version.py lo actualiza junto al tag.
-# En un checkout de git, version_string() además pregunta a git por el tag
-# real, así que la UI siempre muestra lo que de verdad está ejecutándose
-# (p. ej. «1.0.0+3-gabc1234» tres commits después de la etiqueta v1.0.0).
+"""Video Assistant — video aggregator with player profiles."""
+# Source of truth for the version: this literal. pyproject reads it from here
+# (setuptools.dynamic) and scripts/bump_version.py updates it along with the tag.
+# In a git checkout, version_string() also asks git for the real tag, so the
+# UI always shows what is actually running (e.g. «1.0.0+3-gabc1234» three
+# commits after the v1.0.0 tag).
 __version__ = "1.0.0"
 
 _git_ver: str | None = None
 
 
 def version_string() -> str:
-    """Versión para la UI: el tag de git si estamos en un checkout, si no,
-    el literal de arriba (instalación por wheel, docker sin .git…)."""
+    """Version for the UI: the git tag if we're in a checkout, otherwise the
+    literal above (wheel install, docker without .git…)."""
     global _git_ver
     if _git_ver is None:
         _git_ver = __version__
@@ -27,5 +27,5 @@ def version_string() -> str:
                 base, _, rest = out.partition("-")
                 _git_ver = base if not rest else f"{base}+{rest}"
         except Exception:
-            pass                          # sin git: el literal manda
+            pass                          # no git: the literal wins
     return _git_ver

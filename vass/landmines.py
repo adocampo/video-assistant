@@ -1,16 +1,16 @@
-"""Minas aprendidas: combinaciones de reproductor + contenedor/códec que un
-aparato rechazó en directo y de las que ya no vuelve a fiarse.
+"""Learned landmines: player + container/codec combinations a device rejected
+in direct play, and that it no longer trusts.
 
-Las escribe autoheal cuando un directo falla y el remedio por proxy funciona;
-las lee la resolución (players.can_direct_play / playback._resolve_file) para
-que la próxima reproducción de esa combinación nazca ya normalizada. No hay
-ajuste por película: el aparato enseña, VASS recuerda.
+autoheal writes them when a direct play fails and the proxy remedy works;
+resolution reads them (players.can_direct_play / playback._resolve_file) so
+the next playback of that combination is born already normalized. There is no
+per-movie setting: the device teaches, VASS remembers.
 
-Se firma por KIND de reproductor (techo5, ha, browser…), no por aparato: dos
-Shows TECHO5 tragan lo mismo. Las firmas son `contenedor` o
-`contenedor+códecVídeo`; un contenedor solo se aprende cuando han fallado dos
-códecs distintos dentro de él (si no, una peli HEVC en MKV envenenaría todos
-los MKV). Persiste en KV: sobrevive a reinicios, se puede borrar sin más.
+Signed by player KIND (techo5, ha, browser…), not per device: two TECHO5
+Shows swallow the same thing. Signatures are `container` or
+`container+videoCodec`; a container is only learned once two different codecs
+inside it have failed (otherwise one HEVC movie in MKV would poison every MKV).
+Persisted in KV: survives restarts, and can be cleared at will.
 """
 import json
 import logging
@@ -33,7 +33,7 @@ def _load() -> dict[str, list[str]]:
             with Session(engine) as db:
                 r = db.get(KV, KEY)
                 _cur = json.loads(r.value) if r else {}
-        except Exception:      # noqa: BLE001 — sin BD no hay minas: no tumba nada
+        except Exception:      # noqa: BLE001 — no DB means no mines: nothing goes down
             _cur = {}
         if not isinstance(_cur, dict):
             _cur = {}
@@ -41,7 +41,7 @@ def _load() -> dict[str, list[str]]:
 
 
 def hit(kind: str, container: str, vcodec: str = "") -> bool:
-    """¿Esta combinación ya quemó a ese tipo de aparato antes?"""
+    """Has this combination already burned that device type before?"""
     if not container:
         return False
     with _lock:
@@ -53,8 +53,8 @@ def hit(kind: str, container: str, vcodec: str = "") -> bool:
 
 
 def learn(kind: str, container: str, vcodec: str = "") -> None:
-    """Anotar un fallo. El contenedor entero solo se quema tras dos códecs
-    distintos fallidos dentro de él."""
+    """Record a failure. The whole container is only burned after two
+    different codecs have failed inside it."""
     if not kind or not container:
         return
     with _lock:
@@ -80,10 +80,10 @@ def learn(kind: str, container: str, vcodec: str = "") -> None:
                 else:
                     db.add(KV(key=KEY, value=v))
                 db.commit()
-        except Exception:      # noqa: BLE001 — en memoria vale para el proceso
-            log.warning("no se pudo persistir la mina %s/%s", kind, sig)
+        except Exception:      # noqa: BLE001 — in-memory is fine for this process
+            log.warning("could not persist mine %s/%s", kind, sig)
         _cur = mines
-    log.info("mina aprendida: %s ← %s", kind, sig)
+    log.info("mine learned: %s ← %s", kind, sig)
 
 
 def all_mines() -> dict[str, list[str]]:

@@ -1,9 +1,9 @@
-"""Cliente Dispatcharr (IPTV): JWT + canales + grupos + logos + streams.
+"""Dispatcharr client (IPTV): JWT + channels + groups + logos + streams.
 
-API verificada en la doc oficial (_autodocs): auth POST /api/accounts/token/
-{username,password} → {access}; canales GET /api/channels/channels/ paginado;
-logos GET /api/channels/logos/{id}/image/; streams del canal
-GET /api/channels/channels/{id}/streams/; proxy propio
+API verified against the official docs (_autodocs): auth POST /api/accounts/token/
+{username,password} → {access}; channels GET /api/channels/channels/ paginated;
+logos GET /api/channels/logos/{id}/image/; channel streams
+GET /api/channels/channels/{id}/streams/; own proxy
 GET /stream/channel/{id}/master.m3u8.
 """
 import httpx
@@ -18,8 +18,8 @@ async def get_token(base: str, username: str, password: str) -> str:
 
 
 async def refresh_token(cfg: dict) -> tuple[str, dict]:
-    """El JWT caduca: pedir uno nuevo con las credenciales del config.
-    Devuelve (token, cfg_actualizado); persistirlo corre a cargo del llamante."""
+    """The JWT expires: ask for a new one with the credentials from the config.
+    Returns (token, updated_cfg); persisting it is up to the caller."""
     tok = await get_token(cfg["url"], cfg["username"], cfg["password"])
     return tok, {**cfg, "token": tok}
 
@@ -40,12 +40,12 @@ async def list_groups(base: str, token: str) -> dict[int, str]:
 
 
 async def list_channels(base: str, token: str) -> list[dict]:
-    """Todos los canales (paginando), con grupo resuelto.
+    """All channels (paging through), with group resolved.
 
-    Dispatcharr permite sobrescribir nombre/número/logo/grupo por canal: los
-    campos `effective_*` son los que ve el usuario, úsalos siempre primero.
-    El EPG no viene aquí (epg_data siempre null en el listado): va por grid,
-    ver get_grid()."""
+    Dispatcharr allows overriding name/number/logo/group per channel: the
+    `effective_*` fields are what the user sees, always prefer them.
+    EPG doesn't come here (epg_data is always null in the listing): it comes
+    via grid, see get_grid()."""
     groups = await list_groups(base, token)
     out: list[dict] = []
     page, seen = 1, 0
@@ -57,7 +57,7 @@ async def list_channels(base: str, token: str) -> list[dict]:
             num = (ch.get("effective_channel_number")
                    or ch.get("channel_number"))
             if isinstance(num, float) and num.is_integer():
-                num = int(num)   # 1.0 → 1: en pantalla se lee fatal
+                num = int(num)   # 1.0 → 1: reads terribly on screen
             out.append({
                 "id": ch["id"],
                 "uuid": ch.get("uuid"),
@@ -67,7 +67,7 @@ async def list_channels(base: str, token: str) -> list[dict]:
                 "group": groups.get(ch.get("effective_channel_group_id")
                                     or ch.get("channel_group_id")),
                 "logo_id": ch.get("effective_logo_id") or ch.get("logo_id"),
-                # clave del grid para canales no emparejados por uuid
+                # grid key for channels not matched by uuid
                 "tvg": ch.get("effective_tvg_id") or ch.get("tvg_id"),
             })
         seen += len(results)
@@ -79,31 +79,31 @@ async def list_channels(base: str, token: str) -> list[dict]:
 
 
 async def get_grid(base: str, token: str, days: int = 1) -> list[dict]:
-    """Guía desde ahora hasta +`days` días (una petición: ~300 KB a un día,
-    ~40 MB al año entero).
+    """Guide from now up to +`days` days (one request: ~300 KB for a day,
+    ~40 MB for the whole year).
 
-    Cada programa viene con `tvg_id`, que es el **uuid del canal** al que
-    Dispatcharr lo tiene emparejado (o el tvg_id de texto en canales
-    antiguos): hay que casarlo con canal.uuid y, si no, con canal.tvg."""
+    Each program comes with `tvg_id`, which is the **channel uuid** that
+    Dispatcharr has it matched to (or the text tvg_id on old channels): match
+    it against channel.uuid and, failing that, against channel.tvg."""
     data = await _get(base, token, "/api/epg/grid/", {"days": days},
                       timeout=120)
     return data.get("data", data) if isinstance(data, dict) else data
 
 
 async def channel_streams(base: str, token: str, channel_id: int) -> list[dict]:
-    data = await _get(base, token, f"/api/channels/channels/{channel_id}/streams/")
+    data = await _get(base, token, f"{base}/api/channels/channels/{channel_id}/streams/")
     return data.get("results", data if isinstance(data, list) else [])
 
 
 async def get_logo(base: str, token: str, logo_id: int) -> httpx.Response:
-    """Imagen del logo: el registro trae `cache_url` (caché local de
-    Dispatcharr) o `url` (remota, p. ej. picons en GitHub). Se hace de proxy
-    para que el navegador no dependa del origen externo ni de su CORS.
+    """Logo image: the registry entry carries `cache_url` (Dispatcharr local
+    cache) or `url` (remote, e.g. picons on GitHub). We proxy it so the
+    browser doesn't depend on the external origin or its CORS.
 
-    La cache_url de Dispatcharr se llena bajo demanda y responde 404
-    («Remote image temporarily unavailable») cuando el origen falla o está
-    saturado: si falla, se intenta la URL remota directa antes de rendirse.
-    El token solo viaja a Dispatcharr, nunca a terceros (GitHub…)."""
+    Dispatcharr's cache_url is filled on demand and answers 404
+    («Remote image temporarily unavailable») when the origin fails or is
+    saturated: if it fails, we try the direct remote URL before giving up.
+    The token only travels to Dispatcharr, never to third parties (GitHub…)."""
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
         meta = await _get(base, token, f"/api/channels/logos/{logo_id}/")
         last: Exception | None = None
@@ -117,4 +117,4 @@ async def get_logo(base: str, token: str, logo_id: int) -> httpx.Response:
                 return r
             except httpx.HTTPError as e:
                 last = e
-        raise last or httpx.HTTPError(f"logo {logo_id} sin imagen")
+        raise last or httpx.HTTPError(f"logo {logo_id} has no image")

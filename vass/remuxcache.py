@@ -1,7 +1,7 @@
-"""Caché de remux: los streams normalizados (aa/va/remux) empiezan a volar
-inmediatamente como fMP4 por pipe, y en background se remuxea el fichero
-completo a un MP4 con moov al principio; cuando está, el frontend salta a él
-y recupera el avance rápido (servido con Range).
+"""Remux cache: normalized streams (aa/va/remux) start flying immediately as
+fMP4 over a pipe, and in the background the full file gets remuxed to an MP4
+with moov at the front; when it's ready the frontend jumps to it and regains
+fast-forward (served with Range).
 """
 import hashlib
 import subprocess
@@ -11,7 +11,7 @@ from pathlib import Path
 from . import config
 
 CACHE_DIR = Path(config.DATA_DIR) / "remuxcache"
-MAX_BYTES = 15 * 1024 ** 3          # techo del caché; se purga por LRU (atime)
+MAX_BYTES = 15 * 1024 ** 3          # cache ceiling; purged LRU-style (atime)
 _jobs: dict[str, dict] = {}
 _lock = threading.Lock()
 
@@ -26,9 +26,9 @@ def cached(key: str) -> Path | None:
 
 
 def start(key: str, cmd: list[str]) -> None:
-    """Lanza el ffmpeg de remux (cmd sin fichero de salida) una sola vez por
-    clave. Al terminar renombra .part → .mp4; el error se guarda en el estado
-    para no reintentar en bucle."""
+    """Launches the remux ffmpeg (cmd without output file) once per key.
+    On success it renames .part → .mp4; the error is stored in the state so
+    we don't retry in a loop."""
     with _lock:
         if key in _jobs:
             return
@@ -72,7 +72,7 @@ def _evict() -> None:
 
 
 def cleanup_parts() -> None:
-    """Los .part huérfanos de un corte brusco no valen: fuera al arrancar."""
+    """Orphan .part files from a hard kill are worthless: gone at startup."""
     try:
         for p in CACHE_DIR.glob("*.part"):
             p.unlink(missing_ok=True)

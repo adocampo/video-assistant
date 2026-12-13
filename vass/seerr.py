@@ -1,10 +1,11 @@
-"""Cliente Overseerr/Seerr: el botón «pedir» de las fichas TMDB.
+"""Overseerr/Seerr client: the «request» button on TMDB detail pages.
 
-Seerr es un tenedor de Overseerr y habla la misma API: cabecera X-Api-Key,
-`GET /api/v1/request/check/{tmdbId}?type=tv` para saber si ya está pedido (con
-su parte por temporada) y `POST /api/v1/request` para pedirlo (sin `seasons`
-se pide la serie entera; con ellas, solo esas temporadas).
-Todo bloqueante: llámalo desde un hilo (run_in_threadpool).
+Seerr is an Overseerr fork and speaks the same API: X-Api-Key header,
+`GET /api/v1/request/check/{tmdbId}?type=tv` to know if it's already
+requested (with its per-season breakdown) and `POST /api/v1/request` to
+request it (without `seasons` it requests the whole series; with them, only
+those seasons).
+All blocking: call it from a thread (run_in_threadpool).
 """
 import httpx
 
@@ -24,11 +25,11 @@ def _base() -> tuple[str, str]:
 
 
 def check(kind: str, tmdb_id: int) -> dict:
-    """{requested, available, status} — si la petición ya existe (o la media
-    temporada está disponible) — y, en series, el parte por temporada:
-    `seasons: {n: {status, available}}` y `whole: true` cuando se pidió la
-    serie entera (sin desglose). Error de red = {requested: False}: mejor el
-    botón activo a un botón fantasma bloqueado."""
+    """{requested, available, status} — whether the request already exists
+    (or the media is available per season) — and, for series, the per-season
+    breakdown: `seasons: {n: {status, available}}` and `whole: true` when the
+    whole series was requested (no breakdown). Network error =
+    {requested: False}: better an active button than a blocked ghost button."""
     base, key = _base()
     try:
         r = httpx.get(f"{base}/api/v1/request/check/{tmdb_id}",
@@ -49,7 +50,7 @@ def check(kind: str, tmdb_id: int) -> dict:
                                             or s.get("status") == 3)}
         return {"requested": True, "available": st == 3,
                 "partial": st == 2, "status": st,
-                # petición sin desglose de temporadas = la serie entera
+                # request without season breakdown = the whole series
                 "whole": kind == "tv" and not seasons,
                 "seasons": seasons,
                 "requestedBy": ((d.get("requestedBy") or {}).get("email")
@@ -60,8 +61,8 @@ def check(kind: str, tmdb_id: int) -> dict:
 
 def request(kind: str, tmdb_id: int,
             seasons: list[int] | None = None) -> dict:
-    """Pide la serie/peli entera, o solo las temporadas dadas (en series).
-    Lanza si Seerr responde mal: la vista muestra el error tal cual."""
+    """Requests the whole series/movie, or only the given seasons (series).
+    Raises if Seerr answers badly: the view shows the error verbatim."""
     base, key = _base()
     body: dict = {"mediaType": kind, "tmdbId": tmdb_id}
     if kind == "tv" and seasons:
@@ -71,7 +72,7 @@ def request(kind: str, tmdb_id: int,
                        json=body,
                        headers={"X-Api-Key": key}, timeout=15)
     except httpx.HTTPError as e:
-        raise RuntimeError(f"Seerr no responde ({e.__class__.__name__})")
+        raise RuntimeError(f"Seerr not responding ({e.__class__.__name__})")
     if r.status_code >= 400:
         detail = ""
         try:
