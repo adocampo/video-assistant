@@ -2,7 +2,7 @@ import { createI18n } from 'vue-i18n'
 import en from './en.json'
 import es from './es.json'
 
-// Inglés de base; el usuario elige y se recuerda en localStorage.
+// English is the base locale; the user picks one and it is remembered in localStorage.
 const saved = localStorage.getItem('vass-locale') || 'en'
 
 export const i18n = createI18n({
