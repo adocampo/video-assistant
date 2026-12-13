@@ -1,11 +1,10 @@
-"""EPG propia de VASS: la grid de Dispatcharr almacenada en SQLite.
+"""VASS's own EPG: the Dispatcharr grid stored in SQLite.
 
-Mientras solo enseñábamos el «ahora/después» bastaba con leer la grid en
-vivo y cachearla 60 s. Para la parrilla, el historial y el buscador
-(«¿cuándo dan X?») hace falta guardarla: una tarea periódica refresca
-cada fuente dispatcharr cada _REFRESH s y conserva además lo ya emitido
-(los últimos _KEEP_DAYS días), que es lo que permite responder también a
-«cuándo dieron X».
+While we only showed «now/next» it was enough to read the grid live and cache
+it for 60 s. For the schedule, the history and the search («when is X on?»)
+it has to be stored: a periodic task refreshes each dispatcharr source every
+_REFRESH s and also keeps what has already aired (the last _KEEP_DAYS days),
+which is what also lets us answer «when did X air».
 """
 from __future__ import annotations
 
@@ -22,15 +21,15 @@ from .db import KV, Source, engine
 
 log = logging.getLogger("vass.epg")
 
-_REFRESH = 1800      # s entre refrescos de la grid (default; ver epgRefreshMins)
-_KEEP_DAYS = 7       # cuánto sobrevive lo emitido en la BD
-_LAST_KEY = "epg:last:{}"   # KV: último refresco con éxito de cada fuente
+_REFRESH = 1800      # s between grid refreshes (default; see epgRefreshMins)
+_KEEP_DAYS = 7       # how long aired stuff survives in the DB
+_LAST_KEY = "epg:last:{}"   # KV: each source's last successful refresh
 
 
 class Airing(SQLModel, table=True):
-    """Una emisión de un canal. `channel_id` es el id de Dispatcharr (el
-    que usa ya todo el frontend); `tvg_id` guarda la clave con que la grid
-    emparejó el programa, para depurar canales sin guía."""
+    """One airing of a channel. `channel_id` is Dispatcharr's id (the one the
+    whole frontend already uses); `tvg_id` stores the key the grid matched the
+    program with, to debug channels without a guide."""
     __tablename__ = "airings"
 
     id: int | None = Field(default=None, primary_key=True)
@@ -61,10 +60,10 @@ def _ts(s) -> float:
 
 def store_grid(db: Session, source_id: int, chans: list[dict],
                grid: list[dict]) -> int:
-    """Reemplaza las emisiones futuras de la fuente por `grid`.
+    """Replaces the source's future airings with `grid`.
 
-    Lo pasado no se toca: solo se borran filas que aún no han terminado
-    (Dispatcharr ya no las ofrece, pero si las ofreciera se renuevan)."""
+    The past is not touched: only rows that haven't finished yet are deleted
+    (Dispatcharr no longer offers them, but if it did they'd be renewed)."""
     now = time.time()
     db.exec(delete(Airing).where(Airing.source_id == source_id,
                                  Airing.end > now))
@@ -89,22 +88,22 @@ def store_grid(db: Session, source_id: int, chans: list[dict],
             is_finale=bool(p.get("is_finale")),
             season=str(p.get("season") or ""), episode=str(p.get("episode") or "")))
         n += 1
-    # lo emitido caduca
+    # aired stuff expires
     db.exec(delete(Airing).where(Airing.source_id == source_id,
                                  Airing.end < now - _KEEP_DAYS * 86400))
     db.commit()
     return n
 
 
-# la EPG mete los géneros entre paréntesis al principio de la sinopsis y el
-# país al final: «(Ocio y Aficiones,Cocina) Rick Stein prueba… · País: España»
+# the EPG puts the genres in parentheses at the start of the synopsis and the
+# country at the end: «(Ocio y Aficiones,Cocina) Rick Stein prueba… · País: España»
 _DESC_GENRES = re.compile(r"^\(([^)]{2,120})\)\s*")
 _DESC_COUNTRY = re.compile(r"\s*·\s*Pa[ií]s:\s*([^·]+?)\s*$")
 
 
 def parse_desc(desc: str) -> tuple[list[str], str, str]:
-    """(géneros, país, sinopsis limpia) de la description tal cual la guarda
-    la EPG; tolerante con quien no traiga ni paréntesis ni país."""
+    """(genres, country, clean synopsis) of the description as the EPG stores
+    it; tolerant of ones that carry neither parentheses nor country."""
     genres: list[str] = []
     m = _DESC_GENRES.match(desc or "")
     if m:
@@ -119,7 +118,7 @@ def parse_desc(desc: str) -> tuple[list[str], str, str]:
 
 
 def slim(a: Airing) -> dict:
-    """Forma de programa que ya consume el frontend (start/end ISO)."""
+    """Program shape the frontend already consumes (start/end ISO)."""
     iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
     genres, country, desc = parse_desc(a.description)
@@ -132,9 +131,9 @@ def slim(a: Airing) -> dict:
 
 
 async def _chans(db: Session, s: Source) -> dict[int, dict]:
-    """{id: canal} de la fuente en vivo (con renueva-token si caducó). {} si
-    Dispatcharr no responde: preferimos resultados sin nombre de canal a
-    fallar la búsqueda."""
+    """{id: channel} of the live source (with token refresh if it expired). {} if
+    Dispatcharr doesn't respond: we prefer results without channel name to
+    failing the search."""
     import httpx
 
     from . import dispatcharr
@@ -149,15 +148,15 @@ async def _chans(db: Session, s: Source) -> dict[int, dict]:
             return {c["id"]: c for c in await dispatcharr.list_channels(
                 base, await _darr_refresh(db, s))}
     except Exception as e:      # noqa: BLE001
-        log.warning("EPG %s: canales sin nombres (%s)", s.name, e)
+        log.warning("EPG %s: channels without names (%s)", s.name, e)
         return {}
 
 
 async def search(db: Session, q: str, source_id: int | None = None,
                  days: int = 0, limit: int = 100) -> list[dict]:
-    """«¿Cuándo dan X?» sobre la EPG almacenada: futuro + lo emitido hace
-    poco. `days=0` = lo que guarda el refresco (ajuste epgDays). Sin `source_id`
-    se buscan todas las fuentes dispatcharr (el buscador global)."""
+    """«When is X on?» over the stored EPG: future + what aired recently.
+    `days=0` = what the refresh keeps (epgDays setting). Without `source_id`
+    all dispatcharr sources are searched (the global search)."""
     from .settings import current as cur_settings
 
     q = q.strip()
@@ -183,7 +182,7 @@ async def search(db: Session, q: str, source_id: int | None = None,
         chans = await _chans(db, s)
         seen = set()
         for a in rows:
-            # la grid de Dispatcharr trae veces la misma emisión repetida
+            # Dispatcharr's grid sometimes brings the same airing repeated
             dk = (a.channel_id, a.start, a.end, a.title)
             if dk in seen:
                 continue
@@ -199,20 +198,20 @@ async def search(db: Session, q: str, source_id: int | None = None,
 
 async def tmdb_match(db: Session, s: Source, a: Airing,
                      lang: str = "es") -> dict | None:
-    """{kind, tmdb_id} para el título del programa, o None. lookup cachea
-    positivo y negativo por clave: el mismo título se repite decenas de veces
-    en la semana y TMDB no merece que le martilleemos. Con sub_title o
-    temporada la cosa es un capítulo de serie; si no, se prueba como peli
-    primero (noticiarios y magazines no casarán: `_convincing` exige parecido)."""
+    """{kind, tmdb_id} for the program title, or None. lookup caches positive
+    and negative by key: the same title repeats dozens of times a week and
+    TMDB doesn't deserve us hammering it. With sub_title or season the thing
+    is a series episode; otherwise it's tried as a movie first (news and
+    magazines won't match: `_convincing` demands similarity)."""
     from starlette.concurrency import run_in_threadpool
 
     from . import metadata
     title = (a.title or "").strip()
     if not title or not metadata.tmdb_configured():
         return None
-    # ojo: sub_title también lo traen las pelis (año y rating de relleno),
-    # así que solo temporada/episodio delatan una serie; si no, lookup
-    # prueba como peli y cae a TV al final
+    # careful: movies carry sub_title too (year and filler rating), so only
+    # season/episode betray a series; otherwise lookup tries as a movie and
+    # falls to TV at the end
     kind = "tv" if (a.season or a.episode) else None
     r = await run_in_threadpool(
         metadata.lookup, db, title, f"epg:{s.id}:{title}", lang, kind)
@@ -225,9 +224,9 @@ async def tmdb_match(db: Session, s: Source, a: Airing,
 
 async def program_detail(db: Session, s: Source, channel_id: int,
                          start: float, lang: str = "es") -> dict | None:
-    """Lo que la ficha a pantalla completa de una emisión necesita: el
-    programa con su canal, su match TMDB y, si la EPG dice temporada y
-    episodio, la ficha TMDB de ese episodio."""
+    """What a full-screen airing card needs: the program with its channel, its
+    TMDB match and, if the EPG says season and episode, the TMDB card of that
+    episode."""
     from starlette.concurrency import run_in_threadpool
 
     from . import metadata
@@ -255,8 +254,8 @@ async def program_detail(db: Session, s: Source, channel_id: int,
 
 
 async def refresh_source(db: Session, s: Source) -> int:
-    """Refresca la fuente con lock: si el botón y el loop coinciden, uno
-    espera al otro en vez de doblarle el trabajo a Dispatcharr."""
+    """Refreshes the source with a lock: if the button and the loop coincide,
+    one waits for the other instead of doubling Dispatcharr's work."""
     lock = _locks.setdefault(s.id, asyncio.Lock())
     async with lock:
         return await _refresh_source(db, s)
@@ -265,7 +264,7 @@ async def refresh_source(db: Session, s: Source) -> int:
 async def _refresh_source(db: Session, s: Source) -> int:
     from . import dispatcharr
     from . import settings as settings_mod
-    from .routers.sources import _darr, _darr_refresh   # helpers de token
+    from .routers.sources import _darr, _darr_refresh   # token helpers
     base, tok = await _darr(s)
     days = min(365, max(1, int(settings_mod.current().get("epgDays", 30))))
 
@@ -288,12 +287,12 @@ async def _refresh_source(db: Session, s: Source) -> int:
     else:
         db.add(KV(key=_LAST_KEY.format(s.id), value=ts))
     db.commit()
-    log.info("EPG %s: %d emisiones almacenadas", s.name, n)
+    log.info("EPG %s: %d airings stored", s.name, n)
     return n
 
 
 def last_refresh(db: Session, source_id: int) -> float | None:
-    """Epoch del último refresco con éxito (None si nunca lo hubo)."""
+    """Epoch of the last successful refresh (None if there never was one)."""
     r = db.get(KV, _LAST_KEY.format(source_id))
     return float(r.value) if r else None
 
@@ -314,7 +313,7 @@ async def stop():
 
 async def _loop():
     from . import settings as settings_mod
-    await asyncio.sleep(5)          # dejar arrancar al server
+    await asyncio.sleep(5)          # let the server start up
     while True:
         try:
             with Session(engine) as db:
@@ -324,8 +323,8 @@ async def _loop():
                     try:
                         await refresh_source(db, s)
                     except Exception as e:      # noqa: BLE001
-                        log.warning("EPG fuente %s: %s", s.id, e)
+                        log.warning("EPG source %s: %s", s.id, e)
         except Exception as e:      # noqa: BLE001
-            log.warning("refresco EPG: %s", e)
+            log.warning("EPG refresh: %s", e)
         mins = int(settings_mod.current().get("epgRefreshMins", 30) or 30)
         await asyncio.sleep(min(1440, max(5, mins)) * 60)
