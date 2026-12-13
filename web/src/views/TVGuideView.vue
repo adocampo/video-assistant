@@ -1,8 +1,8 @@
 <script setup>
-// Librería → TV: la tele de la casa en un sitio. Mezcla los canales de
-// Dispatcharr (con su EPG de la BD) con los canales en directo que aporten
-// los plugins (cualquier proveedor con media='tv' cuyos items traigan live+epg):
-// logos con chapa de la fuente y «ahora / después» por secciones o filtro.
+// Library → TV: the house TV in one place. Mixes Dispatcharr channels (with
+// their EPG from the DB) with the live channels plugins provide (any provider
+// with media='tv' whose items carry live+epg): logos with a source badge and
+// "now / next" by section or filter.
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
@@ -13,13 +13,13 @@ import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 
 const { t, locale } = useI18n()
 
-const tab = ref('canales')       // canales | guia
+const tab = ref('canales')       // canales | guia (internal tab keys)
 const srcs = ref([])          // [{key, title, kind, srcId?, provider?, channels:[…]}]
 const loading = ref(false)
-const active = ref(null)      // key de fuente; null = todas
+const active = ref(null)      // source key; null = all
 const q = ref('')
 const broken = ref(new Set())
-const detail = ref(null)      // {srcId, channel} ficha Dispatcharr
+const detail = ref(null)      // {srcId, channel} Dispatcharr detail dialog
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
 
@@ -27,7 +27,7 @@ const hm = (ms) => (Number.isFinite(ms)
   ? new Date(ms).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   : '')
 
-// EPG homogeneizado: {title, start, end} en epoch ms
+// homogenized EPG: {title, start, end} in epoch ms
 function fromIso(p) {
   if (!p) return null
   return { title: p.title, start: Date.parse(p.start), end: Date.parse(p.end) }
@@ -46,7 +46,7 @@ function pctOf(now) {
 async function load() {
   loading.value = true
   const out = []
-  // Dispatcharr: canales + guía de la BD (igual que en su página de Browse)
+  // Dispatcharr: channels + guide from the DB (same as on its Browse page)
   try {
     const all = await api.get('/api/sources')
     for (const s of all.filter((x) => x.kind === 'dispatcharr')) {
@@ -65,10 +65,10 @@ async function load() {
             raw: c,
           })),
         })
-      } catch { /* fuente caída: una menos, no la vista entera */ }
+      } catch { /* dead source: one less, not the whole view */ }
     }
-  } catch { /* sin fuentes */ }
-  // Plugins: cualquier proveedor de TV en directo (media='tv' o items live)
+  } catch { /* no sources */ }
+  // Plugins: any live TV provider (media='tv' or live items)
   for (const p of await loadPluginSources()) {
     if (p.media && p.media !== 'tv') continue
     try {
@@ -84,7 +84,7 @@ async function load() {
           item: it,
         })),
       })
-    } catch { /* plugin perezoso: sale en el siguiente refresco */ }
+    } catch { /* lazy plugin: it shows up on the next refresh */ }
   }
   srcs.value = out
   loading.value = false
@@ -101,8 +101,8 @@ const shown = computed(() => {
 
 function open(c) {
   if (c.src.kind === 'plugin') {
-    // El mismo reparto de pantalla que Dispatcharr: un toque en un canal de
-    // plugin pregunta en qué pantalla reproduce, en vez de ir a la activa.
+    // Same screen-picking as Dispatcharr: tapping a plugin channel asks which
+    // screen to play on, instead of going straight to the active one.
     pick.value = { src: c.src, item: c.item, name: c.name, logo: c.logo, now: c.now }
     playMsg.value = ''
   } else {
@@ -110,8 +110,8 @@ function open(c) {
   }
 }
 
-// ficha ligera de los canales de plugin: logo, lo que dan, y la lista de
-// pantallas (como el menú de ChannelPlayButton en la ficha de Dispatcharr)
+// light detail dialog for plugin channels: logo, what's on, and the list of
+// screens (like ChannelPlayButton's menu on the Dispatcharr detail page)
 const pick = ref(null)
 const playMsg = ref('')
 const picking = ref(false)
@@ -120,7 +120,7 @@ async function playPicked(p) {
   playMsg.value = ''
   try {
     await playPluginItem(pick.value.src.provider, pick.value.item, { player: p })
-    pick.value = null      // playPluginItem ya despacha el toast
+    pick.value = null      // playPluginItem already dispatches the toast
   } catch (e) {
     playMsg.value = e.message || String(e)
   } finally {
@@ -128,10 +128,10 @@ async function playPicked(p) {
   }
 }
 
-// --- guía: parrilla de tiempo mezclada --------------------------------------
-// Dispatcharr pone la ventana desde su guía (la BD); de los plugins live solo
-// hay «ahora/después», que entran como dos cajas por canal. La mezcla se ve
-// aquí, en Library→TV, que es donde el usuario la espera.
+// --- guide: mixed time grid --------------------------------------
+// Dispatcharr sets the window from its guide (the DB); from live plugins we
+// only have "now/next", which come in as two boxes per channel. The mix is
+// seen here, in Library→TV, which is where the user expects it.
 const HOUR_PX = 150
 const HOURS = 4
 const anchor = ref(Math.floor(Date.now() / 1000 / 3600) * 3600)
@@ -178,9 +178,9 @@ async function loadGuide() {
               .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end)),
           })),
         })
-      } catch { /* fuente caída: una menos, no la guía entera */ }
+      } catch { /* dead source: one less, not the whole guide */ }
     }
-  } catch { /* sin fuentes */ }
+  } catch { /* no sources */ }
   for (const s of srcs.value.filter((x) => x.kind === 'plugin')) {
     out.push({
       key: s.key, title: s.title, kind: 'plugin', provider: s.provider,
@@ -212,7 +212,7 @@ const guideRows = computed(() => {
       || c.programs.some((p) => (p.title || '').toLowerCase().includes(needle)))
 })
 
-// --- toolbar: refresco a mano ---
+// --- toolbar: manual refresh ---
 let myMenu = null
 watchEffect(() => {
   myMenu = {
@@ -228,7 +228,7 @@ let nowTimer = null
 onMounted(async () => {
   refreshPlayers()
   await load()
-  timer = setInterval(load, 5 * 60000)   // la guía envejece rápido
+  timer = setInterval(load, 5 * 60000)   // the guide goes stale fast
   nowTimer = setInterval(() => { now.value = Date.now() }, 30000)
 })
 onUnmounted(() => {
@@ -321,7 +321,7 @@ onUnmounted(() => {
     </div>
     </template>
 
-    <!-- guía mezclada: canales × tiempo, todas las fuentes en la misma parrilla -->
+    <!-- mixed guide: channels × time, all sources on the same grid -->
     <template v-else>
       <div class="d-flex align-center mb-1" style="gap: 4px">
         <v-btn size="x-small" variant="text" icon="mdi-chevron-left"
@@ -369,7 +369,7 @@ onUnmounted(() => {
                          :channel="detail?.channel"
                          @update:open="detail = null" />
 
-    <!-- canal de plugin: elegir pantalla antes de reproducir (como Dispatcharr) -->
+    <!-- plugin channel: pick a screen before playing (like Dispatcharr) -->
     <v-dialog :model-value="!!pick" max-width="380" @update:model-value="pick = null">
       <v-card v-if="pick" rounded="lg">
         <div class="d-flex align-center px-4 pt-4" style="gap: 12px">
@@ -454,7 +454,7 @@ onUnmounted(() => {
 .ch-next {
   font-size: 11.5px; color: rgba(var(--v-theme-on-surface), 0.55);
 }
-/* parrilla de la guía: columna de canal fija + carriles con scroll horizontal */
+/* guide grid: fixed channel column + lanes with horizontal scroll */
 .guide-scroll { overflow-x: auto; }
 .guide { display: grid; grid-template-columns: 150px auto; }
 .g-corner {

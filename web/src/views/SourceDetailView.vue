@@ -16,8 +16,8 @@ const router = useRouter()
 const srcId = computed(() => route.params.srcId)
 
 const src = ref(null) // {id, kind, name, sub, config, status}
-const fields = ref({}) // copia editable de config
-const ph = ref({ ...PH_DEFAULT }) // bloque de precalentado
+const fields = ref({}) // editable copy of config
+const ph = ref({ ...PH_DEFAULT }) // preheat block
 const busy = ref(false)
 const error = ref('')
 const renaming = ref(false)
@@ -32,7 +32,7 @@ const ICONS = {
   cifs: { icon: 'mdi-folder-network', color: '#ab47bc' },
   dispatcharr: { icon: 'mdi-television-classic', color: '#ff7043' },
 }
-// name vive en la cabecera (lápiz); aquí solo los campos de conexión
+// name lives in the header (pencil); here only the connection fields
 const FORMS = {
   local: ['path'],
   nfs: ['server', 'export', 'options'],
@@ -49,8 +49,8 @@ const hintFor = (f) => (f === 'password' && src.value
   ? t('sourceDetail.passwordKeep')
   : t(`sourcesHub.hints.${f}`))
 
-// toolbar: esta vista solo aporta la miga; sin acción ni menú propios
-// (cada vista fija los tres refs para que nada pueda quedar "pegado" de otra)
+// toolbar: this view only contributes the breadcrumb; no action or menu of its own
+// (each view sets the three refs so nothing can be left "stuck" from another)
 let myCrumbs = []
 let disposed = false
 function setCrumb(name) {
@@ -101,7 +101,7 @@ async function save() {
   }
 }
 
-// --- análisis de contenido (solo fuentes de ficheros) ---
+// --- content scan (file sources only) ---
 const isFs = computed(() => ["local", "nfs", "cifs"].includes(src.value?.kind))
 const scan = ref(null)
 const scanBusy = ref(false)
@@ -114,7 +114,7 @@ async function analyze() {
   finally { scanBusy.value = false }
 }
 
-// --- librerías sobre esta fuente de ficheros ---
+// --- libraries on this file source ---
 const libs = ref([])
 async function loadLibs() {
   if (!isFs.value) return
@@ -127,14 +127,14 @@ const libForm = ref({ path: '', title: '', kind: 'movie' })
 const libBusy = ref(false)
 const libErr = ref('')
 function openLibDlg() {
-  // si ya hay análisis, predispón el tipo según lo que guarda la fuente
+  // if there's already a scan, preselect the kind based on what the source holds
   libForm.value = { path: '', title: '',
                     kind: scan.value?.verdict === 'shows' ? 'show' : 'movie' }
   libErr.value = ''
   libDlg.value = true
 }
 
-// --- explorador de carpetas para la ruta de la librería ---
+// --- folder browser for the library path ---
 const pickOpen = ref(false)
 const pickPath = ref('')
 const pickEntries = ref([])
@@ -191,7 +191,7 @@ function openBrowse() {
   router.push(to)
 }
 
-// --- baja ---
+// --- removal ---
 const confirmDel = ref(false)
 async function delSource() {
   await api.delete(`/api/sources/${srcId.value}`)
@@ -213,7 +213,7 @@ async function delSource() {
     </v-snackbar>
 
     <template v-if="src">
-      <!-- cabecera de fuente, como la de proveedor en MA -->
+      <!-- source header, like the provider one in MA -->
       <v-card variant="flat" color="#1e1e1e" class="pa-4 mb-4">
         <div class="d-flex align-center flex-wrap" style="gap: 16px">
           <v-avatar color="surface-variant" size="52">
@@ -254,7 +254,7 @@ async function delSource() {
         </div>
       </v-card>
 
-      <!-- ajustes de conexión -->
+      <!-- connection settings -->
       <v-card variant="flat" color="#1e1e1e" class="pa-4">
         <div class="d-flex align-center mb-4" style="gap: 10px">
           <v-icon size="20" color="primary">mdi-cog-outline</v-icon>
@@ -273,7 +273,7 @@ async function delSource() {
                       class="mb-4" />
       </v-card>
 
-      <!-- contenido: ¿series o pelis? (solo fuentes de ficheros) -->
+      <!-- content: shows or movies? (file sources only) -->
       <v-card v-if="isFs" variant="flat" color="#1e1e1e" class="pa-4 mt-4">
         <div class="d-flex align-center mb-1" style="gap: 10px">
           <v-icon size="20" color="primary">mdi-radar</v-icon>
@@ -298,7 +298,7 @@ async function delSource() {
         </div>
       </v-card>
 
-      <!-- librerías de esta fuente (series/pelis de ficheros) -->
+      <!-- libraries on this source (shows/movies from files) -->
       <v-card v-if="isFs" variant="flat" color="#1e1e1e" class="pa-4 mt-4">
         <div class="d-flex align-center mb-1" style="gap: 10px">
           <v-icon size="20" color="primary">mdi-bookshelf</v-icon>
@@ -327,7 +327,7 @@ async function delSource() {
         </div>
       </v-card>
 
-      <!-- precalentado de subtítulos (no aplica a Dispatcharr) -->
+      <!-- subtitle preheat (doesn't apply to Dispatcharr) -->
       <v-card v-if="src.kind !== 'dispatcharr'" variant="flat" color="#1e1e1e"
               class="pa-4 mt-4">
         <PreheatConfig :cfg="ph" />
@@ -341,7 +341,7 @@ async function delSource() {
       </div>
     </template>
 
-    <!-- alta de librería en fuente de ficheros -->
+    <!-- add library on a file source -->
     <v-dialog v-model="libDlg" max-width="460">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('fsLibs.add') }}</v-card-title>
@@ -384,7 +384,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- explorador de carpetas de la fuente -->
+    <!-- source folder browser -->
     <v-dialog v-model="pickOpen" max-width="520">
       <v-card variant="flat" color="surface" class="pa-2">
         <div class="d-flex align-center" style="gap: 6px; padding: 4px 6px">
@@ -420,7 +420,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- quito la librería, no la fuente: el contenido sigue donde estaba -->
+    <!-- I remove the library, not the source: the content stays where it was -->
     <v-dialog v-model="delLibTarget" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('fsLibs.remove') }}</v-card-title>
@@ -434,7 +434,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- confirmación de baja -->
+    <!-- removal confirmation -->
     <v-dialog v-model="confirmDel" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sourcesHub.remove') }}</v-card-title>

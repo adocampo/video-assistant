@@ -12,7 +12,7 @@ const libs = ref([])
 const snackbar = ref({ show: false, text: '', color: 'green' })
 function toast(text, color = 'green') { snackbar.value = { show: true, text, color } }
 
-// vista lista/miniaturas, como en los catálogos (persistida)
+// list/thumbnail view, like in the catalogs (persisted)
 const view = ref(localStorage.getItem('vass-libraries-view') || 'grid')
 function setView(v) { view.value = v; localStorage.setItem('vass-libraries-view', v) }
 const menuItems = computed(() => [
@@ -33,7 +33,7 @@ function open(l) {
                                  : `/library/shows?lib=${l.id}`)
 }
 
-// --- precalentado por librería ---
+// --- per-library preheat ---
 const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
                      start: '02:00', end: '07:00', lang: 'es', prio: 0 }
 const phDlg = ref(null) // {lib, cfg, busy}
@@ -106,7 +106,7 @@ async function savePh() {
       </v-card>
     </div>
 
-    <!-- config de precalentado de la librería -->
+    <!-- preheat config for the library -->
     <v-dialog :model-value="!!phDlg" max-width="560"
               @update:model-value="phDlg = null">
       <v-card v-if="phDlg" variant="flat" color="surface" class="pa-2">

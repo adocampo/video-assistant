@@ -19,8 +19,8 @@ const avatarUrl = ref('')
 const avatarBroken = ref(false)
 const tokenDialog = ref(false)
 const tokenName = ref('')
-const tokenShown = ref(null) // { name, token } recién creado
-const revokeDialog = ref(null) // token pendiente de confirmación de borrado
+const tokenShown = ref(null) // { name, token } of the just-created token
+const revokeDialog = ref(null) // token awaiting delete confirmation
 const snackbar = ref({ show: false, text: '' })
 const error = ref('')
 const pwdError = ref('')
@@ -129,7 +129,7 @@ async function copyToken(token) {
 const roleLabel = computed(() =>
   me.value?.role === 'admin' ? t('profile.roleAdmin') : t('profile.roleUser'))
 
-// Los botones solo se encienden si su formulario tiene cambios
+// Buttons only enable when their form has changes
 const accountDirty = computed(() => !!me.value && (
   form.value.display_name !== (me.value.display_name || '') ||
   form.value.avatar_url !== (me.value.avatar_url || '')
@@ -150,7 +150,7 @@ const avatarDirty = computed(() => !!me.value &&
       </div>
     </v-snackbar>
 
-    <!-- Configuración de la cuenta -->
+    <!-- Account settings -->
     <v-card class="vass-card mb-6" variant="flat">
       <v-card-title class="vass-card-title">{{ t('profile.account.title') }}</v-card-title>
       <v-card-subtitle class="vass-card-desc">{{ t('profile.account.desc') }}</v-card-subtitle>
@@ -190,7 +190,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card-text>
     </v-card>
 
-    <!-- Cambiar contraseña -->
+    <!-- Change password -->
     <v-card v-if="me?.local" class="vass-card mb-6" variant="flat">
       <v-card-title class="vass-card-title">{{ t('profile.password.title') }}</v-card-title>
       <v-card-subtitle class="vass-card-desc">{{ t('profile.password.desc') }}</v-card-subtitle>
@@ -215,7 +215,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card-text>
     </v-card>
 
-    <!-- Sesiones activas -->
+    <!-- Active sessions -->
     <v-card class="vass-card mb-6" variant="flat">
       <v-card-title class="vass-card-title">{{ t('profile.sessions.title') }}</v-card-title>
       <v-card-subtitle class="vass-card-desc">{{ t('profile.sessions.desc') }}</v-card-subtitle>
@@ -242,7 +242,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card-text>
     </v-card>
 
-    <!-- Tokens de API -->
+    <!-- API tokens -->
     <v-card class="vass-card" variant="flat">
       <div class="d-flex align-center tokens-head">
         <div class="flex-grow-1">
@@ -272,7 +272,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card-text>
     </v-card>
 
-    <!-- Diálogo: avatar por URL -->
+    <!-- Dialog: avatar by URL -->
     <v-dialog v-model="avatarDialog" max-width="420">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6 text-center">{{ t('profile.avatar.title') }}</v-card-title>
@@ -309,7 +309,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card>
     </v-dialog>
 
-    <!-- Diálogo: crear token -->
+    <!-- Dialog: create token -->
     <v-dialog v-model="tokenDialog" max-width="420">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('profile.tokens.create') }}</v-card-title>
@@ -331,7 +331,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card>
     </v-dialog>
 
-    <!-- Diálogo: token recién creado (se muestra una sola vez) -->
+    <!-- Dialog: just-created token (shown only once) -->
     <v-dialog :model-value="!!tokenShown" max-width="520"
               @update:model-value="v => { if (!v) tokenShown = null }">
       <v-card variant="flat" color="surface" class="pa-2">
@@ -360,7 +360,7 @@ const avatarDirty = computed(() => !!me.value &&
       </v-card>
     </v-dialog>
 
-    <!-- Diálogo: confirmar revocación de token -->
+    <!-- Dialog: confirm token revocation -->
     <v-dialog :model-value="!!revokeDialog" max-width="480"
               @update:model-value="v => { if (!v) revokeDialog = null }">
       <v-card variant="flat" color="surface" class="pa-2">
@@ -393,11 +393,11 @@ const avatarDirty = computed(() => !!me.value &&
   padding: 16px 24px 0;
 }
 
-/* avatar separado de los campos */
+/* avatar separated from the fields */
 .account-body { gap: 32px; }
 .avatar-col { flex: none; }
 
-/* labels consistentes por encima de cada campo */
+/* consistent labels above each field */
 .field-label {
   font-size: 14px;
   margin-bottom: 6px;
@@ -408,7 +408,7 @@ const avatarDirty = computed(() => !!me.value &&
   margin: 4px 0 14px;
 }
 
-/* botón de cámara: círculo transparente sobre el avatar */
+/* camera button: transparent circle over the avatar */
 .cam-btn {
   position: absolute;
   right: -2px;
@@ -427,7 +427,7 @@ const avatarDirty = computed(() => !!me.value &&
 }
 .cam-btn:hover { background: rgba(0, 0, 0, 0.6); }
 
-/* previsualización del avatar en el diálogo */
+/* avatar preview in the dialog */
 .avatar-preview {
   width: 120px;
   height: 120px;
@@ -450,7 +450,7 @@ const avatarDirty = computed(() => !!me.value &&
   margin-bottom: 10px;
 }
 
-/* caja del token recién creado */
+/* box for the just-created token */
 .token-box {
   background: #1b1b1b;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.15);
@@ -458,7 +458,7 @@ const avatarDirty = computed(() => !!me.value &&
   padding: 10px 14px;
 }
 
-/* caja rojiza del token a revocar en la confirmación */
+/* reddish box with the token to revoke in the confirmation */
 .revoke-box {
   background: rgba(244, 67, 54, 0.16);
   border-radius: 8px;

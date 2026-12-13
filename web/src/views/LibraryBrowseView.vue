@@ -6,13 +6,13 @@ import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 
-const props = defineProps({ kind: String }) // movie | show | undefined = todas
+const props = defineProps({ kind: String }) // movie | show | undefined = all
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const libs = ref([])        // librerías añadidas de este tipo
-const activeLib = ref(null) // null = todas
+const libs = ref([])        // libraries of this type that have been added
+const activeLib = ref(null) // null = all
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -83,7 +83,7 @@ async function loadMore() {
   }
 }
 
-// buscador con debounce
+// debounced search
 let deb = null
 watch(q, () => {
   clearTimeout(deb)
@@ -97,7 +97,7 @@ function setLib(id) {
   router.replace({ query: id ? { ...rest, lib: String(id) } : rest })
 }
 
-// scroll infinito
+// infinite scroll
 let io = null
 async function init() {
   libs.value = (await api.get('/api/libraries'))
@@ -114,8 +114,8 @@ onMounted(async () => {
   })
   if (sentinel.value) io.observe(sentinel.value)
 })
-// movies ↔ shows reutilizan el componente (misma ruta con otro prop): sin
-// esto el onMounted no se repite y la vista se queda con la librería vieja
+// movies ↔ shows reuse the component (same route with a different prop): without
+// this, onMounted doesn't run again and the view keeps the old library
 watch(() => props.kind, async () => {
   const { lib, ...rest } = route.query
   router.replace({ query: rest })
@@ -132,7 +132,7 @@ function openItem(it) {
 
 <template>
   <div>
-    <!-- filtros: buscador + selector de librería -->
+    <!-- filters: search + library selector -->
     <div class="d-flex align-center flex-wrap mb-4" style="gap: 12px">
       <v-text-field v-model="q" :placeholder="t('browse.searchPlaceholder')"
                     variant="outlined" density="compact" hide-details
@@ -153,7 +153,7 @@ function openItem(it) {
 
     <v-progress-linear v-if="loading && !items.length" indeterminate color="primary" />
 
-    <!-- rejilla de pósters -->
+    <!-- poster grid -->
     <div v-if="items.length" class="poster-grid">
       <div v-for="it in items" :key="`${it.library_id}-${it.ratingKey}`"
            class="poster-card" @click="openItem(it)">
@@ -179,7 +179,7 @@ function openItem(it) {
       </router-link>
     </div>
 
-    <!-- centinela de scroll infinito -->
+    <!-- infinite-scroll sentinel -->
     <div ref="sentinel" class="sentinel">
       <v-progress-linear v-if="loading && items.length" indeterminate color="primary" />
     </div>

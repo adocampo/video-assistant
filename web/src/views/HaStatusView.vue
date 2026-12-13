@@ -5,9 +5,9 @@ import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 
-// Conexión VASS→Home Assistant: URL y PAT de servicio guardados en la BD de VASS
-// (Ajustes → Home Assistant). Lo guardado aquí manda sobre las variables
-// VASS_HA_URL/VASS_HA_TOKEN, que quedan de respaldo para despliegues antiguos.
+// VASS→Home Assistant connection: service URL and PAT stored in VASS's database
+// (Settings → Home Assistant). What is saved here overrides the environment
+// variables VASS_HA_URL/VASS_HA_TOKEN, which remain as a fallback for old deployments.
 const { t } = useI18n()
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.homeassistant.title') }]
@@ -17,7 +17,7 @@ const url = ref('')
 const token = ref('')
 const showToken = ref(false)
 const saving = ref(false)
-// los reproductores que VASS saca de HA (Shows, intercoms…): info útil aquí
+// the players VASS gets from HA (Shows, intercoms…): useful info here
 const haPlayers = computed(() =>
   players.value.filter((p) => p.kind === 'ha' || p.kind === 'techo5'))
 
@@ -35,7 +35,7 @@ async function save() {
   try {
     await api.put('/api/settings', { haUrl: url.value.trim(),
                                      haToken: token.value.trim() })
-    // barrido inmediato: los reproductores aparecen sin esperar al ciclo
+    // immediate scan: players show up without waiting for the next cycle
     api.post('/api/players/scan').catch(() => {})
     await refresh()
     window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('ha.saved') }))
@@ -49,7 +49,7 @@ async function save() {
 <template>
   <div class="d-flex flex-column ga-4 mx-auto" style="max-width: 900px">
 
-    <!-- estado de la conexión -->
+    <!-- connection status -->
     <SectionCard icon="mdi-home-automation" color="#43a047"
                  :title="t('ha.title')" :desc="t('ha.subtitle')">
       <template #actions>
@@ -83,7 +83,7 @@ async function save() {
       </v-list>
     </SectionCard>
 
-    <!-- la conexión, aquí: sin tocar variables de entorno ni reiniciar -->
+    <!-- the connection, right here: no need to touch env vars or restart -->
     <SectionCard icon="mdi-cable-data" color="#2979ff" :title="t('ha.conn')">
       <v-text-field v-model="url" :label="t('ha.url')" density="compact"
                     variant="outlined" placeholder="http://192.168.1.x:8123"

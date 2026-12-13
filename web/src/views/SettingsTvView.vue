@@ -37,7 +37,7 @@ async function saveEpgDays() {
     await saveSettings({ epgDays: d })
     epgDays.value = epgDaysOrig.value = d
     epgDaysSaved.value = true
-  } catch { /* el botón sigue activo */ }
+  } catch { /* the button stays enabled */ }
   finally { epgDaysBusy.value = false }
 }
 
@@ -48,7 +48,7 @@ async function saveEpgMins() {
     await saveSettings({ epgRefreshMins: m })
     epgMins.value = epgMinsOrig.value = m
     epgMinsSaved.value = true
-  } catch { /* el botón sigue activo */ }
+  } catch { /* the button stays enabled */ }
   finally { epgMinsBusy.value = false }
 }
 </script>

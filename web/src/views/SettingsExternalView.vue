@@ -41,7 +41,7 @@ async function saveExt() {
     extOrig.value = { ...e }
     ext.value = { ...e }
     extSaved.value = true
-  } catch { /* el botón sigue activo */ }
+  } catch { /* the button stays enabled */ }
   finally { extBusy.value = false }
 }
 </script>

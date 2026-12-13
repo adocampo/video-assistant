@@ -33,7 +33,7 @@ function pickTheme(th) {
         <v-btn-toggle v-model="lang" mandatory divided density="compact"
                       @update:model-value="pickLang">
           <v-btn value="en">English</v-btn>
-          <v-btn value="es">Español</v-btn>
+          <v-btn value="es">Spanish</v-btn>
         </v-btn-toggle>
       </SettingRow>
       <SettingRow :title="t('common.theme')" :desc="t('interface.themeDesc')">

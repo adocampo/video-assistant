@@ -13,9 +13,9 @@ const srcId = computed(() => route.params.srcId)
 
 const src = ref(null)
 const channels = ref([])
-const epg = ref({}) // canal_id → { now, next } (guía de Dispatcharr)
-const detail = ref(null) // canal cuya ficha se muestra
-const group = ref(null) // null = todos
+const epg = ref({}) // channel_id → { now, next } (Dispatcharr guide)
+const detail = ref(null) // channel whose detail dialog is shown
+const group = ref(null) // null = all
 const loading = ref(false)
 const view = ref(localStorage.getItem('vass-browse-view') || 'grid')
 const broken = ref(new Set())
@@ -37,8 +37,8 @@ function subFor(c) {
   else bits.push(c.group)
   return bits.filter(Boolean).join(' · ')
 }
-// para la rejilla: programa actual aparte (título + horas + progreso), que
-// va debajo de la logo en pequeño
+// for the grid: current program separately (title + times + progress),
+// shown small under the logo
 function progFor(c) {
   const e = epg.value[c.id]?.now
   if (!e) return { text: c.group || '', pct: null }
@@ -63,32 +63,31 @@ async function load() {
   if (!disposed) { myCrumb = src.value?.name || ''; toolbarCrumb.value = myCrumb }
 }
 
-// la guía no bloquea la lista: llega cuando pueda y se refresca cada minuto
+// the guide doesn't block the list: it arrives when it can and refreshes every minute
 let epgTimer = null
 async function loadEpg() {
   try {
     const r = await api.get(`/api/darr/${srcId.value}/epg`)
     if (!disposed) epg.value = r.channels || {}
-  } catch { /* sin guía se vive bien: la lista muestra grupo */ }
+  } catch { /* you can live fine without a guide: the list shows the group instead */ }
 }
 
-// el clic abre la ficha (logo + ahora + programación); reproducir se decide ahí
+// a click opens the detail page (logo + now + schedule); playback is decided there
 function openFicha(c) { detail.value = c }
 
 function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
   localStorage.setItem('vass-browse-view', view.value)
 }
-// el toolbar es determinista: sin acción suelta, el toggle vive en el menú
-// acceso directo a la guía: botón en el toolbar (en el menú de tres puntos
-// pasaba desapercibida)
+// the toolbar is deterministic: no loose action, the toggle lives in the menu
+// shortcut to the guide: button in the toolbar (in the three-dots menu it went unnoticed)
 let myGuideAction = null
 watchEffect(() => {
   myGuideAction = { icon: 'mdi-calendar-clock', title: t('guide.title'),
     onClick: () => router.push(`/browse/darr/${srcId.value}/guide`) }
   toolbarAction.value = myGuideAction
 })
-// el toolbar es determinista: sin acción suelta, el toggle vive en el menú
+// the toolbar is deterministic: no loose action, the toggle lives in the menu
 let myMenu = null
 let myCrumb = ''
 let disposed = false
@@ -234,7 +233,7 @@ onUnmounted(() => {
   transform: translateY(-2px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
-/* las logos van respirando: contenido centrado con aire alrededor */
+/* logos get some breathing room: centered content with padding around */
 .tile-img img {
   width: 100%; height: 100%; object-fit: contain; display: block;
   padding: 14px 18px;
@@ -243,7 +242,7 @@ onUnmounted(() => {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
 }
-/* progreso del programa actual, pegado al borde inferior de la tarjeta */
+/* progress of the current program, glued to the card's bottom edge */
 .tile-prog {
   position: absolute; left: 0; right: 0; bottom: 0;
   height: 3px; background: rgba(var(--v-theme-on-surface), 0.12);

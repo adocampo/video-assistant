@@ -15,17 +15,17 @@ import ProviderBadge from '../components/ProviderBadge.vue'
 import BrandIcon from '../components/BrandIcon.vue'
 import CastRow from '../components/CastRow.vue'
 
-// La ficha de artista de MA, versión Serie: cabecera con fanart, metadatos y
-// géneros; temporadas (como los álbumes); series relacionadas (TMDB); y al
-// final, de dónde sale cada dato (Detalles del proveedor).
+// MA's artist detail, Series version: header with fanart, metadata and
+// genres; seasons (like albums); related series (TMDB); and at the end,
+// where each piece of data comes from (Provider details).
 
 const props = defineProps({ libId: String, showKey: String })
 const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
-// lo que esta vista fijó en el toolbar: solo limpio lo que sigue siendo mío,
-// y nada de escribir después de desmontadas (los fetch pueden llegar tarde)
+// what this view set in the toolbar: I only clean what is still mine,
+// and nothing gets written after unmount (fetches can arrive late)
 let disposed = false
 let myCrumb = ''
 let myCrumbs = []
@@ -78,9 +78,9 @@ const metaLine = computed(() => {
 const genres = computed(() =>
   show.value?.genre?.length ? show.value.genre : (tmdb.value?.genres || []))
 
-// temporadas Plex enriquecidas con lo que sepa TMDB (póster y sinopsis) +
-// las temporadas que TMDB conoce y tú aún no tienes: salen marcadas, con su
-// póster y (con Seerr) un botón para pedirlas
+// Plex seasons enriched with whatever TMDB knows (poster and synopsis) +
+// the seasons TMDB knows about and you don't have yet: they come up marked,
+// with their poster and (with Seerr) a button to request them
 const seasonRows = computed(() => {
   const rows = seasons.value.map((s, i) => {
     const n = s.index ?? i + 1
@@ -89,7 +89,7 @@ const seasonRows = computed(() => {
   const have = new Set(rows.map((r) => r.n))
   for (const x of tmdb.value?.seasons || []) {
     const n = x.season
-    if (!n || n < 1 || have.has(n)) continue   // sin specials ni duplicados
+    if (!n || n < 1 || have.has(n)) continue   // no specials nor duplicates
     rows.push({ missing: true, n, ts: x })
   }
   return rows.sort((a, b) => a.n - b.n)
@@ -101,8 +101,8 @@ const seasonsSub = computed(() =>
     ? t('series.missingOf', { have: seasonRows.value.length - missingCount.value,
                               total: seasonRows.value.length })
     : t('series.inLibrary'))
-// serie muerta según TMDB: en tu ficha también debe decirlo — si está
-// cancelada, las temporadas que faltan ya no van a llegar nunca
+// dead series according to TMDB: your detail should say so too — if it's
+// canceled, the missing seasons are never going to arrive
 const deadStatus = computed(() => {
   const s = tmdb.value?.status
   if (s === 'Canceled') return { key: 'canceled', color: 'error', icon: 'mdi-close-octagon' }
@@ -110,9 +110,9 @@ const deadStatus = computed(() => {
   return null
 })
 
-// --- Seerr: pedir las temporadas que faltan ---
+// --- Seerr: request the missing seasons ---
 const seerr = ref({ configured: false })
-const seerrBusy = ref(0)       // nº de temporada que se está pidiendo
+const seerrBusy = ref(0)       // season number being requested
 const seerrHref = computed(() => {
   const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
   if (!base || !seerr.value.configured || !tmdbId.value) return ''
@@ -138,7 +138,7 @@ async function requestSeason(s) {
   } finally { seerrBusy.value = 0 }
 }
 
-// --- valoraciones externas: mismos chips que en la ficha TMDB ---
+// --- external ratings: same chips as on the TMDB detail ---
 const ratings = ref({})
 const ratingChips = computed(() => {
   const out = []
@@ -161,8 +161,8 @@ const ratingChips = computed(() => {
   return out
 })
 
-// Tomatometer y Palomimeter por temporada, en tandas de tres (igual que en
-// la ficha externa): cada fila se rellena al llegar
+// Tomatometer and Popcornmeter per season, in batches of three (same as on
+// the external detail): each row fills in as it arrives
 const rtS = ref({})
 async function loadRtSeasons() {
   rtS.value = {}
@@ -174,7 +174,7 @@ async function loadRtSeasons() {
       try {
         const r = await api.get(`/api/tmdb/ratings/tv/${tmdbId.value}/season/${n}`)
         if (r && (r.tomato || r.pop)) rtS.value = { ...rtS.value, [n]: r }
-      } catch { /* sin RT para esa temporada */ }
+      } catch { /* no RT for that season */ }
     }
   }
   await Promise.all(Array.from({ length: 3 }, worker))
@@ -213,7 +213,7 @@ async function load() {
   loading.value = true
   tmdb.value = null
   recs.value = []
-  // de una ficha a otra la expansión no se hereda: cada serie empieza limpia
+  // from one detail to another the expansion is not inherited: each series starts clean
   openSeasons.value = new Set()
   epsOf.value = {}
   tmdbSeasons.value = {}
@@ -246,8 +246,8 @@ async function load() {
       checkInLib()
       ratings.value = await api.get('/api/tmdb/ratings/tv/' + id, { lang })
         .catch(() => ({}))
-      loadRtSeasons()   // los badges de temporada van llegando solos
-      // ¿está ya pedido en Seerr? (parte por temporada, sin bloquear la ficha)
+      loadRtSeasons()   // the season badges arrive on their own
+      // already requested on Seerr? (per-season report, without blocking the detail)
       api.get('/api/seerr/status', { kind: 'tv', tmdb_id: id })
         .then((r) => { if (r) seerr.value = r }).catch(() => {})
     }
@@ -258,7 +258,7 @@ async function load() {
   }
 }
 onMounted(load)
-// de «relacionadas» a otra ficha: el componente se reutiliza
+// from "related" to another detail: the component gets reused
 watch(() => [route.params.libId, route.params.showKey], load)
 onUnmounted(() => {
   disposed = true
@@ -277,12 +277,13 @@ async function toggleFav() {
         title: it.title, year: it.year, thumb: it.thumb })
     }
     favorites.value = await api.get('/api/favorites').catch(() => favorites.value)
-  } catch { /* qué hacer */ }
+  } catch { /* what to do */ }
 }
 
-// «Reproducir» estilo MA, pero sabio: al primer episodio sin ver (según VASS,
-// con Plex de respaldo); si ya lo viste todo, al que tengas a medias; y si no,
-// al último. La ficha del episodio hace el resto (y preguntará si reanudar).
+// MA-style "Play", but wise: to the first unwatched episode (per VASS,
+// with Plex as fallback); if you've seen it all, to the one you're halfway
+// through; and if not, to the last one. The episode's detail does the rest
+// (and it will ask whether to resume).
 async function playFirst() {
   playBusy.value = true
   try {
@@ -296,13 +297,13 @@ async function playFirst() {
     if (gsettings.value.movieDetail !== "popup")
       router.push(`/movie/${libId.value}/${ep.ratingKey}`)
     else detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
-  } catch { /* qué hacer */ } finally {
+  } catch { /* what to do */ } finally {
     playBusy.value = false
   }
 }
 
-// marcar la serie entera como vista/no vista: el servidor expande la clave
-// a todos sus episodios (allLeaves) y avisa a Plex de golpe
+// mark the whole series watched/unwatched: the server expands the key to
+// all its episodes (allLeaves) and tells Plex in one go
 const markBusy = ref(false)
 async function markShow(watched) {
   markBusy.value = true
@@ -314,18 +315,17 @@ function openSeason(s) {
   router.push(`/series/${libId.value}/${showKey.value}/season/${s.ratingKey}`)
 }
 
-// --- temporadas expandibles: clic en la fila → los capítulos salen aquí
-// mismo (como los álbumes de MA); clic en la foto o en la flecha → la página
-// de la temporada. Los episodios se piden la primera vez que se abre cada
-// temporada y se quedan en caché
+// --- expandable seasons: click on the row → the chapters come out right
+// here (like MA's albums); click on the photo or the arrow → the season
+// page. Episodes are fetched the first time each season opens and stay cached
 const openSeasons = ref(new Set())
-const epsOf = ref({})        // ratingKey de temporada → episodios
+const epsOf = ref({})        // season ratingKey → episodes
 const epBusy = ref('')
-const tmdbSeasons = ref({})  // nº de temporada → datos TMDB (stills, sinopsis)
-const quickBusy = ref('')    // episodio en curso de reproducción rápida
+const tmdbSeasons = ref({})  // season number → TMDB data (stills, synopsis)
+const quickBusy = ref('')    // episode being quick-played
 
-// las temporadas que faltan no tienen ratingKey: se expanden con un pseudokey
-// y sus episodios salen de TMDB (ya cacheados en tmdbSeasons)
+// the missing seasons have no ratingKey: they expand with a pseudokey
+// and their episodes come from TMDB (already cached in tmdbSeasons)
 const sKey = (s) => (s.missing ? `tmdb-s${s.n}` : s.ratingKey)
 const isExpanded = (s) => openSeasons.value.has(sKey(s))
 async function toggleSeasonOpen(s) {
@@ -345,7 +345,7 @@ async function toggleSeasonOpen(s) {
         const r = await api.get(`/api/tmdb/tv/${tmdbId.value}/season/${s.n}`,
                                 { lang: locale.value })
         if (r) tmdbSeasons.value = { ...tmdbSeasons.value, [s.n]: r }
-      } catch { /* sin episodios TMDB para esa temporada */ }
+      } catch { /* no TMDB episodes for that season */ }
       finally { epBusy.value = '' }
     }
     return
@@ -359,7 +359,7 @@ async function toggleSeasonOpen(s) {
     } catch { epsOf.value = { ...epsOf.value, [s.ratingKey]: [] } }
     finally { epBusy.value = '' }
   }
-  // stills y sinopsis de TMDB para esa temporada, sin bloquear la fila
+  // TMDB stills and synopsis for that season, without blocking the row
   if (tmdbId.value && !tmdbSeasons.value[s.n]) {
     api.get(`/api/tmdb/tv/${tmdbId.value}/season/${s.n}`, { lang: locale.value })
       .then((r) => { if (r) tmdbSeasons.value = { ...tmdbSeasons.value, [s.n]: r } })
@@ -367,7 +367,7 @@ async function toggleSeasonOpen(s) {
   }
 }
 
-// visionado del episodio: manda lo que sabe VASS, el contador de Plex de respaldo
+// episode watching: what VASS knows rules, Plex's counter as fallback
 function epKey(e) {
   return e._fs ? fileKey(e._fs.src, e._fs.path) : plexKey(libId.value, e.ratingKey)
 }
@@ -378,7 +378,7 @@ function epPct(e) {
 }
 const tmdbEp = (e, n) =>
   tmdbSeasons.value[n]?.episodes?.find((x) => x.episode === e.index) || null
-// miniatura: still de TMDB → thumb de Plex → icono (cada fuente que falla se marca)
+// thumbnail: TMDB still → Plex thumb → icon (each failing source is marked)
 function epStill(e, n) {
   const te = tmdbEp(e, n)
   if (te?.still && !broken.value.has(`t${e.ratingKey}`)) return { url: te.still, tag: 't' }
@@ -392,16 +392,17 @@ function epSummary(e, n) {
   return tmdbEp(e, n)?.overview || e.summary || ''
 }
 
-// clic en la fila del episodio: la ficha del capítulo (página o popup, según
-// el ajuste), que es la que tiene pistas de audio/subs y todo lo fino
+// click on the episode row: the chapter's detail (page or popup, depending
+// on the setting), which is the one with audio/subs tracks and all the fine stuff
 function openEp(e) {
   if (gsettings.value.movieDetail !== "popup")
     router.push(`/movie/${libId.value}/${e.ratingKey}`)
   else detail.value = { libId: libId.value, ratingKey: e.ratingKey }
 }
 
-// play del hover: eliges pantalla y arranca directo, con el punto guardado de
-// VASS si lo hay; audio y subs los del servidor (afinar eso va en la ficha)
+// hover play: you pick the screen and it starts straight away, with VASS's
+// saved point if there is one; audio and subs come from the server (tuning
+// that goes in the detail)
 async function quickPlay(s, e, p) {
   quickBusy.value = e.ratingKey
   try {
@@ -429,8 +430,8 @@ async function quickPlay(s, e, p) {
   } finally { quickBusy.value = '' }
 }
 
-// visto/no visto suelto del episodio; si la temporada o la serie estaban
-// marcadas enteras por VASS, al desmarcar un capítulo esas marcas caen
+// single watched/unwatched of the episode; if the season or the series were
+// marked whole by VASS, unmarking a chapter drops those marks
 async function toggleEp(s, e) {
   const key = epKey(e)
   if (epSeen(e)) {
@@ -443,9 +444,9 @@ async function toggleEp(s, e) {
   }
 }
 
-// visto/no visto por temporada desde la ficha de la serie. El orden de
-// preferencia: la fila VASS de la temporada > la fila VASS de la serie entera
-// (marcar la serie pinta todas sus temporadas) > el parte Plex de la temporada
+// watched/unwatched per season from the series detail. Preference order:
+// the season's VASS row > the whole-series VASS row (marking the series
+// paints all its seasons) > Plex's report of the season
 const seasonBusyKey = ref('')
 function seasonSeen(s) {
   const plexDone = s.leafCount > 0 && (s.viewedLeafCount || 0) >= s.leafCount
@@ -457,7 +458,7 @@ async function toggleSeason(s) {
   try {
     const was = seasonSeen(s)
     await bulkWatch(libId.value, [s.ratingKey], !was)
-    // si la serie entera estaba marcada por VASS, ya no lo está
+    // if the whole series was marked by VASS, it isn't anymore
     if (was) {
       const sk = plexKey(libId.value, showKey.value)
       if (watchOf(sk)?.completed) await markUnseen(sk)
@@ -465,31 +466,31 @@ async function toggleSeason(s) {
   } finally { seasonBusyKey.value = '' }
 }
 
-// los géneros de la ficha llevan a la lista filtrada por ese género
+// the detail's genres lead to the list filtered by that genre
 function goGenre(g) {
   router.push({ path: '/series', query: { genre: g } })
 }
 
-// minúsculas, sin acentos ni puntuación: «Star Wars:» ↔ «star wars»
+// lowercase, without accents or punctuation: "Star Wars:" ↔ "star wars"
 const norm = (s) => (s || '').toLowerCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
   .replace(/\s+/g, ' ').trim()
 
-// badge «en tu biblioteca» de las relacionadas: preguntamos de golpe por
-// todos los tmdb_id (el servidor responde de su índice, sin buscar Plex por
-// título: coincidencia exacta por guid, no el dedazo difuso de antes)
+// "in your library" badge of the related titles: we ask about all the
+// tmdb_ids in one go (the server answers from its index, without searching
+// Plex by title: exact match by guid, not the fuzzy blunder of before)
 const inLib = ref({})
 const libState = useSeriesState()
-// ¿la tienes… pero a medias? (banda «Parcialmente descargada»)
+// do you have it… but only halfway? (band "Partially downloaded")
 const halfOwned = (id) => libState.states[id]?.complete === false
-// El color del marco: azul al día, lila faltan, verde finalizada y entera,
-// naranja cancelada y entera, rojo cancelada y a medias (ver libstate.js)
+// frame color: blue up to date, purple missing some, green ended and
+// complete, orange canceled and complete, red canceled and halfway (see libstate.js)
 function frameClass(id) {
   const st = libState.states[id]
   if (!st) return {}
   if (st.state === 'canceled') return { canceled: st.complete, 'dead-partial': !st.complete }
   if (st.state === 'airing') return { ongoing: st.complete, partial: !st.complete }
-  return { partial: !st.complete }   // ended: entera es el verde de siempre
+  return { partial: !st.complete }   // ended: complete is the usual green
 }
 async function checkInLib() {
   if (!recs.value.length) return
@@ -501,12 +502,12 @@ async function checkInLib() {
   } catch { inLib.value = {} }
 }
 
-// relacionada que ya tienes → tu ficha; la que no → ficha TMDB (sinopsis,
-// temporadas, valoraciones y el botón de pedir por Seerr si lo tienes)
+// related title you already have → your detail; the one you don't → TMDB
+// detail (synopsis, seasons, ratings and the request button via Seerr if you have it)
 function openRelated(r) {
   const hit = inLib.value[`tv:${r.tmdb_id}`]
-  // en una sección no dada de alta (library_id null) no hay ficha propia:
-  // la ficha TMDB lo dice y ofrece añadir esa librería
+  // in a section not registered (library_id null) there's no own detail:
+  // the TMDB detail says so and offers to add that library
   if (hit && hit.library_id) router.push(`/series/${hit.library_id}/${hit.ratingKey}`)
   else router.push(`/tmdb/tv/${r.tmdb_id}`)
 }
@@ -517,7 +518,7 @@ function openRelated(r) {
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
     <template v-if="show">
-      <!-- cabecera con fanart -->
+      <!-- header with fanart -->
       <div class="hero">
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
@@ -583,8 +584,8 @@ function openRelated(r) {
             <p v-if="show.summary || tmdb?.overview" class="hero-summary">
               {{ show.summary || tmdb.overview }}
             </p>
-            <!-- cancelada + a medias: las temporadas que faltan ya no van a
-                 publicarse nunca; mejor decirlo aquí que esperar de más -->
+            <!-- canceled + halfway: the missing seasons are never going to
+                 air; better to say so here than to expect too much -->
             <v-alert v-if="deadStatus?.key === 'canceled' && missingCount"
                      type="error" variant="tonal" density="compact"
                      icon="mdi-close-octagon" class="mt-3">
@@ -594,21 +595,21 @@ function openRelated(r) {
         </div>
       </div>
 
-      <!-- reparto: TMDB trae el reparto de la serie (las fichas de series
-           propias se ven ahora igual que las de TMDB) -->
+      <!-- cast: TMDB brings the series' cast (the own-series details now
+           look just like the TMDB ones) -->
       <template v-if="tmdb?.cast?.length">
         <div class="section-head">{{ t('tmdbd.cast') }}</div>
         <CastRow :cast="tmdb.cast" />
       </template>
 
-      <!-- temporadas (los «álbumes» de la serie): clic en la fila las expande
-           aquí mismo; la foto o la flecha llevan a la página de la temporada -->
+      <!-- seasons (the series' "albums"): clicking the row expands them right
+           here; the photo or the arrow goes to the season's page -->
       <div class="section-head">{{ t('series.seasons') }}</div>
       <div class="section-sub">{{ seasonsSub }}</div>
       <template v-for="s in seasonRows" :key="sKey(s)">
-        <!-- temporadas que aún no tienes: póster de TMDB con borde rojo y
-             badge; se expanden con sus episodios (vista previa TMDB) y, con
-             Seerr configurado, se piden desde aquí mismo -->
+        <!-- seasons you don't have yet: TMDB poster with a red border and
+             badge; they expand with their episodes (TMDB preview) and, with
+             Seerr configured, they get requested right from here -->
         <template v-if="s.missing">
           <div class="season-row missing" :class="{ open: isExpanded(s) }"
                @click="toggleSeasonOpen(s)">
@@ -712,7 +713,7 @@ function openRelated(r) {
                   @click.stop="openSeason(s)">mdi-chevron-right</v-icon>
         </div>
 
-        <!-- episodios de la temporada, aquí mismo (solo las tuyas) -->
+        <!-- the season's episodes, right here (only your own) -->
         <div v-if="!s.missing && isExpanded(s)" class="season-eps">
           <v-progress-linear v-if="epBusy === s.ratingKey" indeterminate color="primary" />
           <div v-for="e in epsOf[s.ratingKey] || []" :key="e.ratingKey"
@@ -728,7 +729,7 @@ function openRelated(r) {
               </div>
               <v-icon v-if="epSeen(e)" size="16" class="ep-seen"
                       color="success" fill="currentColor">mdi-check-circle</v-icon>
-              <!-- hover: play directo a la pantalla que elijas -->
+              <!-- hover: play straight to the screen you choose -->
               <v-menu v-if="players.length" :offset="4" location="top start">
                 <template #activator="{ props: pp }">
                   <button v-bind="pp" class="ep-play" :title="t('play.playOn')"
@@ -782,7 +783,7 @@ function openRelated(r) {
         </div>
       </template>
 
-      <!-- series relacionadas -->
+      <!-- related series -->
       <template v-if="recs.length">
         <div class="section-head">{{ t('series.related') }}</div>
         <div class="section-sub">{{ t('series.relatedFrom') }}</div>
@@ -791,7 +792,7 @@ function openRelated(r) {
             <div class="rec-img" :class="{ owned: inLib[`tv:${r.tmdb_id}`],
                   ...frameClass(r.tmdb_id) }">
               <img :src="r.poster" loading="lazy" :alt="r.title" />
-              <!-- un golpe de ojo: lo que ya tienes se ve sin entrar -->
+              <!-- a glance: what you already have is visible without entering -->
               <div v-if="inLib[`tv:${r.tmdb_id}`]" class="rec-owned">
                 <v-icon size="13">{{ halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle' }}</v-icon>
                 {{ t(halfOwned(r.tmdb_id) ? 'series.partiallyDownloaded' : 'series.inLibrary') }}
@@ -803,7 +804,7 @@ function openRelated(r) {
         </div>
       </template>
 
-      <!-- de dónde viene cada dato -->
+      <!-- where each piece of data comes from -->
       <div class="section-head">{{ t('series.providerDetails') }}</div>
       <div class="provider-list">
         <div v-for="(p, i) in providerRows" :key="i" class="provider-row">
@@ -899,8 +900,8 @@ function openRelated(r) {
   overflow: hidden;
 }
 
-/* temporada que aún no tienes: golpe de vista — borde rojo, badge, póster
-   apagado; nada de reproducir, pero Seerr te saca del apuro */
+/* season you don't have yet: at a glance — red border, badge, dimmed poster;
+   no playing, but Seerr gets you out of the tight spot */
 .season-row.missing { border-left: 3px solid rgba(229, 57, 53, 0.7); }
 .season-cover.missing-cover { outline: 2px solid #e53935; outline-offset: -2px; }
 .season-cover.missing-cover:hover { outline-color: #ef5350; }
@@ -913,7 +914,7 @@ function openRelated(r) {
   border-radius: 6px; padding: 1px 7px;
 }
 
-/* panel de episodios de la temporada expandida: alineado tras la portada */
+/* episode panel of the expanded season: aligned after the cover */
 .season-eps { padding: 4px 0 8px 70px; }
 .ep-row {
   display: flex; gap: 16px; align-items: flex-start;
@@ -937,7 +938,7 @@ function openRelated(r) {
   background: #ffffff40;
 }
 .watch-progress > div { height: 100%; background: #03a9f4; }
-/* play del hover: aparece sobre la miniatura y deja elegir pantalla */
+/* hover play: appears over the thumbnail and lets you pick the screen */
 .ep-play {
   position: absolute; inset: 0; margin: auto; z-index: 2;
   width: 42px; height: 42px; border-radius: 50%;
@@ -948,7 +949,7 @@ function openRelated(r) {
 }
 .ep-still:hover .ep-play { opacity: 1; }
 .ep-play:hover { background: #03a9f4; }
-/* en pantallas táctiles no hay hover: el play se ve siempre */
+/* on touch screens there is no hover: the play is always visible */
 @media (hover: none) { .ep-play { opacity: 0.9; } }
 .ep-main { flex: 1; min-width: 0; }
 .ep-title { display: flex; align-items: baseline; gap: 8px; font-size: 14.5px; min-width: 0; }
@@ -983,8 +984,8 @@ function openRelated(r) {
   background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
 }
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
-/* marcos de posesión fina: lila = a medias (faltan temporadas),
-   rojo = completa pero la serie terminó/canceló */
+/* fine ownership frames: purple = halfway (seasons missing),
+   red = complete but the series ended/was canceled */
 .rec-img.ongoing { outline-color: #2196f3; }
 .rec-img.partial { outline-color: #7c4dff; }
 .rec-img.canceled { outline-color: #ff9800; }

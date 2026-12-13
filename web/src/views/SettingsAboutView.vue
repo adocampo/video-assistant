@@ -32,12 +32,12 @@ onMounted(async () => {
         </div>
         <div class="text-body-2 text-medium-emphasis mt-6 font-italic"
              style="max-width: 480px">
-          «{{ t('about.motto') }}»
+          "{{ t('about.motto') }}"
         </div>
       </v-card-text>
     </v-card>
 
-    <!-- la ficha técnica vive aquí: no es un ajuste, es información -->
+    <!-- the tech specs live here: not a setting, just information -->
     <SectionCard v-if="sys" icon="mdi-information-outline" color="#9e9e9e"
                  :title="t('about.info')">
       <v-list lines="two" density="compact" class="mx-n6 my-n2">

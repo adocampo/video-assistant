@@ -16,12 +16,12 @@ const view = useHubView('vass-sources-view', 'list')
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
 
-// --- precalentado: estado global + control manual ---
+// --- preheat: global state + manual control ---
 const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
                      start: '02:00', end: '07:00', lang: 'es', prio: 0 }
 const ph = ref(null)
 async function loadPh() {
-  try { ph.value = await api.get('/api/preheat/status') } catch { /* sin datos */ }
+  try { ph.value = await api.get('/api/preheat/status') } catch { /* no data */ }
 }
 let phTimer = null
 const phAny = computed(() => ph.value?.scopes?.some((s) => s.enabled))
@@ -50,16 +50,16 @@ const ICONS = {
   plugin: { icon: 'mdi-puzzle-outline', color: '#7e57c2' },
 }
 
-// --- plugins: una entrada por plugin, expandible ---------------------------
-// El plugin YA es la fuente: no hay alta que dar. La fila trae el interruptor
-// del plugin entero (el mismo enable/disable de la página de Plugins) y, al
-// expandirla, los proveedores con su propio interruptor, el formulario de
-// configuración declarado en el manifest (genérico) y, si el plugin expone
-// router con /login y /status, el botón de sesión de su servicio.
-const plugins = ref([])     // status completo: providers_detail, config_schema, router
-const expanded = ref(null)  // plugin expandido
-const cfg = ref(null)       // {fields, busy, error} del formulario de config
-const login = ref(null)     // {state, busy, error} de la sesión del servicio
+// --- plugins: one entry per plugin, expandable ---------------------------
+// The plugin IS the source already: there's nothing to add. The row carries the
+// switch for the whole plugin (the same enable/disable as on the Plugins page)
+// and, when expanded, the providers with their own switch, the configuration
+// form declared in the manifest (generic), and, if the plugin exposes a router
+// with /login and /status, the session button for its service.
+const plugins = ref([])     // full status: providers_detail, config_schema, router
+const expanded = ref(null)  // expanded plugin
+const cfg = ref(null)       // {fields, busy, error} of the config form
+const login = ref(null)     // {state, busy, error} of the service session
 async function loadPlugins() {
   try { plugins.value = await api.get('/api/plugins') } catch { plugins.value = [] }
 }
@@ -96,8 +96,8 @@ async function toggleExpand(p) {
     }
   }
   if (p.router) {
-    // convención: un plugin con router propio que expose <router>/status ofrece
-    // el botón de sesión en su ficha de fuente (<router>/login al pulsar)
+    // convention: a plugin with its own router that exposes <router>/status offers
+    // the session button on its source detail page (<router>/login when clicked)
     try {
       login.value = { state: await api.get(`${p.router}/status`), busy: false, error: '' }
     } catch { login.value = null }
@@ -124,7 +124,7 @@ async function doLogin(p) {
     toast(t('sourcesHub.loginOk'))
   } catch (e) {
     login.value.error = e.message || String(e)
-    try { login.value.state = await api.get(`${p.router}/status`) } catch { /* el error alcanza */ }
+    try { login.value.state = await api.get(`${p.router}/status`) } catch { /* the error is enough */ }
   } finally {
     login.value.busy = false
   }
@@ -140,7 +140,7 @@ const shownPlugins = computed(() => {
   return s ? plugins.value.filter((p) => (p.name || '').toLowerCase().includes(s)) : plugins.value
 })
 
-// Plex siempre primero, como en MA
+// Plex always first, like in MA
 const all = computed(() => [
   { kind: 'plex', id: 'plex', name: 'Plex', sub: t('sourcesHub.plexDesc') },
   ...sources.value.map((s) => ({
@@ -152,7 +152,7 @@ const shown = computed(() => {
   return s ? all.value.filter((x) => x.name.toLowerCase().includes(s)) : all.value
 })
 
-// el toolbar es determinista: esta vista fija los refs que no usa el hook
+// the toolbar is deterministic: this view sets the refs the hook doesn't use
 toolbarMenu.value = null
 toolbarCrumb.value = ''
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
@@ -165,19 +165,19 @@ async function load() { sources.value = await api.get('/api/sources') }
 onMounted(load)
 onMounted(loadPlugins)
 
-// clic en la fila → configurar la fuente (como MA); Plex tiene subpágina propia
+// click on the row → configure the source (like MA); Plex has its own subpage
 function open(s) {
   if (s.kind === 'plex') router.push('/settings/sources/plex')
   else router.push(`/settings/sources/${s.id}`)
 }
-// "Abrir" del menú → explorar el contenido en Browse
+// "Open" from the menu → browse the content in Browse
 function browse(s) {
   if (s.kind === 'plex') router.push('/browse')
   else if (s.kind === 'dispatcharr') router.push(`/browse/darr/${s.id}`)
   else router.push(`/browse/fs/${s.id}`)
 }
 
-// --- alta: selector de tipo → formulario ---
+// --- add: type selector → form ---
 const picker = ref(false)
 const form = ref(null) // { kind, fields: {...}, busy, error }
 const FORMS = {
@@ -192,7 +192,7 @@ function openForm(kind) {
   form.value = { kind, fields: {}, preheat: { ...PH_DEFAULT },
                  busy: false, error: '' }
 }
-// --- navegador de carpetas del servidor (campo Path de fuentes locales) ---
+// --- server folder browser (Path field of local sources) ---
 const browser = ref(false)
 const fsBrowse = ref({ path: '/', parent: null, dirs: [], error: '' })
 async function lsDir(p) {
@@ -222,8 +222,8 @@ async function submit() {
     const created = await api.post(`/api/sources/${f.kind}`, body)
     form.value = null
     await load()
-    // fuente de ficheros recién alta: ¿qué guarda? (series/pelis) para
-    // saber a qué librería mandarla
+    // freshly added file source: what does it hold? (shows/movies) to know
+    // which library to send it to
     if (['local', 'nfs', 'cifs'].includes(f.kind)) startScan(created.id, created.name)
     else toast(t('sourcesHub.added'))
   } catch (e) {
@@ -233,12 +233,12 @@ async function submit() {
   }
 }
 
-// --- análisis de contenido post-alta ---
+// --- post-add content scan ---
 const scanDlg = ref(false)
 const scanBusy = ref(false)
 const scanRes = ref(null)
 const scanErr = ref('')
-const scanSrc = ref(null)   // {id, name} de la fuente analizada
+const scanSrc = ref(null)   // {id, name} of the scanned source
 async function startScan(id, name) {
   scanDlg.value = true
   scanBusy.value = true
@@ -250,8 +250,8 @@ async function startScan(id, name) {
   finally { scanBusy.value = false }
 }
 
-// veredicto claro (todo series o todo pelis): crear la librería en la raíz
-// sin tener que pasar por el detalle de la fuente
+// clear verdict (all shows or all movies): create the library at the root
+// without having to go through the source detail page
 const quickBusy = ref('')
 function goSource() {
   scanDlg.value = false
@@ -269,7 +269,7 @@ async function quickLib(kind) {
   finally { quickBusy.value = '' }
 }
 
-// --- baja ---
+// --- removal ---
 const confirmDel = ref(false)
 const delTarget = ref(null)
 function askDel(s) { delTarget.value = s; confirmDel.value = true }
@@ -290,7 +290,7 @@ async function delSource() {
       </div>
     </v-snackbar>
 
-    <!-- precalentado de subtítulos: estado global + control manual -->
+    <!-- subtitle preheat: global state + manual control -->
     <v-card v-if="ph" variant="flat" color="#1e1e1e" class="pa-4 mb-4">
       <div class="d-flex align-center flex-wrap" style="gap: 10px">
         <v-icon size="20" color="primary">mdi-subtitles</v-icon>
@@ -331,7 +331,7 @@ async function delSource() {
       </div>
     </v-card>
 
-    <!-- buscador + añadir (como MA) -->
+    <!-- search + add (like MA) -->
     <div class="d-flex align-center flex-wrap" style="gap: 12px">
       <v-text-field v-model="q" :placeholder="t('sourcesHub.search')"
                     variant="outlined" density="compact" hide-details
@@ -346,7 +346,7 @@ async function delSource() {
       {{ n('sourcesHub.total', { count: shown.length }) }}
     </div>
 
-    <!-- ============ vista lista ============ -->
+    <!-- ============ list view ============ -->
     <div v-if="view === 'list'" class="rows">
       <div v-for="s in shown" :key="`${s.kind}-${s.id}`" class="src-row"
            @click="open(s)">
@@ -380,8 +380,8 @@ async function delSource() {
         </v-menu>
       </div>
 
-      <!-- plugins: UNA fila por plugin; al expandirla, sus proveedores con
-           su interruptor, la config del manifest y la sesión del servicio -->
+      <!-- plugins: ONE row per plugin; when expanded, its providers with
+           their switch, the manifest config and the service session -->
       <template v-for="p in shownPlugins" :key="`plug-${p.id}`">
         <div class="src-row" @click="toggleExpand(p)">
           <v-avatar color="surface-variant" size="40" :style="{ background: 'transparent' }">
@@ -423,7 +423,7 @@ async function delSource() {
                       @update:model-value="toggleProvider(p.id, pr, $event)" />
           </div>
 
-          <!-- config declarada en el manifest: formulario genérico -->
+          <!-- config declared in the manifest: generic form -->
           <template v-if="(p.config_schema || []).length && cfg">
             <v-divider class="my-2" />
             <div v-if="cfg.error && !Object.keys(cfg.fields).length"
@@ -444,7 +444,7 @@ async function delSource() {
             </template>
           </template>
 
-          <!-- sesión en el servicio del plugin (convención <router>/login) -->
+          <!-- session on the plugin's service (convention <router>/login) -->
           <template v-if="login">
             <v-divider class="my-2" />
             <div class="d-flex align-center flex-wrap" style="gap: 10px">
@@ -477,7 +477,7 @@ async function delSource() {
       </template>
     </div>
 
-    <!-- ============ vista tarjetas ============ -->
+    <!-- ============ card view ============ -->
     <div v-else class="src-grid">
       <v-card v-for="s in shown" :key="`${s.kind}-${s.id}`" class="src-card"
              variant="flat" @click="open(s)">
@@ -516,7 +516,7 @@ async function delSource() {
       </v-card>
     </div>
 
-    <!-- selector de tipo de fuente -->
+    <!-- source type selector -->
     <v-dialog v-model="picker" max-width="420">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sourcesHub.add') }}</v-card-title>
@@ -532,8 +532,8 @@ async function delSource() {
             </v-list-item>
           </template>
         </v-list>
-        <!-- plugins instalados: no se «añaden», se encienden. El interruptor
-             es el mismo enable/disable de la página de Plugins -->
+        <!-- installed plugins: they aren't "added", they're switched on. The switch
+             is the same enable/disable as on the Plugins page -->
         <template v-if="plugins.length">
           <v-divider class="my-1" />
           <div class="text-caption text-medium-emphasis px-4 pt-1 pb-1">
@@ -566,7 +566,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- formulario de alta -->
+    <!-- add form -->
     <v-dialog :model-value="!!form" max-width="460"
               @update:model-value="form = null">
       <v-card v-if="form" variant="flat" color="surface" class="pa-2">
@@ -600,7 +600,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- navegador de carpetas del servidor (campo Path) -->
+    <!-- server folder browser (Path field) -->
     <v-dialog v-model="browser" max-width="520">
       <v-card variant="flat" color="surface">
         <v-card-title class="text-subtitle-1 d-flex align-center" style="gap: 8px">
@@ -633,7 +633,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- análisis de contenido tras el alta -->
+    <!-- content scan after the add -->
     <v-dialog v-model="scanDlg" max-width="480">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('contentScan.title') }}</v-card-title>
@@ -647,7 +647,7 @@ async function delSource() {
             {{ t('contentScan.error', { err: scanErr }) }}
           </v-alert>
           <ContentScanResult v-else-if="scanRes" :res="scanRes" />
-          <!-- veredicto claro: crear la librería de un golpe -->
+          <!-- clear verdict: create the library in one go -->
           <div v-if="scanRes && !scanErr && scanRes.verdict === 'shows'"
                class="mt-4">
             <v-btn color="primary" variant="flat" size="small"
@@ -674,7 +674,7 @@ async function delSource() {
       </v-card>
     </v-dialog>
 
-    <!-- confirmación de baja -->
+    <!-- removal confirmation -->
     <v-dialog v-model="confirmDel" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sourcesHub.remove') }}</v-card-title>
@@ -699,7 +699,7 @@ async function delSource() {
   gap: 2px;
   flex-wrap: wrap;
 }
-/* filas estilo MA: icono + título + sub + tres puntos */
+/* MA-style rows: icon + title + sub + three dots */
 .rows { display: flex; flex-direction: column; }
 .src-row {
   display: flex;
@@ -733,7 +733,7 @@ async function delSource() {
 .src-card:hover { background: #2a2a2a !important; }
 .src-title { font-size: 15px; font-weight: 500; }
 .src-sub { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
-/* cuerpo del plugin expandido: proveedores, config y sesión */
+/* expanded plugin body: providers, config and session */
 .plug-body {
   margin: 0 8px 8px 56px;
   padding: 6px 14px 12px;

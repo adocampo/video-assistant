@@ -25,7 +25,7 @@ onMounted(async () => {
 async function togglePgs() {
   pgsBusy.value = true
   try { await saveSettings({ pgsSubs: pgs.value }) }
-  catch { pgs.value = !pgs.value }          // no se guardó: revertir
+  catch { pgs.value = !pgs.value }          // not saved: revert
   finally { pgsBusy.value = false }
 }
 </script>
@@ -33,7 +33,7 @@ async function togglePgs() {
 <template>
   <div class="d-flex flex-column ga-4 mx-auto" style="max-width: 900px">
 
-    <!-- el músculo: qué transcodifica y cuántas cosas a la vez -->
+    <!-- the muscle: what it transcodes and how many things at once -->
     <SectionCard v-if="health" icon="mdi-memory" color="#ff7043"
                  :title="t('transcode.encoder')">
       <SettingRow :title="t('transcode.gpu')" :desc="health.gpu.note">
@@ -51,7 +51,7 @@ async function togglePgs() {
       </SettingRow>
     </SectionCard>
 
-    <!-- subtítulos: el quemado PGS vive aquí, es un ajuste de codificación -->
+    <!-- subtitles: PGS burn-in lives here, it's an encoding setting -->
     <SectionCard icon="mdi-subtitles-outline" color="#00acc1"
                  :title="t('transcode.subtitles')">
       <SettingRow :title="t('system.pgs')" :desc="t('system.pgsDesc')">
@@ -60,7 +60,7 @@ async function togglePgs() {
       </SettingRow>
     </SectionCard>
 
-    <!-- valores globales: la finura por reproductor se ajusta en Reproductores -->
+    <!-- global values: per-player fine-tuning is set in Players -->
     <SectionCard v-if="sys" icon="mdi-tune-variant" color="#7c4dff"
                  :title="t('transcode.defaults')" :desc="t('transcode.defaultsDesc')">
       <SettingRow :title="t('system.defaultMaxh')" :desc="t('transcode.defaultMaxhDesc')">

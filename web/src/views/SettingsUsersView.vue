@@ -25,9 +25,9 @@ const fmtDate = (iso) => new Date(iso).toLocaleDateString(undefined,
   { day: '2-digit', month: 'short', year: 'numeric' })
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase()
 
-// --- alta / edición ---
+// --- create / edit ---
 const dialog = ref(false)
-const editing = ref(null)              // null = alta
+const editing = ref(null)              // null = create
 const form = ref({ username: '', password: '', role: 'user' })
 const busy = ref(false)
 const showPass = ref(false)
@@ -58,7 +58,7 @@ async function save() {
   finally { busy.value = false }
 }
 
-// --- baja (con confirmación) ---
+// --- delete (with confirmation) ---
 const confirmDel = ref(false)
 const delTarget = ref(null)
 function askDel(u) { delTarget.value = u; confirmDel.value = true }
@@ -141,7 +141,7 @@ async function delUser() {
       </div>
     </SectionCard>
 
-    <!-- alta / edición -->
+    <!-- create / edit -->
     <v-dialog v-model="dialog" max-width="440">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">
@@ -174,7 +174,7 @@ async function delUser() {
       </v-card>
     </v-dialog>
 
-    <!-- confirmación de baja -->
+    <!-- delete confirmation -->
     <v-dialog v-model="confirmDel" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('users.deleteTitle') }}</v-card-title>

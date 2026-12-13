@@ -8,11 +8,11 @@ import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import FileDetailDialog from '../components/FileDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
 
-// Discover: «Seguir viendo», todo lo quedado a medias sea cual sea el origen
-// (pelis y series de Plex, ficheros sueltos, y lo que venga: YouTube,
-// Dispatcharr…). Carátula con la barra de progreso por debajo para ver de un
-// golpe cuánto queda de cada cosa. El clic abre la ficha de siempre, que
-// pregunta si continuar donde lo dejaste o empezar de cero.
+// Discover: "Continue watching", everything left half-finished regardless of
+// its origin (Plex movies and shows, loose files, and whatever else comes:
+// YouTube, Dispatcharr…). Poster with the progress bar underneath so you can
+// see at a glance how much of each is left. A click opens the usual detail
+// page, which asks whether to continue where you left off or start over.
 
 const { t, locale } = useI18n()
 const items = ref([])
@@ -34,8 +34,8 @@ async function load() {
 }
 onMounted(load)
 
-// el reproductor va moviendo watchMap con sus corazones: refrescamos la fila
-// con pausa para no martillear el servidor en cada latido
+// the player keeps updating watchMap with its heartbeats: we refresh the row
+// with a debounce so we don't hammer the server on every beat
 let deb = null
 watch(watchMap, () => { clearTimeout(deb); deb = setTimeout(load, 3000) }, { deep: true })
 onUnmounted(() => clearTimeout(deb))
@@ -58,8 +58,8 @@ function subLine(it) {
 }
 function poster(it) {
   if (!it.thumb || broken.value.has(it.item_key)) return ''
-  // plex: ruta relativa por nuestro proxy (el token no ve el navegador);
-  // ficheros: URL absoluta de TMDB, tal cual
+  // plex: relative path through our proxy (the token isn't visible to the browser);
+  // files: absolute TMDB URL, as is
   return it.source === 'plex' ? imgUrl(it.lib_id, it.thumb) : it.thumb
 }
 function fallbackIcon(it) {
@@ -80,9 +80,9 @@ function onCard(it) {
 function toast(msg) {
   window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
-// Marcar visto desde la propia tarjeta (vale Plex, VOD, ficheros…): el
-// backend propaga el visto a Plex si el ítem es de Plex, y la fila la refresca
-// el debounce de watchMap; la quitamos ya para que no parpadee
+// Mark as seen right from the card (works for Plex, VOD, files…): the backend
+// propagates the seen status to Plex if the item is from Plex, and the row is
+// refreshed by the watchMap debounce; we remove it right away so it doesn't flicker
 async function doSeen(it) {
   try {
     await markSeen({ itemKey: it.item_key, kind: it.kind,
@@ -90,8 +90,8 @@ async function doSeen(it) {
     items.value = items.value.filter((x) => x.item_key !== it.item_key)
   } catch { toast(t('discover.actionFailed')) }
 }
-// Quitar de la fila sin marcar visto y sin tocar Plex: vuelve solo si hay
-// progreso nuevo (véase POST /watch/hide)
+// Remove from the row without marking seen and without touching Plex: it comes
+// back only if there's new progress (see POST /watch/hide)
 async function doHide(it) {
   try {
     await api.post('/api/watch/hide', { item_key: it.item_key })
@@ -132,7 +132,7 @@ async function doHide(it) {
               <v-icon size="34" color="white">mdi-play-circle-outline</v-icon>
             </div>
           </div>
-          <!-- la barra VASS POR DEBAJO de la carátula: lo que queda, de un vistazo -->
+          <!-- the VASS bar UNDER the poster: how much is left, at a glance -->
           <div class="cw-bar"><div :style="{ width: pct(it) + '%' }" /></div>
           <div class="cw-title text-truncate">{{ it.title }}</div>
           <div class="cw-sub text-truncate">{{ subLine(it) }}</div>
@@ -146,7 +146,7 @@ async function doHide(it) {
       <div>{{ t('discover.empty') }}</div>
     </div>
 
-    <!-- fichas: la de Plex pregunta reanudar/desde cero igual que en el catálogo -->
+    <!-- detail dialogs: the Plex one asks resume/from-zero just like in the catalog -->
     <ItemDetailDialog :open="!!detail" :target="detail"
                       @update:open="detail = $event" />
     <FileDetailDialog :open="!!fileDetail" :file="fileDetail"

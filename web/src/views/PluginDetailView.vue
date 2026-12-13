@@ -1,9 +1,10 @@
 <script setup>
-// Ficha de un item de plugin a pantalla completa (ruta /plugin-ficha/…), el
-// equivalente de /movie/… para cuando el ajuste global movieDetail no es
-// «popup». Como la ruta puede abrirse de cero (F5, pegar el enlace), no se
-// depende del item de la rejilla: la ref viaja en el query y el detail() del
-// proveedor trae la ficha entera. Cerrar es volver por donde se vino.
+// Full-screen detail page for a plugin item (route /plugin-ficha/…), the
+// equivalent of /movie/… for when the global movieDetail setting is not
+// 'popup'. Since the route can be opened from scratch (F5, pasting the link),
+// it doesn't depend on the grid item: the ref travels in the query and the
+// provider's detail() brings the whole detail. Closing means going back the
+// way you came.
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'

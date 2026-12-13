@@ -1,7 +1,7 @@
 <script setup>
-// Parrilla EPG: canales × tiempo. Ventana de 6 h desplazable por horas,
-// buscador «¿cuándo dan X?» y línea roja del momento actual. Los datos
-// salen de la BD de VASS (endpoint /guide), no de Dispatcharr en vivo.
+// EPG grid: channels × time. A 6 h window that can be shifted by hours, a
+// "when is X on?" search and a red line for the current moment. Data comes
+// from VASS's DB (the /guide endpoint), not live from Dispatcharr.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -14,15 +14,15 @@ const route = useRoute()
 const router = useRouter()
 const srcId = computed(() => route.params.srcId)
 
-const HOUR_PX = 150           // ancho de una hora en pantalla
-const HOURS = 6               // ventana pedida al backend
+const HOUR_PX = 150           // on-screen width of one hour
+const HOURS = 6               // window requested from the backend
 const anchor = ref(Math.floor(Date.now() / 1000 / 3600) * 3600)
 const guide = ref(null)
 const loading = ref(false)
 const detail = ref(null)
 const now = ref(Date.now())
 const search = ref('')
-const results = ref(null)   // null = sin búsqueda activa
+const results = ref(null)   // null = no active search
 const searching = ref(false)
 
 const t0 = computed(() => anchor.value)
@@ -38,7 +38,7 @@ const hm = (iso) => new Date(iso).toLocaleTimeString(locale.value,
   { hour: '2-digit', minute: '2-digit' })
 const logoUrl = (c) => (c.logo_id ? `/api/darr/${srcId.value}/logo/${c.logo_id}` : '')
 
-// línea del «ahora» (solo si la ventana la incluye)
+// the "now" line (only if the window includes it)
 const nowX = computed(() => {
   const x = (now.value / 1000 - t0.value) * pxPerSec
   return x >= 0 && x <= winPx.value ? x : null
@@ -72,7 +72,7 @@ async function refreshEpg() {
     await load()
   } finally { refreshing.value = false }
 }
-// antigüedad de lo que se está viendo (el job periódico lo refresca solo)
+// how old what's being shown is (the periodic job refreshes it on its own)
 const updatedAgo = computed(() => {
   const ts = guide.value?.updated
   if (!ts) return ''
@@ -84,7 +84,7 @@ const updatedAgo = computed(() => {
 function shift(h) { anchor.value += h * 3600 }
 function goNow() { anchor.value = Math.floor(Date.now() / 1000 / 3600) * 3600 }
 
-// --- buscador «¿cuándo dan X?» ---
+// --- the "when is X on?" search ---
 let searchTimer = null
 let searchSeq = 0
 watch(search, (q) => {
@@ -101,7 +101,7 @@ watch(search, (q) => {
   }, 350)
 })
 function openProg(c, p) {
-  // la ficha a pantalla completa, como las pelis y las series
+  // full-screen detail page, like movies and series
   router.push(`/airing/${srcId.value}/${c.id}/${Math.floor(new Date(p.start).getTime() / 1000)}`)
 }
 function te(p) {
@@ -120,7 +120,7 @@ const fmtDayTime = (iso) => {
 let ticker = null, clock = null
 onMounted(() => {
   load()
-  ticker = setInterval(load, 300000)          // la parrilla envejece de vez en cuando
+  ticker = setInterval(load, 300000)          // the grid gets stale every so often
   clock = setInterval(() => { now.value = Date.now() }, 30000)
   toolbarCrumb.value = t('guide.title')
 })
@@ -133,7 +133,7 @@ watch(anchor, load)
 
 <template>
   <div>
-    <!-- controles: hora arriba/abajo + ahora + buscador -->
+    <!-- controls: hour prev/next + now + search -->
     <div class="d-flex align-center mb-3" style="gap: 8px; flex-wrap: wrap">
       <v-btn icon="mdi-chevron-left" size="small" variant="tonal"
              :aria-label="t('guide.prevHour')" @click="shift(-1)" />
@@ -161,7 +161,7 @@ watch(anchor, load)
                     style="max-width: 320px" />
     </div>
 
-    <!-- resultados del buscador -->
+    <!-- search results -->
     <v-card v-if="results" variant="flat" class="mb-3 results" elevation="2">
       <div v-if="!results.length" class="pa-4 text-body-2 text-medium-emphasis">
         {{ t('guide.searchEmpty') }}
@@ -190,16 +190,16 @@ watch(anchor, load)
 
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
-    <!-- parrilla -->
+    <!-- grid -->
     <div v-if="guide" class="grid-wrap" :style="{ '--hour-px': HOUR_PX + 'px' }">
       <div class="grid" :style="{ width: `calc(150px + ${winPx}px)` }">
-        <!-- cabecera de horas -->
+        <!-- hours header -->
         <div class="g-head ch-col">{{ t('guide.channels') }}</div>
         <div class="g-head hours">
           <div v-for="h in hours" :key="h" class="hour-label"
                :style="{ width: HOUR_PX + 'px' }">{{ fmtHour(h) }}</div>
         </div>
-        <!-- filas -->
+        <!-- rows -->
         <template v-for="c in guide.channels" :key="c.id">
           <div class="ch-col ch-row" @click="detail = c">
             <div class="ch-logo">
@@ -223,7 +223,7 @@ watch(anchor, load)
             </div>
           </div>
         </template>
-        <!-- línea del ahora -->
+        <!-- the now line -->
         <div v-if="nowX !== null" class="now-line"
              :style="{ left: `calc(150px + ${nowX}px)` }" />
       </div>
