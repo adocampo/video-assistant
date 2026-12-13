@@ -1,9 +1,9 @@
 <script setup>
-// Ficha de una emisión de la guía a pantalla completa (ruta /airing/…).
-// Pide el programa al backend y, si TMDB lo reconoce, delega en la ficha
-// TMDB de siempre (valoraciones, sinopsis, temporadas, relacionadas) con la
-// banda del canal encima. Los programas que TMDB no conoce (informativos,
-// magazines, deporte…) se enseñan con lo que dice la propia EPG.
+// Full-screen detail page for a single guide airing (route /airing/…).
+// Fetches the program from the backend and, if TMDB recognizes it, delegates
+// to the usual TMDB detail view (ratings, synopsis, seasons, related titles)
+// with the channel banner on top. Programs TMDB doesn't know (news,
+// magazines, sports…) are shown with what the EPG itself says.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -24,12 +24,12 @@ const guideTo = computed(() => `/browse/darr/${srcId.value}/guide`)
 const data = ref(null)
 const loading = ref(true)
 const failed = ref(false)
-// lo que esta vista fijó en el toolbar: solo limpio lo que sigue siendo mío
+// what this view set in the toolbar: I only clear what is still mine
 let myTitle = ''
 let myIcon = ''
 let myCrumbs = []
 let disposed = false
-// reloj vivo: el botón de poner solo sale en directo; si no, cuenta atrás
+// live clock: the play button only shows while the airing is live; otherwise a countdown
 const nowT = ref(Date.now())
 let tickT = null
 
@@ -79,9 +79,9 @@ async function load() {
   } finally {
     loading.value = false
   }
-  // la ficha TMDB hija se pinta su toolbar; el fallback va por aquí
-  // (con guard de propiedad: el unmounted de Vue corre después del setup
-  // de la vista entrante y no debe tumbar lo que ella haya fijado)
+  // the child TMDB detail view paints its own toolbar; the fallback goes through here
+  // (with an ownership guard: Vue's unmounted runs after the incoming view's
+  // setup and must not tear down whatever it has set)
   if (disposed || !data.value || data.value.match) return
   myTitle = toolbarTitle.value = t('guide.title')
   myIcon = toolbarIcon.value = 'tv-minimal'
@@ -98,8 +98,8 @@ watch([srcId, channelId, start], load)
 watch(locale, load)
 onUnmounted(() => {
   disposed = true
-  // la guarda de identidad basta: si la ficha TMDB hija (o la vista
-  // entrante) ya es dueña del toolbar, mis my* no coinciden y no barro
+  // the identity check is enough: if the child TMDB detail view (or the
+  // incoming view) already owns the toolbar, my my* values won't match and I don't clear
   if (toolbarTitle.value === myTitle) toolbarTitle.value = ''
   if (toolbarIcon.value === myIcon) toolbarIcon.value = ''
   if (crumbs.value === myCrumbs) crumbs.value = []
@@ -117,9 +117,9 @@ function goBack() {
                   :tmdb-id="data.match.tmdb_id" :airing="data.program"
                   :episode="data.episode" />
 
-  <!-- lo que TMDB no conoce: la ficha tal cual cuenta la EPG, con la misma
-       planta que la hero de las pelis (carátula a la izquierda: sin TMDB,
-       el logo del canal es lo único que hay) -->
+  <!-- what TMDB doesn't know: the detail page exactly as the EPG describes it,
+       with the same layout as the movie hero (poster on the left: without TMDB,
+       the channel logo is all there is) -->
   <template v-else-if="data">
     <div class="hero">
       <div class="hero-fade" />

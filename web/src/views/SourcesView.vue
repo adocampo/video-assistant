@@ -14,7 +14,7 @@ const adding = ref(false)
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
 
-// --- pin flow: conectar cuenta Plex ---
+// --- pin flow: connect a Plex account ---
 const pinDialog = ref(false)
 const pin = ref(null)
 const pinStatus = ref('pending') // pending | expired | error
@@ -37,7 +37,7 @@ async function pollPin() {
   try {
     r = await api.get(`/api/plex/pin/${pin.value.id}`)
   } catch {
-    return // pico de red: seguimos intentando
+    return // network blip: keep trying
   }
   if (r.status === 'claimed') {
     stopPoll()
@@ -53,7 +53,7 @@ function stopPoll() { if (poll) { clearInterval(poll); poll = null } }
 function closePin() { stopPoll(); pinDialog.value = false }
 onUnmounted(stopPoll)
 
-// --- datos ---
+// --- data ---
 async function loadAccounts() { accounts.value = await api.get('/api/plex/accounts') }
 async function loadLive() {
   loadingLive.value = true
@@ -66,13 +66,13 @@ async function loadLive() {
 async function loadAll() { await Promise.all([loadAccounts(), loadLive()]) }
 onMounted(loadAll)
 
-// botón de refresco en el toolbar (con guarda: no pisar la acción de otra vista)
+// refresh button in the toolbar (with a guard: don't stomp another view's action)
 let myAction = null
 watchEffect(() => {
   myAction = { icon: 'mdi-refresh', title: t('sources.refresh'), onClick: loadLive }
   toolbarAction.value = myAction
 })
-// el toolbar es determinista: esta vista fija los tres refs
+// the toolbar is deterministic: this view sets the three refs
 toolbarMenu.value = null
 toolbarCrumb.value = ''
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
@@ -102,7 +102,7 @@ async function removeLib(r) {
   await loadLive()
 }
 
-// --- precalentado por librería (config igual que en "Mis librerías") ---
+// --- per-library preheat (config same as in "My libraries") ---
 const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
                      start: '02:00', end: '07:00', lang: 'es', prio: 0 }
 const libCfg = ref({})          // lib_id -> preheat config
@@ -112,7 +112,7 @@ async function loadLibCfg() {
     const libs = await api.get('/api/libraries')
     libCfg.value = Object.fromEntries(
       libs.map((l) => [l.id, l.preheat || null]))
-  } catch { /* sin config: la rueda mostrará valores por defecto */ }
+  } catch { /* no config: the gear will show default values */ }
 }
 loadLibCfg()
 function openPh(r) {
@@ -136,7 +136,7 @@ async function savePh() {
   }
 }
 
-// --- borrar cuenta (con confirmación) ---
+// --- delete account (with confirmation) ---
 const confirmDel = ref(false)
 const delTarget = ref(null)
 function askDel(a) { delTarget.value = a; confirmDel.value = true }
@@ -158,7 +158,7 @@ async function delAccount() {
       </div>
     </v-snackbar>
 
-    <!-- Cuentas Plex -->
+    <!-- Plex accounts -->
     <v-row>
       <v-col cols="12" lg="6">
         <v-card class="vass-card" variant="flat">
@@ -192,7 +192,7 @@ async function delAccount() {
         </v-card>
       </v-col>
 
-      <!-- Librerías -->
+      <!-- Libraries -->
       <v-col cols="12" lg="6">
         <v-card class="vass-card" variant="flat">
           <v-card-title class="vass-card-title">{{ t('sources.libraries') }}</v-card-title>
@@ -235,7 +235,7 @@ async function delAccount() {
       </v-col>
     </v-row>
 
-    <!-- Diálogo pin: iniciar sesión en Plex -->
+    <!-- Pin dialog: sign in to Plex -->
     <v-dialog v-model="pinDialog" max-width="420" persistent>
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sources.pinTitle') }}</v-card-title>
@@ -271,7 +271,7 @@ async function delAccount() {
       </v-card>
     </v-dialog>
 
-    <!-- config de precalentado de la librería -->
+    <!-- preheat config for the library -->
     <v-dialog :model-value="!!phDlg" max-width="560"
               @update:model-value="phDlg = null">
       <v-card v-if="phDlg" variant="flat" color="surface" class="pa-2">
@@ -288,7 +288,7 @@ async function delAccount() {
       </v-card>
     </v-dialog>
 
-    <!-- Confirmación: borrar cuenta -->
+    <!-- Confirmation: delete account -->
     <v-dialog v-model="confirmDel" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sources.disconnect') }}</v-card-title>

@@ -1,8 +1,8 @@
 <script setup>
-// Rejilla de un proveedor de plugin navegable (fuente más en Browse): el
-// proveedor pone el browse(), nosotros solo pintamos items {ref,title,poster…}
-// y al pulsar se reproduce vía el target kind='plugin'. Sin trato especial por
-// proveedor: lo mismo sirve a tve_live que a lo que venga.
+// Grid of a browsable plugin provider (the extra source in Browse): the
+// provider supplies browse(), we only render items {ref,title,poster…} and on
+// click playback goes through the target kind='plugin'. No special treatment
+// per provider: whatever comes along works just like tve_live.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -18,13 +18,13 @@ const router = useRouter()
 const provider = computed(() => route.params.provider)
 
 const title = ref('')
-const me = ref({ detail: false, pluginId: '' })   // ficha de proveedor (si tiene)
+const me = ref({ detail: false, pluginId: '' })   // provider detail card (if any)
 const pdetail = ref(null)
 const items = ref([])
 const loading = ref(false)
-const more = ref(false)          // el proveedor pagina y la página venía llena
+const more = ref(false)          // the provider paginates and the page came back full
 const loadingMore = ref(false)
-const fetched = ref(0)           // items crudos recibidos: el offset de verdad
+const fetched = ref(0)           // raw items received: the real offset
 const q = ref('')
 const broken = ref(new Set())
 const snackbar = ref({ show: false, text: '' })
@@ -54,8 +54,8 @@ async function load() {
   }
 }
 
-// «cargar más»: la siguiente página del proveedor (browse pagina por offset
-// cuando el plugin lo soporta; el backend lo sabe y lo dice en `more`)
+// 'load more': the provider's next page (browse paginates by offset when the
+// plugin supports it; the backend knows and reports it in `more`)
 async function loadMore() {
   if (loadingMore.value || loading.value) return
   loadingMore.value = true
@@ -78,8 +78,8 @@ let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 
 async function play(it) {
-  // proveedor con ficha: la abre (respeta el ajuste global movieDetail,
-  // como las pelis de Plex); sin ella, reproduce directo (live)
+  // provider with a detail card: open it (respects the global movieDetail
+  // setting, like Plex movies); without one, play directly (live)
   if (me.value.detail) {
     if (gsettings.value.movieDetail !== 'popup')
       return router.push({ path: `/plugin-ficha/${me.value.pluginId}/${provider.value}`,
@@ -98,7 +98,7 @@ let myMenu = null
 let myCrumb = ''
 let disposed = false
 onMounted(async () => {
-  // el título sale de la misma lista de fuentes (kind=plugin) que nos trajo aquí
+  // the title comes from the same sources list (kind=plugin) that brought us here
   const browsable = await api.get('/api/browse').catch(() => [])
   const me2 = browsable.find((r) => r.kind === 'plugin' && r.id === provider.value)
   title.value = me2?.title || provider.value

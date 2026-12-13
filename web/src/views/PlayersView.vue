@@ -30,7 +30,7 @@ async function load() {
 }
 onMounted(load)
 
-// badge de tipo: color fijo por naturaleza del reproductor (look Fuentes)
+// kind badge: fixed color per player nature (matches the Sources look)
 const kindBadge = (p) => p.kind === 'group'
   ? { color: '#7c4dff', label: t('players.kindGroup') }
   : (p.kind === 'ha' || p.kind === 'techo5')
@@ -40,14 +40,14 @@ const kindIcon = (p) => p.kind === 'group' ? 'mdi-television-classic'
   : p.kind === 'ha' || p.kind === 'techo5' ? 'mdi-home-automation'
     : 'mdi-television-play'
 
-// --- alta / edición de reproductor ---
+// --- player create / edit ---
 const dialog = ref(false)
-const editing = ref(null)          // null = alta; player = edición avanzada
+const editing = ref(null)          // null = create; player = advanced editing
 const blank = () => ({ name: '', kind: 'generic', play_service: '',
                        stop_service: '', members: [],
                        darr_norm: { vh: '', vb: '', vmr: '', ab: '', ac: '' } })
 const form = ref(blank())
-// candidatos a miembro: cualquier reproductor que no sea grupo
+// member candidates: any player that is not a group
 const memberCandidates = () => players.value.filter((p) => p.kind !== 'group')
 const nameOf = (id) => players.value.find((p) => p.id === id)?.name ?? `#${id}`
 function openAdd() {
@@ -69,9 +69,9 @@ function toggleMember(id, on) {
   if (on) s.add(id); else s.delete(id)
   form.value.members = [...s]
 }
-// calidad de TV (darr_norm) en el diálogo: presets legibles sobre los
-// campos finos de abajo. «Original» copia el stream tal cual (lo máximo
-// para TVs 4K por cable); recodificar alivia redes finas.
+// TV quality (darr_norm) in the dialog: readable presets on top of the
+// fine-grained fields below. 'Original' copies the stream as-is (the max
+// for wired 4K TVs); re-encoding eases up thin networks.
 const TV_QUALITY = [
   { key: 'original', icon: 'mdi-creation', vh: 0, vb: '', vmr: '' },
   { key: 'smooth', icon: 'mdi-feather', vh: 540, vb: '2200k', vmr: '2600k' },
@@ -95,7 +95,7 @@ async function save() {
       if (editing.value.kind === 'group') {
         await api.put(`/api/players/${editing.value.id}`, { members: form.value.members })
       } else {
-        // en edición solo viaja el darr_norm (el nombre/perfil no se tocan)
+        // in edit mode only darr_norm is sent (name/profile are not touched)
         await api.put(`/api/players/${editing.value.id}`, { darr_norm: form.value.darr_norm })
       }
     } else {
@@ -115,7 +115,7 @@ async function del(p) {
 const stateOf = (p) => nowPlaying.value.find((n) => n.id === p.id) || {}
 const fmtTime = (iso) => new Date(iso).toLocaleString(undefined,
   { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-// fila del historial: «Show · T1 E2» cuando es episodio, el título si no
+// history row: 'Show · S1 · E2' when it's an episode, the title otherwise
 const histTitle = (h) => h.watch_kind === 'episode' && h.show
   ? `${h.show} · ${t('players.seasonEp', { s: h.season ?? '?', e: h.ep ?? '?' })}`
   : h.title
@@ -136,7 +136,7 @@ const stateChip = (s) => ({
       </div>
     </v-snackbar>
 
-    <!-- reproductores -->
+    <!-- players -->
     <SectionCard icon="mdi-tune" color="#00bfa5" :title="t('players.title')"
                  :desc="t('players.desc')">
       <template #actions>
@@ -208,7 +208,7 @@ const stateChip = (s) => ({
       </div>
     </SectionCard>
 
-    <!-- historial: tabla con bordes y rayas, más datos que antes -->
+    <!-- history: table with borders and stripes, more data than before -->
     <SectionCard class="mt-4" icon="mdi-history" color="#7c4dff"
                  :title="t('players.history')">
       <div v-if="!history.length" class="text-body-2 text-medium-emphasis">
@@ -247,7 +247,7 @@ const stateChip = (s) => ({
       </v-table>
     </SectionCard>
 
-    <!-- alta / ajustes -->
+    <!-- create / settings -->
     <v-dialog v-model="dialog" max-width="460">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">
@@ -322,8 +322,8 @@ const stateChip = (s) => ({
                   <v-text-field v-model="form.darr_norm.ab" :label="t('players.darrAb')"
                                 variant="outlined" density="compact" />
                 </div>
-                <!-- canales de audio al normalizar: cada aparato sabe lo que
-                     tiene (altavoz de mesita ≠ barra 7.1); vacío = tal cual -->
+                <!-- audio channels when normalizing: every device knows what
+                     it has (bedside speaker ≠ 7.1 soundbar); empty = as-is -->
                 <v-select v-model="form.darr_norm.ac" :label="t('players.darrAc')"
                           variant="outlined" density="compact" clearable
                           :items="[{ title: t('players.darrAcOrig'), value: 0 },

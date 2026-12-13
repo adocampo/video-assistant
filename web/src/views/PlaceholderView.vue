@@ -1,5 +1,5 @@
 <script setup>
-// Página genérica "llega en Fx": título/texto desde i18n por clave.
+// Generic "coming in Fx" page: title/text from i18n by key.
 import { useI18n } from 'vue-i18n'
 defineProps({ k: String })
 const { t } = useI18n()

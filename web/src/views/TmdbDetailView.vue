@@ -1,11 +1,11 @@
 <script setup>
-// Ficha TMDB a pantalla completa (ruta /tmdb/:kind/:tmdbId): lo que se abre
-// al pinchar una recomendación que NO tienes en librerías. Sinopsis, estado
-// de la serie (en emisión / finalizada / cancelada / esperando temporada),
-// temporadas con episodios, valoraciones (TMDB siempre; IMDb y RT si hay
-// clave OMDb) y, con Seerr configurado, un salto a su ficha en Seerr.
-// También sirve, con props, de cuerpo de la ficha de una emisión (AiringView):
-// entonces la ruta es /airing/… y arriba va la banda del canal con su botón.
+// Full-screen TMDB detail (route /tmdb/:kind/:tmdbId): what opens when you
+// click a recommendation you DON'T have in libraries. Synopsis, series state
+// (airing / ended / canceled / waiting for a season), seasons with episodes,
+// ratings (TMDB always; IMDb and RT if there's an OMDb key) and, with Seerr
+// configured, a jump to its detail on Seerr. It also serves, via props, as
+// the body of an airing's detail (AiringView): then the route is /airing/…
+// and the channel band with its button goes on top.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -18,10 +18,10 @@ import ChannelPlayButton from '../components/ChannelPlayButton.vue'
 import CastRow from '../components/CastRow.vue'
 
 const props = defineProps({
-  kind: String,               // 'movie' | 'tv'; sin props mandan los params
+  kind: String,               // 'movie' | 'tv'; without props the params rule
   tmdbId: [String, Number],
-  airing: Object,             // emisión (program + canal): banda + botón poner
-  episode: Object,            // ficha TMDB del episodio si la EPG lo identifica
+  airing: Object,             // airing (program + channel): band + put-on button
+  episode: Object,            // TMDB detail of the episode if the EPG identifies it
 })
 
 const { t, locale } = useI18n()
@@ -34,41 +34,41 @@ const tmdbId = computed(() => Number(props.tmdbId ?? route.params.tmdbId))
 
 const d = ref(null)
 const ratings = ref({})
-const inLib = ref(null)        // {library_id, ratingKey} si ya la tienes;
-                               // library_id null si está en Plex sin dar de alta
+const inLib = ref(null)        // {library_id, ratingKey} if you already have it;
+                               // library_id null if it's in Plex without being registered
 const addingLib = ref(false)
 const seerr = ref({ configured: false, requested: false })
 const loading = ref(true)
-const failed = ref(false)   // la ficha no cargó (TMDB calló): error con reintento
-const openSeason = ref(null)   // nº de temporada desplegada
-const seasonEps = ref({})      // n → episodios TMDB
-// temporadas que tengo en mi librería: { n: ratingKey } si la serie está
-// dada de alta; la ficha TMDB (la de la emisión) las marca y salta a ellas
+const failed = ref(false)   // the detail didn't load (TMDB stayed quiet): error with retry
+const openSeason = ref(null)   // number of the expanded season
+const seasonEps = ref({})      // n → TMDB episodes
+// seasons I have in my library: { n: ratingKey } if the series is registered;
+// the TMDB detail (the airing one) marks them and jumps to them
 const libSeasons = ref(null)
 const libState = useSeriesState()
-// ¿la tienes… pero a medias? La banda entonces dice «Parcialmente
-// descargada» en vez de «En tu biblioteca» (el marco ya lo dice a gritos)
+// do you have it… but only half? The band then says "Partially downloaded"
+// instead of "In your library" (the frame already shouts it)
 const halfOwned = (id) => libState.states[id]?.complete === false
-// El color del marco de un golpe de ojo: azul al día (esperando temporada),
-// lila si faltan, verde si está finalizada y entera, naranja si la cancelaron
-// teniéndola entera, rojo si la cancelaron con temporadas que quizá no salgan
+// frame color at a glance: blue up to date (waiting for a season),
+// purple if some are missing, green if ended and complete, orange if canceled
+// while you had it complete, red if canceled with seasons that may never air
 function frameClass(id) {
   const st = libState.states[id]
   if (!st) return {}
   if (st.state === 'canceled') return { canceled: st.complete, 'dead-partial': !st.complete }
   if (st.state === 'airing') return { ongoing: st.complete, partial: !st.complete }
-  return { partial: !st.complete }   // ended: entera es el verde de siempre
+  return { partial: !st.complete }   // ended: complete is the usual green
 }
-const recs = ref([])           // relacionadas (TMDB)
-const recsIn = ref({})         // tmdb_id → copia en biblioteca
+const recs = ref([])           // related titles (TMDB)
+const recsIn = ref({})         // tmdb_id → copy in library
 
 const isTv = computed(() => kind.value === 'tv')
-// título e icono desde el primer fotograma: el meta de la ruta /tmdb/… dice
-// «Discover», pero lo que se va a ver es una serie o una peli (o la banda de
-// una emisión). Ojo: Vue corre el `unmounted` de la vista vieja DESPUÉS del
-// setup de la nueva (es un efecto post-render), así que la limpieza solo
-// borra lo que sigue siendo suyo: si no, barrería el título que la nueva
-// vista acaba de fijar y el meta (Discover) volvería a asomar
+// title and icon from the first frame: the meta of the /tmdb/… route says
+// "Discover", but what's about to be seen is a series or a movie (or an
+// airing's band). Careful: Vue runs the old view's `unmounted` AFTER the new
+// one's setup (it's a post-render effect), so the cleanup only erases what
+// is still its own: otherwise it would wipe the title the new view just set
+// and the meta (Discover) would peek back
 let myTitle = ''
 let myIcon = ''
 let myCrumbs = []
@@ -78,24 +78,24 @@ watch([kind, () => props.airing], () => {
                                 : t(isTv.value ? 'nav.shows' : 'nav.movies')
   myIcon = toolbarIcon.value = props.airing || isTv.value ? 'tv-minimal' : 'clapperboard'
 }, { immediate: true })
-// ficha de este título en Seerr: pedir desde allí, que sabe qué calidad
-// pedirte y con quién hablar; aquí solo llevamos al usuario hasta la puerta
+// detail of this title on Seerr: request from there, it knows which quality
+// to request from you and whom to talk to; here we only take the user to the door
 const seerrHref = computed(() => {
   const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
   if (!base || !seerr.value.configured) return ''
   return `${base}/${isTv.value ? 'tv' : 'movie'}/${tmdbId.value}`
 })
 function goBack() {
-  // la flecha de siempre: si hay historial, atrás; si no, a la lista
+  // the usual arrow: if there's history, back; if not, to the list
   if (window.history.state?.back) router.back()
   else if (props.airing) router.push(guideTo)
   else router.push(isTv.value ? '/series' : '/movies')
 }
 const guideTo = `/browse/darr/${props.airing?.src_id}/guide`
-// reloj vivo para el directo y la cuenta atrás de la banda de emisión
+// live clock for the live indicator and the countdown of the airing band
 const nowT = ref(Date.now())
 let tickT = null
-// banda de la emisión: cuándo, directo y botón de poner
+// airing band: when, live and put-on button
 const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale.value,
   { hour: '2-digit', minute: '2-digit' }) : '')
 const airWhen = computed(() => {
@@ -111,8 +111,8 @@ const airLive = computed(() => {
   const n = nowT.value
   return new Date(a.start).getTime() <= n && n < new Date(a.end).getTime()
 })
-// cuenta atrás: el botón de poner solo tiene sentido en directo; mientras
-// queda, un aviso de cuánto falta (el DVR para grabar es un TODO)
+// countdown: the put-on button only makes sense while live; until then,
+// a notice of how long is left (DVR recording is a TODO)
 const airStartsIn = computed(() => {
   const a = props.airing
   if (!a) return ''
@@ -128,9 +128,9 @@ const airTE = computed(() => {
   if (a.season && a.episode) return `T${a.season} · E${a.episode}`
   return a.season ? `T${a.season}` : (a.episode ? `E${a.episode}` : '')
 })
-// nombre del capítulo: el TMDB si lo hay (más limpio), si no el de la EPG
+// episode title: TMDB's if there is one (cleaner), otherwise the EPG's
 const epTitle = computed(() => props.episode?.title || props.airing?.sub_title || '')
-// sinopsis: manda la del episodio (TMDB o EPG); la de la serie se ve por TMDB
+// synopsis: the episode's rules (TMDB or EPG); the series' one is seen via TMDB
 const epOverview = computed(() =>
   props.episode?.overview || props.airing?.description || '')
 const heroBg = computed(() => d.value?.backdrop || '')
@@ -148,8 +148,8 @@ const metaLine = computed(() => {
   return bits.filter(Boolean).join(' · ')
 })
 
-// estado de la serie: TMDB dice «Returning Series» tanto de las vivas como
-// de las renovadas-pero-sin-fecha; la pista extra es el episodio próximo
+// series state: TMDB says "Returning Series" for both live ones and
+// renewed-but-undated ones; the extra clue is the upcoming episode
 const status = computed(() => {
   const s = d.value?.status || ''
   if (!isTv.value) return null
@@ -193,8 +193,8 @@ function toggleSeason(n) {
   openSeason.value = openSeason.value === n ? null : n
   if (openSeason.value === n) loadSeason(n)
 }
-// temporada local: si la tengo, el clic lleva a la ficha de la librería
-// (episodios reproducibles); si no, se despliega la lista TMDB de siempre
+// local season: if I have it, the click goes to the library's detail
+// (playable episodes); if not, the usual TMDB list expands
 function goSeason(n) {
   const rk = libSeasons.value?.[n]
   if (rk && inLib.value?.library_id) {
@@ -203,7 +203,7 @@ function goSeason(n) {
   }
   toggleSeason(n)
 }
-// { n: ratingKey } de las temporadas que hay en mi librería (null = no está)
+// { n: ratingKey } of the seasons in my library (null = not registered)
 async function loadLibSeasons() {
   libSeasons.value = null
   const l = inLib.value
@@ -214,11 +214,11 @@ async function loadLibSeasons() {
     const map = {}
     for (const s of kids) if (s.index != null) map[s.index] = String(s.ratingKey)
     if (!disposed) libSeasons.value = map
-  } catch { /* sin hijos: la ficha queda como siempre */ }
+  } catch { /* no children: the detail stays as usual */ }
 }
 
-// Palomímetro y Tomatometer por temporada: los raspa RT uno por uno, en
-// tandas de a tres para no atosigarles; cada fila se rellena al llegar.
+// Popcornmeter and Tomatometer per season: RT is scraped one by one, in
+// batches of three so as not to bombard them; each row fills in as it arrives.
 const rtS = ref({})   // n → {tomato, avg, pop}
 async function loadRtSeasons() {
   rtS.value = {}
@@ -231,7 +231,7 @@ async function loadRtSeasons() {
       try {
         const r = await api.get(`/api/tmdb/ratings/tv/${tmdbId.value}/season/${n}`)
         if (r && (r.tomato || r.pop)) rtS.value = { ...rtS.value, [n]: r }
-      } catch { /* sin RT para esa temporada */ }
+      } catch { /* no RT for that season */ }
     }
   }
   await Promise.all(Array.from({ length: 3 }, worker))
@@ -265,15 +265,15 @@ async function load() {
       api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/recommendations`,
               { lang }).catch(() => []),
     ])
-    if (!det) throw new Error('ficha vacía')   // 200 con cuerpo vacío: no es
-    d.value = det                              // un «no existe», es un fallo
+    if (!det) throw new Error('empty detail')   // 200 with an empty body: it's
+    d.value = det                              // not a "does not exist", it's a failure
     ratings.value = rat || {}
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
     recs.value = rec || []
     loadLibSeasons()
     if (isTv.value) libState.check([[tmdbId.value, inLib.value?.seasons]])
-    if (recs.value.length)   // cuáles de las relacionadas ya tienes (banda verde)
+    if (recs.value.length)   // which of the related ones you already have (green band)
       api.get('/api/inlibrary',
               isTv.value ? { tv: recs.value.map((r) => r.tmdb_id).join(',') }
                          : { movie: recs.value.map((r) => r.tmdb_id).join(',') })
@@ -283,14 +283,14 @@ async function load() {
             libState.check(recs.value.map((r) =>
               [r.tmdb_id, recsIn.value[`tv:${r.tmdb_id}`]?.seasons]))
         }).catch(() => {})
-    // (título e icono ya los fijó el watch de arriba, al montar)
+    // (title and icon were already set by the watch above, at mount)
     if (disposed) return
     myCrumbs = props.airing
       ? [{ title: t('guide.title'), to: guideTo }, { title: det?.title || '' }]
       : [{ title: t(isTv.value ? 'nav.shows' : 'nav.movies'),
           to: isTv.value ? '/series' : '/movies' }, { title: det?.title || '' }]
     crumbs.value = myCrumbs
-    loadRtSeasons()   // los badges de temporada van llegando solos
+    loadRtSeasons()   // the season badges arrive on their own
   } catch {
     d.value = null
     failed.value = true
@@ -307,8 +307,8 @@ watch([kind, tmdbId], load)
 onUnmounted(() => {
   disposed = true
   clearInterval(tickT)
-  // solo borro lo que sigue siendo mío (ver el watch del título): la limpieza
-  // llega tarde por naturaleza y no debe tumbar lo que fijó la vista entrante
+  // I only erase what is still mine (see the title watch): the cleanup arrives
+  // late by nature and must not knock down what the incoming view set
   if (toolbarTitle.value === myTitle) toolbarTitle.value = ''
   if (toolbarIcon.value === myIcon) toolbarIcon.value = ''
   if (crumbs.value === myCrumbs) crumbs.value = []
@@ -323,8 +323,8 @@ function openInLibrary() {
   router.push(base)
 }
 
-// está en el Plex pero en una sección que VASS no tiene dada de alta:
-// un clic la añade y la ficha se recoloca sola (botón de reproducir ya)
+// it's in Plex but in a section VASS hasn't registered: one click adds it
+// and the detail repositions itself (play button right away)
 const inLibHere = computed(() => !!(inLib.value && inLib.value.library_id != null))
 const inLibPlex = computed(() => !!(inLib.value && inLib.value.library_id == null))
 async function addSection() {
@@ -333,12 +333,12 @@ async function addSection() {
   try {
     await api.post('/api/plex/libraries', { refs: [inLib.value.ref] })
     await load()
-  } catch { /* que el siguiente load lo cuente */ }
+  } catch { /* let the next load count it */ }
   finally { addingLib.value = false }
 }
 
-// los géneros llevan a la lista de la casa filtrada (los títulos de TMDB
-// encajan con los de Plex tal cual en la mayoría de los casos)
+// genres lead to the house list filtered (TMDB titles match Plex's ones as-is
+// in most cases)
 function goGenre(g) {
   router.push({ path: isTv.value ? '/series' : '/movies', query: { genre: g } })
 }
@@ -355,8 +355,8 @@ function goGenre(g) {
         <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
-        <!-- banda de la emisión: canal, cuándo y botón de poner (compacta,
-             a la derecha de la flecha de atrás; la carátula va en el hero) -->
+        <!-- airing band: channel, when and put-on button (compact, to the
+             right of the back arrow; the cover goes in the hero) -->
         <div v-if="airing" class="air-bar">
           <div class="air-when">
             <b class="air-ch-name">
@@ -369,8 +369,8 @@ function goGenre(g) {
             <span v-if="airLive" class="air-live">{{ t('tv.live') }}</span>
           </div>
           <v-spacer />
-          <!-- en directo: a poner el canal. Si aún queda: cuánto falta
-               (grabación por DVR: TODO). Si ya salió: nada -->
+          <!-- live: put the channel on. If it's still to come: how long is left
+               (DVR recording: TODO). If it already aired: nothing -->
           <ChannelPlayButton v-if="airLive" :src-id="airing.src_id"
                              :channel-id="airing.channel_id"
                              :channel-name="airing.channel" :subtitle="airing.title" />
@@ -443,13 +443,13 @@ function goGenre(g) {
         </div>
       </div>
 
-      <!-- reparto (créditos TMDB), como en las fichas de las pelis propias -->
+      <!-- cast (TMDB credits), like on the own-movie details -->
       <template v-if="d.cast?.length">
         <div class="section-head">{{ t('tmdbd.cast') }}</div>
         <CastRow :cast="d.cast" />
       </template>
 
-      <!-- temporadas TMDB (expandibles con sus episodios) -->
+      <!-- TMDB seasons (expandable with their episodes) -->
       <template v-if="isTv && d.seasons?.length">
         <div class="section-head">{{ t('series.seasons') }}</div>
         <div v-if="libSeasons && d.seasons?.length" class="section-sub mb-2">
@@ -511,7 +511,7 @@ function goGenre(g) {
         </div>
       </template>
 
-      <!-- colección: las otras pelis de la saga -->
+      <!-- collection: the other movies of the saga -->
       <template v-if="!isTv && d.collection?.parts?.length">
         <div class="section-head">{{ d.collection.name }}</div>
         <div class="rec-grid">
@@ -523,7 +523,7 @@ function goGenre(g) {
           </div>
         </div>
       </template>
-      <!-- relacionadas: lo mismo que en las fichas de serie propias -->
+      <!-- related titles: same as on the own series details -->
       <template v-if="recs.length">
         <div class="section-head">{{ t('tmdbd.related') }}</div>
         <div class="rec-grid">
@@ -573,8 +573,8 @@ function goGenre(g) {
     rgba(24, 24, 24, 0.82) 70%, #181818 100%);
 }
 .hero-body { position: relative; display: flex; gap: 26px; align-items: flex-end; padding: 28px; }
-/* banda de emisión (ficha de un programa de la guía): compacta y despejada
-   de la flecha de atrás */
+/* airing band (detail of a program from the guide): compact and clear of
+   the back arrow */
 .air-bar {
   position: relative; z-index: 2;
   display: flex; align-items: center; gap: 14px;
@@ -681,8 +681,8 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
 }
 .rec-card:hover .rec-img { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
-/* marcos de posesión: lila = la tienes a medias (faltan temporadas),
-   rojo = la serie terminó o canceló: ya no va a crecer más */
+/* ownership frames: purple = you have it halfway (seasons missing),
+   red = the series ended or was canceled: it won't grow any more */
 .rec-img.ongoing { outline-color: #2196f3; }
 .rec-img.partial { outline-color: #7c4dff; }
 .rec-img.canceled { outline-color: #ff9800; }

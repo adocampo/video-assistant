@@ -1,8 +1,8 @@
 <script setup>
-// Ficha de película a pantalla completa (ruta /movie/:libId/:ratingKey).
-// Reusa ItemDetailDialog en modo página: misma carga, mismos controles de
-// reproducción, mismo aviso de reanudar y el mismo marcar-visto. Cerrar es
-// volver por donde se vino.
+// Full-screen movie detail page (route /movie/:libId/:ratingKey).
+// Reuses ItemDetailDialog in page mode: same loading, same playback controls,
+// same resume prompt and same mark-as-watched. Closing means going back the
+// way you came.
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'

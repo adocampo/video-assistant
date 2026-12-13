@@ -27,12 +27,12 @@ const router = useRouter()
 const me = ref(null)
 const menu = ref(false)
 const rail = ref(false)
-// en móvil el drawer pasa a overlay (temporal) y aparece la barra inferior
+// on mobile the drawer becomes an overlay (temporary) and the bottom bar appears
 const drawer = ref(false)
 watch(smAndDown, (m) => { if (!m) drawer.value = false })
 
-// toast global: cualquier vista puede lanzarlo con window.dispatchEvent(
-// new CustomEvent('vass:toast', { detail: 'texto' }))
+// global toast: any view can fire it with window.dispatchEvent(
+// new CustomEvent('vass:toast', { detail: 'text' }))
 const toastText = ref('')
 let toastTimer = null
 function onVaToast(e) {
@@ -41,8 +41,8 @@ function onVaToast(e) {
   toastTimer = setTimeout(() => { toastText.value = '' }, 3500)
 }
 
-// MA usa lucide en la sidebar; estos son los iconos comunes exactos
-// (compass/search/folder/settings) más los equivalentes para las secciones VASS.
+// MA uses lucide in the sidebar; these are the exact common icons
+// (compass/search/folder/settings) plus the equivalents for the VASS sections.
 const icons = {
   compass: Compass, search: Search, folder: Folder, clapperboard: Clapperboard,
   'tv-minimal': TvMinimal, tv: Tv, database: Database, cpu: Cpu, house: House,
@@ -62,14 +62,14 @@ onMounted(async () => {
   }
   startNowPolling()
   loadWatch()
-  loadPrefs()      // pistas de audio/subs elegidas por ítem
-  loadSettings()   // p.ej. movieDetail decide si la peli abre a página o popup
-  loadLibraries().catch(() => {})   // el toolbar quiere nombre de librería ya
-  // ProfileView avisa cuando cambia el perfil (avatar, nombre...)
+  loadPrefs()      // audio/subs tracks chosen per item
+  loadSettings()   // e.g. movieDetail decides whether the movie opens as a page or a popup
+  loadLibraries().catch(() => {})   // the toolbar wants the library name right away
+  // ProfileView notifies when the profile changes (avatar, name…)
   window.addEventListener('vass:me', () => refreshMe().catch(() => {}))
   window.addEventListener('vass:toast', onVaToast)
-  // refresco largo (Plex re-escaneando): spinner en la sidebar desde
-  // cualquier página, no solo donde se disparó
+  // long refresh (Plex re-scanning): spinner in the sidebar from
+  // any page, not just where it was triggered
   window.addEventListener('vass:busy', (e) => {
     if (e.detail?.on) startTask('refresh', t('shell.refreshing'))
     else endTask('refresh')
@@ -120,12 +120,11 @@ const sections = [
   },
 ]
 
-// librería a la que pertenece la ruta actual (si tiene libId): el toolbar
-// muestra su CATEGORÍA («Series»/«Películas», traducida) desde el primer
-// fotograma — el nombre de la fuente va en el badge y los detalles, no aquí.
-// Así un episodio bajo /movie/… dice «Series» ya, sin esperar a la ficha.
-// Si la librería aún no está en la caché (recién creada, carga fría), se
-// refresca
+// library the current route belongs to (if it has a libId): the toolbar shows
+// its CATEGORY ("Series"/"Movies", translated) from the first frame — the
+// source name goes in the badge and the details, not here. That way an
+// episode under /movie/… already says "Series", without waiting for the detail.
+// If the library isn't in the cache yet (just created, cold load), it refreshes
 const routeLib = computed(() => {
   void route.fullPath
   return libraryOf(route.params.libId)
@@ -136,11 +135,11 @@ watch(() => route.params.libId, (id) => {
   if (id && !libraryOf(id)) loadLibraries(true).catch(() => {})
 }, { immediate: true })
 
-// La miga nunca se herda: cada cambio de ruta parte de cero y la vista
-// entrante la pone si la tiene (las que la fijan lo hacen tras su fetch,
-// que siempre llega después de este reset). Es la garantía de que el
-// toolbar apunta SIEMPRE a donde estás, aunque alguna vista se despiste
-// limpiando o llegue un fetch tarde de la página anterior.
+// The breadcrumb is never inherited: every route change starts from zero and
+// the incoming view sets it if it has one (the ones that set it do so after
+// their fetch, which always arrives after this reset). It's the guarantee
+// that the toolbar ALWAYS points where you are, even if some view slips up
+// cleaning or a late fetch from the previous page arrives.
 watch(() => route.fullPath, () => {
   crumbs.value = []
   toolbarCrumb.value = ''
@@ -153,7 +152,7 @@ const toolbarIcon = computed(() =>
             : '')
         || route.meta.lucide])
 
-// barra inferior de móvil: los destinos principales (como MA en móvil)
+// mobile bottom bar: the main destinations (like MA on mobile)
 const mobileNav = computed(() => [
   { to: '/', icon: 'compass', title: t('nav.discover') },
   { to: '/search', icon: 'search', title: t('nav.search') },
@@ -161,17 +160,17 @@ const mobileNav = computed(() => [
   { to: '/movies', icon: 'clapperboard', title: t('nav.movies') },
 ])
 
-// "Subir un nivel": padre de la ruta actual, solo si ese padre existe como
-// página (los items del sidebar no tienen padre, sus subpáginas sí)
+// "Go up a level": parent of the current route, only if that parent exists as
+// a page (sidebar items have no parent, their subpages do)
 const parentRoute = computed(() => {
-  void route.fullPath // reevaluar en cada navegación
+  void route.fullPath // reevaluate on every navigation
   const idx = route.path.lastIndexOf('/')
-  if (idx <= 0) return null // raíz o nivel superior (/algo)
+  if (idx <= 0) return null // root or top level (/something)
   const parent = route.path.slice(0, idx)
   return router.resolve(parent).matched.length ? parent : null
 })
 
-// --- modo edición de la barra lateral (como el "Menú de edición" de MA) ---
+// --- sidebar edit mode (like MA's "Edit menu") ---
 const EDIT_KEY = 'vass-sidebar'
 const editMode = ref(false)
 const renameDialog = ref(false)
@@ -240,16 +239,16 @@ function applyRename() {
 
 <template>
   <v-layout>
-    <!-- en escritorio el modelo va forzado a true: el drawer es permanente y
-         el click de las entradas pone drawer=false para cerrar el overlay en
-         móvil; si eso mandara aquí, el sidebar desaparecería sin forma de
-         reabrirlo -->
+    <!-- on desktop the model is forced to true: the drawer is permanent and
+         clicking entries sets drawer=false to close the overlay on mobile;
+         if that ruled here, the sidebar would disappear with no way to
+         reopen it -->
     <v-navigation-drawer :model-value="smAndDown ? drawer : true"
                          @update:model-value="drawer = $event"
                          :temporary="smAndDown" :permanent="!smAndDown"
                          :rail="rail" :rail-width="48" :scrim="true"
                          width="256" class="vass-drawer">
-      <!-- .sidebar-header de MA: logo 30 + título 1.2rem/700 -->
+      <!-- MA's .sidebar-header: logo 30 + title 1.2rem/700 -->
       <div class="sidebar-header" :class="{ 'is-rail': rail && !smAndDown }"
            @click="router.push('/'); drawer = false">
         <VassLogo :size="30" />
@@ -257,7 +256,7 @@ function applyRename() {
       </div>
 
       <!-- SidebarGroup p-2 · label h-8 12px/500/70% · menu gap-4px ·
-           button 36px p-2 gap-8 text-14 radius-6 icono 16 -->
+           button 36px p-2 gap-8 text-14 radius-6 icon 16 -->
       <div class="sidebar-groups">
         <div v-for="section in visibleSections()" :key="section.label" class="group"
              :class="{ 'is-rail': rail && !smAndDown }">
@@ -330,7 +329,7 @@ function applyRename() {
             </v-btn>
           </div>
           <div class="d-flex align-center" :class="rail && !smAndDown ? 'justify-center' : 'pl-4 pr-2'">
-            <!-- rail: el avatar se centra y abre el menú él solo -->
+            <!-- rail: the avatar centers itself and opens the menu by itself -->
             <v-menu v-if="rail && !smAndDown" v-model="menu" location="top" offset="8">
               <template #activator="{ props }">
                 <UserAvatar v-bind="props" :user="me" :size="32"
@@ -365,15 +364,15 @@ function applyRename() {
     </v-navigation-drawer>
 
     <v-main class="vass-main">
-      <!-- Toolbar de MA: 55px sticky, icono 20 + título 1rem/500 + subtítulo.
-           Vive dentro de v-main para heredar el offset del drawer -->
+      <!-- MA's toolbar: 55px sticky, icon 20 + title 1rem/500 + subtitle.
+           It lives inside v-main to inherit the drawer's offset -->
       <div class="vass-toolbar">
         <v-btn v-if="smAndDown" icon="mdi-menu" variant="text"
                :title="t('nav.menu')" @click="drawer = true" />
         <component :is="toolbarIcon" v-else-if="toolbarIcon" :size="20" />
         <div class="vass-toolbar-heading">
           <span class="vass-toolbar-title">{{ toolbarTitle || routeLibTitle || t($route.meta.titleKey || 'app.name') }}</span>
-          <!-- miga de pan navegable (Series → Nombre → Temporada) -->
+          <!-- navigable breadcrumb (Series → Name → Season) -->
           <span v-if="crumbs.length" class="vass-toolbar-sub vass-crumbs">
             <template v-for="(cr, i) in crumbs" :key="i">
               <span v-if="i" class="crumb-sep">›</span>
@@ -400,7 +399,7 @@ function applyRename() {
           </template>
           <v-list density="compact" min-width="240" class="py-1">
             <template v-for="it in toolbarMenu.items" :key="it.label">
-              <!-- item con children → submenú (estilo MA) -->
+              <!-- item with children → submenu (MA style) -->
               <v-menu v-if="it.children" :offset="0" location="end"
                       open-on-hover :close-delay="150">
                 <template #activator="{ props: cprops }">
@@ -442,11 +441,11 @@ function applyRename() {
         <router-view />
       </v-container>
 
-      <!-- barra de reproducción única (web + externos), fija abajo -->
+      <!-- single playback bar (web + external), fixed at the bottom -->
       <PlayerBar />
 
-      <!-- navegación inferior de móvil; la barra de reproducción sube por
-           encima de ella (ver PlayerBar) -->
+      <!-- mobile bottom navigation; the playback bar sits above it
+           (see PlayerBar) -->
       <nav v-if="smAndDown" class="vass-bottomnav">
         <router-link v-for="it in mobileNav" :key="it.to" :to="it.to"
                      class="bn-item" :class="{ active: isActive(it.to) }">
@@ -461,7 +460,7 @@ function applyRename() {
       </nav>
     </v-main>
 
-    <!-- Diálogo: renombrar sección -->
+    <!-- Dialog: rename section -->
     <v-dialog v-model="renameDialog" max-width="380">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('menu.rename') }}</v-card-title>
@@ -482,41 +481,42 @@ function applyRename() {
     </v-dialog>
   </v-layout>
 
-  <!-- toast global estilo MA (avisa de reproducciones al cerrar diálogos) -->
+  <!-- MA-style global toast (notifies about playback when dialogs close) -->
   <div v-if="toastText" class="vass-toast">{{ toastText }}</div>
 </template>
 
 <style scoped>
-/* Valores box-model idénticos al CSS real de Music Assistant */
-/* Vuetify pone a v-layout overflow:hidden inline: eso lo convierte en
-   contenedor de scroll de los descendientes y rompe el sticky del toolbar
-   (la barra se iba con el scroll). Con el drawer ya fixed no lo necesitamos */
+/* Box-model values identical to Music Assistant's real CSS */
+/* Vuetify puts overflow:hidden inline on v-layout: that turns it into a
+   scroll container for descendants and breaks the toolbar's sticky
+   (the bar used to go away with the scroll). With the drawer already
+   fixed we don't need it */
 .v-layout {
   overflow: visible !important;
 }
 .vass-drawer {
   background: rgb(var(--v-theme-surface)) !important;
   border-right: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  /* Vuetify deja el drawer en absolute cuando el v-layout está anidado
-     dentro de v-app (rootZIndex != raíz): con la página larga el drawer
-     vivía en el documento y se iba con el scroll. Fixed = siempre fijo */
+  /* Vuetify leaves the drawer absolute when the v-layout is nested
+     inside v-app (rootZIndex != root): on a long page the drawer lived
+     in the document and went away with the scroll. Fixed = always fixed */
   position: fixed !important;
   top: 0 !important;
-  /* la barra del minireproductor cruza todo el ancho: el drawer termina
-     justo por encima de ella (como en MA), así el menú de usuario se ve */
+  /* the mini-player bar crosses the full width: the drawer ends right
+     above it (like on MA), so the user menu stays visible */
   height: calc(100vh - 80px) !important;
   max-height: calc(100vh - 80px) !important;
 }
-/* el contenido de la página idem: nada queda oculto tras la barra */
+/* the page content likewise: nothing stays hidden behind the bar */
 .vass-main {
   padding-bottom: 80px !important;
 }
-/* en móvil: drawer sin offset permanente (overlay) y hueco extra por la
-   barra inferior de navegación */
+/* on mobile: drawer without permanent offset (overlay) and extra room for
+   the bottom navigation bar */
 @media (max-width: 959px) {
   .vass-main {
     padding-left: 0 !important;
-    padding-bottom: 140px !important;   /* minirepro (64) + bottomnav (56) */
+    padding-bottom: 140px !important;   /* mini-player (64) + bottomnav (56) */
   }
   .vass-drawer {
     height: calc(100vh - 64px) !important;
@@ -534,7 +534,7 @@ function applyRename() {
   align-items: stretch;
   background: rgb(var(--v-theme-surface-variant));
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  z-index: 1550;   /* bajo el minireproductor, sobre el contenido */
+  z-index: 1550;   /* below the mini-player, above the content */
   padding-bottom: env(safe-area-inset-bottom, 0);
 }
 .bn-item {
@@ -581,7 +581,7 @@ function applyRename() {
   font-weight: 500;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
-/* modo edición: acciones a la derecha y elementos ocultos tachados */
+/* edit mode: actions on the right and hidden elements struck through */
 .edit-act {
   margin-left: 10px;
   display: inline-flex;
@@ -602,7 +602,7 @@ function applyRename() {
   gap: 4px;
   padding-bottom: 8px;
 }
-/* en rail no queda el hueco de los labels: grupos pegados */
+/* in rail there's no room for the labels: groups stay tight */
 .group.is-rail { padding: 2px 8px 0; }
 .menu.is-rail { padding-bottom: 2px; }
 .menu-btn {
@@ -635,7 +635,7 @@ function applyRename() {
   font-size: 12px;
   color: rgba(var(--v-theme-on-surface), 0.62);
 }
-/* modo rail: botón 32px centrado (shadcn icon-mode: size-8 p-2) */
+/* rail mode: 32px centered button (shadcn icon-mode: size-8 p-2) */
 :global(.v-navigation-drawer--rail) .menu-btn {
   width: 32px;
   margin: 0 auto;
@@ -649,7 +649,7 @@ function applyRename() {
   padding: 0 20px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.15);
   background: rgb(var(--v-theme-background));
-  /* fijo arriba: al hacer scroll el contenido pasa por debajo */
+  /* fixed on top: when scrolling, the content passes underneath */
   position: sticky;
   top: 0;
   z-index: 4;
@@ -667,7 +667,7 @@ function applyRename() {
   font-size: 0.7rem;
   color: rgba(var(--v-theme-on-surface), 0.62);
 }
-/* miga de pan del toolbar: tramos clicables separados por › */
+/* toolbar breadcrumb: clickable segments separated by › */
 .vass-crumbs { display: inline-flex; align-items: center; flex-wrap: wrap; }
 .crumb-link { cursor: pointer; }
 .crumb-link:hover { color: rgba(var(--v-theme-on-surface), 0.85); text-decoration: underline; }

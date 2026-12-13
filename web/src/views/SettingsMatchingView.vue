@@ -15,22 +15,22 @@ const clrBusy = ref(false)
 async function clearMatchCache() {
   clrBusy.value = true
   try { await api.post('/api/settings/clear_match_cache', {}) }
-  catch { /* sin drama: la próxima recarga lo intentará otra vez */ }
+  catch { /* no drama: the next reload will try again */ }
   finally { clrBusy.value = false }
 }
 
-// --- precalentado de metadatos: un botón, y mientras dure, progreso ---
+// --- metadata warm-up: one button, and progress while it runs ---
 const warm = ref({})
 const warmBusy = ref(false)
 let timer = null
 
 async function refreshWarm() {
-  try { warm.value = await api.get('/api/warmup') } catch { /* nada */ }
+  try { warm.value = await api.get('/api/warmup') } catch { /* ignore */ }
 }
 async function startWarm() {
   warmBusy.value = true
   try { await api.post('/api/warmup', {}) }
-  catch { /* si ya corría, el estado lo dirá */ }
+  catch { /* if it was already running, the status will say so */ }
   await refreshWarm()
   warmBusy.value = false
   poll()

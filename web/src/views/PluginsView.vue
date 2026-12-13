@@ -5,9 +5,9 @@ import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 
-// Plugins instalados (paquetes pip del grupo de entry-points `vass.plugins`).
-// El backend ya aísla los rotos: aquí solo se pinta su estado y se ofrece el
-// interruptor manual (activar/apagar/reintentar el circuit breaker).
+// Installed plugins (pip packages from the `vass.plugins` entry-points group).
+// The backend already isolates broken ones: here we just render their state and
+// offer the manual switch (enable/disable/retry the circuit breaker).
 const { t } = useI18n()
 crumbs.value = [{ title: t('nav.plugins') }, { title: t('plugins.title') }]
 
@@ -42,7 +42,7 @@ async function toggle(p) {
   } finally { busy.value = '' }
 }
 
-// ---- catálogo remoto (marketplace al estilo Music Assistant) --------------
+// ---- remote catalog (marketplace in the style of Music Assistant) ---------
 const cat = ref(null)          // {ok, error, url, plugins[], config{}}
 const catBusy = ref('')
 const catSearch = ref('')
@@ -158,7 +158,7 @@ async function saveCat() {
       </div>
     </SectionCard>
 
-    <!-- catálogo remoto (marketplace) -->
+    <!-- remote catalog (marketplace) -->
     <SectionCard icon="mdi-storefront-outline" color="#26a69a"
                  :title="t('plugins.catalog.title')" :desc="cat?.url || ''">
       <template #actions>
@@ -244,7 +244,7 @@ async function saveCat() {
       </template>
     </SectionCard>
 
-    <!-- config del catálogo: URL y interruptor -->
+    <!-- catalog config: URL and toggle -->
     <v-dialog v-model="showCatCfg" max-width="560">
       <v-card variant="flat" class="vass-card">
         <v-card-title>{{ t('plugins.catalog.config') }}</v-card-title>

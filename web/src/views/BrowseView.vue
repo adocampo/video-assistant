@@ -11,7 +11,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-// niveles: root (fuentes) → library (contenido) → show (temporadas) → episodes
+// levels: root (sources) → library (content) → show (seasons) → episodes
 const libId = computed(() => (route.params.libId ? Number(route.params.libId) : null))
 const key = computed(() => route.params.key || null)
 const key2 = computed(() => route.params.key2 || null)
@@ -142,8 +142,8 @@ function toggleView() {
   localStorage.setItem('vass-browse-view', view.value)
 }
 
-// menú de tres puntos del toolbar (como el de MA)
-// el toolbar es determinista: Browse no usa acción suelta (el toggle vive en el menú)
+// toolbar three-dots menu (like MA's)
+// the toolbar is deterministic: Browse doesn't use a loose action (the toggle lives in the menu)
 toolbarAction.value = null
 let myMenu = null
 let myCrumb = ''
@@ -198,7 +198,7 @@ onUnmounted(() => {
   <div>
     <v-progress-linear v-if="loading && !rows.length" indeterminate color="primary" />
 
-    <!-- ============ vista lista ============ -->
+    <!-- ============ list view ============ -->
     <div v-if="view === 'list'" class="rows">
       <div v-if="level !== 'root'" class="row" @click="router.push(parentPath)">
         <div class="row-icon"><v-icon size="36" color="#e6b545">mdi-folder</v-icon></div>
@@ -230,7 +230,7 @@ onUnmounted(() => {
       </template>
     </div>
 
-    <!-- ============ vista miniaturas ============ -->
+    <!-- ============ thumbnail view ============ -->
     <div v-else class="tiles">
       <div v-if="level !== 'root'" class="tile" @click="router.push(parentPath)">
         <div class="tile-img tile-folder"><v-icon size="64" color="#e6b545">mdi-folder</v-icon></div>
@@ -272,7 +272,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* --- vista lista (filas MA: miniatura 48 + título + sub) --- */
+/* --- list view (MA-style rows: 48px thumb + title + sub) --- */
 .rows { display: flex; flex-direction: column; }
 .row {
   display: flex;
@@ -304,7 +304,7 @@ onUnmounted(() => {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* --- vista miniaturas --- */
+/* --- thumbnail view --- */
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(170px, 46vw), 1fr));

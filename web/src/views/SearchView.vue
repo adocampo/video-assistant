@@ -17,12 +17,12 @@ const searched = ref(false)
 const loading = ref(false)
 const detail = ref(null)
 const broken = ref(new Set())
-// plugins: fan-out en paralelo al Plex nativo — cada proveedor es un grupo con
-// el mismo trato (fila con miniatura); un plugin lento o caído no retarda ni
-// tapa lo nativo
+// plugins: fan-out in parallel with native Plex — each provider is a group
+// with the same treatment (row with thumbnail); a slow or dead plugin neither
+// slows down nor hides native results
 const pluginGroups = ref([])
 const pluginsLoading = ref(false)
-const pdetail = ref(null)   // {item, provider, pluginId} ficha de plugin abierta
+const pdetail = ref(null)   // {item, provider, pluginId} open plugin detail dialog
 const k = (r) => r.kind === 'airing'
   ? `a-${r.src_id}-${r.channel_id}-${r.start}`
   : `${r.library_id}-${r.ratingKey}`
@@ -51,7 +51,7 @@ async function run() {
     loading.value = false
     searched.value = true
   }
-  runPlugins(s)   // sin bloquear lo nativo: los grupos de plugin salen cuando estén
+  runPlugins(s)   // doesn't block native results: plugin groups appear when ready
 }
 
 async function runPlugins(s) {
@@ -59,9 +59,9 @@ async function runPlugins(s) {
   pluginsLoading.value = true
   try {
     const gs = await api.get(`/api/plugins/search?q=${encodeURIComponent(s)}&limit=8`)
-    if (q.value.trim() !== s) return   // mientras tanto escribieron otra consulta
+    if (q.value.trim() !== s) return   // meanwhile a different query was typed
     pluginGroups.value = (gs || []).filter((g) => (g.items || []).length)
-  } catch { /* sin plugins instalados o todos caídos: nada que sumar */ }
+  } catch { /* no plugins installed or all dead: nothing to add */ }
   finally { if (q.value.trim() === s) pluginsLoading.value = false }
 }
 
@@ -71,9 +71,9 @@ function pluginSub(it) {
 }
 
 async function playP(g, it) {
-  // proveedor con ficha (detail): la abre; sin ella, reproduce directo (live).
-  // La ficha respeta el ajuste global movieDetail: página o ventana, igual
-  // que las pelis de Plex.
+  // provider with a detail page: opens it; without one, plays directly (live).
+  // The detail page respects the global movieDetail setting: page or popup,
+  // same as Plex movies.
   if (g.detail) {
     if (gsettings.value.movieDetail !== 'popup')
       return router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
@@ -102,9 +102,9 @@ function subFor(r) {
   return bits.filter(Boolean).join(' • ')
 }
 function open(r) {
-  // la ficha que toque: serie a página (como en /series), peli y emisión
-  // según el ajuste global movieDetail (pantalla completa o ventana), y
-  // emisión IPTV con su ficha a pantalla completa (canal + TMDB si lo hay)
+  // the right detail page: shows go to a page (like /series), movies and
+  // airings follow the global movieDetail setting (full page or popup), and
+  // IPTV airings get their full-screen detail page (channel + TMDB if any)
   if (r.kind === 'airing')
     return router.push(`/airing/${r.src_id}/${r.channel_id}`
                        + `/${Math.floor(new Date(r.start).getTime() / 1000)}`)
@@ -142,7 +142,7 @@ function open(r) {
       </div>
     </div>
 
-    <!-- plugins: un grupo por proveedor, misma fila que lo nativo -->
+    <!-- plugins: one group per provider, same row style as native results -->
     <template v-for="g in pluginGroups" :key="g.provider">
       <div class="section-head mt-3">
         <v-icon size="15" class="mr-1" color="primary">mdi-puzzle-outline</v-icon>

@@ -49,16 +49,16 @@ async function load() {
 function childPath(name) {
   return path.value ? `${path.value}/${name}` : name
 }
-// sello de visto en los vídeos del cajón (estado VASS: aquí Plex no pinta nada)
+// seen stamp on videos in the drawer (VASS state: Plex doesn't come into it here)
 const fileSeen = (e) => !e.dir && e.video && isWatched(fileKey(srcId.value, childPath(e.name)))
-const detail = ref(null) // fichero cuya ficha se muestra
+const detail = ref(null) // file whose detail dialog is shown
 async function goEntry(e) {
   if (e.dir) {
     router.push(`/browse/fs/${srcId.value}/${childPath(e.name)
       .split('/').map(encodeURIComponent).join('/')}`)
   } else if (e.video) {
-    // la ficha deja elegir pantalla: antes esto disparaba contra el reproductor
-    // por defecto (la pestaña) y te secuestraba la reproducción
+    // the detail dialog lets you pick a screen: this used to fire straight at the
+    // default player (the tab) and hijack playback
     detail.value = { srcId: srcId.value, path: childPath(e.name), name: e.name }
   }
 }
@@ -73,7 +73,7 @@ function toggleView() {
   view.value = view.value === 'list' ? 'grid' : 'list'
   localStorage.setItem('vass-browse-view', view.value)
 }
-// el toolbar es determinista: sin acción suelta, el toggle vive en el menú
+// the toolbar is deterministic: no loose action, the toggle lives in the menu
 toolbarAction.value = null
 let myMenu = null
 let myCrumb = ''
@@ -119,7 +119,7 @@ onUnmounted(() => {
 
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
-    <!-- vista lista -->
+    <!-- list view -->
     <div v-if="view === 'list'" class="rows">
       <div v-if="path" class="row" @click="goParent">
         <div class="row-icon"><v-icon size="36" color="#e6b545">mdi-folder</v-icon></div>
@@ -150,7 +150,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- vista miniaturas -->
+    <!-- thumbnail view -->
     <div v-else class="tiles">
       <div v-if="path" class="tile" @click="goParent">
         <div class="tile-img tile-folder">

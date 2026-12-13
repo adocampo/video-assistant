@@ -13,8 +13,8 @@ const error = ref('')
 const local = ref({ username: '', password: '' })
 const showPwd = ref(false)
 
-// OAuth2 con HA llegará en F4; de momento el botón abre el diálogo
-// de token (PAT) que ya funciona
+// HA OAuth2 will arrive in F4; for now the button opens the token (PAT)
+// dialog that already works
 const haDialog = ref(false)
 const pat = ref('')
 const haBusy = ref(false)
@@ -96,7 +96,7 @@ async function submitHa() {
       </v-card>
     </v-container>
 
-    <!-- Diálogo HA: por ahora token PAT; en F4 será OAuth2 -->
+    <!-- HA dialog: PAT token for now; will be OAuth2 in F4 -->
     <v-dialog v-model="haDialog" max-width="480">
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6 text-center">

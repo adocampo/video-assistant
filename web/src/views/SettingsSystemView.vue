@@ -4,8 +4,8 @@ import { crumbs, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { useHubView } from '../lib/hubview'
 import SettingsCard from '../components/SettingsCard.vue'
 
-// Ajustes → Sistema es un hub: cada categoría vive en su subpágina, y la
-// miga (Ajustes › Sistema › categoría) guía de vuelta.
+// Settings → System is a hub: each category lives on its own subpage, and the
+// breadcrumb (Settings › System › category) leads you back.
 const { t } = useI18n()
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.system.title') }]

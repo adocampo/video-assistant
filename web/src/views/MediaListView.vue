@@ -14,46 +14,45 @@ import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
 
-// La pantalla «Artistas» de MA, versión catálogo: rejilla de pósters con
-// buscador y el menú de opciones de siempre (selección múltiple, géneros,
-// favoritos, proveedor, orden y modo de vista). Sirve para Series (el clic
-// abre la ficha de la serie) y para Películas (el clic abre la ficha del
-// ítem de siempre, con reproducción).
+// MA's 'Artists' screen, catalog version: a poster grid with a search box and
+// the usual options menu (multiple selection, genres, favorites, provider,
+// sort and view mode). It serves Series (click opens the series detail) and
+// Movies (click opens the usual item detail, with playback).
 
 const props = defineProps({ kind: { type: String, default: 'show' } })
 const isShow = computed(() => props.kind !== 'movie')
-// claves i18n según el tipo (series.* / movies.*)
+// i18n keys by type (series.* / movies.*)
 const K = computed(() => (props.kind === 'movie' ? 'movies' : 'series'))
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const detail = ref(null)     // pelis: { libId, ratingKey } → ItemDetailDialog
+const detail = ref(null)     // movies: { libId, ratingKey } → ItemDetailDialog
 
-const libs = ref([])        // librerías del nuestro tipo (show/movie)
-// proveedores de plugin que traen contenido de este tipo (tve_movies en Pelis,
-// tve_series en Series…): filtrar por ellos cambia la rejilla a browse()
+const libs = ref([])        // libraries of our type (show/movie)
+// plugin providers that bring content of this type (tve_movies in Movies,
+// tve_series in Series…): filtering by them switches the grid to browse()
 const pluginSources = ref([])
-const activePlugin = ref(null)   // id de proveedor; null = librerías nativas
-const pdetail = ref(null)        // {item, provider, pluginId} ficha de plugin
-const pMore = ref(false)         // el proveedor pagina y la página venía llena
-const pFetched = ref(0)          // items crudos recibidos: el offset de verdad
+const activePlugin = ref(null)   // provider id; null = native libraries
+const pdetail = ref(null)        // {item, provider, pluginId} plugin detail
+const pMore = ref(false)         // the provider paginates and the page came full
+const pFetched = ref(0)          // raw items received: the real offset
 const pLoadingMore = ref(false)
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
-// la «x» del campo clearable de Vuetify pone el modelo a NULL, no a '':
-// sin esta normalización, cualquier q.value.trim() peta en pleno render y
-// el componente entero desaparece de la pantalla (buscador incluido)
+// Vuetify's clearable-field "x" sets the model to NULL, not '': without this
+// normalization any q.value.trim() blows up mid-render and the whole component
+// disappears from the screen (search box included)
 const qRaw = ref('')
 const q = computed({ get: () => qRaw.value, set: (v) => { qRaw.value = v ?? '' } })
 const broken = ref(new Set())
 const sentinel = ref(null)
 const PAGE = 60
 let start = 0
-let loadGen = 0        // va de load() en load(): descarta páginas huérfanas
+let loadGen = 0        // counts load() calls: discards orphan pages
 
-// --- preferencias persistidas (como MA) ---
+// --- persisted preferences (like MA) ---
 const view = ref(localStorage.getItem(`vass-${props.kind}-view`) || 'grid')
 const sortKey = ref(localStorage.getItem(`vass-${props.kind}-sort`) || 'title')
 const SORTS = [
@@ -66,14 +65,14 @@ const SORTS = [
   { key: 'playCount', plex: 'viewCount:desc', label: () => t(`${K.value}.sortPlayCount`) },
   { key: 'playCountDesc', plex: 'viewCount:sort', label: () => t(`${K.value}.sortPlayCountDesc`) },
 ]
-// orden «hacia abajo» de cada criterio al re-ordenar en el cliente
+// "descending" direction of each criterion when re-sorting on the client
 const DESC_KEYS = new Set(['titleDesc', 'added', 'lastPlayed', 'playCount'])
 const plexSort = computed(
   () => (SORTS.find((s) => s.key === sortKey.value) || SORTS[0]).plex)
 
-// --- filtros ---
-const activeLib = ref(null)   // null = todos los proveedores
-const genresSel = ref([])     // títulos de género (el id Plex varía por librería)
+// --- filters ---
+const activeLib = ref(null)   // null = all providers
+const genresSel = ref([])     // genre titles (Plex's id varies per library)
 const favOnly = ref(false)
 const genresByLib = ref({})   // libId -> [{key, title}]
 const favorites = ref([])
@@ -88,8 +87,8 @@ const genreUnion = computed(() => {
     for (const g of genresByLib.value[l.id] || []) s.add(g.title)
   return [...s].sort((a, b) => a.localeCompare(b))
 })
-// ids Plex de los géneros elegidos en esa librería; null si la librería
-// no tiene alguno: con semántica AND ningún ítem suyo podría cumplirlo
+// Plex ids of the genres chosen in that library; null if the library misses
+// any: with AND semantics no item of it could satisfy them
 function genreKeysFor(libId) {
   if (!genresSel.value.length) return []
   const list = genresByLib.value[libId] || []
@@ -102,11 +101,11 @@ function libName(id) {
   if (!l) return ''
   return l.server ? `${l.title} (${l.server})` : l.title
 }
-// chapa de origen por librería (PLEX / NFS / SMB / LOCAL… en cada póster)
+// origin badge per library (PLEX / NFS / SMB / LOCAL… on each poster)
 const libProv = computed(() =>
   Object.fromEntries(libs.value.map((l) => [l.id, l.source_kind || 'other'])))
 
-// línea secundaria de cada tarjeta/fila: año · (duración en pelis) · géneros
+// secondary line of each card/row: year · (duration in movies) · genres
 function subLine(it) {
   return [
     it.year || it.program_type || '',
@@ -115,7 +114,7 @@ function subLine(it) {
   ].filter(Boolean).join(' · ')
 }
 
-// --- favoritos como elementos (instantánea local, sin pasar por Plex) ---
+// --- favorites as items (local instant view, without going through Plex) ---
 function favItem(f) {
   const [, libId, ratingKey] = f.item_key.split(':')
   return { library_id: Number(libId), ratingKey, title: f.title,
@@ -124,7 +123,7 @@ function favItem(f) {
 const favList = computed(() => {
   const needle = q.value.trim().toLowerCase()
   return favorites.value
-    .filter((f) => f.item_key.startsWith('plex:'))   // las de plugin viven en su ficha
+    .filter((f) => f.item_key.startsWith('plex:'))   // the plugin ones live in their detail
     .filter((f) => f.kind === props.kind)
     .map(favItem)
     .filter((it) => !activeLib.value || it.library_id === activeLib.value)
@@ -136,22 +135,22 @@ const shown = computed(() => (favOnly.value ? favList.value : items.value))
 const hasMore = computed(() =>
   !favOnly.value && !activePlugin.value && !q.value.trim() && items.value.length < total.value)
 
-// --- selección múltiple ---
+// --- multiple selection ---
 const selectMode = ref(false)
 const selected = ref(new Set())
 const keyOf = (it) => it._plugin
   ? `plugin:${it._plugin}:${it.ref}`
   : `plex:${it.library_id}:${it.ratingKey}`
 
-// visionado en la rejilla: películas = estado VASS (con el viewCount de Plex de
-// respaldo); series = el parte de Plex de sus episodios (viewedLeafCount
-// sobre leafCount), que es lo único que tenemos a nivel de serie
+// watched state in the grid: movies = VASS state (with Plex's viewCount as
+// fallback); series = Plex's report of its episodes (viewedLeafCount over
+// leafCount), which is the only thing we have at series level
 function cardSeen(it) {
   if (isShow.value)
-    // el estado de VASS manda (el bulk escribe una fila para la serie); si VASS
-    // no sabe, el parte de Plex: todos sus episodios vistos
+    // VASS state rules (bulk writes one row for the series); if VASS doesn't
+    // know, Plex's report: all its episodes watched
     return seenFor(keyOf(it), it.leafCount > 0 && (it.viewedLeafCount || 0) >= it.leafCount)
-  // en ficheros el visionado se guarda bajo file:{src}:{path}, no por ratingKey
+  // on files, watching is stored under file:{src}:{path}, not by ratingKey
   if (it._fs) return seenFor(fileKey(it._fs.src, it._fs.path))
   return seenFor(keyOf(it), it.viewCount)
 }
@@ -176,9 +175,9 @@ function sortItems(list) {
   return [...list].sort((a, b) => (val(a) > val(b) ? dir : val(a) < val(b) ? -dir : 0))
 }
 
-// --- carga: fan-out por librería (cada proveedor ordena por su cuenta y
-// luego re-ordenamos el merged en el cliente). Multi-género = AND: Plex ya
-// intersecta el parámetro genre repetido, así que se lo pasamos tal cual ---
+// --- loading: fan-out per library (each provider sorts on its own and we
+// re-sort the merged on the client). Multi-genre = AND: Plex already intersects
+// the repeated genre parameter, so we pass it as-is ---
 async function fetchPage(from) {
   const reqs = targetLibs.value.map(async (l) => {
     const gks = genreKeysFor(l.id)
@@ -189,8 +188,8 @@ async function fetchPage(from) {
     for (const it of d.items) it.library_id = l.id
     return { items: d.items, total: d.total }
   })
-  // allSettled: una librería caída (fuente recién borrada, NAS sin montar…)
-  // no debe vaciar la rejilla de las demás
+  // allSettled: one library down (source just deleted, NAS unmounted…)
+  // must not empty the grid of the others
   const res = await Promise.allSettled(reqs)
   const ok = res.filter((r) => r.status === 'fulfilled').map((r) => r.value)
   return {
@@ -199,9 +198,9 @@ async function fetchPage(from) {
   }
 }
 
-// «en biblioteca»: un golpe de vista sobre qué hay detrás de cada tarjeta.
-// El índice tmdb→ítem lo pone el servidor (cacheado); aquí solo lo leemos
-// una vez y buscamos por el guid tmdb:// que ya trae cada tarjeta.
+// "in library": a glance at what sits behind each card. The tmdb→item index
+// is built by the server (cached); here we just read it once and look up by
+// the tmdb:// guid each card already carries.
 const libIndex = ref({})
 const libKind = computed(() => (props.kind === 'show' ? 'tv' : 'movie'))
 function inLib(it) {
@@ -212,8 +211,8 @@ async function loadLibIndex() {
   try { libIndex.value = await api.get('/api/inlibrary', { all: 1 }) }
   catch { libIndex.value = {} }
 }
-// de «en biblioteca» hay matices: a medias (lila) o muerta (rojo). El
-// servidor los calcula en un viaje; el badge sólo pinta el resultado
+// "in library" has nuances: partial (purple) or dead (red). The server
+// computes them in one trip; the badge just paints the result
 const libState = useSeriesState()
 function tmdbOf(it) {
   const g = (it.guids || []).find((x) => x.startsWith('tmdb://'))
@@ -243,8 +242,8 @@ async function load() {
   start = 0
   try {
     if (activePlugin.value) {
-      // proveedor de plugin: la rejilla es su browse(), con el buscador
-      // re-queryando el proveedor (él filtra mejor que nosotros a ciegas)
+      // plugin provider: the grid is its browse(), with the search box
+      // re-querying the provider (it filters better than us going blind)
       const d = await api.get(
         `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
         { q: q.value.trim(), limit: 100, offset: 0 })
@@ -270,7 +269,7 @@ async function load() {
       const d = await fetchPage(0)
       items.value = sortItems(d.items)
       total.value = d.total
-      prefetchRest(gen)      // el resto va de fondo, sin esperar al scroll
+      prefetchRest(gen)      // the rest goes in the background, without waiting for the scroll
     }
   } catch {
     items.value = []
@@ -280,9 +279,9 @@ async function load() {
   }
 }
 
-// «cargar más» de la rejilla de plugin: siguiente página del browse() (el
-// backend dice `more` solo si el proveedor pagina de verdad). No usa el scroll
-// infinito nativo: aquí el total se desconoce y manda el proveedor.
+// "load more" of the plugin grid: next page of browse() (the backend says
+// `more` only if the provider really paginates). It doesn't use native
+// infinite scroll: here the total is unknown and the provider rules.
 async function loadMorePlugin() {
   if (pLoadingMore.value || loading.value || !activePlugin.value) return
   pLoadingMore.value = true
@@ -298,7 +297,7 @@ async function loadMorePlugin() {
     items.value = [...items.value, ...fresh]
     pMore.value = !!d.more
     total.value = items.value.length
-  } catch { /* la rejilla actual se queda tal cual */ }
+  } catch { /* the current grid stays as-is */ }
   finally { pLoadingMore.value = false }
 }
 
@@ -309,9 +308,9 @@ async function loadMore() {
   try {
     start += PAGE
     const d = await fetchPage(start)
-    if (gen !== loadGen) return        // load() reinició la rejilla: fuera
-    // el servidor puede habernos metido/quitar dedups entre páginas (la
-    // ventana se desplaza): filtra lo que ya tengamos
+    if (gen !== loadGen) return        // load() restarted the grid: out
+    // the server may have added/removed dedups between pages (the window
+    // shifts): filter out what we already have
     const have = new Set(items.value.map(keyOf))
     items.value = sortItems([...items.value,
                              ...d.items.filter((it) => !have.has(keyOf(it)))])
@@ -323,23 +322,23 @@ async function loadMore() {
   }
 }
 
-// --- prefetcheo de fondo: con la primera página en pantalla seguimos pidiendo
-//     páginas solas, sin esperar a que el usuario llegue al final; al final
-//     está toda la librería en la rejilla (y en caché del servidor) ---
+// --- background prefetch: with the first page on screen we keep asking for
+//     pages on our own, without waiting for the user to reach the end; at the
+//     end the whole library is in the grid (and in the server's cache) ---
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function prefetchRest(gen) {
   let fails = 0
   while (gen === loadGen && hasMore.value) {
-    await sleep(350)                   // respiro entre páginas: no machacar
+    await sleep(350)                   // breathe between pages: don't hammer
     if (gen !== loadGen || !hasMore.value) return
-    if (loading.value) continue        // el centinela va por delante: esperar
+    if (loading.value) continue        // the sentinel is ahead: wait
     const before = items.value.length
     await loadMore()
     if (items.value.length === before && ++fails >= 3) return
   }
 }
 
-// --- favoritos ---
+// --- favorites ---
 async function loadFavorites() {
   try {
     const r = await api.get('/api/favorites')
@@ -356,7 +355,7 @@ async function toggleFav(it) {
         title: it.title, year: it.year, thumb: it.thumb })
     }
     await loadFavorites()
-  } catch { /* qué hacer */ }
+  } catch { /* what to do */ }
 }
 async function favoriteSelected() {
   const pool = [...items.value, ...favList.value]
@@ -370,9 +369,9 @@ async function favoriteSelected() {
   selected.value = new Set()
 }
 
-// marcar visto/no visto la selección: agrupamos por librería (la rejilla
-// puede mezclar varias) y cada grupo va a su bulk. Series y temporadas se
-// expanden a episodios en el servidor.
+// mark the selection watched/unwatched: we group by library (the grid may mix
+// several) and each group goes to its bulk. Series and seasons expand to
+// episodes on the server.
 async function watchSelected(watched) {
   const byLib = {}
   for (const key of selected.value) {
@@ -385,7 +384,7 @@ async function watchSelected(watched) {
   selected.value = new Set()
 }
 
-// --- acciones del menú ---
+// --- menu actions ---
 function setView(v) { view.value = v; localStorage.setItem(`vass-${props.kind}-view`, v) }
 function setSort(k) {
   sortKey.value = k
@@ -404,7 +403,7 @@ function setLib(id) { activeLib.value = id; activePlugin.value = null; syncQuery
 function setPlugin(id) {
   activePlugin.value = id
   activeLib.value = null
-  favOnly.value = false        // favoritos: cosa de librerías nativas
+  favOnly.value = false        // favorites: native-libraries thing
   syncQuery()
   load()
 }
@@ -425,8 +424,8 @@ function onCard(it) {
     return
   }
   if (it._plugin) {
-    // proveedor con ficha: la abre (con selector de pistas); sin ella, directo.
-    // La ficha respeta el ajuste global movieDetail, como las pelis de Plex.
+    // provider with detail: it opens (with track selector); without one, straight.
+    // The detail respects the global movieDetail setting, like Plex movies.
     const src = pluginSources.value.find((p) => p.id === it._plugin)
     if (src?.detail) {
       if (gsettings.value.movieDetail !== 'popup') {
@@ -452,7 +451,7 @@ function toggleSelectMode() {
   if (!selectMode.value) selected.value = new Set()
 }
 
-// --- menú del toolbar (los tres puntos, como en MA) ---
+// --- toolbar menu (the three dots, like on MA) ---
 const menuItems = computed(() => [
   { icon: 'mdi-format-list-checkbox', label: t(`${K.value}.selectMultiple`),
     checked: selectMode.value, onClick: toggleSelectMode },
@@ -477,10 +476,10 @@ const menuItems = computed(() => [
   ] },
   { icon: 'mdi-refresh', label: t(`${K.value}.refresh`),
     onClick: async () => {
-      // recargar nuestro proxy no sirve de nada si Plex sigue con sus datos
-      // viejos: hay que pedirle a cada proveedor que re-escanee de verdad.
-      // Plex responde al instante y escanea de fondo, así que recargamos la
-      // rejilla un par de veces con paciencia en vez de fingir un await
+      // reloading our proxy is pointless if Plex still has stale data:
+      // each provider has to be asked to really re-scan. Plex answers
+      // instantly and scans in the background, so we reload the grid a couple
+      // of times with patience instead of faking an await
       window.dispatchEvent(new CustomEvent('vass:toast',
         { detail: t(`${K.value}.refreshing`) }))
       window.dispatchEvent(new CustomEvent('vass:busy', { detail: { on: true } }))
@@ -504,16 +503,16 @@ const menuItems = computed(() => [
 ])
 watchEffect(() => { toolbarMenu.value = { items: menuItems.value } })
 
-// buscador con debounce
+// debounced search box
 let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 
-// query → estado: si cambia solo la query de nuestra ruta (chip de género
-// desde el diálogo, botón atrás del navegador), Vue reutiliza el componente
-// y onMounted/init no vuelven a correr: hay que re-aplicar los filtros a mano.
-// Lo mismo al saltar entre /series y /movies: al compartir componente, el
-// router reutiliza la instancia, y con kind nuevo hay que reiniciar el
-// catálogo entero (librerías, géneros, favoritos, preferencias de vista).
+// query → state: if only our route's query changes (genre chip from the
+// dialog, browser back button), Vue reuses the component and onMounted/init
+// don't run again: the filters have to be re-applied by hand. Same when
+// jumping between /series and /movies: sharing a component, the router
+// reuses the instance, and with a new kind the whole catalog has to restart
+// (libraries, genres, favorites, view preferences).
 const sameList = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 let mountedKind = props.kind
 watch([() => props.kind, () => route.fullPath], async () => {
@@ -528,10 +527,10 @@ watch([() => props.kind, () => route.fullPath], async () => {
     selectMode.value = false
     selected.value = new Set()
     broken.value = new Set()
-    // la rejilla vieja no debe quedarse media vez mientras llegan los datos
-    // nuevos: da sensación de que el cambio no ha hecho nada. Con la lista
-    // vacía y loading, sale la barrita azul de arriba igual que en la primera
-    // carga (que es lo que uno espera ver al pinchar en el menú)
+    // the old grid must not stay half-updated while the new data arrives:
+    // it feels like the change did nothing. With the list empty and loading,
+    // the blue bar on top comes up just like on the first load (which is what
+    // one expects to see when clicking in the menu)
     items.value = []
     total.value = 0
     await init()
@@ -544,7 +543,7 @@ watch([() => props.kind, () => route.fullPath], async () => {
   const fav = route.query.fav === '1'
   if (plug === activePlugin.value && lib === activeLib.value
       && sameList(genres, genresSel.value) && fav === favOnly.value)
-    return // el que cambia la query somos nosotros (syncQuery): nada que hacer
+    return // the one changing the query is us (syncQuery): nothing to do
   activePlugin.value = plug
   activeLib.value = plug ? null : lib
   genresSel.value = genres
@@ -562,11 +561,11 @@ async function loadGenres() {
   genresByLib.value = Object.fromEntries(entries)
 }
 
-// scroll infinito
+// infinite scroll
 let io = null
 async function init() {
-  // loading desde el primer salto (init hace varios viajes antes de load():
-  // sin esto la barra no aparecería hasta llegar a load)
+  // loading from the first jump (init makes several trips before load():
+  // without this the bar wouldn't appear until load is reached)
   loading.value = true
   try {
     const all = await api.get('/api/libraries')
@@ -584,12 +583,12 @@ async function init() {
     ? qLib : null
   genresSel.value = String(route.query.genre || '').split(',').filter(Boolean)
   favOnly.value = route.query.fav === '1'
-  // hay que esperar los géneros: sin su mapa título→id el filtro de la query
-  // no resuelve y la rejilla saldría vacía (carrera que nos comimos al pinchar
-  // un género desde una ficha)
+  // the genres have to be waited for: without their title→id map the query's
+  // filter doesn't resolve and the grid would come up empty (a race we hit
+  // clicking a genre from a detail)
   await loadGenres()
   await loadFavorites()
-  loadLibIndex()   // los badges van encima una vez pintada la rejilla
+  loadLibIndex()   // the badges go on top once the grid is painted
   await load()
 }
 onMounted(async () => {
@@ -599,7 +598,7 @@ onMounted(async () => {
     if (entries[0].isIntersecting) loadMore()
   })
   if (sentinel.value) io.observe(sentinel.value)
-  // alguien ha corregido el match desde la ficha: recargar la rejilla
+  // someone fixed the match from the detail: reload the grid
   window.addEventListener('vass:matched', load)
 })
 onUnmounted(() => {
@@ -612,7 +611,7 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <!-- buscador + chips de filtros activos -->
+    <!-- search box + chips of active filters -->
     <div class="d-flex align-center flex-wrap mb-4" style="gap: 12px">
       <v-text-field v-model="q" :placeholder="t(`${K}.searchPlaceholder`)"
                     variant="outlined" density="compact" hide-details
@@ -638,7 +637,7 @@ onUnmounted(() => {
 
     <v-progress-linear v-if="loading && !shown.length" indeterminate color="primary" />
 
-    <!-- rejilla de pósters (vista miniaturas / compacta) -->
+    <!-- poster grid (thumbnails / compact view) -->
     <div v-else-if="shown.length && view !== 'list'"
          class="poster-grid" :class="{ compact: view === 'compact' }">
       <div v-for="it in shown" :key="keyOf(it)"
@@ -661,7 +660,7 @@ onUnmounted(() => {
               {{ selected.has(keyOf(it)) ? 'mdi-check' : 'mdi-checkbox-blank-outline' }}
             </v-icon>
           </div>
-          <!-- visionado: visto = sello; a medias = barra de progreso -->
+          <!-- watched: seen = stamp; partial = progress bar -->
           <div v-if="cardSeen(it)" class="watch-check">
             <v-icon size="18" color="success" fill="currentColor">mdi-check-circle</v-icon>
           </div>
@@ -689,7 +688,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- vista de lista -->
+    <!-- list view -->
     <div v-else-if="shown.length" class="series-list">
       <div v-for="it in shown" :key="keyOf(it)"
            class="series-row" :class="{ 'is-selected': selected.has(keyOf(it)) }"
@@ -724,18 +723,18 @@ onUnmounted(() => {
       <template v-else>{{ q.trim() ? t('browse.noResults') : t('browse.empty') }}</template>
     </div>
 
-    <!-- centinela del scroll infinito -->
+    <!-- infinite-scroll sentinel -->
     <div ref="sentinel" class="sentinel">
       <v-progress-linear v-if="loading && shown.length" indeterminate color="primary" />
     </div>
 
-    <!-- «cargar más» de rejilla de plugin (browse paginado por offset) -->
+    <!-- "load more" of the plugin grid (browse paginated by offset) -->
     <div v-if="activePlugin && pMore && !loading" class="text-center mt-4">
       <v-btn variant="tonal" color="primary" :loading="pLoadingMore"
              @click="loadMorePlugin">{{ t('browse.loadMore') }}</v-btn>
     </div>
 
-    <!-- barra de selección múltiple -->
+    <!-- multiple-selection bar -->
     <div v-if="selectMode && selected.size" class="select-bar">
       <span class="text-body-2">{{ t(`${K}.selectedN`, { n: selected.size }) }}</span>
       <v-spacer />
@@ -756,7 +755,7 @@ onUnmounted(() => {
       </v-btn>
     </div>
 
-    <!-- ficha del ítem (pelis) -->
+    <!-- item detail (movies) -->
     <ItemDetailDialog :open="!!detail" :target="detail"
                       @update:open="detail = $event" />
     <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
@@ -802,8 +801,8 @@ onUnmounted(() => {
   padding: 3px; line-height: 1;
   border: 1px solid #ffffff70;
 }
-/* seleccionado: caja azul sólida con check blanco (azul sobre el póster
-   era invisible: el problema que nos comimos) */
+/* selected: solid blue box with a white check (blue on the poster was
+   invisible: the problem we hit) */
 .card-check.on { color: #fff; background: #03a9f4; border-color: #03a9f4; }
 .poster-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
 .poster-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }

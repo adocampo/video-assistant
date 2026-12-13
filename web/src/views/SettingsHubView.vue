@@ -5,9 +5,9 @@ import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { useHubView } from '../lib/hubview'
 
 const { t } = useI18n()
-// el botón cuadrícula/lista del toolbar es el patrón común de las hubs
+// the grid/list button in the toolbar is the common pattern across hubs
 const view = useHubView('vass-settings-view')
-// el toolbar es determinista: esta vista fija los refs que no usa el hook
+// the toolbar is deterministic: this view pins the refs the hook doesn't use
 toolbarMenu.value = null
 toolbarCrumb.value = ''
 

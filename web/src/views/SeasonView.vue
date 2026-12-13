@@ -12,24 +12,23 @@ import ProviderBadge from '../components/ProviderBadge.vue'
 import BrandIcon from '../components/BrandIcon.vue'
 import { libProviders } from '../lib/providers'
 
-// La ficha de álbum de MA, versión Temporada: cabecera con póster y sinopsis
-// de TMDB, y los episodios con su still, duración, fecha y sinopsis. Botón
-// para ver todos los episodios de la serie de golpe (agrupados por
-// temporada). El clic en un episodio abre la ficha del capítulo (calidad,
-// pistas de audio/subtítulos, reproducción).
+// MA's album detail page, Season version: header with poster and TMDB synopsis,
+// and episodes with their still, duration, date and synopsis. A button to view
+// all episodes of the series at once (grouped by season). Clicking an episode
+// opens the episode detail page (quality, audio/subtitle tracks, playback).
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-// lo que esta vista fijó en el toolbar: solo limpio lo que sigue siendo mío,
-// y nada de escribir después de desmontadas (los fetch pueden llegar tarde)
+// what this view set in the toolbar: I only clear what is still mine,
+// and nothing gets written after unmount (fetches can arrive late)
 let disposed = false
 let myCrumb = ''
 let myCrumbs = []
 
-// visionado: manda el estado de VASS; si no lo tenemos, el contador de Plex.
-// En librerías de ficheros la clave es file:{src}:{path}, como en la ficha.
+// watch state: VASS state wins; if we don't have it, Plex's counter.
+// In file libraries the key is file:{src}:{path}, same as in the detail page.
 function epKey(e) {
   return e._fs ? fileKey(e._fs.src, e._fs.path) : plexKey(libId.value, e.ratingKey)
 }
@@ -42,7 +41,7 @@ function epPct(e) {
 const libId = computed(() => Number(route.params.libId))
 const showKey = computed(() => String(route.params.showKey))
 const seasonKey = computed(() => String(route.params.seasonKey))
-// chapa de origen de la ficha (mapa compartido de la SPA)
+// origin badge for the detail page (the SPA's shared map)
 const prov = computed(() => libProviders().value[libId.value] || 'other')
 
 const show = ref(null)
@@ -50,7 +49,7 @@ const seasons = ref([])
 const season = ref(null)
 const episodes = ref([])
 const tmdbSeason = ref(null)
-const leaves = ref([])          // todos los episodios (modo «todos»)
+const leaves = ref([])          // all episodes ("all" mode)
 const allMode = ref(false)
 const detail = ref(null)
 const loading = ref(true)
@@ -63,14 +62,14 @@ const tmdbId = computed(() => {
 })
 const seasonNum = computed(() => season.value?.index ?? 1)
 
-// Tomatometer y Palomimeter de esta temporada (RT, cacheado en el servidor)
+// Tomatometer and Popcornmeter for this season (RT, cached on the server)
 const rtS = ref({})
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.push(`/series/${libId.value}/${showKey.value}`)
 }
 
-// episodios TMDB indexados por número: still + sinopsis + fecha buena
+// TMDB episodes indexed by number: still + synopsis + good date
 const epMap = computed(() =>
   Object.fromEntries((tmdbSeason.value?.episodes || []).map((e) => [e.episode, e])))
 
@@ -89,7 +88,7 @@ const metaLine = computed(() => {
   return bits.join(' · ')
 })
 
-// en modo «todos», los episodios agrupados por temporada
+// in "all" mode, the episodes grouped by season
 const groups = computed(() => {
   if (!allMode.value) {
     return [{ n: seasonNum.value, title: season.value?.title,
@@ -111,8 +110,8 @@ const groups = computed(() => {
     }))
 })
 
-// miniatura del capítulo: still de TMDB → thumb de Plex → icono. Si una
-// fuente falla al cargar se marca y probamos con la siguiente.
+// episode thumbnail: TMDB still → Plex thumb → icon. If a source fails to
+// load it gets marked and we try the next one.
 function stillOf(e, useTmdb) {
   const ts = useTmdb ? epMap.value[e.index] : null
   if (ts?.still && !broken.value.has(`t${e.ratingKey}`))
@@ -190,8 +189,8 @@ async function toggleAll() {
   }
 }
 
-// «Reproducir» de la temporada: al primer episodio sin ver (según VASS), si no
-// al que esté a medias, y si no al último; abre su ficha (página o popup)
+// season "Play": the first unwatched episode (per VASS), if none the one in
+// progress, and if none the last one; opens its detail page (page or popup)
 async function playSeason() {
   playBusy.value = true
   try {
@@ -200,30 +199,30 @@ async function playSeason() {
       || pool.find((e) => resumeAt(epKey(e)) > 0)
       || pool[pool.length - 1]
     if (ep) openEp(ep)
-  } catch { /* qué hacer */ } finally {
+  } catch { /* what to do? */ } finally {
     playBusy.value = false
   }
 }
 
 function openEp(e) {
-  // con el ajuste en «pantalla completa» el capítulo abre como vista propia
-  // (misma ficha que las pelis); en «ventana emergente», el popup de siempre
+  // with the setting on "full screen" the episode opens as its own view
+  // (same detail page as movies); on "popup", the usual popup
   if (gsettings.value.movieDetail !== "popup")
     router.push(`/movie/${libId.value}/${e.ratingKey}`)
   else detail.value = { libId: libId.value, ratingKey: e.ratingKey }
 }
 
-// marcar la temporada entera (o la serie si vamos por «todos los episodios»):
-// el servidor expande la clave a sus capítulos
+// mark the whole season (or the series if we're in "all episodes"):
+// the server expands the key to its episodes
 const seasonBusy = ref(false)
 async function markSeason(watched) {
   seasonBusy.value = true
   try {
-    // en modo «todos los episodios» el botón habla de la serie entera
+    // in "all episodes" mode the button speaks for the whole series
     const whole = allMode.value
     await bulkWatch(libId.value, [whole ? showKey.value : seasonKey.value], watched)
-    // si la serie estaba marcada entera por VASS y desmarcamos solo una
-    // temporada, el marcador de la serie tiene que caer
+    // if the series was marked seen as a whole by VASS and we unmark just one
+    // season, the series mark has to come off
     if (!watched && !whole) {
       const sk = plexKey(libId.value, showKey.value)
       if (watchOf(sk)?.completed) await markUnseen(sk)
@@ -231,12 +230,12 @@ async function markSeason(watched) {
   } finally { seasonBusy.value = false }
 }
 
-// visto/no visto suelto desde la fila del episodio
+// single seen/unseen toggle from the episode row
 async function toggleEp(e) {
   const key = epKey(e)
   if (epSeen(e)) {
     await markUnseen(key)
-    // si la temporada o la serie estaban marcadas enteras por VASS, ya no lo están
+    // if the season or the series were marked seen as a whole by VASS, they no longer are
     for (const mk of [seasonKey.value, showKey.value].map((k) => plexKey(libId.value, k))) {
       if (watchOf(mk)?.completed) await markUnseen(mk)
     }
@@ -252,7 +251,7 @@ async function toggleEp(e) {
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
     <template v-if="season">
-      <!-- cabecera de temporada -->
+      <!-- season header -->
       <div class="album-head">
         <div class="album-poster">
           <img v-if="poster" :src="poster" :alt="season.title"
@@ -308,7 +307,7 @@ async function toggleEp(e) {
         </div>
       </div>
 
-      <!-- episodios -->
+      <!-- episodes -->
       <div class="section-head">
         {{ t('series.episodes') }}
         <span class="section-count">· {{ (allMode ? leaves : episodes).length }}</span>
