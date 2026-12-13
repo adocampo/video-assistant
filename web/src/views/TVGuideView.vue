@@ -39,10 +39,15 @@ function fromIso(p) {
   const o = { ...p, start: Date.parse(p.start), end: Date.parse(p.end) }
   return o.title && Number.isFinite(o.start) && Number.isFinite(o.end) ? o : null
 }
-function fromRtve(p) {
+function fromRtve(p, upcoming) {
   if (!p) return null
   const o = { ...p, title: p.titulo, description: p.descripcion || p.sinopsis || '',
               start: parseRtveDate(p.inicio), end: parseRtveDate(p.fin) }
+  // the plugin's own guide, when it has one: future slots on this channel
+  if (Array.isArray(upcoming) && upcoming.length)
+    o.upcoming = upcoming.map((u) => ({ title: u.titulo, sub_title: u.subtitulo,
+                                        start: parseRtveDate(u.inicio),
+                                        end: parseRtveDate(u.fin) }))
   return o.title && Number.isFinite(o.start) && Number.isFinite(o.end) ? o : null
 }
 function pctOf(now) {
@@ -89,7 +94,7 @@ async function load() {
         channels: chans.map((it) => ({
           name: it.channel || it.title,
           logo: it.poster || '',
-          now: fromRtve(it.epg?.now), next: fromRtve(it.epg?.next),
+          now: fromRtve(it.epg?.now, it.epg?.upcoming), next: fromRtve(it.epg?.next),
           item: it,
         })),
       })

@@ -66,7 +66,10 @@ const progress = computed(() => {
 // TMDB fills what it matched (poster, cast, rating, genres); the EPG covers
 // the rest
 const m = computed(() => match.value)
-const title = computed(() => m.value?.title || props.program.title)
+// the plugin's catalog/guide title wins over the live EPG's own when the EPG
+// truncated it («LA PELICULA DE LA SEMANA INDIANA JONES Y…»)
+const title = computed(() => m.value?.title || props.program.titulo_completo
+  || props.program.title)
 const poster = computed(() => m.value?.poster || '')
 const metaLine = computed(() => [
   m.value?.year,
@@ -139,12 +142,21 @@ async function loadRecs() {
 }
 watch(match, loadRecs)
 
-// «Next on TV»: future airings of this same program on any Dispatcharr
-// channel, whether or not TMDB matched — for series these are the upcoming
-// episodes/parts, for movies the reruns on this or other channels
+// «Next on TV»: future airings of this same program. A plugin channel may
+// carry its source's own guide (program.upcoming: the rest of the evening on
+// this channel); otherwise the future Dispatcharr airings of the title,
+// whether or not TMDB matched — for series the upcoming episodes/parts, for
+// movies the reruns on this or other channels
 const upcoming = ref([])
 async function loadUpcoming() {
   upcoming.value = []
+  const own = props.program.upcoming
+  if (own?.length) {
+    upcoming.value = own.map((u) => ({ ...u, name: u.title,
+                                       channel: props.channel.name,
+                                       logo: props.channel.logo }))
+    return
+  }
   if (!props.program.title) return
   try {
     const r = await api.get('/api/tv/upcoming',
@@ -152,13 +164,15 @@ async function loadUpcoming() {
     upcoming.value = r?.items || []
   } catch { upcoming.value = [] }   // old backend: no section, no error
 }
-watch(() => [props.program.title, locale.value], loadUpcoming, { immediate: true })
+watch(() => [props.program.title, props.program.upcoming, locale.value],
+      loadUpcoming, { immediate: true })
 const upWhen = (iso) => {
   const d = new Date(iso)
   return `${d.toLocaleDateString(locale.value,
       { weekday: 'short', day: 'numeric', month: 'short' })} · ${hm(d.getTime())}`
 }
 function openUpcoming(u) {
+  if (!u.src_id) return   // the source's own guide: informative rows only
   router.push(`/airing/${u.src_id}/${u.channel_id}`
               + `/${Math.floor(Date.parse(u.start) / 1000)}`)
 }
@@ -258,21 +272,22 @@ onUnmounted(() => clearInterval(ticker))
         <div class="section-head">{{ t('tv.nextOnTv') }}</div>
         <div class="up-list">
           <div v-for="(u, i) in upcoming" :key="i" class="up-row"
-               @click="openUpcoming(u)">
+               :class="{ 'up-plain': !u.src_id }" @click="openUpcoming(u)">
             <div class="up-logo">
-              <img v-if="u.logo_id" :src="`/api/darr/${u.src_id}/logo/${u.logo_id}`"
+              <img v-if="u.logo" :src="u.logo" :alt="u.channel" loading="lazy" />
+              <img v-else-if="u.logo_id" :src="`/api/darr/${u.src_id}/logo/${u.logo_id}`"
                    :alt="u.channel" loading="lazy" />
               <v-icon v-else size="20" color="#6d6d6d">mdi-television-classic</v-icon>
             </div>
             <div class="up-main">
               <div class="up-ch">
                 <span v-if="u.number != null" class="up-num">{{ u.number }}</span>
-                {{ u.channel }}
+                {{ u.name || u.channel }}
               </div>
               <div v-if="u.sub_title" class="up-sub text-truncate">{{ u.sub_title }}</div>
             </div>
             <div class="up-when">{{ upWhen(u.start) }}</div>
-            <v-icon size="16" color="rgba(var(--v-theme-on-surface), 0.4)"
+            <v-icon v-if="u.src_id" size="16" color="rgba(var(--v-theme-on-surface), 0.4)"
                     flex-none>mdi-chevron-right</v-icon>
           </div>
         </div>
@@ -329,6 +344,7 @@ onUnmounted(() => clearInterval(ticker))
   padding: 6px 4px; border-radius: 8px; cursor: pointer;
 }
 .up-row:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
+.up-plain { cursor: default; }
 .up-logo {
   width: 44px; height: 30px; flex: none; border-radius: 4px;
   background: rgb(var(--v-theme-surface));
