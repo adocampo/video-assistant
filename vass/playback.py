@@ -14,7 +14,7 @@ import re
 import subprocess
 import time
 import uuid
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -499,10 +499,12 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
 
 async def resolve(db: Session, request, target: dict, player: Player,
                   audio: str = "", subs: str = "",
-                  caps: dict | None = None, force_proxy: bool = False) -> dict:
+                  caps: dict | None = None, force_proxy: bool = False,
+                  start: int = 0) -> dict:
     """Playable URL for a target on a player. `force_proxy` is what autoheal
     uses after a live failure: skip direct and resolve already normalized
-    (proxy on Plex, stream=va on files, oven on VOD)."""
+    (proxy on Plex, stream=va on files, oven on VOD). `start` only means
+    something for plugin HLS: the relay cuts the DVR window there."""
     kind = target.get("kind")
     if kind == "plex":
         return await _resolve_plex(db, request, target, player, audio, subs,
@@ -516,7 +518,8 @@ async def resolve(db: Session, request, target: dict, player: Player,
         return await _resolve_darr_vod(db, request, target, player, audio,
                                        subs, force_norm=force_proxy)
     if kind == "plugin":
-        return await _resolve_plugin(request, target, player, audio, subs)
+        return await _resolve_plugin(request, target, player, audio, subs,
+                                     start)
     raise HTTPException(400, f"unknown target: {kind}")
 
 
@@ -555,8 +558,137 @@ def plugin_relay(token: str) -> dict | None:
     return ent
 
 
+def relay_token_of(url: str) -> str:
+    """The relay token carried by one of our /play/plugin URLs ('' if none)."""
+    m = re.search(r"/play/plugin/([^/?#]+)", url or "")
+    return m.group(1) if m else ""
+
+
+# --- master parsing: announced tracks and DVR window (generic HLS) ----------
+# Everything here is pure text work over the playlist, so it can be tested
+# with fixture masters; the relay applies it to whatever plugin streams.
+
+_MEDIA_ATTR_RE = re.compile(r'([A-Z0-9-]+)=(?:"([^"]*)"|([^",]*))')
+
+
+def _media_attrs(line: str) -> dict:
+    """The attributes of an EXT-X-MEDIA line as {NAME: value}, quoted or bare."""
+    return {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
+            for m in _MEDIA_ATTR_RE.finditer(line.partition(":")[2])}
+
+
+def parse_master_tracks(text: str) -> dict:
+    """Master → the audio and subtitle tracks it announces (name, language,
+    whether it's the muxed one and its index in the master's order: that
+    index is what the card and the web send back as `audio`/`subs`)."""
+    auds, subs = [], []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.startswith("#EXT-X-MEDIA:"):
+            continue
+        a = _media_attrs(s)
+        kind = a.get("TYPE")
+        if kind not in ("AUDIO", "SUBTITLES"):
+            continue
+        (auds if kind == "AUDIO" else subs).append(
+            {"name": a.get("NAME") or "", "lang": a.get("LANGUAGE") or "",
+             "default": a.get("DEFAULT") == "YES", "uri": bool(a.get("URI"))})
+    for i, x in enumerate(auds):
+        x["index"] = i
+    for i, x in enumerate(subs):
+        x["index"] = i
+    return {"audio": auds, "subs": subs}
+
+
+def playlist_window_seconds(text: str) -> int:
+    """Seconds a media playlist covers (sum of EXTINF): on a rolling DVR that
+    is the rewind window the stream offers (segments × TARGETDURATION, but
+    summing EXTINF is exact and doesn't need the tag)."""
+    tot = 0.0
+    for line in text.splitlines():
+        m = re.match(r"#EXTINF:([\d.]+)", line.strip())
+        if m:
+            tot += float(m.group(1))
+        elif line.startswith("#EXT-X-ENDLIST"):
+            break
+    return round(tot)
+
+
+def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
+    """Rolling DVR playlist → the same playlist with its first `start` seconds
+    cut: the segments that fit entirely before the offset are dropped and
+    MEDIA-SEQUENCE is rewritten to the first one kept. The cut is anchored
+    the first time we see each playlist (as an absolute sequence): as the
+    window rolls, fewer segments fall before the anchor, so the stream keeps
+    starting at the same point of the program until the origin itself
+    forgets it. `anchors` (one dict per token) remembers that point."""
+    if start <= 0 or "#EXTINF" not in text:
+        return text
+    lines = text.splitlines()
+    m = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
+    seq = int(m.group(1)) if m else 0
+    anchor = anchors.get(url)
+    if anchor is None:
+        cum, drop = 0.0, 0
+        for line in lines:
+            mm = re.match(r"#EXTINF:([\d.]+)", line.strip())
+            if not mm:
+                continue
+            if cum + float(mm.group(1)) > start:
+                break
+            cum += float(mm.group(1))
+            drop += 1
+        anchor = seq + drop
+        anchors[url] = anchor
+    if seq >= anchor:
+        return text                     # the window already slid past the cut
+    out, skipping, idx = [], False, -1
+    for line in lines:
+        s = line.strip()
+        if re.match(r"#EXTINF:([\d.]+)", s):
+            idx += 1
+            if seq + idx < anchor:
+                skipping = True
+                continue
+        if skipping:
+            if s and not s.startswith("#"):
+                skipping = False
+            continue
+        if s.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            out.append(f"#EXT-X-MEDIA-SEQUENCE:{anchor}")
+            continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+async def probe_master(url: str, headers: dict) -> dict:
+    """Fetch the master at resolve time to learn what the stream announces:
+    its tracks and its rewind window (first variant: segments × durations).
+    Best effort — a master that doesn't answer announces nothing."""
+    empty = {"tracks": None, "dvr": 0}
+    try:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as c:
+            r = await c.get(url, headers=headers or {})
+            if r.status_code != 200:
+                return empty
+            text = r.text
+            if "#EXTINF" in text:       # a media playlist, not a master
+                return {"tracks": None, "dvr": playlist_window_seconds(text)}
+            var = next((ln.strip() for ln in text.splitlines()
+                        if ln.strip() and not ln.startswith("#")), "")
+            dvr = 0
+            if var:
+                r2 = await c.get(urljoin(str(r.url), var), headers=headers or {})
+                if r2.status_code == 200:
+                    dvr = playlist_window_seconds(r2.text)
+            return {"tracks": parse_master_tracks(text), "dvr": dvr}
+    except httpx.HTTPError:
+        return empty
+
+
 async def _resolve_plugin(request, target: dict, player: Player,
-                          audio: str = "", subs: str = "") -> dict:
+                          audio: str = "", subs: str = "",
+                          start: int = 0) -> dict:
     from .plugins import registry
     provider = str(target.get("provider") or "")
     ref = str(target.get("ref") or "")
@@ -583,8 +715,36 @@ async def _resolve_plugin(request, target: dict, player: Player,
 
     tok = _plugin_token(url, r.get("headers") or {},
                         _pick(audio), _pick(subs))
+    ent = _plugin_tokens[tok]
     base = stream_base(player, request)
     is_hls = urlparse(url).path.lower().endswith(".m3u8")
+    extra: dict = {}
+    if is_hls:
+        # what the stream really announces: its tracks (the web paints its
+        # selectors with them) and its rewind window (what «from the
+        # beginning» can go back to). The relay trims with it too.
+        info = await probe_master(url, r.get("headers") or {})
+        ent["tracks"] = info["tracks"]
+        ent["dvr"] = info["dvr"]
+        if info["tracks"] and (info["tracks"]["audio"] or info["tracks"]["subs"]):
+            extra["tracks"] = info["tracks"]
+        if info["dvr"]:
+            extra["dvr_seconds"] = info["dvr"]
+    start = int(start or 0)
+    if start > 0:
+        # «watch from the beginning»: we can't go back further than the DVR
+        # window; without DVR the playback simply lands on the live edge
+        start = min(start, ent.get("dvr") or 0)
+    ent["start"] = start
+    if start > 0 and is_hls:
+        # the relay cuts the playlists: the stream already starts at the
+        # requested point, so players start at zero (no seek on top)
+        extra["startTrimmed"] = True
+    ps = str(target.get("program_start") or "")
+    if ps.isdigit():
+        # epoch seconds of the airing on air (the guide card knows it): the
+        # web control offers «from the beginning» with it
+        ent["program_start"] = int(ps)
     # the relay URL carries a format track: the SPA chooses hls.js or <video>
     # without having to look inside the relay
     # the official Portal (discovery's portal flag) is an Android: it eats
@@ -602,7 +762,7 @@ async def _resolve_plugin(request, target: dict, player: Player,
     return {"url": stream,
             "title": target.get("title") or ref,
             "via": "plugin",
-            "duration": int(target.get("duration") or 0)}
+            "duration": int(target.get("duration") or 0), **extra}
 
 
 # --- launch / stop / status ---
@@ -743,8 +903,10 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
     ikey = watch.item_key_of(target)
     resolved = []
     for m in members:
-        r = await resolve(db, request, target, m, audio, subs, caps)
-        if start > 0 and m.kind != "browser":
+        r = await resolve(db, request, target, m, audio, subs, caps, start=start)
+        if start > 0 and m.kind != "browser" and target.get("kind") != "plugin":
+            # plugin HLS carries its start inside the token (the relay cuts
+            # the DVR window): nothing to relaunch here
             r = await _started(db, request, target, m, r, start, audio, subs, caps)
         resolved.append((m, r))
 
@@ -813,8 +975,11 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
            "player": group.name, "group": True, "item_key": ikey,
            "members": [m.name for m in ok_members],
            "duration": first.get("duration", 0)}
-    if start > 0:
+    if start > 0 and first.get("via") != "plugin":
         out["start"] = int(start)
+    for k in ("tracks", "dvr_seconds", "startTrimmed"):
+        if first.get(k):
+            out[k] = first[k]
     br = next((r for m, r in resolved if m.kind == "browser"), None)
     if br:
         # this tab is a member: it receives ITS resolution (direct copy if
@@ -842,7 +1007,8 @@ async def play(db: Session, request, user_id: int, player_id: int,
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,
                                  target, audio, subs, caps, start, watch_kind)
-    r = await resolve(db, request, target, player, audio, subs, caps)
+    r = await resolve(db, request, target, player, audio, subs, caps,
+                      start=start)
     ikey = watch.item_key_of(target)
     if player.kind == "browser":
         # the player is the SPA itself: there's nobody to call, we return
@@ -851,7 +1017,9 @@ async def play(db: Session, request, user_id: int, player_id: int,
     else:
         if not (ha.ha_url() and ha.ha_token()):
             raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
-        if start > 0:
+        if start > 0 and target.get("kind") != "plugin":
+            # plugin HLS carries its start inside the token (the relay cuts
+            # the DVR window): the device just plays what we hand it
             r = await _started(db, request, target, player, r, start,
                                audio, subs, caps)
         try:
@@ -891,8 +1059,11 @@ async def play(db: Session, request, user_id: int, player_id: int,
     out = {"ok": True, "title": r["title"], "via": r["via"],
            "player": player.name, "duration": r.get("duration", 0),
            "item_key": ikey}
-    if start > 0:
+    if start > 0 and r.get("via") != "plugin":
         out["start"] = int(start)
+    for k in ("tracks", "dvr_seconds", "startTrimmed"):
+        if r.get(k):
+            out[k] = r[k]
     if r.get("browser"):
         out.update({"url": r["url"], "browser": True})
     if r.get("cacheKey"):
@@ -1273,6 +1444,15 @@ async def now_playing(db: Session) -> list[dict]:
                 lib_id, _, rk = librk.partition(":")
                 e["lib_id"] = int(lib_id) if lib_id.isdigit() else None
                 e["rating_key"] = rk
+            # a plugin relay session carries what the stream announced: the
+            # web paints its track selectors and «from the beginning» with it
+            if (ent := plugin_relay(relay_token_of(live.stream_url))):
+                e["tracks"] = ent.get("tracks")
+                e["dvr_seconds"] = int(ent.get("dvr") or 0)
+                e["audio"] = "" if ent.get("audio") is None else str(ent["audio"])
+                e["subs"] = "" if ent.get("subs") is None else str(ent["subs"])
+                e["start_back"] = int(ent.get("start") or 0)
+                e["program_start"] = int(ent.get("program_start") or 0)
         entries[p.id] = e
         out.append(e)
     # groups have no sensor of their own: their state is their members'

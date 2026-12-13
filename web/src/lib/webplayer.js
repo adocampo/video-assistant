@@ -28,6 +28,7 @@ let cacheTimer = null  // background remux polling
 let startAt = 0        // seconds of footage where the live stream starts
 let liveStream = false // live stream (proxy or normalized file): seek = relaunch
 let pendingSeek = 0    // resumed start on a native file: applied on metadata
+let fromStart = false  // the relay already cut the HLS: play from its first segment
 
 // mpegts calls media.play() without catching: if a seek/stop arrives before it
 // resolves, the browser throws AbortError ("play interrupted by pause"). It is
@@ -99,11 +100,20 @@ function createHls(url) {
       else webPlayer.error = 'hls'
     })
     hlsPlayer.attachMedia(video)
-    hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () =>
-      video.play().catch(() => { /* autoplay blocked: let the user press play */ }))
+    hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () => {
+      // «from the beginning»: the relay already cut the playlist to the
+      // program start, so the beginning of the window IS the start — hls.js
+      // would otherwise sync to the live edge
+      if (fromStart) { try { video.currentTime = 0 } catch { /* no window yet */ } }
+      video.play().catch(() => { /* autoplay blocked: let the user press play */ })
+    })
     hlsPlayer.loadSource(url)
   } else {
     video.src = url
+    if (fromStart)
+      video.addEventListener('loadedmetadata',
+        () => { try { video.currentTime = 0 } catch { /* no window yet */ } },
+        { once: true })
     video.play().catch(() => { /* autoplay blocked */ })
   }
 }
@@ -252,7 +262,8 @@ function createTs(url, autoplay = true) {
   startStallWatch()
 }
 
-export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0) {
+export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0,
+                        preCut = false) {
   stopWeb()
   webPlayer.active = true
   webPlayer.title = title
@@ -263,6 +274,9 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0)
   webPlayer.duration = duration || 0
   tsRetried = false
   stallRebuilds = 0
+  // the relay already cut the HLS to the requested point (the token carries
+  // it): the stream must start at its first segment, not at the live edge
+  fromStart = !!preCut
   dbg('start', { via, url: url.slice(0, 140) })
   // Proxy TS and the normalized fMP4 from /files/ are "live" for the browser
   // but they are live streams: seek = restart the stream at the requested
@@ -325,6 +339,7 @@ export function stopWeb() {
   startAt = 0
   pendingSeek = 0
   liveStream = false
+  fromStart = false
   webPlayer.active = false
   webPlayer.playing = false
   webPlayer.title = ''

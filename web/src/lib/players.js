@@ -19,6 +19,11 @@ export const playCtx = reactive(JSON.parse(localStorage.getItem('vass-playctx') 
 if (playCtx.meta === undefined) playCtx.meta = null
 if (playCtx.itemKey === undefined) playCtx.itemKey = ''
 if (playCtx.watchKind === undefined) playCtx.watchKind = ''
+// plugin HLS extras the play response carried: what the stream announces
+// (tracks for the selectors), its rewind window and where we launched
+if (playCtx.tracks === undefined) playCtx.tracks = null
+if (playCtx.dvrSeconds === undefined) playCtx.dvrSeconds = 0
+if (playCtx.startBack === undefined) playCtx.startBack = 0
 // Ephemeral bar grouping (MA-style): extra players we send together with the
 // primary one. Not an entity: it doesn't pollute the player list.
 if (!Array.isArray(playCtx.group)) playCtx.group = []
@@ -173,7 +178,10 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
       watch_kind: meta.watchKind || '' })
   if (playerId !== playCtx.playerId) playCtx.group = []   // changing target ungroups
   if (r.browser) {
-    playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0)
+    // startTrimmed: the relay already cut the HLS (DVR «from the beginning»):
+    // the stream starts at the requested point, the <video> must not seek
+    playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0,
+            !!r.startTrimmed)
     setSubTrack(meta.subsVtt || '')   // Dispatcharr VOD subs: sidecar VTT track
   }
   else stopWeb()   // switching to an external player for this tab's video
@@ -188,6 +196,9 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   playCtx.art = meta.art || ''
   playCtx.itemKey = r.item_key || ''
   playCtx.watchKind = meta.watchKind || ''
+  playCtx.tracks = r.tracks || null
+  playCtx.dvrSeconds = r.dvr_seconds || 0
+  playCtx.startBack = Math.round(start || 0)
   // TMDB detail for loose files: the expanded bar paints it just like the
   // Plex one (this time it comes from the API, not the media server)
   playCtx.meta = meta.ficha || null
@@ -212,6 +223,9 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
 // Used by search and plugin sources in Browse — same gesture as native.
 // opts.audio / opts.subs: track chosen on the detail page (master index or
 // language); they travel as aindex/sindex travel for devices.
+// opts.start: seconds back from the live edge to launch at (the relay cuts
+// the DVR window there); opts.programStart: epoch seconds of the airing on
+// air — the target carries it so the bar can offer «from the beginning».
 export async function playPluginItem(provider, item, opts = {}) {
   const p = opts.player || players.value.find((x) => x.id === playCtx.playerId)
                 || defaultPlayer()
@@ -219,10 +233,12 @@ export async function playPluginItem(provider, item, opts = {}) {
   const target = { kind: 'plugin', provider, ref: item.ref,
                    title: item.title, duration: item.duration
                    || Math.round((item.duration_ms || 0) / 1000) }
+  if (opts.programStart) target.program_start = Math.round(opts.programStart)
   const meta = { title: item.title,
                  subtitle: item.program || item.channel || '',
                  thumb: item.poster || '' }
-  const r = await playOn(p.id, target, opts.audio || '', opts.subs || '', meta)
+  const r = await playOn(p.id, target, opts.audio || '', opts.subs || '',
+                         meta, Math.max(0, Math.round(opts.start || 0)))
   window.dispatchEvent(new CustomEvent('vass:toast', {
     detail: i18n.global.t('play.started', { title: r.title, player: r.player }),
   }))
@@ -238,6 +254,49 @@ export async function switchTo(playerId) {
   return playOn(playerId, playCtx.target, playCtx.audio, playCtx.subs,
     { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb,
       art: playCtx.art, ficha: playCtx.meta, watchKind: playCtx.watchKind }, start)
+}
+
+// --- hot track swap and «from the beginning» (plugin live) -----------------
+// The relay cuts its HLS by the token, so changing audio/subs mid-stream is
+// relaunching the SAME target with the new pick at the point we were: the
+// viewer keeps the position (pure live without DVR: back is 0 → edge).
+
+function ctxMeta() {
+  return { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb,
+           art: playCtx.art, ficha: playCtx.meta, watchKind: playCtx.watchKind }
+}
+
+// seconds behind the live edge of what's playing: the web player measures
+// them on its own clock (hls.js counts the DVR window); dumb devices stay
+// exactly where we launched them (startBack is constant behind the edge)
+export function currentBack() {
+  const p = players.value.find((x) => x.id === playCtx.playerId)
+  if (p?.kind === 'browser' && webPlayer.active) {
+    const d = webPlayer.duration
+    if (Number.isFinite(d) && d > 0 && webPlayer.currentTime > 0)
+      return Math.max(0, Math.round(d - webPlayer.currentTime))
+  }
+  return playCtx.startBack || 0
+}
+
+// the hot swap the owner asked for: stop, relaunch the same destination with
+// the new tracks and start = where we were
+export async function switchTracks(audio, subs) {
+  if (!playCtx.target) return
+  return playOn(playCtx.playerId, playCtx.target, audio, subs, ctxMeta(),
+                currentBack())
+}
+
+// «watch from the beginning»: from the program start when the guide knows
+// it, else from the oldest the DVR window keeps; the server caps to the
+// window, so an over-long program just starts at the oldest available
+export async function startFromBeginning() {
+  if (!playCtx.target) return
+  const ps = Number(playCtx.target.program_start) || 0
+  const start = ps ? Math.max(0, Math.round(Date.now() / 1000 - ps))
+                   : (playCtx.dvrSeconds || 0)
+  return playOn(playCtx.playerId, playCtx.target, playCtx.audio, playCtx.subs,
+                ctxMeta(), start)
 }
 
 // change the default target without playing anything (group from the bar)

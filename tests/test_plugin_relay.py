@@ -1,0 +1,171 @@
+"""El relay de plugins: pistas anunciadas, recorte del DVR y forzado de
+rendition. Todo con masters fixture (RTVE-style), sin red."""
+import pytest
+
+from vass import playback as PB
+from vass.routers import playback as RP
+
+# master al estilo RTVE: audio muxado DEFAULT sin URI + renditions con URI
+# (Original, AD) + grupo de subtítulos con URI para cada idioma
+MASTER = """#EXTM3U
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="spa",NAME="Castellano",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="egl",NAME="Original",AUTOSELECT=YES,URI="aud_orig.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="spa",NAME="Audio Descripcion",URI="aud_ad.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="spa",NAME="Castellano",DEFAULT=YES,AUTOSELECT=YES,URI="sub_spa.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="eng",NAME="English",URI="sub_eng.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",AUDIO="audio",SUBTITLES="subs"
+v720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.64001f,mp4a.40.2",AUDIO="audio",SUBTITLES="subs"
+v360.m3u8
+"""
+
+
+def media_playlist(seq: int, n: int, dur: float = 5.0) -> str:
+    out = ["#EXTM3U", "#EXT-X-TARGETDURATION:5", f"#EXT-X-MEDIA-SEQUENCE:{seq}"]
+    for i in range(n):
+        out += [f"#EXTINF:{dur},", f"seg{seq + i}.ts"]
+    return "\n".join(out) + "\n"
+
+
+# --- parseo de pistas --------------------------------------------------------
+
+def test_parse_master_tracks_names_langs_and_indices():
+    t = PB.parse_master_tracks(MASTER)
+    assert [a["name"] for a in t["audio"]] == ["Castellano", "Original", "Audio Descripcion"]
+    assert [a["lang"] for a in t["audio"]] == ["spa", "egl", "spa"]
+    assert [a["index"] for a in t["audio"]] == [0, 1, 2]
+    # la muxada (sin URI) se señala como tal: es la DEFAULT del origen
+    assert t["audio"][0]["default"] and not t["audio"][0]["uri"]
+    assert t["audio"][1]["uri"] and not t["audio"][1]["default"]
+    assert [s["lang"] for s in t["subs"]] == ["spa", "eng"]
+    assert [s["index"] for s in t["subs"]] == [0, 1]
+    assert all(s["uri"] for s in t["subs"])
+
+
+def test_parse_master_tracks_empty_on_plain_master():
+    t = PB.parse_master_tracks("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n")
+    assert t == {"audio": [], "subs": []}
+
+
+def test_playlist_window_sums_extinf():
+    assert PB.playlist_window_seconds(media_playlist(100, 10)) == 50
+    assert PB.playlist_window_seconds(MASTER) == 0
+
+
+def test_relay_token_of():
+    assert PB.relay_token_of("http://h:8099/play/plugin/AbC?fmt=m3u8") == "AbC"
+    assert PB.relay_token_of("http://h/play/plugin/XyZ/mp4") == "XyZ"
+    assert PB.relay_token_of("http://h/files/1/v.mkv") == ""
+
+
+# --- recorte DVR -------------------------------------------------------------
+
+def test_trim_anchors_and_rewrites_media_sequence():
+    text = media_playlist(100, 10)
+    anchors: dict = {}
+    cut = PB.trim_media_playlist(text, "http://o/v.m3u8", 12, anchors)
+    # caen los segmentos que caben enteros antes del offset (2 x 5 s = 10 s)
+    assert anchors["http://o/v.m3u8"] == 102
+    assert "#EXT-X-MEDIA-SEQUENCE:102" in cut
+    assert "seg100.ts" not in cut and "seg101.ts" not in cut
+    assert "seg102.ts" in cut and "seg109.ts" in cut
+    assert cut.count("#EXTINF") == 8
+
+
+def test_trim_anchor_is_stable_while_the_window_rolls():
+    anchors: dict = {}
+    PB.trim_media_playlist(media_playlist(100, 10), "u", 12, anchors)
+    # la ventana avanzó: cae menos, pero el punto de corte es el mismo
+    rolled = PB.trim_media_playlist(media_playlist(101, 10), "u", 12, anchors)
+    assert "#EXT-X-MEDIA-SEQUENCE:102" in rolled
+    assert "seg101.ts" not in rolled and "seg102.ts" in rolled
+    # y cuando el origen ya olvidó el corte, no se toca nada
+    far = media_playlist(110, 10)
+    assert PB.trim_media_playlist(far, "u", 12, anchors) == far
+
+
+def test_trim_noop_without_start_or_on_masters():
+    assert PB.trim_media_playlist(media_playlist(0, 4), "u", 0, {}) == \
+        media_playlist(0, 4)
+    assert PB.trim_media_playlist(MASTER, "u", 30, {}) == MASTER
+
+
+def test_trim_keeps_keys_and_map_before_the_cut():
+    text = ("#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:7\n"
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\n#EXT-X-MAP:URI=\"i.mp4\"\n"
+            + "".join(f"#EXTINF:5.0,\ns{i}.ts\n" for i in range(6)))
+    cut = PB.trim_media_playlist(text, "u", 12, {})
+    assert 'URI="k.bin"' in cut and 'URI="i.mp4"' in cut
+    assert "#EXT-X-MEDIA-SEQUENCE:9" in cut and "s7.ts" not in cut
+
+
+# --- forzado de rendition ----------------------------------------------------
+
+BASE = "http://o/live/"
+
+def _lines(out):
+    return [ln for ln in out.splitlines() if ln.strip()]
+
+def _media(out, needle):
+    return [ln for ln in _lines(out)
+            if "#EXT-X-MEDIA" in ln and needle in ln]
+
+def test_force_uri_audio_drops_the_muxed_line():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": 1, "subs": None})
+    auds = _media(out, "TYPE=AUDIO")
+    assert len(auds) == 2                       # la muxada desaparece
+    assert "NAME=\"Castellano\"" not in " ".join(auds)
+    chosen = _media(out, "NAME=\"Original\"")[0]
+    assert "DEFAULT=YES" in chosen and "AUTOSELECT=YES" in chosen
+    ad = _media(out, "NAME=\"Audio Descripcion\"")[0]
+    assert "DEFAULT=" not in ad                # rival: sin DEFAULT, no gana
+    # el grupo sigue referenciado en el STREAM-INF (tiene rendition dentro)
+    assert 'AUDIO="audio"' in out
+
+
+def test_force_muxed_audio_drops_the_renditions():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": 0, "subs": None})
+    auds = _media(out, "TYPE=AUDIO")
+    assert len(auds) == 1 and "DEFAULT=YES" in auds[0]
+    assert "URI=" not in auds[0]
+    # grupo vacío fuera del master: el STREAM-INF no debe cazarlo
+    assert 'AUDIO="audio"' not in out
+    assert 'SUBTITLES="subs"' in out            # los subs intactos
+
+
+def test_force_subtitle_drops_rivals():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": None, "subs": 1})
+    subs = _media(out, "TYPE=SUBTITLES")
+    assert len(subs) == 1
+    assert "NAME=\"English\"" in subs[0] and "DEFAULT=YES" in subs[0]
+    # el audio no elegido se queda como estaba (muxada DEFAULT del origen)
+    assert len(_media(out, "TYPE=AUDIO")) == 3
+
+
+def test_subs_none_turns_the_group_off():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": None, "subs": "none"})
+    for ln in _media(out, "TYPE=SUBTITLES"):
+        assert "DEFAULT=YES" not in ln and "AUTOSELECT=YES" not in ln
+
+
+def test_full_master_keeps_every_line_for_the_oven():
+    # el horno mp4 mapea streams por índice del master: necesita la lista
+    # completa con el DEFAULT forzado, sin retiradas
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": 1, "subs": None},
+                          full=True)
+    assert len(_media(out, "TYPE=AUDIO")) == 3
+    assert "DEFAULT=YES" in _media(out, "NAME=\"Original\"")[0]
+    assert "DEFAULT=NO" in _media(out, "NAME=\"Castellano\"")[0]
+
+
+def test_unknown_selection_touches_nothing():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", {"audio": 9, "subs": None})
+    assert len(_media(out, "TYPE=AUDIO")) == 3
+    assert "DEFAULT=YES" in _media(out, "NAME=\"Castellano\"")[0]
+
+
+def test_rewritten_uris_go_through_the_relay():
+    out = RP._rewrite_hls(MASTER, BASE, "tok", None)
+    assert "/play/plugin/tok/seg.m3u8?u=" in out
+    assert "v720.m3u8" not in out               # la URI original, relayizada

@@ -193,6 +193,27 @@ async function playOn(p) {
   }
 }
 
+// «watch from the beginning» of a program on air: launch the channel with
+// start = now - program start; the relay caps it to its DVR window, so on a
+// stream without DVR it simply lands on the live edge
+const starting = ref(false)
+async function playFromStart(p) {
+  starting.value = true
+  playMsg.value = ''
+  try {
+    const ps = props.program.start
+    await playPluginItem(props.play.provider, props.play.item, {
+      player: p,
+      programStart: ps / 1000,
+      start: Math.max(0, Math.round((Date.now() - ps) / 1000)),
+    })
+  } catch (e) {
+    playMsg.value = e.message || String(e)
+  } finally {
+    starting.value = false
+  }
+}
+
 onMounted(() => {
   refreshPlayers()
   ticker = setInterval(() => { now.value = Date.now() }, 30000)
@@ -254,6 +275,26 @@ onUnmounted(() => clearInterval(ticker))
           <v-list density="compact" min-width="200" class="py-1">
             <v-list-item v-for="p in players" :key="p.id"
                          :prepend-icon="playerIcon(p)" @click="playOn(p)">
+              <v-list-item-title>{{ p.name }}</v-list-item-title>
+              <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+            </v-list-item>
+            <div v-if="!players.length"
+                 class="text-body-2 text-medium-emphasis px-4 py-2">
+              {{ t('play.noPlayers') }}
+            </div>
+          </v-list>
+        </v-menu>
+        <!-- on air: the DVR window lets us go back to the program's start -->
+        <v-menu v-if="live" :offset="8" location="bottom start">
+          <template #activator="{ props: mp }">
+            <v-btn v-bind="mp" variant="tonal" prepend-icon="mdi-restart"
+                   :loading="starting">
+              {{ t('play.startFromBeginning') }}
+            </v-btn>
+          </template>
+          <v-list density="compact" min-width="200" class="py-1">
+            <v-list-item v-for="p in players" :key="p.id"
+                         :prepend-icon="playerIcon(p)" @click="playFromStart(p)">
               <v-list-item-title>{{ p.name }}</v-list-item-title>
               <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
             </v-list-item>

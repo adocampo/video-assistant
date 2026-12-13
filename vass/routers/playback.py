@@ -1216,20 +1216,28 @@ def _hls_hit(line: str, idx: int, sel) -> bool:
     return bool(re.search(rf'\bLANGUAGE="{re.escape(str(sel))}"', line, re.I))
 
 
-def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> str:
+def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None,
+                 full: bool = False) -> str:
     """M3U8 list → list served by us: every URI (segment, sub-list,
     EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA…) points at the seg-relay with its
     absolute URL. If the token carries a chosen track (audio/subs),
-    DEFAULT/AUTOSELECT is forced on the chosen one and removed from the
-    rest: that way dumb players (and hls.js on its first hit) start with
-    the requested language. A subs «none» really turns subtitles off: there
-    are masters (RTVE) with a group marked DEFAULT=YES that the player
-    switches on by itself unless told otherwise.
+    DEFAULT/AUTOSELECT is forced on the chosen one and the rivals are
+    removed: dumb players (and hls.js on its first hit) then can only start
+    with the requested language — and can't switch back on their own, which
+    is what the web's hot swap is for. With muxed vs URI audio the chosen
+    kind wins outright: pick a URI rendition and the muxed line disappears
+    (so the device can't win it back), pick the muxed one and the renditions
+    disappear. `full` keeps every line (the mp4 oven still maps streams by
+    their master index, so it needs the full list with DEFAULT forced). A
+    subs «none» really turns subtitles off: there are masters (RTVE) with a
+    group marked DEFAULT=YES that the player switches on by itself unless
+    told otherwise.
     """
     lines = text.splitlines()
     subs_off = bool(ent) and ent.get("subs") == "none"
     # first pass: does the selection actually exist? if not, we touch nothing
     hits = {"AUDIO": False, "SUBTITLES": False}
+    hit_uri = {"AUDIO": False, "SUBTITLES": False}
     if ent:
         counts = {"AUDIO": 0, "SUBTITLES": 0}
         for line in lines:
@@ -1240,6 +1248,7 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
             sel = ent.get("audio" if kind == "AUDIO" else "subs")
             if sel is not None and _hls_hit(line, counts[kind], sel):
                 hits[kind] = True
+                hit_uri[kind] = "URI=" in line
             counts[kind] += 1
 
     # plain master when nobody picked a track: RTVE-style masters ship a
@@ -1256,6 +1265,10 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
         auds = [ln for ln in lines
                 if "#EXT-X-MEDIA" in ln and "TYPE=AUDIO" in ln]
         lean = any("URI=" not in ln for ln in auds)
+    # the muxed audio won the pick: its renditions leave the list (and the
+    # STREAM-INF group reference with them, or dumb players hunt an empty group)
+    muxed_win = (bool(ent) and hits["AUDIO"] and not hit_uri["AUDIO"]
+                 and not full)
 
     out = []
     counts = {"AUDIO": 0, "SUBTITLES": 0}
@@ -1266,26 +1279,40 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
             continue
         if s.startswith("#"):
             m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
-            if m and lean and ("TYPE=SUBTITLES" in line or "URI=" in line):
-                continue        # rendition with its own playlist: gone
+            if m:
+                kind = m.group(1)
+                sel = ent.get("audio" if kind == "AUDIO" else "subs") if ent else None
+                hit = sel is not None and _hls_hit(line, counts[kind], sel)
+                if lean and (kind == "SUBTITLES" or "URI=" in line):
+                    counts[kind] += 1
+                    continue        # rendition with its own playlist: gone
+                if ent and hits[kind] and not full:
+                    if kind == "AUDIO" and hit_uri["AUDIO"] and "URI=" not in line:
+                        counts[kind] += 1
+                        continue    # the muxed line loses to the chosen rendition
+                    if kind == "AUDIO" and not hit_uri["AUDIO"] and "URI=" in line:
+                        counts[kind] += 1
+                        continue    # the muxed line won: renditions gone
+                    if kind == "SUBTITLES" and not hit:
+                        counts[kind] += 1
+                        continue    # rival subs gone: the device can't switch alone
+                if subs_off and kind == "SUBTITLES":
+                    # explicit «no subtitles»: we turn off even the DEFAULT=YES
+                    # the origin came with (otherwise the player picks them alone)
+                    line = re.sub(r"\b(DEFAULT|AUTOSELECT)=YES", r"\1=NO", line)
+                if ent and hits[kind]:
+                    line = re.sub(
+                        r"\b(DEFAULT|AUTOSELECT)=(YES|NO)",
+                        lambda a: f"{a.group(1)}={'YES' if hit else 'NO'}", line)
+                    # non-default tracks often don't declare DEFAULT: it has to
+                    # be written in, or we end up with none as default
+                    if hit and "DEFAULT=" not in line:
+                        line += ",DEFAULT=YES,AUTOSELECT=YES"
+                counts[kind] += 1
             if lean and s.startswith("#EXT-X-STREAM-INF"):
                 line = re.sub(r',(?:AUDIO|SUBTITLES)="[^"]*"', "", line)
-            if m and subs_off and m.group(1) == "SUBTITLES":
-                # explicit «no subtitles»: we turn off even the DEFAULT=YES
-                # the origin came with (otherwise the player picks them alone)
-                line = re.sub(r"\b(DEFAULT|AUTOSELECT)=YES", r"\1=NO", line)
-            if m and ent and hits[m.group(1)]:
-                sel = ent.get("audio" if m.group(1) == "AUDIO" else "subs")
-                hit = _hls_hit(line, counts[m.group(1)], sel)
-                line = re.sub(
-                    r"\b(DEFAULT|AUTOSELECT)=(YES|NO)",
-                    lambda a: f"{a.group(1)}={'YES' if hit else 'NO'}", line)
-                # non-default tracks often don't declare DEFAULT: it has to
-                # be written in, or we end up with none as default
-                if hit and "DEFAULT=" not in line:
-                    line += ",DEFAULT=YES,AUTOSELECT=YES"
-            if m:
-                counts[m.group(1)] += 1
+            elif muxed_win and s.startswith("#EXT-X-STREAM-INF"):
+                line = re.sub(r',AUDIO="[^"]*"', "", line)
             out.append(re.sub(
                 r'\bURI="([^"]+)"',
                 lambda mu: 'URI="%s"' % _plugin_seg_url(token, urljoin(base, mu.group(1))),
@@ -1338,10 +1365,13 @@ async def _plugin_pipe(url: str, headers: dict, request: Request) -> Response:
 
 
 async def _plugin_m3u8(url: str, headers: dict, token: str,
-                       ent: dict | None = None) -> Response:
+                       ent: dict | None = None, full: bool = False) -> Response:
     """M3U8 list (master or media) fetched and rewritten whole: every URI
     passes through the seg-relay, resolved against the final URL (RTVE
-    redirects)."""
+    redirects). When the token carries a start cut, media playlists come
+    trimmed to it (the DVR window minus its first `start` seconds): the
+    player — hls.js, the portal, or the oven's ffmpeg reading our master —
+    starts at the requested point of the program without knowing about it."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
                                  follow_redirects=True) as client:
         try:
@@ -1350,7 +1380,11 @@ async def _plugin_m3u8(url: str, headers: dict, token: str,
             raise HTTPException(502, "the plugin's origin didn't respond")
         if r.status_code != 200:
             raise HTTPException(502, f"the plugin's origin responded {r.status_code}")
-    return Response(_rewrite_hls(r.text, str(r.url), token, ent),
+    text = r.text
+    if ent and ent.get("start"):
+        text = playback.trim_media_playlist(text, str(r.url), int(ent["start"]),
+                                            ent.setdefault("trim", {}))
+    return Response(_rewrite_hls(text, str(r.url), token, ent, full=full),
                     media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache"})
 
@@ -1366,7 +1400,7 @@ def _stream_ctype(url: str) -> str:
 
 
 @router.api_route("/play/plugin/{token}", methods=["GET", "HEAD"])
-async def serve_plugin(token: str, request: Request):
+async def serve_plugin(token: str, request: Request, oven: str = ""):
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "plugin session expired: hit play again")
@@ -1378,7 +1412,11 @@ async def serve_plugin(token: str, request: Request):
         # browser»)
         return Response(status_code=200, media_type=_stream_ctype(url))
     if urlparse(url).path.lower().endswith(".m3u8"):
-        return await _plugin_m3u8(url, ent["headers"], token, ent)
+        # oven=1: our own mp4 remux asks for the master — it maps streams by
+        # their master index, so it gets the full rendition list (DEFAULT
+        # forced) instead of the trimmed-to-the-pick one the devices see
+        return await _plugin_m3u8(url, ent["headers"], token, ent,
+                                  full=bool(oven))
     return await _plugin_pipe(url, ent["headers"], request)
 
 
@@ -1436,13 +1474,17 @@ async def serve_plugin_mp4(token: str, request: Request):
     travels on its own) and copies the streams into an fMP4: RTVE's CMAF is
     fMP4 (init+moof+mdat), there's nothing to re-encode. Subtitles are
     dropped (-sn): the device doesn't paint them and wvtt→mp4 only brings
-    noise."""
+    noise. A start cut (resume / «from the beginning») needs no -ss here:
+    ffmpeg opens our relay's variant playlists, and those already come
+    trimmed to the token's start."""
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "plugin session expired: hit play again")
     if request.method == "HEAD":
         return Response(status_code=200, media_type="video/mp4")
-    master = f"{str(request.base_url).rstrip('/')}/play/plugin/{token}?fmt=m3u8"
+    # oven=1: the full rendition list (this oven maps by master index); the
+    # start cut still reaches ffmpeg through the trimmed variant playlists
+    master = f"{str(request.base_url).rstrip('/')}/play/plugin/{token}?fmt=m3u8&oven=1"
     # a single video (the master's first variant: the one RTVE recommends,
     # and more than enough for the device's screen) and the audio chosen on
     # the card — the token's index is the master's order, which is the order

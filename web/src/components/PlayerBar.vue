@@ -19,6 +19,7 @@ import {
 import VolumePopup from './VolumePopup.vue'
 import PlayersPopup from './PlayersPopup.vue'
 import GroupPopup from './GroupPopup.vue'
+import TracksPopup from './TracksPopup.vue'
 import BrandIcon from './BrandIcon.vue'
 
 const { t } = useI18n()
@@ -28,10 +29,13 @@ const expanded = ref(false)
 const volD = ref(false)
 const playD = ref(false)
 const groupD = ref(false)
+const trackD = ref(false)
 const fsVolD = ref(false)
 const fsPlayD = ref(false)
+const fsTrackD = ref(false)
 const extPlayD = ref(false)
 const extGroupD = ref(false)
+const extTrackD = ref(false)
 
 onMounted(() => attachVideo(videoEl.value))
 onUnmounted(() => attachVideo(null))
@@ -93,6 +97,21 @@ const shownTitle = computed(() =>
 const shownSub = computed(() => isWeb.value ? '' : (extNow.value?.name || ''))
 const leftArt = computed(() => playCtx.art || playCtx.thumb)
 watch(active, (a) => { if (!a) expanded.value = false })
+
+// --- tracks of what's playing (plugin HLS announces them through the relay):
+// the popup paints its selectors only when there are tracks to pick
+const trackInfo = computed(() => {
+  if (isWeb.value) {
+    if (!playCtx.tracks) return null
+    return { tracks: playCtx.tracks, audio: playCtx.audio, subs: playCtx.subs,
+             dvr: playCtx.dvrSeconds,
+             programStart: playCtx.target?.program_start || 0 }
+  }
+  const n = extNow.value
+  if (!n?.tracks) return null
+  return { tracks: n.tracks, audio: n.audio || '', subs: n.subs || '',
+           dvr: n.dvr_seconds || 0, programStart: n.program_start || 0 }
+})
 
 // --- centering the preview over the progress bar ---
 // The bar's central area doesn't land in the window's center (the meta on the
@@ -594,6 +613,18 @@ onUnmounted(() => {
         </div>
 
         <div class="wp-right">
+          <!-- tracks of the plugin stream (audio/subs + from the beginning):
+               only when the relay announced tracks for what's playing -->
+          <v-menu v-if="trackInfo" v-model="trackD" location="top" offset="16" scrim
+                  content-class="vass-blur-content" :close-on-content-click="false">
+            <template #activator="{ props: mp }">
+              <button class="wp-side" v-bind="mp" :title="t('play.tracks')">
+                <v-icon size="21">mdi-subtitles-outline</v-icon>
+                <span class="wp-side-label">{{ t('play.tracks') }}</span>
+              </button>
+            </template>
+            <TracksPopup :info="trackInfo" />
+          </v-menu>
           <v-menu v-model="volD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
@@ -681,6 +712,15 @@ onUnmounted(() => {
               <VolumePopup v-if="groupCount > 1" :members="volMembers"
                            :player-name="activePlayer?.name" />
               <PlayersPopup v-else @close="fsPlayD = false" />
+            </v-menu>
+            <v-menu v-if="trackInfo" v-model="fsTrackD" location="top" offset="16" scrim
+                    content-class="vass-blur-content" :close-on-content-click="false">
+              <template #activator="{ props: mp }">
+                <button class="wp-devchip" v-bind="mp" :title="t('play.tracks')">
+                  <v-icon size="15">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
+                </button>
+              </template>
+              <TracksPopup :info="trackInfo" />
             </v-menu>
           </div>
         </div>
@@ -789,6 +829,15 @@ onUnmounted(() => {
             <VolumePopup v-if="groupCount > 1" :members="volMembers"
                          :player-name="activePlayer?.name" />
             <PlayersPopup v-else @close="extPlayD = false" />
+          </v-menu>
+          <v-menu v-if="trackInfo" v-model="extTrackD" location="top" offset="16" scrim
+                  content-class="vass-blur-content" :close-on-content-click="false">
+            <template #activator="{ props: mp }">
+              <button class="wp-devchip" v-bind="mp" :title="t('play.tracks')">
+                <v-icon size="15">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
+              </button>
+            </template>
+            <TracksPopup :info="trackInfo" />
           </v-menu>
         </div>
       </div>
