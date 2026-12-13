@@ -1,18 +1,18 @@
-"""Descubrimiento automático de reproductores desde Home Assistant.
+"""Automatic player discovery from Home Assistant.
 
-A la manera de Music Assistant: los aparatos que HA ve, VASS los añade solo,
-sin formularios. Dos familias:
+In the Music Assistant manner: whatever HA sees, VASS adds by itself, no
+forms. Two families:
 
-- **Shows TECHO5**: cualquier dispositivo ESPHome que exponga el servicio
-  `<slug>_play_video` (la firmware TECHO5) entra como kind `techo5` con
-  sus acciones de play/stop/pausa y sus sensores si existen.
-- **media_player genéricos**: cualquier `media_player` disponible que
-  soporte play_media entra como kind `ha`: se le manda la URL con
-  `media_player.play_media` (Plex clients, TVs, altavoces con pantalla…).
+- **TECHO5 Shows**: any ESPHome device exposing the `<slug>_play_video`
+  service (the TECHO5 firmware) comes in as kind `techo5` with its
+  play/stop/pause actions and its sensors if they exist.
+- **generic media_player**: any available `media_player` that supports
+  play_media comes in as kind `ha`: the URL is sent via
+  `media_player.play_media` (Plex clients, TVs, screen speakers…).
 
-Si el usuario borra uno descubierto, se recuerda en KV (`ha:dismissed`)
-para no resucitarlo en el siguiente barrido. Nombres y entidades ya en
-uso por reproductores existentes nunca se duplican.
+If the user deletes a discovered one, it's remembered in KV (`ha:dismissed`)
+so it doesn't come back to life on the next sweep. Names and entities already
+used by existing players are never duplicated.
 """
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ from .db import KV, Player, engine
 
 log = logging.getLogger("vass.hadiscover")
 
-_INTERVAL = 120          # s entre barridos
+_INTERVAL = 120          # s between sweeps
 _DISMISS_KEY = "ha:dismissed"
-_TAKEN = object()        # marcador: un nombre ya asignado en este barrido
+_TAKEN = object()        # marker: a name already assigned in this sweep
 
 
 def _kv(db: Session, key: str, default: str = "") -> str:
@@ -49,8 +49,8 @@ def _kv_set(db: Session, key: str, value: str) -> None:
 
 
 def dismiss(db: Session, p: Player) -> None:
-    """El usuario borró un reproductor descubierto: apuntar sus señas para
-    que el barrido no lo traiga de vuelta."""
+    """The user deleted a discovered player: note its identifiers so the
+    sweep doesn't bring it back."""
     cfg = json.loads(p.config_json or "{}")
     keys = [k for k in ("media_player_entity", "play_service") if cfg.get(k)]
     if not keys:
@@ -61,7 +61,7 @@ def dismiss(db: Session, p: Player) -> None:
 
 
 def _referenced(db: Session) -> tuple[set[str], set[str]]:
-    """(entidades/servicios ya usados, nombres en uso) de los players actuales."""
+    """(entities/services already used, names in use) of the current players."""
     ents: set[str] = set()
     names: set[str] = set()
     for p in db.exec(select(Player)).all():
@@ -76,14 +76,14 @@ def _referenced(db: Session) -> tuple[set[str], set[str]]:
 
 
 def _owns(local: str, slug: str, suffix: str = "") -> bool:
-    """¿El id local de la entidad pertenece al slug? Con el aparato emparejado
-    bajo una área, ESPHome prefija las ENTIDADES (sensor.despacho_techo5_panel
-    _9e2eea_video_state) pero no los SERVICIOS (techo5_panel_9e2eea_play_
-    video): el slug puede llegar prefijado y el mero startswith se queda corto
-    (y un prefijo suelto tipo «panel» sobre «panelera» tampoco vale: por eso
-    el delimitador). `suffix` es la parte final que ya sabemos del id: debe
-    estar de verdad, no se recorta a ciegas (si no, cualquier entidad larga
-    del mismo aparato se disfraza de sensor de vídeo)."""
+    """Does the entity's local id belong to the slug? With the device paired
+    under an area, ESPHome prefixes the ENTITIES (sensor.despacho_techo5_panel
+    _9e2eea_video_state) but not the SERVICES (techo5_panel_9e2eea_play_
+    video): the slug may arrive prefixed and a bare startswith falls short
+    (and a loose prefix like «panel» over «panelera» doesn't count either:
+    hence the delimiter). `suffix` is the trailing part we already know of the
+    id: it must really be there, it's not trimmed blindly (otherwise any long
+    entity of the same device would disguise itself as a video sensor)."""
     if suffix:
         if not local.endswith(suffix):
             return False
@@ -98,7 +98,7 @@ _DISC_KEYS = ("play_service", "stop_service", "pause_service", "resume_service",
 
 def _shows(services: dict, states: list, ent_dev: dict | None = None,
            dev_name: dict | None = None) -> list[dict]:
-    """Shows TECHO5: servicios esphome `*_play_video` sin reproductor aún."""
+    """TECHO5 Shows: esphome `*_play_video` services without a player yet."""
     es = services.get("esphome", {})
     have = {s for s in es if s.endswith("_play_video")}
     out = []
@@ -106,31 +106,31 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
         slug = svc[: -len("_play_video")]
         spec = {"play_service": f"esphome.{slug}_play_video"}
         if slug.startswith("techo5_panel"):
-            # Portal oficial: un Android, no un Show con firmware techo5. Come
-            # HLS nativo y no digiere el fMP4 del remux (ver serve_plugin_mp4)
+            # Official Portal: an Android, not a Show with techo5 firmware. It
+            # eats native HLS and doesn't digest the remux fMP4 (see serve_plugin_mp4)
             spec["portal"] = True
         for act in ("stop", "pause", "resume"):
-            s = f"{slug}_{act}_video"      # las claves vienen sin prefijo de dominio
+            s = f"{slug}_{act}_video"      # keys come without domain prefix
             if s in es:
                 spec[f"{act}_service"] = f"esphome.{s}"
-        # el media_player master del Show (el más corto del slug: los
-        # sub-entidades llevan sufijos _speaker, _2…; el slug puede venir
-        # prefijado por el área, ver _owns)
+        # the Show's master media_player (the shortest one for the slug: the
+        # sub-entities carry _speaker, _2… suffixes; the slug may be prefixed
+        # by the area, see _owns)
         cands = [s["entity_id"] for s in states
                  if s["entity_id"].startswith("media_player.")
                  and _owns(s["entity_id"].split(".", 1)[1], slug)
                  and not s["entity_id"].endswith("_speaker")]
         if cands:
             spec["volume_entity"] = sorted(cands, key=len)[0]
-        # el nivel de volumen se lee del speaker (el master no lo reporta)
+        # the volume level is read from the speaker (the master doesn't report it)
         spk = [s["entity_id"] for s in states
                if s["entity_id"].startswith("media_player.")
                and _owns(s["entity_id"].split(".", 1)[1], slug, "_speaker")]
         if spk:
             spec["volume_state"] = sorted(spk, key=len)[0]
-        # los sensores de vídeo llevan el nombre del dispositivo, no siempre
-        # el slug pelado (p. ej. salón → sensor.salon_salon_video_state, y con
-        # área: sensor.despacho_techo5_panel_9e2eea_video_state)
+        # the video sensors carry the device name, not always the bare
+        # slug (e.g. salón → sensor.salon_salon_video_state, and with
+        # area: sensor.despacho_techo5_panel_9e2eea_video_state)
         for k, suf in (("state_sensor", "video_state"),
                        ("title_sensor", "video_title"),
                        ("error_sensor", "video_error")):
@@ -139,11 +139,10 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
                         and _owns(s["entity_id"].split(".", 1)[1], slug, f"_{suf}")), "")
             if ent:
                 spec[k] = ent
-        # nombre: primero el del dispositivo del registro — es lo que el
-        # usuario edita al renombrar, y las entidades viejas no siguen el
-        # cambio; si no, el friendly del master; si no, el del sensor de
-        # estado recortando « Video state»; y si no, el slug, que al menos
-        # es único
+        # name: first the one from the registry device — that's what the user
+        # edits when renaming, and old entities don't follow the change; if
+        # not, the master's friendly name; if not, the state sensor's minus
+        # « Video state»; and if not, the slug, which at least is unique
         name = ""
         for ent in (spec.get("volume_entity"), spec.get("state_sensor")):
             name = (dev_name or {}).get((ent_dev or {}).get(ent or "", ""), "")
@@ -170,15 +169,15 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
 def _media_players(states: list, show_slugs: tuple[str, ...] = (),
                    ent_dev: dict | None = None,
                    ent_platform: dict | None = None) -> list[dict]:
-    """media_player disponibles, uno por nombre (gana el de más capacidades:
-    el master gana a las sub-entidades assistant/speaker). No filtramos por
-    el flag play_media: HA moderno reporta features poco de fiar y si un
-    aparato no traga la URL, el error llega al reproducir y el usuario lo
-    borra (y dismiss lo recuerda). Las entidades de un Show ya descubierto
-    (media_player.<slug>…) se saltan: serían duplicados del techo5. Las del
-    propio custom component de VASS también: son la foto en HA de un player
-    que ya existe aquí — redescubrirlas sería un bucle (entidad → player →
-    entidad…)."""
+    """Available media_players, one per name (the most capable wins: the
+    master beats the assistant/speaker sub-entities). We don't filter by the
+    play_media flag: modern HA reports features unreliably and if a device
+    doesn't swallow the URL, the error arrives at play time and the user
+    deletes it (and dismiss remembers it). Entities of an already discovered
+    Show (media_player.<slug>…) are skipped: they'd be duplicates of the
+    techo5. Those of VASS's own custom component too: they're the photo in HA
+    of a player that already exists here — rediscovering them would be a loop
+    (entity → player → entity…)."""
     best: dict[str, tuple[int, dict]] = {}
     for s in states:
         eid = s.get("entity_id", "")
@@ -190,11 +189,12 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
             continue
         a = s.get("attributes") or {}
         name = (a.get("friendly_name") or eid).strip()
-        if name.lower().endswith(" speaker"):   # sub-entidad de audio, no pantalla
+        if name.lower().endswith(" speaker"):   # audio sub-entity, not a screen
             continue
-        # clientes Plex: son un espejo de sesiones ajenas (otro usuario está
-        # viendo algo en su FireTV) y HA no puede pararlas si no las lanzó él
-        # — solo confunden ("¿por qué reproduce esto?"). No se descubren.
+        # Plex clients: they're a mirror of other people's sessions (another
+        # user is watching something on their FireTV) and HA can't stop them
+        # if it didn't launch them — they only confuse («why is this playing?»).
+        # Not discovered.
         if eid.startswith("media_player.plex") or name.startswith("Plex ("):
             continue
         feats = a.get("supported_features") or 0
@@ -208,16 +208,16 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
 
 
 async def discover(db: Session) -> int:
-    """Un barrido: devuelve cuántos reproductores nuevos se crearon (las
-    mejoras ha→techo5 cuentan también). Refresca además los nombres que HA
-    cambió: el player sigue el renombrado salvo que el usuario lo hubiera
-    personalizado en VASS (name ≠ ha_name registrado → intocable)."""
+    """One sweep: returns how many new players were created (ha→techo5
+    upgrades count too). It also refreshes the names HA changed: the player
+    follows the rename unless the user had personalized it in VASS
+    (name ≠ registered ha_name → untouchable)."""
     if not (ha.ha_url() and ha.ha_token()):
         return 0
     states = await ha.get_states(ha.ha_url(), ha.ha_token())
     services = await ha.get_services(ha.ha_url(), ha.ha_token())
-    try:    # los registros casan candidatos con players por dispositivo:
-            # renombrar en HA no cambia el device_id y evita duplicados
+    try:    # the registries match candidates with players by device:
+            # renaming in HA doesn't change the device_id and avoids duplicates
         registry = await ha.get_entity_registry(ha.ha_url(), ha.ha_token())
         ent_dev = {e["entity_id"]: e.get("device_id")
                    for e in registry if e.get("device_id")}
@@ -235,7 +235,7 @@ async def discover(db: Session) -> int:
         by_name.setdefault(p.name.strip().lower(), p)
     by_key: dict[str, Player] = {}
     by_dev: dict[str, Player] = {}
-    by_token: dict[str, Player] = {}     # tokens del entity_id → player «ha»
+    by_token: dict[str, Player] = {}     # entity_id tokens → «ha» players
     for p in players:
         cfg = json.loads(p.config_json or "{}")
         key = cfg.get("media_player_entity") or cfg.get("play_service") or ""
@@ -253,8 +253,8 @@ async def discover(db: Session) -> int:
     dirty = False
     from .players import PROFILES
     shows = _shows(services, states, ent_dev, dev_name)
-    # un Show descubierto ya se lleva su media_player (el MA o el dlna_dmr son
-    # la misma caja por otra puerta: duplicado)
+    # a discovered Show already brings its media_player (the MA or the dlna_dmr
+    # are the same box through another door: duplicate)
     slugs = tuple(s["config"]["play_service"].split(".")[1][:-len("_play_video")]
                   for s in shows if s["config"].get("play_service"))
     for cand in shows + _media_players(states, slugs, ent_dev, ent_platform):
@@ -269,11 +269,11 @@ async def discover(db: Session) -> int:
             old = by_name.get(cand["name"].strip().lower())
         if (old is None and cand["kind"] == "techo5"
                 and cfg_c.get("play_service")):
-            # red de seguridad del renombrado (plan, problema 2a): un aparato
-            # renombrado cambia de slug (panel_play_video) pero su media_player
-            # viejo conserva el entity_id antiguo (techo5_panel_540a85), y los
-            # dispositivos MA y esphome son registros aparte: ni clave ni
-            # dispositivo casan. El token del slug sí sobrevive en el id.
+            # rename safety net (plan, problem 2a): a renamed device changes
+            # slug (panel_play_video) but its old media_player keeps the old
+            # entity_id (techo5_panel_540a85), and MA and esphome devices are
+            # separate registries: neither key nor device matches. The slug
+            # token does survive in the id.
             slug = key.split(".")[1][:-len("_play_video")]
             old = by_token.get(slug)
         if old is None:
@@ -282,10 +282,10 @@ async def discover(db: Session) -> int:
             db.add(Player(name=cand["name"], kind=cand["kind"],
                           profile_json=json.dumps(PROFILES[cand["kind"]]),
                           config_json=json.dumps({**cfg_c, "ha_name": cand["name"]})))
-            by_name[cand["name"].strip().lower()] = _TAKEN   # no doblar en el barrido
+            by_name[cand["name"].strip().lower()] = _TAKEN   # don't double up in the sweep
             added += 1
             dirty = True
-            log.info("descubierto reproductor: %s (%s)", cand["name"], cand["kind"])
+            log.info("discovered player: %s (%s)", cand["name"], cand["kind"])
             continue
         if old is _TAKEN or old.builtin:
             continue
@@ -293,23 +293,23 @@ async def discover(db: Session) -> int:
         changed = False
         if (old.kind == "ha" and cand["kind"] == "techo5"
                 and cfg_c.get("play_service") and cfg_c.get("state_sensor")):
-            # el aparato empezó a exponer play_video (vídeo activado en un
-            # Show, o el firmware nuevo del Panel): subir el descubierto a
-            # techo5 in situ, conservando los overrides del usuario. Solo con
-            # acciones Y sensores listos: a medias dejaría el seguimiento de
-            # sesión ciego; el siguiente barrido (≤2 min) lo completa.
+            # the device started exposing play_video (video enabled on a
+            # Show, or the Panel's new firmware): upgrade the discovery to
+            # techo5 in situ, keeping the user's overrides. Only with actions
+            # AND sensors ready: half-done would leave session tracking blind;
+            # the next sweep (≤2 min) completes it.
             cfg.update(cfg_c)
             old.kind = "techo5"
             old.profile_json = json.dumps(PROFILES["techo5"])
             changed = True
             added += 1
-            log.info("reproductor mejorado a Show TECHO5: %s", old.name)
-        ha_name = cfg.get("ha_name") or old.name   # legado: el nombre actual
+            log.info("player upgraded to TECHO5 Show: %s", old.name)
+        ha_name = cfg.get("ha_name") or old.name   # legacy: the current name
         if old.kind == "techo5" and cand["kind"] == "techo5":
-            # re-emparejar cambia los servicios y los entity_ids (y el prefijo
-            # de área con ellos): lo descubierto se reconstruye en cada barrido
-            # — nunca se parchea a mano. Lo que el aparato no sabe (tokens,
-            # provisión, preferencias) se queda donde está.
+            # re-pairing changes the services and the entity_ids (and the area
+            # prefix with them): the discovery is rebuilt on every sweep —
+            # never patched by hand. What the device doesn't know (tokens,
+            # provisioning, preferences) stays where it is.
             for k in _DISC_KEYS:
                 if k in cfg_c:
                     if cfg.get(k) != cfg_c[k]:
@@ -319,11 +319,11 @@ async def discover(db: Session) -> int:
                     del cfg[k]
                     changed = True
         if cand["name"] != old.name and old.name == ha_name:
-            log.info("renombrado desde HA: %s → %s", old.name, cand["name"])
+            log.info("renamed from HA: %s → %s", old.name, cand["name"])
             old.name = cand["name"]
             changed = True
-        if "ha_name" not in cfg:      # players anteriores al refresco: a partir
-            cfg["ha_name"] = old.name  # de ahora sabemos si el nombre es de HA
+        if "ha_name" not in cfg:      # players from before the refresh: from
+            cfg["ha_name"] = old.name  # now on we know if the name is HA's
             changed = True
         if changed:
             cfg["ha_name"] = cand["name"]
@@ -350,12 +350,12 @@ async def stop():
 
 
 async def _loop():
-    await asyncio.sleep(8)     # con HA y los builtin ya en pie
+    await asyncio.sleep(8)     # with HA and the builtins already up
     while True:
         try:
             with Session(engine) as db:
                 await discover(db)
                 await vasspick.provision_needing(db)
-        except Exception as e:      # noqa: BLE001 — HA caído no es noticia cada 2 min
-            log.debug("descubrimiento HA: %s", e)
+        except Exception as e:      # noqa: BLE001 — HA down is no news every 2 min
+            log.debug("HA discovery: %s", e)
         await asyncio.sleep(_INTERVAL)
