@@ -1,13 +1,14 @@
-"""Marketplace de plugins: catálogo remoto al estilo Music Assistant.
+"""Plugin marketplace: remote catalog in the Music Assistant style.
 
-El catálogo es un `catalog.json` servido por cualquier URL (por defecto el
-repo oficial adocampo/video-assistant-plugins). VASS lo descarga, lista lo que
-falta por instalar y, a petición del admin, ejecuta `pip install` en su propio
-venv y carga el plugin **en caliente** (rescan de entry-points, sin reinicio).
+The catalog is a `catalog.json` served from any URL (by default the official
+repo adocampo/video-assistant-plugins). VASS downloads it, lists what's left
+to install and, at the admin's request, runs `pip install` in its own venv
+and loads the plugin **hot** (entry-point rescan, no restart).
 
-Como todo lo que huele a terceros, va con guardas: el catálogo se lee con
-timeout y caché, un catálogo caído o inválido nunca impide ver los plugins
-instalados, y un pip que revienta devuelve el log, no una excepción al core.
+Like everything that smells of third parties, it comes with guardrails: the
+catalog is fetched with timeout and cache, a down or invalid catalog never
+prevents seeing the installed plugins, and a pip that blows up returns the
+log, not an exception to the core.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from .plugins import registry
 log = logging.getLogger("vass.marketplace")
 
 CATALOG_KEY = "marke…lace"
-INSTALL_KEY = "plugin.{pid}.install"  # qué pkg/pip se instaló (para update/uninstall)
+INSTALL_KEY = "plugin.{pid}.install"  # which pkg/pip got installed (for update/uninstall)
 DEFAULT_URL = ("https://raw.githubusercontent.com/"
                "adocampo/video-assistant-plugins/main/catalog.json")
 FETCH_TIMEOUT = 10.0
@@ -64,7 +65,7 @@ def set_config(patch: dict) -> dict:
         else:
             db.add(KV(key=CATALOG_KEY, value=v))
         db.commit()
-    _cache["ts"] = 0.0  # cambio de URL: fuera caché
+    _cache["ts"] = 0.0  # URL changed: cache out
     return config()
 
 
@@ -77,7 +78,7 @@ async def _fetch(url: str) -> dict:
 
 
 async def catalog(force: bool = False) -> dict:
-    """Entradas del catálogo fusionadas con el estado local. Nunca peta."""
+    """Catalog entries merged with local state. Never blows up."""
     cfg = config()
     if not cfg["enabled"]:
         return {"ok": True, "disabled": True, "url": cfg["url"], "plugins": []}
@@ -90,8 +91,8 @@ async def catalog(force: bool = False) -> dict:
             entries = [e for e in (data.get("plugins") or [])
                        if isinstance(e, dict) and e.get("domain") and e.get("pip")]
             error, ok = "", True
-        except Exception as e:  # noqa: BLE001 — catálogo caído ≠ drama
-            log.warning("marketplace: catálogo inaccesible: %s", e)
+        except Exception as e:  # noqa: BLE001 — catalog down ≠ drama
+            log.warning("marketplace: catalog unreachable: %s", e)
             entries, error, ok = _cache["plugins"], f"{type(e).__name__}: {e}", False
         _cache.update(url=cfg["url"], ts=now, plugins=entries, error=error)
     installed = {p["id"]: p for p in registry.status()}
@@ -110,7 +111,7 @@ async def catalog(force: bool = False) -> dict:
 
 
 async def _pip(*args) -> tuple[bool, str]:
-    """pip en un subprocess: si revienta, devuelve el log, no una excepción."""
+    """pip in a subprocess: if it blows up, returns the log, not an exception."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "pip", *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
@@ -148,17 +149,18 @@ async def _entry(domain: str) -> dict:
     for e in cat["plugins"]:
         if e["domain"] == domain:
             return e
-    raise LookupError(f"el catálogo no tiene un plugin '{domain}'")
+    raise LookupError(f"the catalog has no plugin '{domain}'")
 
 
 async def install(domain: str) -> dict:
     entry = await _entry(domain)
     ok, out = await _pip("install", entry["pip"])
     if not ok:
-        raise RuntimeError(f"pip install falló:\n{out}")
+        raise RuntimeError(f"pip install failed:\n{out}")
     _record_install(domain, entry)
-    nuevos = await registry.rescan()
-    return {"installed": domain, "loaded": domain in nuevos,
+    loaded = await registry.rescan()
+    return {"installed": domain, "loaded": domain in loaded,
+
             "plugin": registry.plugins[domain].public()
             if domain in registry.plugins else None}
 
@@ -169,7 +171,7 @@ async def uninstall(domain: str) -> dict:
     await registry.drop(domain)
     ok, out = await _pip("uninstall", "-y", pkg)
     if not ok:
-        raise RuntimeError(f"pip uninstall falló:\n{out}")
+        raise RuntimeError(f"pip uninstall failed:\n{out}")
     return {"uninstalled": domain}
 
 
@@ -177,7 +179,7 @@ async def update(domain: str) -> dict:
     entry = await _entry(domain)
     ok, out = await _pip("install", "--upgrade", entry["pip"])
     if not ok:
-        raise RuntimeError(f"pip update falló:\n{out}")
+        raise RuntimeError(f"pip update failed:\n{out}")
     _record_install(domain, entry)
     await registry.drop(domain)
     await registry.rescan()

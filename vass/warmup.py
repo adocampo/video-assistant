@@ -1,16 +1,16 @@
-"""Precalentado de metadatos: patearse la librería una vez y dejarlo todo en
-la caché KV para que navegar no vuelva a tocar la red.
+"""Metadata preheating: walk the library once and leave everything in the KV
+cache so browsing never touches the network again.
 
-Sin precalentar, cada pantalla paga su viaje: el /all de Plex (el índice de
-«¿la tengo?»), la ficha TMDB de cada serie, las temporadas… Con el
-precalentado hecho, lo gordo vive en SQLite y la navegación es local. El
-botón vive en Ajustes → Sistema → Coincidencia; las cachés siguen con sus
-TTL de siempre, así que los datos no se enquistan: esto es un acelerador,
-no una segunda fuente de verdad.
+Without preheating, every screen pays for its trip: Plex's /all (the «do I
+have it?» index), the TMDB card of each series, the seasons… With the
+preheating done, the heavy stuff lives in SQLite and browsing is local. The
+button lives in Settings → System → Matching; the caches keep their usual
+TTLs, so data doesn't go stale: this is an accelerator, not a second source
+of truth.
 
-Corre en un hilo daemon con progreso en KV (lo lee la UI). Si el servidor
-reinicia a media tanda, el estado se marca como interrumpido al consultarlo
-— nada queda colgado.
+Runs in a daemon thread with progress in KV (the UI reads it). If the server
+restarts mid-run, the state is reported as interrupted when queried — nothing
+is left hanging.
 """
 import json
 import os
@@ -24,7 +24,7 @@ from . import metadata
 from .db import KV, Library, engine, kv_put
 
 KEY = "warmup:status"
-# los dos idiomas de la UI: las fichas se cachean por idioma
+# the two UI languages: cards are cached per language
 LANGS = ("en", "es")
 
 _thread = None
@@ -46,8 +46,8 @@ def _set(db, **fields) -> None:
 
 
 def status(db) -> dict:
-    """Estado para la UI. Un `running` de otro proceso (el servidor se
-    reinició a media tanda) se reporta como interrumpido, no como eterno."""
+    """State for the UI. A `running` from another process (the server
+    restarted mid-run) is reported as interrupted, not as eternal."""
     st = _get(db)
     if st.get("running") and st.get("pid") != os.getpid():
         return {**st, "running": False, "error": "interrupted"}
@@ -55,7 +55,7 @@ def status(db) -> dict:
 
 
 def start() -> str | None:
-    """Lanza el precalentado; devuelve 'running' si ya había uno en marcha."""
+    """Launches the preheating; returns 'running' if one was already in flight."""
     global _thread
     with _lock:
         if _thread and _thread.is_alive():
@@ -74,8 +74,8 @@ def _run():
         ids = _warm_libraries()
         _warm_tmdb(ids)
     except Exception as e:
-        # el precalentado nunca se lleva el servidor por delante: lo que
-        # pase, se anota y ya está
+        # preheating never takes the server down with it: whatever happens,
+        # it gets noted and that's it
         try:
             with Session(engine) as db:
                 _set(db, running=False, finished=time.time(),
@@ -85,8 +85,8 @@ def _run():
 
 
 def _warm_libraries() -> dict:
-    """Reconstruye los índices «¿la tengo?» de todas las librerías (el /all
-    de Plex, el índice de ficheros) y devuelve los tmdb_id encontrados."""
+    """Rebuilds the «do I have it?» indexes of all libraries (Plex's /all,
+    the file index) and returns the tmdb_ids found."""
     from .routers.series import _inlibrary_added
     with Session(engine) as db:
         libs = db.exec(select(Library)).all()
@@ -98,7 +98,7 @@ def _warm_libraries() -> dict:
                 if row:
                     db.delete(row)
             db.commit()
-        # con las cachás fuera, el índice completo se reconstruye de verdad
+        # with the caches out, the full index really gets rebuilt
         idx = _inlibrary_added(db, {}, True)
     out: dict = {"tv": [], "movie": []}
     for k in idx:
@@ -109,9 +109,9 @@ def _warm_libraries() -> dict:
 
 
 def _warm_tmdb(ids: dict):
-    """Fichas TMDB (total de temporadas, estado, sinopsis…) de todo lo que
-    hay en librerías, en los dos idiomas de la UI. Paralelo: son cientos de
-    llamadas y de otra forma sería de tebeo."""
+    """TMDB cards (season total, status, synopsis…) of everything in the
+    libraries, in the two UI languages. Parallel: it's hundreds of calls and
+    any other way it would take forever."""
     todo = [(kind, tid, lang)
             for kind in ("tv", "movie")
             for tid in ids.get(kind, [])
@@ -122,9 +122,9 @@ def _warm_tmdb(ids: dict):
 
     def one(kind, tid, lang):
         with Session(engine) as s:
-            # force: el precalentado es también el refresco — si una serie se
-            # canceló o ganó una temporada desde la última pasada, aquí se
-            # actualiza la ficha cacheada (si no, la caché TMDB es para siempre)
+            # force: preheating is also the refresh — if a series got canceled
+            # or gained a season since the last pass, the cached card gets
+            # updated here (otherwise the TMDB cache is forever)
             if kind == "tv":
                 metadata.tv_details(s, tid, lang, force=True)
             else:
