@@ -1,4 +1,4 @@
-"""Endpoints /api: información del sistema, estado de HA, usuarios."""
+"""/api endpoints: system info, HA status, users."""
 import sys
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -71,13 +71,13 @@ def create_user(body: UserCreate, admin: User = Depends(require_admin),
                 db: Session = Depends(get_session)):
     name = body.username.strip()
     if not name:
-        raise HTTPException(400, "el nombre de usuario no puede estar vacío")
+        raise HTTPException(400, "the username cannot be empty")
     if len(body.password) < 6:
-        raise HTTPException(400, "la contraseña debe tener al menos 6 caracteres")
+        raise HTTPException(400, "the password must have at least 6 characters")
     if body.role not in ("admin", "user"):
-        raise HTTPException(400, "rol inválido")
+        raise HTTPException(400, "invalid role")
     if db.exec(select(User).where(User.username == name)).first():
-        raise HTTPException(409, "ya existe un usuario con ese nombre")
+        raise HTTPException(409, "a user with that name already exists")
     u = User(username=name, password_hash=hash_password(body.password),
              role=body.role)
     db.add(u)
@@ -91,16 +91,16 @@ def update_user(uid: int, body: UserUpdate, admin: User = Depends(require_admin)
                 db: Session = Depends(get_session)):
     u = db.get(User, uid)
     if not u:
-        raise HTTPException(404, "usuario no encontrado")
+        raise HTTPException(404, "user not found")
     if body.role is not None:
         if body.role not in ("admin", "user"):
-            raise HTTPException(400, "rol inválido")
+            raise HTTPException(400, "invalid role")
         if u.role == "admin" and body.role != "admin" and _admin_count(db) <= 1:
-            raise HTTPException(400, "no puedes degradar al último administrador")
+            raise HTTPException(400, "you can't demote the last administrator")
         u.role = body.role
     if body.password:
         if len(body.password) < 6:
-            raise HTTPException(400, "la contraseña debe tener al menos 6 caracteres")
+            raise HTTPException(400, "the password must have at least 6 characters")
         u.password_hash = hash_password(body.password)
     db.add(u)
     db.commit()
@@ -113,11 +113,11 @@ def delete_user(uid: int, admin: User = Depends(require_admin),
                 db: Session = Depends(get_session)):
     u = db.get(User, uid)
     if not u:
-        raise HTTPException(404, "usuario no encontrado")
+        raise HTTPException(404, "user not found")
     if u.id == admin.id:
-        raise HTTPException(400, "no puedes eliminarte a ti mismo")
+        raise HTTPException(400, "you can't delete yourself")
     if u.role == "admin" and _admin_count(db) <= 1:
-        raise HTTPException(400, "no puedes eliminar al último administrador")
+        raise HTTPException(400, "you can't delete the last administrator")
     db.delete(u)
     db.commit()
     return {"ok": True}

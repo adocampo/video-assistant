@@ -1,4 +1,4 @@
-"""Endpoints /api/auth: setup first-run, login local, login HA, sesión, perfil."""
+"""/api/auth endpoints: first-run setup, local login, HA login, session, profile."""
 import hashlib
 import secrets
 
@@ -37,7 +37,7 @@ class TokenIn(BaseModel):
 
 
 def _client_label(request: Request) -> str:
-    """Resumen del user-agent para 'sesiones activas' (estilo MA)."""
+    """User-agent summary for 'active sessions' (MA style)."""
     ua = request.headers.get("user-agent", "")
     if "Firefox" in ua:
         return "Web (Firefox)"
@@ -65,7 +65,7 @@ def _start_session(request: Request, response: Response, db: Session,
 
 
 def _has_admin(db: Session) -> bool:
-    """Con al menos un admin el setup ya hizo su función: se despublica."""
+    """With at least one admin the setup has done its job: it un-publishes."""
     return db.exec(select(User).where(User.role == "admin")).first() is not None
 
 
@@ -81,9 +81,9 @@ def status(db: Session = Depends(get_session)):
 @router.post("/setup")
 def setup(payload: LoginIn, request: Request, response: Response,
           db: Session = Depends(get_session)):
-    """Crea el primer admin. Se despublica en cuanto existe un admin."""
+    """Creates the first admin. It un-publishes as soon as an admin exists."""
     if _has_admin(db):
-        raise HTTPException(403, "el setup está cerrado: ya hay administrador")
+        raise HTTPException(403, "setup is closed: there's already an administrator")
     user = User(username=payload.username,
                 password_hash=hash_password(payload.password), role="admin")
     db.add(user)
@@ -97,7 +97,7 @@ def login(payload: LoginIn, request: Request, response: Response,
           db: Session = Depends(get_session)):
     user = authenticate_local(db, payload.username, payload.password)
     if user is None:
-        raise HTTPException(401, "usuario o contraseña incorrectos")
+        raise HTTPException(401, "wrong username or password")
     return _start_session(request, response, db, user)
 
 
@@ -124,7 +124,7 @@ def me(user: User = Depends(require_user)):
     return user_public(user)
 
 
-# --- perfil ---
+# --- profile ---
 
 @router.post("/profile")
 def update_profile(payload: ProfileIn, user: User = Depends(require_user),
@@ -134,7 +134,7 @@ def update_profile(payload: ProfileIn, user: User = Depends(require_user),
     if payload.avatar_url is not None:
         url = payload.avatar_url.strip()
         if url and not url.startswith(("http://", "https://")):
-            raise HTTPException(400, "la URL del avatar debe empezar por http(s)://")
+            raise HTTPException(400, "the avatar URL must start with http(s)://")
         user.avatar_url = url or None
     db.add(user)
     db.commit()
@@ -175,16 +175,17 @@ def my_sessions(request: Request, user: User = Depends(require_user),
 @router.delete("/sessions/{session_token}")
 def delete_session(session_token: str, user: User = Depends(require_user),
                    db: Session = Depends(get_session)):
-    """Cierra una sesión del usuario (si es la actual, el cliente se desconecta)."""
+    """Closes one of the user's sessions (if it's the current one, the
+    client gets disconnected)."""
     s = db.get(AuthSession, session_token)
     if not s or s.user_id != user.id:
-        raise HTTPException(404, "sesión no encontrada")
+        raise HTTPException(404, "session not found")
     db.delete(s)
     db.commit()
     return {"ok": True}
 
 
-# --- tokens de API ---
+# --- API tokens ---
 
 @router.get("/tokens")
 def list_tokens(user: User = Depends(require_user),
@@ -218,7 +219,7 @@ def create_token(payload: TokenIn, user: User = Depends(require_user),
     db.add(tok)
     db.commit()
     db.refresh(tok)
-    # el token completo solo se muestra una vez
+    # the full token is shown only once
     return {"id": tok.id, "name": tok.name, "token": raw}
 
 
@@ -227,7 +228,7 @@ def delete_token(token_id: int, user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
     tok = db.get(ApiToken, token_id)
     if not tok or tok.user_id != user.id:
-        raise HTTPException(404, "token no encontrado")
+        raise HTTPException(404, "token not found")
     db.delete(tok)
     db.commit()
     return {"ok": True}
