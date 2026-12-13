@@ -1,6 +1,6 @@
-"""Endpoints del precalentado de subtítulos: estado, control manual y config
-por fuente/librería. El guardado de la config de fuentes de ficheros vive en
-el PUT de sources (campo `preheat`); aquí va el de librerías Plex."""
+"""Subtitle preheating endpoints: status, manual control and per
+source/library config. Saving file-source config lives in the sources PUT
+(`preheat` field); here goes the Plex libraries one."""
 import json
 from typing import Literal
 
@@ -56,7 +56,7 @@ def set_lib_preheat(lib_id: int, payload: PreheatCfgIn,
                     db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     cfg = json.loads(lib.config_json or "{}")
     cfg["preheat"] = preheat.sanitize_cfg(payload.model_dump())
     lib.config_json = json.dumps(cfg)
@@ -68,7 +68,7 @@ def set_lib_preheat(lib_id: int, payload: PreheatCfgIn,
 def queue(scope: str = "", state: str = "pending", limit: int = 50,
           user: User = Depends(require_user),
           db: Session = Depends(get_session)):
-    """Trozo de cola para depurar (pendientes/terminados de una fuente)."""
+    """A slice of the queue for debugging (pending/done of a source)."""
     q = select(PreheatItem).where(PreheatItem.state == state)
     if scope:
         q = q.where(PreheatItem.scope == scope)
@@ -82,33 +82,33 @@ def queue(scope: str = "", state: str = "pending", limit: int = 50,
 async def subs_cached(lib_id: int, rating_key: str,
                       user: User = Depends(require_user),
                       db: Session = Depends(get_session)):
-    """Qué pistas de subtítulo del ítem están ya extraídas en la caché:
-    la ficha lo muestra como "listos" y así el usuario sabe si esperará."""
+    """Which of the item's subtitle tracks are already extracted in the cache:
+    the card shows them as «ready» so the user knows whether they'll wait."""
     from .plex import client_id
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     from .. import fslib
     if fslib.is_fs(db, lib):
-        # ficheros: los subtítulos son pistas externas junto al vídeo, no
-        # hay caché de extracción que consultar
+        # files: the subtitles are external tracks next to the video, there's
+        # no extraction cache to consult
         return {"cached": [], "partial": []}
     from .. import darrvod
     if darrvod.is_darr(db, lib):
-        # VOD de Dispatcharr: su caché de VS vive en darrvod (por uuid), no
-        # aquí; la ficha no tiene nada que marcar como "listo"
+        # Dispatcharr VOD: its VS cache lives in darrvod (by uuid), not here;
+        # the card has nothing to mark as «ready»
         return {"cached": [], "partial": []}
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     d = await plex.get_item(base, tok, client_id(), rating_key)
     subs = [s for m in (d.get("media") or [])
             for p in (m.get("parts") or [])
             for s in (p.get("subtitle_streams") or [])]
-    # distinguimos pistas completas de parciales (créditos, solo señales):
-    # "completa" ≈ un cue cada 2 min de metraje. Las PGS no se cachean: se
-    # queman in-stream, así que cuentan como listas si el ajuste global va on
+    # we distinguish full from partial tracks (credits, signs only):
+    # «full» ≈ one cue per 2 min of footage. PGS are not cached: they're
+    # burned in-stream, so they count as ready if the global setting is on
     min_cues = max(2, (d.get("duration") or 0) // 120000)
     cached, partial = [], []
     for s in subs:
@@ -128,18 +128,18 @@ async def subs_cached(lib_id: int, rating_key: str,
 async def subs_evict(lib_id: int, rating_key: str,
                      user: User = Depends(require_user),
                      db: Session = Depends(get_session)):
-    """Tira la caché de subtítulos del ítem (y reencola el precalentado si lo
-    había procesado): para cuando una extracción salió mal o parcial."""
+    """Dumps the item's subtitle cache (and requeues the preheating if it had
+    processed it): for when an extraction went bad or partial."""
     import os
     from .. import config
     from ..db import PreheatItem
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     from .plex import client_id
     d = await plex.get_item(base, tok, client_id(), rating_key)
     ids = {str(s["id"]) for m in (d.get("media") or [])
