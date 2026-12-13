@@ -1,9 +1,8 @@
-"""Endpoints de Series (el «Artistas» de VASS): favoritos y metadatos TMDB.
+"""Series endpoints (VASS's «Artists»): favorites and TMDB metadata.
 
-La navegación pura (series → temporadas → episodios) vive en el router de
-Plex; aquí va lo que no depende del proveedor: el corazón de favoritos y la
-ficha enriquecida de TMDB (sinopsis de temporadas, stills de episodios y
-series relacionadas).
+Pure navigation (series → seasons → episodes) lives in the Plex router;
+here goes what doesn't depend on the provider: the favorites heart and the
+enriched TMDB card (season synopses, episode stills and related series).
 """
 import json
 import time
@@ -24,7 +23,7 @@ from ..db import Favorite, Library, User, engine, get_session, kv_put
 router = APIRouter(prefix="/api", tags=["series"])
 
 
-# --- favoritos (el corazón estilo MA) ---
+# --- favorites (the MA-style heart) ---
 
 class FavoriteIn(BaseModel):
     item_key: str          # "plex:{libId}:{ratingKey}"
@@ -56,7 +55,7 @@ def add_favorite(payload: FavoriteIn, user: User = Depends(require_user),
     if not existing:
         db.add(Favorite(user_id=user.id, **payload.model_dump()))
         db.commit()
-    # favorito aquí = watchlist en Plex (fire-and-forget; TODO Jellyfin)
+    # favorite here = watchlist in Plex (fire-and-forget; TODO Jellyfin)
     watch.plex_watchlist(db, payload.item_key, payload.kind, True)
     return {"ok": True}
 
@@ -76,12 +75,12 @@ def del_favorite(item_key: str, kind: str = "", user: User = Depends(require_use
     return {"ok": True}
 
 
-# --- ¿está esto en mis librerías? (badge de recomendaciones TMDB) ---
+# --- is this in my libraries? (TMDB recommendations badge) ---
 
 def _plex_section_index(db: Session, base: str, tok: str,
                         section_key: str, ck: str) -> dict:
-    """{tmdb_id: {ratingKey, title, year}} de una sección de Plex, cacheado
-    15 min: es un /all con includeGuids (pesado, pero un tiro por sección)."""
+    """{tmdb_id: {ratingKey, title, year}} of a Plex section, cached
+    15 min: it's an /all with includeGuids (heavy, but one shot per section)."""
     from ..db import KV
     hit = db.get(KV, ck)
     if hit:
@@ -105,8 +104,8 @@ def _plex_section_index(db: Session, base: str, tok: str,
             out[tid] = {"ratingKey": str(md.get("ratingKey")),
                         "title": md.get("title") or "",
                         "year": md.get("year"),
-                        # childCount de un show = temporadas locales: basta
-                        # para saber si la ficha TMDB está completa o a medias
+                        # a show's childCount = local seasons: enough to know
+                        # whether the TMDB card is complete or half
                         "seasons": md.get("childCount")}
     v = json.dumps({"fresh": time.time(), "data": out})
     kv_put(db, ck, v)
@@ -128,9 +127,9 @@ def _fs_tmdb_index(db: Session, lib: Library) -> dict:
     if hit:
         try:
             v = json.loads(hit.value)
-            # índice medio vacío = la librería aún se está resolviendo (las
-            # tarjetas pillan su TMDB de fondo): caducar pronto en vez de
-            # dejar los badges en blanco 15 minutos
+            # half-empty index = the library is still being resolved (the
+            # cards grab their TMDB in the background): expire early instead
+            # of leaving the badges blank for 15 minutes
             if len(v.get("data") or {}) < 5:
                 fresh = 60
             if v.get("fresh", 0) > time.time() - fresh:
@@ -144,7 +143,7 @@ def _fs_tmdb_index(db: Session, lib: Library) -> dict:
 
 
 def _inlibrary_added(db: Session, want: dict, all_: bool) -> dict:
-    """Coincidencias dentro de las librerías ya dadas de alta en VASS."""
+    """Matches inside the libraries already added to VASS."""
     out: dict = {}
     for lib in db.exec(select(Library)).all():
         kind = "tv" if lib.kind == "show" else "movie"
@@ -166,9 +165,9 @@ def _inlibrary_added(db: Session, want: dict, all_: bool) -> dict:
 
 
 async def _unadded_sections(db: Session) -> list[dict]:
-    """Secciones de Plex (pelis/series) NO dadas de alta en VASS: la verdad
-    sobre «¿la tengo?» llega más allá de las paredes de VASS. Cacheado 5 min:
-    enumerarlas cuesta un viaje a plex.tv."""
+    """Plex sections (movies/series) NOT added to VASS: the truth about
+    «do I have it?» reaches beyond VASS's walls. Cached 5 min: enumerating
+    them costs a trip to plex.tv."""
     from ..db import KV
     ck = "inlib:plexsections"
     hit = db.get(KV, ck)
@@ -195,14 +194,14 @@ async def _unadded_sections(db: Session) -> list[dict]:
 async def in_library(tv: str = "", movie: str = "", all: bool = False,
                      user: User = Depends(require_user),
                      db: Session = Depends(get_session)):
-    """Dónde están (si están) estos tmdb_id en mis librerías. `tv`/`movie`
-    son listas separadas por comas; con `all=1` se responde con el índice
-    entero (la rejilla entera de golpe, sin una consulta por tarjeta).
-    Respuesta: {"tv:123": {library_id, ratingKey, title, year}} — la primera
-    copia que aparezca. Si el título vive en una sección de Plex no dada de
-    alta en VASS se responde library_id: null con not_added: true y la sección:
-    la tienes, pero para reproducirla hay que añadir esa librería (la UI
-    ofrece el clic)."""
+    """Where these tmdb_ids are (if they are) in my libraries. `tv`/`movie`
+    are comma-separated lists; with `all=1` it answers with the whole index
+    (the whole grid at once, without a query per card).
+    Response: {"tv:123": {library_id, ratingKey, title, year}} — the first
+    copy that shows up. If the title lives in a Plex section not added to
+    VASS it answers library_id: null with not_added: true and the section:
+    you have it, but to play it you must add that library (the UI offers
+    the click)."""
     want: dict[str, set] = {}
     for kind, csv in (("tv", tv), ("movie", movie)):
         ids = {x.strip() for x in csv.split(",") if x.strip().isdigit()}
@@ -211,7 +210,7 @@ async def in_library(tv: str = "", movie: str = "", all: bool = False,
     if not want and not all:
         return {}
     out = await run_in_threadpool(_inlibrary_added, db, want, all)
-    if want:   # la rejilla entera (all=1) no necesita el resto del servidor
+    if want:   # the whole grid (all=1) doesn't need the rest of the server
         for sec in await _unadded_sections(db):
             kind = "tv" if sec["kind"] == "show" else "movie"
             if kind not in want:
@@ -237,28 +236,28 @@ async def in_library(tv: str = "", movie: str = "", all: bool = False,
 async def lib_state(tv: str = "",
                     user: User = Depends(require_user),
                     db: Session = Depends(get_session)):
-    """Estado de posesión de varias series de golpe, para los marcos de la
-    rejilla. `tv` es una lista `tmdb_id:temporales_locales` separada por
-    comas (el nº local viene de /api/inlibrary). Cruza con la ficha TMDB
-    (total de temporadas y estado) y responde por id:
+    """Possession state of several series at once, for the grid frames.
+    `tv` is a `tmdb_id:local_seasons` list separated by commas (the local
+    count comes from /api/inlibrary). It crosses with the TMDB card (total
+    seasons and status) and answers per id:
 
       {state, complete, total, have}
 
-    `state` es el pulso de la serie (TMDB distingue «Ended» de «Canceled») y
-    `complete` si tienes todas las temporadas; la UI pinta cinco colores con
-    la pareja:
+    `state` is the series' pulse (TMDB distinguishes «Ended» from
+    «Canceled») and `complete` whether you have all the seasons; the UI
+    paints five colors with the pair:
 
-    · airing + completa   → azul: al día, esperando temporada nueva.
-    · airing + a medias   → lila: en emisión y te faltan temporadas.
-    · ended + completa    → verde: finalizada y entera, el mejor caso.
-    · ended + a medias    → lila: las temporadas existen, sólo faltan.
-    · canceled + completa → naranja: cancelada y aun así la tienes entera.
-    · canceled + a medias → rojo: lo que falta quizá no salga nunca
-                            (p. ej. The Recruit, 1 de 2 y cancelada).
+    · airing + complete    → blue: up to date, waiting for a new season.
+    · airing + half        → lilac: airing and you're missing seasons.
+    · ended + complete     → green: finished and whole, the best case.
+    · ended + half         → lilac: the seasons exist, only some are missing.
+    · canceled + complete  → orange: canceled and you have it whole anyway.
+    · canceled + half      → red: what's missing may never come out
+                            (e.g. The Recruit, 1 of 2 and canceled).
 
-    La ficha TMDB viaja cacheada en KV, así que sólo la primera rejilla paga
-    la red; las siguientes son lecturas locales. Las fichas sin cachar se
-    resuelven en paralelo (un viaje, no uno por tarjeta)."""
+    The TMDB card travels cached in KV, so only the first grid pays the
+    network; the following ones are local reads. Cards without cache are
+    resolved in parallel (one trip, not one per card)."""
     want: list[tuple[str, int]] = []
     for tok in tv.split(","):
         tid, _, have = tok.strip().partition(":")
@@ -275,7 +274,7 @@ async def lib_state(tv: str = "",
         total = int(d.get("n_seasons") or 0)
         if not total:
             return tid, None
-        # TMDB escribe «Canceled» (una L); toleramos las dos grafías
+        # TMDB writes «Canceled» (one L); we tolerate both spellings
         status = str(d.get("status") or "").lower()
         kind = ("canceled" if status in ("canceled", "cancelled")
                 else "ended" if status == "ended" else "airing")
@@ -294,12 +293,12 @@ async def lib_state(tv: str = "",
     return await run_in_threadpool(work)
 
 
-# --- precalentado de metadatos ---
+# --- metadata warmup ---
 
 @router.post("/warmup")
 async def warmup_start(user: User = Depends(require_user)):
-    """Lanza el precalentado en un hilo: reconstruye los índices «¿la
-    tengo?» y se cachea las fichas TMDB de toda la librería. Progreso en
+    """Launches the warmup in a thread: it rebuilds the «do I have it?»
+    indexes and caches the TMDB cards of the whole library. Progress at
     GET /api/warmup."""
     if warmup.start():
         raise HTTPException(409, "warmup already running")
@@ -310,16 +309,16 @@ async def warmup_start(user: User = Depends(require_user)):
 async def warmup_status(user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
     """{running, phase, done, total, current, finished, series, movies,
-    errors, error} — lo que la UI pinta en Ajustes."""
+    errors, error} — what the UI paints in Settings."""
     return warmup.status(db)
 
 
-# --- Seerr: pedir lo que aún no tienes ---
+# --- Seerr: request what you don't have yet ---
 
 class SeerrReqIn(BaseModel):
     kind: str = "tv"           # tv | movie
     tmdb_id: int
-    seasons: list[int] | None = None   # series: pedir solo estas temporadas
+    seasons: list[int] | None = None   # series: request only these seasons
 
 
 @router.get("/seerr/status")
@@ -335,20 +334,20 @@ def seerr_status(kind: str = "tv", tmdb_id: int = 0,
 def seerr_request(payload: SeerrReqIn, user: User = Depends(require_user)):
     from .. import seerr
     if not seerr.configured():
-        raise HTTPException(400, "Seerr sin configurar (Ajustes → Sistema)")
+        raise HTTPException(400, "Seerr not configured (Settings → System)")
     if payload.kind not in ("tv", "movie") or not payload.tmdb_id:
-        raise HTTPException(400, "kind/tmdb_id inválidos")
+        raise HTTPException(400, "invalid kind/tmdb_id")
     try:
         return seerr.request(payload.kind, payload.tmdb_id, payload.seasons)
     except Exception as e:
         raise HTTPException(502, str(e))
 
 
-# --- TMDB: ficha enriquecida de series ---
+# --- TMDB: enriched series card ---
 
 def _require_tmdb() -> None:
     if not metadata.tmdb_configured():
-        raise HTTPException(404, "TMDB sin configurar (Ajustes → Sistema)")
+        raise HTTPException(404, "TMDB not configured (Settings → System)")
 
 
 @router.get("/tmdb/tv/{tmdb_id}")
@@ -359,7 +358,7 @@ def tmdb_tv(tmdb_id: int, lang: str = "en",
     try:
         return metadata.tv_details(db, tmdb_id, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/tv/{tmdb_id}/season/{season}")
@@ -370,7 +369,7 @@ def tmdb_tv_season(tmdb_id: int, season: int, lang: str = "en",
     try:
         return metadata.tv_season(db, tmdb_id, season, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/tv/{tmdb_id}/recommendations")
@@ -381,7 +380,7 @@ def tmdb_tv_recs(tmdb_id: int, lang: str = "en",
     try:
         return metadata.tv_recommendations(db, tmdb_id, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/movie/{tmdb_id}")
@@ -392,7 +391,7 @@ def tmdb_movie(tmdb_id: int, lang: str = "en",
     try:
         return metadata.movie_details(db, tmdb_id, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/movie/{tmdb_id}/recommendations")
@@ -403,31 +402,31 @@ def tmdb_movie_recs(tmdb_id: int, lang: str = "en",
     try:
         return metadata.movie_recommendations(db, tmdb_id, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/enrich")
 def tmdb_enrich(imdb: str = "", tmdb: int = 0, kind: str = "", lang: str = "en",
                 user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    """Todo lo que TMDB puede dar por una ficha de otro origen (plugins): con
-    el IMDb del detail() se resuelve el TMDB y traen valoración, reparto con
-    fotos, valoraciones externas y relacionadas. Vacío si TMDB no está
-    configurado o no casa el id."""
+    """Everything TMDB can give for a card of another origin (plugins):
+    from the detail()'s IMDb the TMDB is resolved and it brings rating,
+    cast with photos, external ratings and related. Empty if TMDB isn't
+    configured or the id doesn't match."""
     _require_tmdb()
     try:
         return metadata.enrich(db, imdb=imdb, tmdb_id=tmdb, kind=kind,
                                 lang=lang) or {}
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/ratings/{kind}/{tmdb_id}")
 def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
                  user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
-    """IMDb y Rotten Tomatoes de una ficha (vía OMDb; vacío si no hay clave).
-    La ficha ya trae la valoración de TMDB: esto es el extra."""
+    """IMDb and Rotten Tomatoes of a card (via OMDb; empty if there's no
+    key). The card already brings TMDB's rating: this is the extra."""
     _require_tmdb()
     try:
         if kind == "tv":
@@ -435,11 +434,11 @@ def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
         elif kind == "movie":
             d = metadata.movie_details(db, tmdb_id, lang)
         else:
-            raise HTTPException(400, "kind inválido")
+            raise HTTPException(400, "invalid kind")
         out = metadata.external_ratings(db, (d or {}).get("imdb_id") or "")
-        # OMDb solo trae RT para media títulos y nunca su URL: la nota y el
-        # enlace que falten se los pregunta a RT directamente (raspado con
-        # verificación, cacheado una semana)
+        # OMDb only brings RT for title media and never its URL: the missing
+        # score and link are asked from RT directly (scraped with
+        # verification, cached a week)
         if d:
             rt = metadata.rt_rating(db, kind, tmdb_id,
                                      d.get("title") or "", d.get("year"))
@@ -449,15 +448,15 @@ def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
 @router.get("/tmdb/ratings/tv/{tmdb_id}/season/{season}")
 def tmdb_ratings_season(tmdb_id: int, season: int, lang: str = "en",
                         user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
-    """Tomatometer y Palomimeter de una temporada (raspado de la página RT
-    de la serie; vacío si RT no la tiene)."""
+    """Tomatometer and Palomimeter of a season (scraped from the series' RT
+    page; empty if RT doesn't have it)."""
     _require_tmdb()
     try:
         d = metadata.tv_details(db, tmdb_id, lang)
@@ -468,4 +467,4 @@ def tmdb_ratings_season(tmdb_id: int, season: int, lang: str = "en",
             return {}
         return metadata.rt_season(db, tmdb_id, rt["url"], season)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
