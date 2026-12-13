@@ -1,7 +1,7 @@
 [project]
 name = "video-assistant"
 dynamic = ["version"]
-description = "Video Assistant: agregador de vídeo con perfiles de reproductor (Plex → DLNA/ESPHome/navegador)"
+description = "Video Assistant: video aggregator with player profiles (Plex → DLNA/ESPHome/browser)"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
