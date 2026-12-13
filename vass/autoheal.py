@@ -1,26 +1,25 @@
-"""Auto-remedio: cuando un aparato se traga un directo y escupe un error, VASS
-lo relanza él solo ya normalizado — sin que nadie tenga que ir a la web a
-volver a darle a play.
+"""Auto-remedy: when a device swallows a live stream and spits an error, VASS
+relaunches it by itself already normalized — nobody has to go to the web and
+hit play again.
 
-El Show (y cualquier aparato con sensor de error en HA) deja en su
-`error_sensor` el motivo del rechazo («invalid data found when processing
-input», «there is no video in it»…). El trabajo de watch llama aquí cada 20 s
-con los estados ya leídos: si una sesión viva en directo estrena error y el
-aparato no está reproduciendo, re-resolvemos con `force_proxy` (proxy en Plex,
-stream=va en ficheros, horno en VOD), relanzamos y apuntamos una mina en
-landmines para que la próxima vez esa combinación nazca ya normalizada y el
-aparato no pase por el error ni una vez.
+The Show (and any device with an error sensor in HA) leaves the rejection
+reason in its `error_sensor` («invalid data found when processing input»,
+«there is no video in it»…). The watch job calls here every 20 s with the
+states already read: if a live session gets a fresh error and the device is
+not playing, we re-resolve with `force_proxy` (proxy on Plex, stream=va on
+files, oven on VOD), relaunch and note a mine in landmines so next time that
+combination is born already normalized and the device never sees the error.
 
-Reglas para no liarla:
-- una sola reparación por sesión (si el remedio también falla, se ve el error
-  y ya; no hay bucles);
-- nunca se repara mientras el aparato dice playing/buffering/paused/loading;
-- el sensor de error es pegajoso y repite texto, así que el disparo exige que
-  el error sea FRESCO (su `last_updated` es posterior al arranque de la
-  sesión) o que el aparato no haya entrado en reproducción NUNCA en esta
-  sesión: un error viejo con el aparato ya jugando (o al que el usuario
-  mandó parar tras jugar) no es nuestro y no se toca;
-- si al relanzar la resolución sale la misma URL, no hay nada que arreglar.
+Rules to not make a mess:
+- a single repair per session (if the remedy also fails, the error is shown
+  and that's it; no loops);
+- never repair while the device says playing/buffering/paused/loading;
+- the error sensor is sticky and repeats text, so the trigger requires the
+  error to be FRESH (its `last_updated` is after the session start) or the
+  device to have NEVER entered playback in this session: an old error with
+  the device already playing (or one the user sent to stop after playing)
+  is not ours and is not touched;
+- if relaunching yields the same URL, there is nothing to fix.
 """
 import json
 import logging
@@ -35,16 +34,16 @@ from .db import Library, PlaybackSession, Player, Source, engine
 
 log = logging.getLogger("vass.autoheal")
 
-# sesiones que ya se repararon / a las que se vio reproducir alguna vez
+# sessions already repaired / seen playing at least once
 _healed: set[int] = set()
 _seen_live: set[int] = set()
-_GRACE_S = 12          # margen tras el play: el aparato bufferiza antes de fallar
+_GRACE_S = 12          # margin after play: the device buffers before failing
 _LIVE = ("playing", "buffering", "paused", "loading")
 
 
 async def _signature(db: Session, target: dict) -> tuple[str, str]:
-    """(contenedor, códec de vídeo) del target, para la mina aprendida.
-    Best effort: sin datos no se aprende, pero el remedio igual se intenta."""
+    """(container, video codec) of the target, for the learned mine.
+    Best effort: without data nothing is learned, but the remedy is still tried."""
     kind = target.get("kind")
     try:
         if kind == "file":
@@ -80,13 +79,13 @@ async def _signature(db: Session, target: dict) -> tuple[str, str]:
             pr = await darrvod.probe(db, src, target.get("ctype") or "movie",
                                      target["uuid"])
             return "mkv", ((pr or {}).get("video") or {}).get("codec") or ""
-    except Exception:          # noqa: BLE001 — aprender es opcional
+    except Exception:          # noqa: BLE001 — learning is optional
         pass
     return "", ""
 
 
 async def tick(states: dict) -> None:
-    """states: entity_id → (state, attributes, last_updated), como arma watch.
+    """states: entity_id → (state, attributes, last_updated), as watch builds it.
     """
     if not (ha.ha_url() and ha.ha_token()):
         return
@@ -94,7 +93,7 @@ async def tick(states: dict) -> None:
         live = db.exec(select(PlaybackSession).where(
             PlaybackSession.state == "playing")).all()
     ids = {s.id for s in live}
-    # sesiones ya cerradas: fuera su historial (una sesión nueva empieza limpia)
+    # closed sessions: drop their history (a new session starts clean)
     _healed.intersection_update(ids)
     _seen_live.intersection_update(ids)
     if not live:
@@ -107,7 +106,7 @@ async def tick(states: dict) -> None:
             cfg = players.config_of(p)
             err_ent = cfg.get("error_sensor")
             if not err_ent:
-                continue       # aparato sin forma de contarnos sus penas
+                continue       # device with no way to tell us its sorrows
             state = states.get(cfg.get("state_sensor")
                                or cfg.get("media_player_entity") or "",
                                ("", {}, ""))[0]
@@ -118,12 +117,13 @@ async def tick(states: dict) -> None:
             if not err or s.id in _healed:
                 continue
             if state in _LIVE:
-                continue       # está reproduciendo (o re-bufferizando): no es un fallo
+                continue       # it is playing (or re-bufferizing): not a failure
             if (time.time() - s.started_at.timestamp()) < _GRACE_S:
-                continue       # dale tiempo de fallar de verdad
-            # ¿el error es de esta sesión? El sensor es pegajoso: o ha cambiado
-            # después de arrancar (fresh), o el aparato nunca llegó a jugar —
-            # si jugó y el error es viejo, lo paró alguien y no es cosa nuestra
+                continue       # give it time to genuinely fail
+            # is the error from this session? The sensor is sticky: either it
+            # changed after start (fresh), or the device never got to play —
+            # if it played and the error is old, someone stopped it and it's
+            # not our business
             fresh = False
             try:
                 fresh = datetime.fromisoformat(err_when) >= s.started_at
@@ -134,27 +134,27 @@ async def tick(states: dict) -> None:
             target = playback._target_from_ref(s.item_ref or "")
             if not target or target.get("kind") not in ("plex", "file", "darrvod"):
                 continue
-            # apunta la mina antes de relanzar: si el remedio también falla,
-            # al menos la próxima nace normalizada
+            # note the mine before relaunching: if the remedy also fails,
+            # at least next time is born normalized
             cont, vcodec = await _signature(db, target)
             landmines.learn(p.kind, cont, vcodec)
             try:
                 r = await playback.resolve(db, None, target, p, "", "",
                                            None, force_proxy=True)
             except Exception as e:       # noqa: BLE001
-                log.warning("autoheal «%s»: no se pudo re-resolver (%s)",
+                log.warning("autoheal «%s»: could not re-resolve (%s)",
                             s.title, e)
                 _healed.add(s.id)
                 continue
             if not r.get("url") or r["url"] == s.stream_url:
-                _healed.add(s.id)        # ya iba normalizada: nada que remediar
+                _healed.add(s.id)        # it was already normalized: nothing to remedy
                 continue
             if s.position_s > 30:
                 r["url"] = playback._with_start(r["url"], s.position_s)
             try:
                 await playback._launch_on_ha(p, r["url"], s.title)
             except Exception as e:       # noqa: BLE001
-                log.warning("autoheal «%s»: el relanzamiento falló (%s)",
+                log.warning("autoheal «%s»: relaunch failed (%s)",
                             s.title, e)
                 _healed.add(s.id)
                 continue
@@ -165,5 +165,5 @@ async def tick(states: dict) -> None:
             _healed.add(s.id)
             if s.position_s > 30:
                 playback.prime_pos(p.id, s.title, s.position_s)
-            log.info("autoheal: «%s» en %s falló en directo (%s) → relanzada "
-                     "normalizada", s.title, p.name, err[:80])
+            log.info("autoheal: «%s» on %s failed in direct play (%s) → relaunched "
+                     "normalized", s.title, p.name, err[:80])
