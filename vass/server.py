@@ -1,9 +1,9 @@
-"""Aplicación FastAPI de Video Assistant.
+"""Video Assistant FastAPI application.
 
-Rutas:
-  /health /transcode      — contrato heredado del proxy v0.1 (sin auth, LAN)
-  /api/*                  — API propia (auth ahora; fuentes/catálogo/reproductores en F1-F2)
-  /*                      — SPA Vue servida desde vass/static (si está construido)
+Routes:
+  /health /transcode      — contract inherited from proxy v0.1 (no auth, LAN)
+  /api/*                  — own API (auth now; sources/catalog/players in F1-F2)
+  /*                      — Vue SPA served from vass/static (if built)
 """
 from contextlib import asynccontextmanager
 import logging
@@ -36,9 +36,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # uvicorn solo configura sus propios loggers: sin handler propio, los
-    # log.info de vass.* se perdían (lastResort solo saca WARNING+). Con esto
-    # el log del add-on muestra eventos clave como el auto-proveído del picker.
+    # uvicorn only configures its own loggers: without our own handler,
+    # vass.* log.info messages were lost (lastResort only emits WARNING+).
+    # With this, the add-on log shows key events like the picker auto-provision.
     vlog = logging.getLogger("vass")
     if not vlog.handlers:
         _h = logging.StreamHandler()
@@ -56,12 +56,12 @@ async def lifespan(app: FastAPI):
     with Session(engine) as db:
         players_mod.seed_builtin(db)
         settings_mod.load(db)
-    # aviso temprano: sin URL ni PAT de servicio el envío a reproductores HA
-    # está muerto (mejor verlo en el log que descubrirlo a mitad de una peli)
+    # early warning: without a service URL and PAT, sending to HA players
+    # is dead (better to see it in the log than discover it mid-movie)
     if not (ha_mod.ha_url() and ha_mod.ha_token()):
         logging.getLogger("vass.ha").warning(
-            "Home Assistant sin configurar (Ajustes → Home Assistant o "
-            "VASS_HA_URL/VASS_HA_TOKEN): el envío a reproductores HA no funcionará")
+            "Home Assistant not configured (Settings → Home Assistant or "
+            "VASS_HA_URL/VASS_HA_TOKEN): sending to HA players will not work")
     core.probe_gpu()
     _remount_sources()
     from . import plugins as plugins_mod
@@ -83,7 +83,7 @@ async def lifespan(app: FastAPI):
 
 
 def _remount_sources() -> None:
-    """NFS/CIFS se caen cuando reinicia VASS: re-montar al arrancar (best effort)."""
+    """NFS/CIFS drop when VASS restarts: remount at startup (best effort)."""
     import json
     import logging
 
@@ -95,8 +95,8 @@ def _remount_sources() -> None:
         for s in db.exec(select(Source).where(
                 Source.kind.in_(("nfs", "cifs")))).all():
             ok, err = sources_router.mount_source(s)
-            log.info("remontaje %s (%s): %s", s.name, s.kind,
-                     "ok" if ok else f"falló: {err}")
+            log.info("remount %s (%s): %s", s.name, s.kind,
+                     "ok" if ok else f"failed: {err}")
 
 
 def create_app() -> FastAPI:
@@ -131,8 +131,8 @@ def create_app() -> FastAPI:
     if STATIC_DIR.is_dir():
         app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"),
                   name="assets")
-        # hueco donde el lifespan insertará las rutas de los plugins: justo
-        # antes del catch-all de la SPA (ver Registry.add_router)
+        # slot where the lifespan will insert the plugin routes: right
+        # before the SPA catch-all (see Registry.add_router)
         app.state.plugin_slot = len(app.router.routes)
 
         @app.get("/{path:path}", include_in_schema=False)
@@ -140,10 +140,11 @@ def create_app() -> FastAPI:
             f = (STATIC_DIR / path).resolve()
             if path and f.is_file() and f.is_relative_to(STATIC_DIR.resolve()):
                 return FileResponse(f)
-            # index.html siempre revalidado: si el navegador cachea uno viejo
-            # arrastra el bundle hash-viejo y bugs ya corregidos siguen vivos
-            # para el usuario hasta un Ctrl+F5 (nos pasó con el refresco
-            # /movies↔/series: el fix estaba servido y su navegador no lo vio)
+            # index.html always revalidated: if the browser caches an old one
+            # it drags the old hash bundle along and already-fixed bugs stay
+            # alive for the user until a Ctrl+F5 (it happened to us with the
+            # /movies↔/series refresh: the fix was being served and their
+            # browser never saw it)
             return FileResponse(STATIC_DIR / "index.html",
                                 headers={"Cache-Control": "no-cache"})
 

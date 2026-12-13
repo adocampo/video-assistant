@@ -1,45 +1,43 @@
-"""Ajustes globales (persistidos en KV bajo una sola clave).
+"""Global settings (persisted in KV under a single key).
 
-`pgsSubs` activa el quemado de subtítulos de imagen (PGS): la caché guarda
-el .sup tal cual (stream copy, sin OCR) y el transcodificador lo quema con
-el filtro subtitles de ffmpeg (pgssub → bitmaps de libass). Va escondido en
-Ajustes → Sistema porque el quemado PGS encarece la reproducción.
+`pgsSubs` enables image subtitle burning (PGS): the cache stores the .sup as-is
+(stream copy, no OCR) and the transcoder burns it in with ffmpeg's subtitles
+filter (pgssub → libass bitmaps). It's hidden in Settings → System because PGS
+burning makes playback more expensive.
 
-`groupSync` (por defecto activo): al reproducir en un grupo, el miembro Web
-no arranca hasta que las pantallas externas reportan playing/loading en HA.
-El Show tarda más en bufferizar y sin esto la tele va un paso por detrás.
+`groupSync` (on by default): when playing in a group, the Web member doesn't
+start until the external screens report playing/loading in HA. The Show takes
+longer to buffer and without this the TV runs one step behind.
 
-`tmdbApiKey`: clave de TMDB para la ficha de los ficheros sueltos (va en
-Ajustes → Sistema; gratis en themoviedb.org). Vacía = sin ficha, la UI se
-apaña con el nombre del fichero.
+`tmdbApiKey`: TMDB key for the card of loose files (goes in Settings → System;
+free at themoviedb.org). Empty = no card, the UI makes do with the file name.
 
-`epgDays`: días de guía que VASS almacena por delante (refresco de Dispatcharr).
-El techo real lo pone la fuente de cada uno (algunas IPTV llegan al
-año entero); 365 son ~100k emisiones y ~40 MB por refresco, así que el
-default moderado de 30 sube solo si de verdad se mira lejos.
+`epgDays`: days of guide VASS stores ahead (Dispatcharr refresh). The real
+ceiling is set by each source (some IPTV go up to the whole year); 365 are
+~100k airings and ~40 MB per refresh, so the moderate default of 30 only goes
+up if someone really looks far ahead.
 
-`movieDetail`: cómo se abre la ficha de una película al pinchar su carátula.
-"page" (default) = pantalla completa con el fanart de fondo, como la ficha
-de las series; "popup" = la ventana flotante de siempre.
+`movieDetail`: how a movie's card opens when you click its cover.
+"page" (default) = full screen with the fanart in the background, like the
+series card; "popup" = the usual floating window.
 
-`seerrUrl`/`seerrApiKey`: tu Overseerr/Seerr para el botón «pedir» de las
-fichas TMDB (las series/pelis que aún no tienes). Vacíos = sin botón.
+`seerrUrl`/`seerrApiKey`: your Overseerr/Seerr for the «request» button on
+TMDB cards (the series/movies you don't have yet). Empty = no button.
 
-`omdbApiKey`: clave de OMDb (gratis en omdbapi.com) para enseñar también la
-valoración de IMDb y Rotten Tomatoes en las fichas TMDB. Vacía = solo TMDB.
+`omdbApiKey`: OMDb key (free at omdbapi.com) to also show the IMDb and Rotten
+Tomatoes ratings on TMDB cards. Empty = TMDB only.
 
-`haUrl`/`haToken`: URL y PAT de servicio de Home Assistant (el que controla
-reproductores; no el PAT personal de cada login). Se rellenan en
-Ajustes → Home Assistant y mandan sobre las variables VASS_HA_URL/VASS_HA_TOKEN,
-que quedan de respaldo para despliegues antiguos.
+`haUrl`/`haToken`: Home Assistant URL and service PAT (the one that controls
+players; not each login's personal PAT). Filled in at Settings → Home
+Assistant and they override the VASS_HA_URL/VASS_HA_TOKEN variables, which
+stay as a fallback for old deployments.
 
-`partRegex`/`cutRegex`/`junkRegex`: las tripas del emparejador de títulos,
-afinables por despliegue sin tocar código. La primera marca qué marcadores
-agrupan varios ficheros en una sola peli (pt1, CD2, Parte 1…); la segunda,
-dónde empieza la basura de release al buscar en TMDB («X.CD2.DVDRip…» se
-busca como «X»); la tercera añade basura extra a la lista interna. Vacías
-cada una, se usa su patrón interno. Se aplican en caliente a las búsquedas
-nuevas (Ajustes → Sistema).
+`partRegex`/`cutRegex`/`junkRegex`: the guts of the title matcher, tunable
+per deployment without touching code. The first marks which markers group
+several files into one movie (pt1, CD2, Parte 1…); the second, where release
+junk starts when searching TMDB («X.CD2.DVDRip…» is searched as «X»); the
+third adds extra junk to the internal list. Empty each one, its internal
+pattern is used. They apply hot to new searches (Settings → System).
 """
 import json
 import re
@@ -50,11 +48,11 @@ from .db import KV
 from .transcode import core as tcore
 
 KEY = "setti…obal"
-# marcadores de parte que agrupan ficheros de una misma peli («parte/part»
-# incluida: en «Sinsajo Parte 2» es el título oficial tal cual)
+# part markers that group files of the same movie («parte/part» included: in
+# «Sinsajo Parte 2» it's the official title verbatim)
 PART_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b"
-# corte del nombre de cara a TMDB: de aquí al final solo queda basura de
-# release; «parte» NO entra (puede ser título oficial)
+# cut of the name as far as TMDB is concerned: from here on only release junk
+# remains; «parte» does NOT go in (it can be an official title)
 CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
@@ -62,17 +60,17 @@ DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "haUrl": "", "haToken": "",
             "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,
             "junkRegex": ""}
-# márgenes de los ajustes numéricos (min, max) al guardar
+# margins of the numeric settings (min, max) when saving
 INT_RANGES = {"epgDays": (1, 365), "epgRefreshMins": (5, 1440)}
-# ajustes que deben compilar como expresión regular
-REGEX_KEYS = {"partRegex": "marcador de parte", "cutRegex": "corte de basura",
-              "junkRegex": "basura extra"}
+# settings that must compile as a regular expression
+REGEX_KEYS = {"partRegex": "part marker", "cutRegex": "junk cut",
+              "junkRegex": "extra junk"}
 
 _cur = dict(DEFAULTS)
 
 
 def current() -> dict:
-    """Valor en memoria (lo leen transcode/preheat sin tocar la BD)."""
+    """In-memory value (transcode/preheat read it without touching the DB)."""
     return dict(_cur)
 
 
@@ -99,7 +97,7 @@ def save(db: Session, patch: dict) -> dict:
     cfg = load(db)
     for k in DEFAULTS:
         if k in patch:
-            # cada ajuste se guarda con el tipo de su default (bool, int, str…)
+            # each setting is saved with the type of its default (bool, int, str…)
             default = DEFAULTS[k]
             val = patch[k]
             if isinstance(default, bool):
@@ -114,12 +112,12 @@ def save(db: Session, patch: dict) -> dict:
                 cfg[k] = str(val or "")
     if cfg.get("movieDetail") not in ("page", "popup"):
         cfg["movieDetail"] = DEFAULTS["movieDetail"]
-    for k, que in REGEX_KEYS.items():
+    for k, label in REGEX_KEYS.items():
         if cfg.get(k):
             try:
                 re.compile(cfg[k])
             except re.error as e:
-                raise ValueError(f"regex de {que} inválida: {e}")
+                raise ValueError(f"invalid {label} regex: {e}")
     v = json.dumps(cfg)
     r = db.get(KV, KEY)
     if r:
