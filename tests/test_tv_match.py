@@ -25,7 +25,7 @@ def tmdb(monkeypatch):
     """Fake TMDB with a tiny catalog; every call is recorded."""
     calls: list[tuple] = []
 
-    def route(path: str, params: dict) -> dict:
+    def route(path: str, params: dict, lang: str) -> dict:
         if path == "/search/movie":
             q = (params.get("query") or "").lower()
             if "gladiator" in q:
@@ -40,6 +40,30 @@ def tmdb(monkeypatch):
                                      "release_date": "1988-11-17",
                                      "poster_path": "/c.jpg",
                                      "vote_count": 3000, "popularity": 12.0}]}
+            if "aqui la tierra" in q:
+                # the trap: a homonym documentary that passes the similarity
+                # guard and out-scores the real series on popularity
+                return {"results": [{"id": 777, "title": "Aquí en la Tierra",
+                                     "original_title": "Aquí en la Tierra",
+                                     "release_date": "2021-01-01",
+                                     "poster_path": "/a.jpg",
+                                     "vote_count": 3, "popularity": 4.0}]}
+            if "indiana jones" in q:
+                t = ("Indiana Jones y el reino de la calavera de cristal"
+                     if lang == "es"
+                     else "Indiana Jones and the Kingdom of the Crystal Skull")
+                return {"results": [{"id": 217, "title": t, "original_title": t,
+                                     "release_date": "2008-05-22",
+                                     "poster_path": "/ij.jpg",
+                                     "vote_count": 6000, "popularity": 25.0}]}
+            if q == "the bridge":
+                # homonym movie of the series: exact on both sides, and the
+                # series must still win the ballot
+                return {"results": [{"id": 555, "title": "The Bridge",
+                                     "original_title": "The Bridge",
+                                     "release_date": "1992-09-10",
+                                     "poster_path": "/tb.jpg",
+                                     "vote_count": 50, "popularity": 50.0}]}
             return {"results": []}
         if path == "/movie/98":
             return {"title": "Gladiator", "release_date": "2000-05-05",
@@ -53,6 +77,24 @@ def tmdb(monkeypatch):
                     "overview": "A projectionist and a boy.", "vote_average": 8.5,
                     "poster_path": "/c.jpg", "backdrop_path": "/cb.jpg",
                     "credits": {"cast": []}}
+        if path == "/movie/777":
+            return {"title": "Aquí en la Tierra", "release_date": "2021-01-01",
+                    "genres": [{"name": "Documentary"}],
+                    "overview": "Otra cosa.", "vote_average": 5.0,
+                    "poster_path": "/a.jpg", "backdrop_path": "",
+                    "credits": {"cast": []}}
+        if path == "/movie/217":
+            return {"title": "Indiana Jones y el reino de la calavera de cristal",
+                    "release_date": "2008-05-22", "genres": [{"name": "Action"}],
+                    "overview": "Un arqueólogo.", "vote_average": 6.5,
+                    "poster_path": "/ij.jpg", "backdrop_path": "/ijb.jpg",
+                    "credits": {"cast": []}}
+        if path == "/movie/555":
+            return {"title": "The Bridge", "release_date": "1992-09-10",
+                    "genres": [{"name": "Documentary"}],
+                    "overview": "A documentary about a bridge.",
+                    "vote_average": 6.0, "poster_path": "/tb.jpg",
+                    "backdrop_path": "", "credits": {"cast": []}}
         if path == "/search/tv":
             q = (params.get("query") or "").lower()
             if q == "mythbusters":
@@ -67,7 +109,19 @@ def tmdb(monkeypatch):
                                      "first_air_date": "2011-09-22",
                                      "poster_path": "/b.jpg",
                                      "vote_count": 300, "popularity": 10.0}]}
+            if q == "aqui la tierra":
+                return {"results": [{"id": 323502, "name": "Aquí la Tierra",
+                                     "original_name": "Aquí la Tierra",
+                                     "first_air_date": "2014-05-27",
+                                     "poster_path": None,
+                                     "vote_count": 2, "popularity": 0.1}]}
             return {"results": []}
+        if path == "/tv/323502":
+            return {"name": "Aquí la Tierra", "first_air_date": "2014-05-27",
+                    "genres": [{"name": "Talk"}],
+                    "overview": "El magazine de La 1.", "vote_average": 6.0,
+                    "poster_path": None, "backdrop_path": None,
+                    "credits": {"cast": []}, "seasons": []}
         if path == "/tv/2363":
             return {"name": "MythBusters", "first_air_date": "2003-01-23",
                     "genres": [{"name": "Documentary"}],
@@ -99,7 +153,7 @@ def tmdb(monkeypatch):
 
     def fake(path: str, params: dict, lang: str = "en") -> dict:
         calls.append((path, dict(params), lang))
-        return route(path, params)
+        return route(path, params, lang)
 
     monkeypatch.setattr(metadata, "_tmdb", fake)
     monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
@@ -179,6 +233,33 @@ async def test_match_tv_date_without_episode(tmdb, db):
 async def test_match_unknown_program_is_not_an_error(tmdb, db):
     out = await epg.match_program(db, "Teletienda de madrugada")
     assert out == {"matched": False}
+
+
+async def test_match_spanish_title_survives_english_ui(tmdb, db):
+    # the EPG title is Spanish whatever the UI language: the English index
+    # only knows «…Kingdom of the Crystal Skull» and the similarity guard
+    # refuses it — the Spanish retry must still find the movie
+    out = await epg.match_program(
+        db, "Indiana Jones y el reino de la calavera de cristal", lang="en")
+    assert out["matched"] is True and out["type"] == "movie"
+    assert out["tmdb_id"] == 217
+
+
+async def test_match_exact_series_beats_popular_homonym(tmdb, db):
+    # «Aquí la Tierra» (the TVE magazine, popularity ~0) must not lose the
+    # card to «Aquí en la Tierra» (a homonym documentary that out-polls it)
+    out = await epg.match_program(db, "AQUI LA TIERRA", lang="en")
+    assert out["matched"] is True and out["type"] == "tv"
+    assert out["tmdb_id"] == 323502
+
+
+async def test_match_series_beats_exact_homonym_movie(tmdb, db):
+    # both sides match «The Bridge» exactly and the movie out-polls the
+    # series: in a TV guide the series still takes the card
+    out = await epg.match_program(db, "The Bridge",
+                                  date="2011-09-22T21:00:00Z")
+    assert out["matched"] is True and out["type"] == "tv"
+    assert out["tmdb_id"] == 1431
 
 
 async def test_match_without_key_is_not_an_error(monkeypatch, db):

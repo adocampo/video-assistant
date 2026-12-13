@@ -123,7 +123,8 @@ function openProgram(c, p) {
   prog.value = {
     program: p,
     channel: { name: c.name, number: c.number, logo: c.logo,
-               source: c.src.title, kind: c.src.kind },
+               source: c.src.title, kind: c.src.kind,
+               thumb: c.item?.poster || '' },
     play: c.src.kind === 'plugin'
       ? { kind: 'plugin', provider: c.src.provider, item: c.item }
       : { kind: 'darr', srcId: c.src.srcId, channelId: c.raw?.id },

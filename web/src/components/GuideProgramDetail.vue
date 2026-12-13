@@ -125,7 +125,7 @@ onUnmounted(() => clearInterval(ticker))
 
 <template>
   <DetailShell page :loading="loading"
-               :hero-bg="m?.backdrop || ''" :poster="poster"
+               :hero-bg="m?.backdrop || channel.thumb || ''" :poster="poster"
                poster-icon="mdi-television-classic"
                :title="title" :meta-line="metaLine"
                :genres="genres" :genre-action="false" :summary="summary"

@@ -302,24 +302,58 @@ def _match_out(det: dict, votes=None, episode=None) -> dict:
             "episode": episode}
 
 
-def _match_movie(q: str, year: int | None, lang: str) -> dict | None:
-    """Movie side: same similarity guard as the file matcher (the guide also
-    airs movies, and news or magazines won't pass it)."""
+def _search_langs(lang: str) -> list[str]:
+    """Languages to search TMDB in, in order. The guide's EPG is Spanish, so
+    Spanish always gets a turn even with an English UI: «Indiana Jones y el
+    reino de la calavera de cristal» only looks like itself to the Spanish
+    index (the English one answers «…Kingdom of the Crystal Skull», and the
+    similarity guard rightly refuses it)."""
     from . import metadata
-    params = {"query": q}
-    if year:
-        params["year"] = year
-    res = (metadata._tmdb("/search/movie", params, lang) or {}).get("results") or []
-    if not res and year:
-        res = (metadata._tmdb("/search/movie", {"query": q}, lang) or {}).get("results") or []
-    good = [x for x in res
-            if metadata._convincing(x, {"title": q, "year": year})]
-    if not good:
-        return None
-    best = max(good, key=lambda x: (metadata._score(x, year),
-                                    x.get("popularity") or 0.0))
-    return _match_out(metadata._movie_detail(best["id"], lang),
-                      best.get("vote_count"))
+    return list(dict.fromkeys([metadata._lang_chain(lang), "es"]))
+
+
+def _cand_key(q: str, x: dict, y: int | None, kind: str) -> tuple:
+    """Ballot for one search hit, movies and series alike. An exact title
+    match comes first: popularity lies about Spanish TV («Aquí la Tierra»
+    scores 0 while a homonym documentary scores 4, and the movie side would
+    happily steal the card). When both sides match exactly the series wins:
+    the guide is mostly strips and magazines, and a movie borrowing a
+    series' title («It's a Boy Girl Thing» is «Cosas nuestras» in Spanish)
+    shouldn't eat the magazine's card. Then the usual year/poster score,
+    with similarity and popularity as tie-breaks."""
+    from . import metadata
+    t = x.get("title") or x.get("name") or ""
+    o = x.get("original_title") or x.get("original_name") or ""
+    nq = metadata._norm(q)
+    exact = bool(nq) and nq in {metadata._norm(t), metadata._norm(o)}
+    sim = max(metadata._similar(q, t), metadata._similar(q, o))
+    return (exact, kind == "tv", metadata._score(x, y), sim,
+            x.get("popularity") or 0.0)
+
+
+def _convincing_tv(q: str, x: dict) -> bool:
+    from . import metadata
+    return max(metadata._similar(q, x.get("name") or ""),
+               metadata._similar(q, x.get("original_name") or "")) >= 0.6
+
+
+def _search_kind(kind: str, q: str, y: int | None, langs: list[str]) -> list[dict]:
+    """Convincing hits of one kind, trying each language until one answers:
+    the UI's language wins when it recognizes the title, so the card shows
+    the title and synopsis in the language the user reads."""
+    from . import metadata
+    for lg in langs:
+        params = {"query": q}
+        if kind == "movie" and y:
+            params["year"] = y
+        res = (metadata._tmdb(f"/search/{kind}", params, lg) or {}).get("results") or []
+        if not res and kind == "movie" and y:   # the EPG year can be off
+            res = (metadata._tmdb("/search/movie", {"query": q}, lg) or {}).get("results") or []
+        good = ([x for x in res if metadata._convincing(x, {"title": q, "year": y})]
+                if kind == "movie" else [x for x in res if _convincing_tv(q, x)])
+        if good:
+            return good
+    return []
 
 
 def _ep_from_season(db, tmdb_id: int, season: int, episode: int,
@@ -368,33 +402,11 @@ def _ep_by_air_date(db, tmdb_id: int, day: str, lang: str) -> dict | None:
     return None
 
 
-def _match_tv(db, q: str, year: int | None, day: str,
-              season: int | None, episode: int | None,
-              lang: str) -> dict | None:
-    """Series side: the episode is pinned by the title hint when it carries
-    one (T3/E5), otherwise by the EPG date against the air_dates."""
-    from . import metadata
-    res = (metadata._tmdb("/search/tv", {"query": q}, lang) or {}).get("results") or []
-    good = [x for x in res
-            if max(metadata._similar(q, x.get("name") or ""),
-                   metadata._similar(q, x.get("original_name") or "")) >= 0.6]
-    if not good:
-        return None
-    best = max(good, key=lambda x: (metadata._score(x, year),
-                                    x.get("popularity") or 0.0))
-    det = metadata._tv_detail(best["id"], lang=lang)
-    ep = None
-    if season and episode:
-        ep = _ep_from_season(db, best["id"], season, episode, lang)
-    if ep is None and day:
-        ep = _ep_by_air_date(db, best["id"], day, lang)
-    return _match_out(det, best.get("vote_count"), ep)
-
-
 def _match_fresh(db, title: str, year: str, day: str, lang: str) -> dict | None:
-    """Cold TMDB: the title as a movie first unless it betrays a series
-    (a T3/E5 hint): the guide airs both and the similarity guard filters
-    whatever is neither."""
+    """Cold TMDB: movies and series compete in a single ballot — the guide
+    airs both, and neither side may win by default (trying one kind first
+    let «Aquí la Tierra» be stolen by a homonym movie). A T3/E5 hint still
+    tilts the field: series are searched first and ties go to them."""
     from . import metadata
     season, episode, q = _ep_hint(title)
     if not q:
@@ -412,14 +424,26 @@ def _match_fresh(db, title: str, year: str, day: str, lang: str) -> dict | None:
     q = metadata._strip_year(q)
     q = re.sub(r"\(\s*\)|\[\s*\]", " ", q)
     q = re.sub(r"\s{2,}", " ", q).strip(" -–—()[]") or q
-    lang = metadata._lang_chain(lang)
-    kinds = ("tv", "movie") if (season or episode) else ("movie", "tv")
-    for kind in kinds:
-        out = (_match_movie(q, y, lang) if kind == "movie"
-               else _match_tv(db, q, y, day, season, episode, lang))
-        if out:
-            return out
-    return None
+    langs = _search_langs(lang)
+    best = None                      # (key, kind, hit)
+    for kind in ("tv", "movie") if (season or episode) else ("movie", "tv"):
+        for x in _search_kind(kind, q, y, langs):
+            k = _cand_key(q, x, y, kind)
+            if best is None or k > best[0]:
+                best = (k, kind, x)
+    if not best:
+        return None
+    _, kind, x = best
+    if kind == "movie":
+        return _match_out(metadata._movie_detail(x["id"], lang),
+                          x.get("vote_count"))
+    det = metadata._tv_detail(x["id"], lang=lang)
+    ep = None
+    if season and episode:
+        ep = _ep_from_season(db, x["id"], season, episode, lang)
+    if ep is None and day:
+        ep = _ep_by_air_date(db, x["id"], day, lang)
+    return _match_out(det, x.get("vote_count"), ep)
 
 
 async def match_program(db, title: str, year: str = "", date: str = "",
@@ -435,7 +459,8 @@ async def match_program(db, title: str, year: str = "", date: str = "",
     if not title or not metadata.tmdb_configured():
         return {"matched": False}
     day = _date_str(date)
-    ck = f"epgmatch:v1:{metadata._norm(title)}:{year or ''}:{day}"
+    from . import metadata as _md
+    ck = f"epgmatch:v2:{_md._norm(title)}:{year or ''}:{day}:{_md._lang_chain(lang)}"
     r = db.get(KV, ck)
     if r:
         try:
