@@ -1,7 +1,7 @@
-"""Endpoints F1 — Fuentes Plex.
+"""F1 endpoints — Plex sources.
 
-Cuenta Plex = Source(kind="plex") con su token de cuenta (pin flow).
-Librería añadida a VASS = Library(source_id=cuenta) con config_json
+Plex account = Source(kind="plex") with its account token (pin flow).
+Library added to VASS = Library(source_id=account) with config_json
 {machine_id, base, access_token}.
 """
 import json
@@ -24,7 +24,7 @@ CLIENT_ID_FILE = config.DATA_DIR / "plex_client_id"
 
 
 def client_id() -> str:
-    """Identificador estable de esta instalación para MyPlex."""
+    """Stable identifier of this installation for MyPlex."""
     if CLIENT_ID_FILE.exists():
         return CLIENT_ID_FILE.read_text().strip()
     cid = secrets.token_hex(16)
@@ -46,8 +46,8 @@ def _lib_json(lib: Library, db: Session) -> dict:
     return {"id": lib.id, "source_id": lib.source_id, "title": lib.title,
             "kind": lib.kind, "section_key": lib.source_key,
             "server": cfg.get("server"), "machine_id": cfg.get("machine_id"),
-            # plex | jellyfin | local | nfs | cifs…: los badges de proveedor
-            # de la SPA (rejillas, Discover) salen de aquí
+            # plex | jellyfin | local | nfs | cifs…: the SPA's provider
+            # badges (grids, Discover) come from here
             "source_kind": (src.kind if src else "other"),
             "preheat": ph.ph_cfg(lib.config_json)}
 
@@ -55,11 +55,11 @@ def _lib_json(lib: Library, db: Session) -> dict:
 def _lib_conn(lib: Library) -> tuple[str, str]:
     cfg = json.loads(lib.config_json or "{}")
     if not cfg.get("base") or not cfg.get("access_token"):
-        raise HTTPException(500, "librería sin conexión guardada")
+        raise HTTPException(500, "library without a stored connection")
     return cfg["base"], cfg["access_token"]
 
 
-# --- cuenta: pin flow ---
+# --- account: pin flow ---
 
 @router.get("/plex/accounts")
 def list_accounts(user: User = Depends(require_user),
@@ -73,7 +73,7 @@ async def pin_start(user: User = Depends(require_user)):
     try:
         return await plex.start_pin(client_id())
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"no se pudo crear el pin en Plex: {e}")
+        raise HTTPException(502, f"could not create the pin at Plex: {e}")
 
 
 @router.get("/plex/pin/{pin_id}")
@@ -105,7 +105,7 @@ def del_account(source_id: int, user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
     src = db.get(Source, source_id)
     if not src or src.kind != "plex":
-        raise HTTPException(404, "cuenta no encontrada")
+        raise HTTPException(404, "account not found")
     for lib in db.exec(select(Library).where(Library.source_id == source_id)):
         db.delete(lib)
     db.delete(src)
@@ -113,10 +113,10 @@ def del_account(source_id: int, user: User = Depends(require_user),
     return {"ok": True}
 
 
-# --- librerías ---
+# --- libraries ---
 
 async def _live_libraries(db: Session) -> list[dict]:
-    """Todas las secciones de todos los servidores de todas las cuentas."""
+    """All sections of all servers of all accounts."""
     out = []
     for src in db.exec(select(Source).where(Source.kind == "plex")):
         cfg = json.loads(src.config_json)
@@ -154,7 +154,7 @@ async def _live_libraries(db: Session) -> list[dict]:
 async def live_libraries(user: User = Depends(require_user),
                          db: Session = Depends(get_session)):
     rows = await _live_libraries(db)
-    # el token de servidor nunca viaja al navegador
+    # the server token never travels to the browser
     for r in rows:
         r.pop("access_token")
         r.pop("base")
@@ -197,12 +197,12 @@ async def add_libraries(payload: LibRefsIn, user: User = Depends(require_user),
 def my_libraries(user: User = Depends(require_user),
                  db: Session = Depends(get_session)):
     libs = db.exec(select(Library)).all()
-    # librerías de ficheros sin caché: el escaneo arranca ya, de fondo, para
-    # que al abrir la rejilla no se pague el paseo frío por el NAS
+    # file libraries without cache: the scan starts already, in the
+    # background, so opening the grid doesn't pay the cold walk through the NAS
     for l in libs:
         fslib.prewarm(db, l.id)
-    # VOD de Dispatcharr: dos librerías virtuales por fuente (pelis/series).
-    # Se re-mira la tabla: si acaban de nacer, esta respuesta ya debe verlas.
+    # Dispatcharr VOD: two virtual libraries per source (movies/series).
+    # We re-check the table: if they just got born, this response must see them.
     darrvod.ensure_libs(db)
     libs = db.exec(select(Library)).all()
     return [_lib_json(l, db) for l in libs]
@@ -213,13 +213,13 @@ def remove_library(lib_id: int, user: User = Depends(require_user),
                    db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     db.delete(lib)
     db.commit()
     return {"ok": True}
 
 
-# --- navegación ---
+# --- navigation ---
 
 @router.get("/libraries/{lib_id}/items")
 async def library_items(lib_id: int, start: int = 0, size: int = 60,
@@ -229,7 +229,7 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
                         db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.items, lib_id, start, size,
                                        sort, q, lang)
@@ -237,7 +237,7 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
         try:
             return await darrvod.items(db, lib, start, size, sort, q, lang)
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
+            raise HTTPException(502, f"Dispatcharr didn't respond: {e}")
     base, tok = _lib_conn(lib)
     try:
         if q:
@@ -249,7 +249,7 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
                                           start=start, size=size, sort=sort,
                                           genre=genre)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     for it in res["items"]:
         it["library_id"] = lib_id
     return res
@@ -258,63 +258,63 @@ async def library_items(lib_id: int, start: int = 0, size: int = 60,
 @router.post("/libraries/{lib_id}/refresh")
 async def refresh_library(lib_id: int, user: User = Depends(require_user),
                           db: Session = Depends(get_session)):
-    """El botón «Refresh item list» de verdad: pide a Plex que re-escanee la
-    sección (sin esto solo recargábamos nuestro proxy, que devuelve lo mismo
-    viejo que ya teníamos). Plex escanea de fondo: el frontend recarga con
-    algo de paciencia."""
+    """The «Refresh item list» button for real: asks Plex to re-scan the
+    section (without this we were only reloading our proxy, which returns
+    the same old stuff we already had). Plex scans in the background: the
+    frontend reloads with some patience."""
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
-        return {"ok": True, "plex": False}   # ficheros: siempre live
+        return {"ok": True, "plex": False}   # files: always live
     if darrvod.is_darr(db, lib):
-        return {"ok": True, "plex": False}   # el refresco del VOD va por Dispatcharr
+        return {"ok": True, "plex": False}   # VOD refresh goes through Dispatcharr
     base, tok = _lib_conn(lib)
     try:
         await plex.refresh_section(base, tok, client_id(), lib.source_key)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     return {"ok": True, "plex": True}
 
 
 @router.get("/libraries/{lib_id}/genres")
 async def library_genres(lib_id: int, user: User = Depends(require_user),
                          db: Session = Depends(get_session)):
-    """Géneros de la sección (para el filtro «Filtrar por género»)."""
+    """The section's genres (for the «Filter by genre» control)."""
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
-        return []           # géneros solo vía TMDB en la ficha: sin filtro aquí
+        return []           # genres only via TMDB on the card: no filter here
     if darrvod.is_darr(db, lib):
-        return []           # el género del X-Tream llega en cada ítem, no de librería
+        return []           # X-Tream genre arrives per item, not per library
     base, tok = _lib_conn(lib)
     try:
         return await plex.get_genres(base, tok, client_id(), lib.source_key)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
 
 
 @router.get("/libraries/{lib_id}/leaves/{rating_key}")
 async def library_leaves(lib_id: int, rating_key: str, lang: str = "es",
                          user: User = Depends(require_user),
                          db: Session = Depends(get_session)):
-    """Todos los episodios de una serie (vista «todos los capítulos»)."""
+    """All of a series' episodes («all episodes» view)."""
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.leaves, lib_id, rating_key, lang)
     if darrvod.is_darr(db, lib):
         try:
             return await darrvod.leaves(db, lib, rating_key, lang)
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
+            raise HTTPException(502, f"Dispatcharr didn't respond: {e}")
     base, tok = _lib_conn(lib)
     try:
         eps = await plex.get_all_leaves(base, tok, client_id(), rating_key)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     for e in eps:
         e["library_id"] = lib_id
     return eps
@@ -326,18 +326,18 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
                        db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.detail, lib_id, rating_key, lang)
     if darrvod.is_darr(db, lib):
         try:
             d = await darrvod.detail(db, lib, rating_key, lang)
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
+            raise HTTPException(502, f"Dispatcharr didn't respond: {e}")
         except ValueError as e:
             raise HTTPException(404, str(e))
-        # forma Plex para la ficha del reproductor: reparto en `cast` y el
-        # guid tmdb:// para que las chips de valoración sepan de qué hablar
+        # Plex shape for the player's card: cast in `cast` and the tmdb://
+        # guid so the rating chips know what to talk about
         if d.get("Roles") and not d.get("cast"):
             d["cast"] = [{"name": r.get("tag"), "role": r.get("role")}
                          for r in d["Roles"]]
@@ -350,7 +350,7 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
     try:
         d = await plex.get_item(base, tok, client_id(), rating_key)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     except ValueError as e:
         raise HTTPException(404, str(e))
     d["library_id"] = lib_id
@@ -360,8 +360,8 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
 @router.get("/tmdb/search")
 async def tmdb_search(q: str = "", lang: str = "es",
                       user: User = Depends(require_user)):
-    """Búsqueda TMDB para el «corregir match» de la ficha: pelis y series
-    con su póster, para asignar el título bueno a ojo."""
+    """TMDB search for the card's «fix match»: movies and series with
+    their poster, to assign the good title by eye."""
     from .. import metadata as meta
     q = q.strip()
     if not q:
@@ -397,17 +397,17 @@ class MatchBody(BaseModel):
 async def fix_match(lib_id: int, rating_key: str, body: MatchBody,
                     user: User = Depends(require_user),
                     db: Session = Depends(get_session)):
-    """Asignación manual de metadatos TMDB a un fichero (lo que Plex llama
-    «fix match»): lo elegido se clava en caché y manda sobre la búsqueda
-    automática, en todos los idiomas. clear:true devuelve al auto."""
+    """Manual assignment of TMDB metadata to a file (what Plex calls
+    «fix match»): what's chosen is nailed in cache and rules over the
+    automatic search, in every language. clear:true goes back to auto."""
     from .. import metadata as meta
     from ..db import KV
     lib = db.get(Library, lib_id)
     if not lib or not fslib.is_fs(db, lib):
-        raise HTTPException(404, "la corrección manual es solo para librerías de ficheros")
+        raise HTTPException(404, "the manual fix is only for file libraries")
     kind, payload = fslib.dec(rating_key)
     if kind != "f":
-        raise HTTPException(400, "la corrección es para ficheros sueltos")
+        raise HTTPException(400, "the fix is for loose files")
     pk = f"tmdb:pin:fs:{lib_id}:{payload}"
     if body.clear:
         r = db.get(KV, pk)
@@ -416,7 +416,7 @@ async def fix_match(lib_id: int, rating_key: str, body: MatchBody,
             db.commit()
         return {"ok": True}
     if not body.tmdb_id:
-        raise HTTPException(400, "falta tmdb_id")
+        raise HTTPException(400, "tmdb_id is missing")
     lang = meta._lang_chain(body.lang or "es")
     try:
         if body.kind == "tv":
@@ -424,7 +424,7 @@ async def fix_match(lib_id: int, rating_key: str, body: MatchBody,
         else:
             m = await run_in_threadpool(meta._movie_detail, body.tmdb_id, lang)
     except Exception as e:
-        raise HTTPException(502, f"TMDB no respondió: {e}")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
     val = json.dumps({"match": m, "pinned": True})
     r = db.get(KV, pk)
     if r:
@@ -441,19 +441,19 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
                            db: Session = Depends(get_session)):
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     if fslib.is_fs(db, lib):
         return await run_in_threadpool(fslib.children, lib_id, rating_key, lang)
     if darrvod.is_darr(db, lib):
         try:
             return await darrvod.children(db, lib, rating_key, lang)
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"Dispatcharr no respondió: {e}")
+            raise HTTPException(502, f"Dispatcharr didn't respond: {e}")
     base, tok = _lib_conn(lib)
     try:
         kids = await plex.get_children(base, tok, client_id(), rating_key)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     for k in kids:
         k["library_id"] = lib_id
     return kids
@@ -462,15 +462,15 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
 @router.get("/search")
 async def global_search(q: str, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
-    """Búsqueda por título en todas las librerías añadidas. Ojo: el
-    /library/search de Plex se ignora alegremente sectionID y types, así que
-    cada librería nos devuelve TODO el servidor (pelis en la sección de
-    series, episodios sueltos…). Filtramos por el kind de cada librería y
-    deduplicamos por (fuente, ratingKey): si no, cada ítem sale tantas veces
-    como librerías haya añadidas del mismo servidor."""
+    """Title search across all added libraries. Careful: Plex's
+    /library/search cheerfully ignores sectionID and types, so each library
+    gives us back the WHOLE server (movies in the series section, loose
+    episodes…). We filter by each library's kind and deduplicate by
+    (source, ratingKey): otherwise each item comes out as many times as
+    libraries from the same server have been added."""
     out = []
     seen = set()
-    cands: list[tuple[int, int, dict]] = []   # (rango, orden, ítem)
+    cands: list[tuple[int, int, dict]] = []   # (rank, order, item)
     for li, lib in enumerate(db.exec(select(Library)).all()):
         if fslib.is_fs(db, lib):
             rank = 2
@@ -505,10 +505,10 @@ async def global_search(q: str, user: User = Depends(require_user),
             it["library_id"] = lib.id
             it["library_title"] = lib.title
             cands.append((rank, len(cands), it))
-    # dedupe entre FUENTES: la misma peli en Plex y en la librería de
-    # ficheros salía dos veces en el picker (y en el buscador web). Gana
-    # Plex (ficha, póster y visionado completos), luego darr-VOD, luego
-    # ficheros. Clave conservadora: tipo + título sin puntuación + año.
+    # dedupe across SOURCES: the same movie in Plex and in the file library
+    # came out twice in the picker (and in the web search). Plex wins (full
+    # card, poster and watch state), then darr-VOD, then files. Conservative
+    # key: kind + title without punctuation + year.
     best: dict[tuple, tuple[int, int, dict]] = {}
     for rank, idx, it in cands:
         k = (it.get("kind"),
@@ -517,9 +517,9 @@ async def global_search(q: str, user: User = Depends(require_user),
         if k not in best or rank < best[k][0]:
             best[k] = (rank, idx, it)
     out.extend(it for _, _, it in sorted(best.values(), key=lambda t: t[1]))
-    # emisiones IPTV: la guía almacenada también sale en el buscador (con
-    # kind="airing" para que el frontend la dibuje y abra como tal). Si
-    # Dispatcharr está caído, la búsqueda de librerías sigue igual.
+    # IPTV airings: the stored guide also shows in the search (with
+    # kind="airing" so the frontend draws it and opens it as such). If
+    # Dispatcharr is down, the library search still works the same.
     try:
         out.extend(await epg.search(db, q, limit=25))
     except Exception:  # noqa: BLE001
@@ -527,35 +527,35 @@ async def global_search(q: str, user: User = Depends(require_user),
     return {"query": q, "items": out}
 
 
-# --- proxy de imágenes (el token nunca sale al navegador) ---
+# --- image proxy (the token never leaves to the browser) ---
 
 @router.get("/plex/image/{lib_id}")
 async def image(lib_id: int, path: str,
                 user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
-    # una URL absoluta es una imagen ya resuelta (TMDB para Dispatcharr,
-    # en el futuro Jellyfin o YouTube): se sirve por aquí también, para que
-    # el aparato no tenga más puerta a las imágenes que esta
+    # an absolute URL is an already-resolved image (TMDB for Dispatcharr,
+    # in the future Jellyfin or YouTube): it's served through here too, so
+    # the device has no more door to images than this one
     if path.startswith("http://") or path.startswith("https://"):
         try:
             r = await plex.fetch_image("", "", client_id(), path)
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"el servidor de imágenes no respondió: {e}")
+            raise HTTPException(502, f"the image server didn't respond: {e}")
         if r.status_code != 200:
-            raise HTTPException(404, "imagen no disponible")
+            raise HTTPException(404, "image not available")
         return Response(content=r.content,
                         media_type=r.headers.get("content-type", "image/jpeg"))
     if not path.startswith("/") or "://" in path:
-        raise HTTPException(400, "path inválido")
+        raise HTTPException(400, "invalid path")
     lib = db.get(Library, lib_id)
     if not lib:
-        raise HTTPException(404, "librería no encontrada")
+        raise HTTPException(404, "library not found")
     base, tok = _lib_conn(lib)
     try:
         r = await plex.fetch_image(base, tok, client_id(), path)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Plex no respondió: {e}")
+        raise HTTPException(502, f"Plex didn't respond: {e}")
     if r.status_code != 200:
-        raise HTTPException(404, "imagen no disponible")
+        raise HTTPException(404, "image not available")
     return Response(content=r.content,
                     media_type=r.headers.get("content-type", "image/jpeg"))
