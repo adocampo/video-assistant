@@ -1242,6 +1242,21 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
                 hits[kind] = True
             counts[kind] += 1
 
+    # plain master when nobody picked a track: RTVE-style masters ship a
+    # muxed DEFAULT audio plus a pile of URI renditions (V.O., AD, five
+    # subtitle languages). Dumb players (the portal) get lost in the group
+    # and play the video silent, and ffmpeg opens every rendition before
+    # its first segment — the Shows' 20 s probe window dies on that. With
+    # no selection we strip the group and keep the muxed audio: the master
+    # comes out shaped like Dispatcharr's, which every device digests.
+    # Only safe when a URI-less (muxed) audio line actually exists — a
+    # master whose audio lives entirely in renditions must keep them.
+    lean = bool(ent) and ent.get("audio") is None and ent.get("subs") is None
+    if lean:
+        auds = [ln for ln in lines
+                if "#EXT-X-MEDIA" in ln and "TYPE=AUDIO" in ln]
+        lean = any("URI=" not in ln for ln in auds)
+
     out = []
     counts = {"AUDIO": 0, "SUBTITLES": 0}
     for line in lines:
@@ -1251,6 +1266,10 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None) -> s
             continue
         if s.startswith("#"):
             m = re.search(r"#EXT-X-MEDIA\b.*\bTYPE=(AUDIO|SUBTITLES)", line)
+            if m and lean and ("TYPE=SUBTITLES" in line or "URI=" in line):
+                continue        # rendition with its own playlist: gone
+            if lean and s.startswith("#EXT-X-STREAM-INF"):
+                line = re.sub(r',(?:AUDIO|SUBTITLES)="[^"]*"', "", line)
             if m and subs_off and m.group(1) == "SUBTITLES":
                 # explicit «no subtitles»: we turn off even the DEFAULT=YES
                 # the origin came with (otherwise the player picks them alone)
