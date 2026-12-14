@@ -152,6 +152,41 @@ def _lang_chain(lang: str) -> str:
     return base if base and base != "en" else "en"
 
 
+_MONTHS_ES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+              "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+_MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July",
+              "August", "September", "October", "November", "December")
+
+
+def tmdb_date(raw: object, lang: str = "en") -> str:
+    """A TMDB date written the way the user's language reads dates, at the
+    precision TMDB actually has: «16 de marzo de 2027» when the day is
+    known, «marzo de 2027» when it stops at the month, «2027» when it never
+    leaves the year. TMDB disguises a year it couldn't refine as January
+    1st, so a 01-01 is the year alone — inventing «1 de enero» would be a
+    date nobody knows. Spanish joins with «de», English needs no
+    preposition; any other language rides the English pattern (same deal as
+    the TMDB language chain). Garbage comes back empty and the caller
+    decides what to say instead."""
+    s = str(raw or "").strip()
+    if len(s) < 4 or not s[:4].isdigit():
+        return ""
+    year = s[:4]
+    parts = s.split("-")
+    month = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    day = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+    if not 1 <= month <= 12:
+        return year
+    if month == 1 and day == 1:
+        return year
+    es = (lang or "").split("-")[0].lower() == "es"
+    names = _MONTHS_ES if es else _MONTHS_EN
+    if not day:
+        return f"{names[month - 1]} de {year}" if es else f"{names[month - 1]} {year}"
+    return (f"{day} de {names[month - 1]} de {year}" if es
+            else f"{names[month - 1]} {day}, {year}")
+
+
 def _tmdb(path: str, params: dict, lang: str = "en") -> dict:
     key = settings.current().get("tmdbApiKey") or ""
     q = urllib.parse.urlencode({"api_key": key, "language": _lang_chain(lang),

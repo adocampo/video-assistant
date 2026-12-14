@@ -75,7 +75,7 @@ _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
 _RECENT_CAP = 20         # the contract's «top ~20»
 _TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
 
-_TRENDING_KEY = "discover:trending:v2"   # KV prefix, one entry per language
+_TRENDING_KEY = "discover:trending:v3"   # KV prefix, one entry per language
 
 _mem: dict[str, tuple[float, list[dict]]] = {}    # key -> (valid_until, items)
 _refreshing: set[str] = set()                     # keys with a bg refresh on
@@ -431,8 +431,12 @@ def _added_ts(it: dict) -> float:
 def _trending_fresh(lang: str) -> list[dict]:
     """The four TMDB lists, trends first then premieres, deduped by
     (kind, id). Titles come in the user's language (the metadata client
-    handles it); the subtitle is year and type. The web home opens the TMDB
-    card (tmdb_kind/tmdb_id travel for it); the picker still taps the plain
+    handles it) and so does the subtitle: the TMDB date at the precision
+    TMDB really has — «16 de marzo de 2027» when the day is known, «marzo
+    de 2027» when it stops at the month, «2027» when it never leaves the
+    year (the year is what a premiere label is made of; airing series get
+    their season label on top, below). The web home opens the TMDB card
+    (tmdb_kind/tmdb_id travel for it); the picker still taps the plain
     search, which lands on whatever the user actually has."""
     out: list[dict] = []
     seen: set[tuple] = set()
@@ -447,10 +451,14 @@ def _trending_fresh(lang: str) -> list[dict]:
             if not tid or not title or (kind, tid) in seen:
                 continue
             seen.add((kind, tid))
-            year = str(x.get("release_date") or x.get("first_air_date") or "")[:4]
-            kind_label = "Movie" if kind == "movie" else "Series"
+            raw = x.get("release_date") or x.get("first_air_date") or ""
+            when = metadata.tmdb_date(raw, lang)
+            if not when:
+                # no date at all: the kind label at least says what the card is
+                kind_label = "Movie" if kind == "movie" else "Series"
+                when = f"{str(raw)[:4]} · {kind_label}".strip(" ·")
             out.append({"title": title,
-                        "subtitle": f"{year} · {kind_label}".strip(" ·"),
+                        "subtitle": when,
                         "poster_url": metadata._img(x.get("poster_path"), "w500"),
                         "tmdb_kind": kind, "tmdb_id": int(tid),
                         "action": {"type": "search", "query": title}})
@@ -462,7 +470,9 @@ def _trending_fresh(lang: str) -> list[dict]:
 def _tv_season_label(tid: int, lang: str) -> str:
     """«T5 · 2025» for one series: the season of the last episode aired (or
     the season count when nothing has aired yet) and the year of that
-    episode. '' when TMDB doesn't tell us anything useful."""
+    episode. '' when TMDB doesn't tell us anything useful — a premiere with
+    nothing aired yet keeps its date subtitle, which is the honest thing
+    to say about a show that hasn't started."""
     try:
         d = metadata._tmdb(f"/tv/{tid}", {}, lang) or {}
     except Exception as e:      # noqa: BLE001 — the plain «year · Series» stays
@@ -478,11 +488,12 @@ def _tv_season_label(tid: int, lang: str) -> str:
 
 def _enrich_tv_seasons(items: list[dict], lang: str) -> None:
     """Series say which season they're on: a show that started in 2006 and
-    is trending with «2006» under its poster reads like a brand-new release,
-    so every tv item gets a «T5 · 2025» label from its TMDB detail. One call
-    per series, in parallel, on a build that lives on a 12 h disk cache — the
-    home never pays for it twice. A series whose detail fails keeps the
-    plain subtitle."""
+    is trending with its premiere date under its poster reads like a
+    brand-new release, so every tv item that has episodes aired gets a
+    «T5 · 2025» label from its TMDB detail. One call per series, in
+    parallel, on a build that lives on a 12 h disk cache — the home never
+    pays for it twice. A series whose detail fails (or that hasn't aired
+    anything: a premiere) keeps its date subtitle."""
     tv = [it for it in items if it.get("tmdb_kind") == "tv"]
     if not tv:
         return

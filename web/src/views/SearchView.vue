@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
+import { tmdbDate } from '../lib/dates'
 import { gsettings } from '../lib/settings'
 import { playPluginItem } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
@@ -97,7 +98,12 @@ function fmtWhen(iso) {
 function subFor(r) {
   if (r.kind === 'airing')
     return [r.channel || t('search.tv'), fmtWhen(r.start)].join(' • ')
-  const bits = [r.library_title, r.year, fmtDuration(r.duration)]
+  // the year slot carries the date at its real precision when there is one
+  // (the library's full release date, a TMDB item's release_date): the
+  // date replaces the bare year, never both
+  const when = tmdbDate(r.originallyAvailableAt || r.release_date ||
+                        r.first_air_date, locale.value) || r.year
+  const bits = [r.library_title, when, fmtDuration(r.duration)]
   if (r.kind === 'episode') bits.splice(1, 0, r.grandparentTitle)
   return bits.filter(Boolean).join(' • ')
 }

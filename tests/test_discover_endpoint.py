@@ -395,9 +395,13 @@ async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
     items = await discover.trending_items(db, lang)
     # trends first, premieres after, the double Duna/La Casa deduped
     assert [i["title"] for i in items] == ["Duna", "La Casa", "Por Estrenar"]
-    assert items[0]["subtitle"] == "2024 · Movie"
+    # the movie wears its TMDB date at full precision (the test lang is a
+    # made-up code, so it rides the English pattern)
+    assert items[0]["subtitle"] == "March 1, 2024"
     # the series says which season it's on (its detail says 2, aired 2023)
     assert items[1]["subtitle"] == "T2 · 2023"
+    # a premiere TMDB only dated to the year (2026-01-01 disguise) says just 2026
+    assert items[2]["subtitle"] == "2026"
     assert items[0]["action"] == {"type": "search", "query": "Duna"}
     assert items[0]["poster_url"].endswith("/w500/d.jpg")
     # the web home routes trends to the TMDB card with these (the picker
@@ -413,8 +417,9 @@ async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
 
 async def test_trending_series_show_their_season(db, monkeypatch):
     # a 2006 show in the trends must not read like a premiere: the tv items
-    # carry «T5 · 2025» (last episode aired), and one that TMDB won't answer
-    # for keeps the plain «year · Series» instead of guessing
+    # that have episodes aired carry «T5 · 2025» (last episode aired), and
+    # one that TMDB won't answer for keeps its honest date instead of guessing
+    # (2020-01-01 is TMDB's disguise for a bare year, so the date is just 2020)
     lang = f"tt{next(_c)}"
 
     def fake(path, params, lang="en"):
@@ -433,7 +438,42 @@ async def test_trending_series_show_their_season(db, monkeypatch):
     monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
     items = await discover.trending_items(db, lang)
     assert items[0]["subtitle"] == "T5 · 2025"
-    assert items[1]["subtitle"] == "2020 · Series"
+    assert items[1]["subtitle"] == "2020"
+
+
+async def test_trending_premieres_wear_their_date(db, monkeypatch):
+    # a premiere the calendar hasn't reached: the date takes the label's
+    # place at whatever precision TMDB has — full day and month in the
+    # user's language, month only when the day doesn't arrive, and a series
+    # that hasn't aired anything still shows its date (no season to tell)
+    lang = f"tt{next(_c)}"
+
+    def fake(path, params, lang="en"):
+        if path == "/trending/movie/week":
+            return {"results": [{"id": 20, "title": "Con fecha",
+                                 "release_date": "2027-03-16"}]}
+        if path == "/movie/upcoming":
+            return {"results": [{"id": 21, "title": "Solo mes",
+                                 "release_date": "2027-09"}]}
+        if path in ("/trending/tv/week", "/tv/on_the_air"):
+            return {"results": [{"id": 22, "name": "Sin emitir",
+                                 "first_air_date": "2027-05-04"}]}
+        if path == "/tv/22":     # nothing aired: there is no season to say
+            return {"number_of_seasons": 0, "last_episode_to_air": None}
+        raise AssertionError(f"unexpected TMDB call: {path}")
+    monkeypatch.setattr(metadata, "_tmdb", fake)
+    monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
+    items = await discover.trending_items(db, lang)
+    by = {i["title"]: i["subtitle"] for i in items}
+    assert by["Con fecha"] == "March 16, 2027"
+    assert by["Solo mes"] == "September 2027"
+    assert by["Sin emitir"] == "May 4, 2027"
+    # and in Spanish the same dates read the Spanish way
+    es = await discover.trending_items(db, "es")
+    by = {i["title"]: i["subtitle"] for i in es}
+    assert by["Con fecha"] == "16 de marzo de 2027"
+    assert by["Solo mes"] == "septiembre de 2027"
+    assert by["Sin emitir"] == "4 de mayo de 2027"
 
 
 async def test_trending_failure_serves_the_stale_cache(db, monkeypatch):
