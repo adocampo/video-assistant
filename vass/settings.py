@@ -32,6 +32,10 @@ players; not each login's personal PAT). Filled in at Settings → Home
 Assistant and they override the VASS_HA_URL/VASS_HA_TOKEN variables, which
 stay as a fallback for old deployments.
 
+`teleEpgEnabled` (on by default): the teleonline national grid — the XMLTV
+feed that gives plugin channels (RTVE fast ones included) episode-level
+synopses and «Next on TV». Off, every flow behaves as if it didn't exist.
+
 `partRegex`/`cutRegex`/`junkRegex`: the guts of the title matcher, tunable
 per deployment without touching code. The first marks which markers group
 several files into one movie (pt1, CD2, Parte 1…); the second, where release
@@ -55,6 +59,7 @@ PART_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b"
 # remains; «parte» does NOT go in (it can be an official title)
 CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
+            "teleEpgEnabled": True,
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
             "seerrUrl": "", "seerrApiKey": "", "omdbApiKey": "",
             "haUrl": "", "haToken": "",

@@ -699,6 +699,8 @@
     "epgDaysDesc": "How many EPG days Video Assistant stores from Dispatcharr (1-365). More days = heavier refresh. Your guide source sets the real limit",
     "epgRefresh": "Guide refresh (minutes)",
     "epgRefreshDesc": "How often VASS pulls the EPG from Dispatcharr in the background (5-1440). The guide has a button to refresh on demand",
+    "teleEpg": "National guide (teleonline)",
+    "teleEpgDesc": "Episode-level EPG for plugin channels (La 1, Clan, Antena 3…) from the teleonline feed: it powers the program card and «Next on TV» where the source's own guide falls short. Refreshes every 12 h",
     "tmdb": "TMDB API key",
     "tmdbDesc": "Enables metadata for loose files (poster, synopsis). Free at themoviedb.org → Account settings → API. Empty = no metadata",
     "tmdbSaved": "Saved",

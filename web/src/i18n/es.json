@@ -703,6 +703,8 @@
     "epgDaysDesc": "Cuántos días de EPG almacena Video Assistant de Dispatcharr (1-365). Más días = refresco más pesado. El límite real lo pone tu fuente de guía",
     "epgRefresh": "Refresco de la guía (minutos)",
     "epgRefreshDesc": "Cada cuánto baja VASS la EPG de Dispatcharr en segundo plano (5-1440). En la parrilla hay un botón para refrescar a demanda",
+    "teleEpg": "Guía nacional (teleonline)",
+    "teleEpgDesc": "EPG a nivel de episodio para los canales de plugin (La 1, Clan, Antena 3…) desde el feed de teleonline: alimenta la ficha del programa y «Próximas emisiones» donde la guía de la fuente se queda corta. Se actualiza cada 12 h",
     "tmdb": "Clave de TMDB",
     "tmdbDesc": "Para las fichas de los ficheros sueltos (póster, sinopsis). Gratis en themoviedb.org → Ajustes de la cuenta → API. Vacía = sin ficha",
     "tmdbSaved": "Guardada",

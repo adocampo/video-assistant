@@ -23,11 +23,14 @@ const epgMinsBusy = ref(false)
 const epgMinsSaved = ref(false)
 const epgMinsDirty = computed(() => epgMins.value !== epgMinsOrig.value)
 watch(epgMins, () => { epgMinsSaved.value = false })
+const teleOn = ref(true)
+const teleBusy = ref(false)
 
 onMounted(async () => {
   await loadSettings()
   epgDays.value = epgDaysOrig.value = Number(gsettings.value.epgDays) || 30
   epgMins.value = epgMinsOrig.value = Number(gsettings.value.epgRefreshMins) || 30
+  teleOn.value = gsettings.value.teleEpgEnabled !== false
 })
 
 async function saveEpgDays() {
@@ -51,6 +54,13 @@ async function saveEpgMins() {
   } catch { /* the button stays enabled */ }
   finally { epgMinsBusy.value = false }
 }
+
+async function toggleTele(v) {
+  teleBusy.value = true
+  try { await saveSettings({ teleEpgEnabled: v }) }
+  catch { teleOn.value = !v }        // the switch snaps back on failure
+  finally { teleBusy.value = false }
+}
 </script>
 
 <template>
@@ -72,6 +82,10 @@ async function saveEpgMins() {
         <v-btn v-if="epgMinsDirty" color="primary" variant="flat" size="small"
                :loading="epgMinsBusy" @click="saveEpgMins">{{ t('common.save') }}</v-btn>
         <v-icon v-else-if="epgMinsSaved" size="18" color="success">mdi-check-circle</v-icon>
+      </SettingRow>
+      <SettingRow :title="t('system.teleEpg')" :desc="t('system.teleEpgDesc')">
+        <v-switch v-model="teleOn" color="primary" hide-details density="compact"
+                  :loading="teleBusy" @update:model-value="toggleTele" />
       </SettingRow>
     </SectionCard>
   </div>

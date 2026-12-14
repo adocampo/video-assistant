@@ -6,8 +6,11 @@
 // Each source contributes its own metadata: the EPG description rules the
 // synopsis (in Dispatcharr it is the episode's), TMDB fills poster, cast,
 // rating, genres and the episode title, and only backs up where the EPG is
-// silent. When TMDB matches, the card also shows «Next on TV» (future
-// airings of the program, /api/tv/upcoming) and «More like this» (TMDB
+// silent. Plugin channels get the teleonline national grid first when they
+// have a mapping (/api/tv/tele/now: clean titles and episode synopses RTVE
+// doesn't publish). When TMDB matches, the card also shows «Next on TV»
+// (future airings of the program: /api/tv/tele/upcoming for plugin channels,
+// /api/tv/upcoming for Dispatcharr) and «More like this» (TMDB
 // recommendations, linking to the global TMDB card).
 // Playing a guide program means playing its channel on the chosen screen.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -40,12 +43,58 @@ const loading = ref(true)
 const now = ref(Date.now())
 let ticker = null
 
+// teleonline: the national grid. For plugin channels it wins over the
+// source's own guide (episode-level synopses, clean titles); unmapped
+// channels, missing data or an old backend keep the card exactly as it was.
+const tele = ref(null)
+async function loadTele() {
+  tele.value = null
+  if (props.play.kind !== 'plugin') return
+  try {
+    tele.value = await api.get('/api/tv/tele/now', {
+      channel: props.channel.name,
+      ts: Number.isFinite(props.program.start)
+        ? Math.floor(props.program.start / 1000) : 0,
+    })
+  } catch { tele.value = null }   // unmapped channel, no data, or old backend
+}
+// the grid entry that IS the clicked program: their windows overlap (the two
+// guides can disagree by minutes); when the clicked box has no times (a bare
+// plugin channel card) the one on air wins
+const teleNow = computed(() => {
+  const t = tele.value
+  if (!t) return null
+  const p = props.program
+  for (const x of [t.now, t.next]) {
+    if (!x) continue
+    const s = Date.parse(x.start)
+    const e = Date.parse(x.end)
+    if (!Number.isFinite(s) || !Number.isFinite(e)) continue
+    if (!Number.isFinite(p.start) || !Number.isFinite(p.end)
+        || (s < p.end && e > p.start))
+      return { ...x, start: s, end: e }
+  }
+  return null
+})
+// the program the card shows: the source's own, overwritten by teleonline
+// when the grid recognized it (its clean title replaces the plugin's
+// catalog title too, so TMDB matches on it)
+const prog = computed(() => {
+  const t = teleNow.value
+  if (!t) return props.program
+  return { ...props.program, titulo_completo: '', title: t.title,
+           description: t.description || props.program.description,
+           start: t.start, end: t.end,
+           year: t.year || props.program.year,
+           genres: t.genres?.length ? t.genres : props.program.genres }
+})
+
 const hm = (ms) => (Number.isFinite(ms)
   ? new Date(ms).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   : '')
 const sameDay = (ms) => new Date(ms).toDateString() === new Date(now.value).toDateString()
 const when = computed(() => {
-  const p = props.program
+  const p = prog.value
   if (!Number.isFinite(p.start) || !Number.isFinite(p.end)) return ''
   const time = `${hm(p.start)} – ${hm(p.end)}`
   return sameDay(p.start) ? time
@@ -53,12 +102,12 @@ const when = computed(() => {
         { weekday: 'short', day: 'numeric', month: 'short' })} · ${time}`
 })
 const live = computed(() => {
-  const p = props.program
+  const p = prog.value
   return Number.isFinite(p.start) && Number.isFinite(p.end)
     && p.start <= now.value && now.value < p.end
 })
 const progress = computed(() => {
-  const p = props.program
+  const p = prog.value
   if (!live.value || p.end <= p.start) return 0
   return Math.min(100, Math.max(0, ((now.value - p.start) / (p.end - p.start)) * 100))
 })
@@ -68,38 +117,42 @@ const progress = computed(() => {
 const m = computed(() => match.value)
 // the plugin's catalog/guide title wins over the live EPG's own when the EPG
 // truncated it («LA PELICULA DE LA SEMANA INDIANA JONES Y…»)
-const title = computed(() => m.value?.title || props.program.titulo_completo
-  || props.program.title)
+const title = computed(() => m.value?.title
+  || prog.value.titulo_completo || prog.value.title)
 const poster = computed(() => m.value?.poster || '')
-const metaLine = computed(() => [
-  m.value?.year,
-  m.value?.rating ? `★ ${Number(m.value.rating).toFixed(1)}` : '',
-  m.value?.votes ? t('tmdbd.votesN', { n: m.value.votes }) : '',
-  props.channel.source,
-].filter(Boolean).join(' · '))
+const metaLine = computed(() => {
+  const rating = m.value?.rating || prog.value.rating
+  return [
+    m.value?.year || prog.value.year,
+    rating && Number.isFinite(Number(rating))
+      ? `★ ${Number(rating).toFixed(1)}` : '',
+    m.value?.votes ? t('tmdbd.votesN', { n: m.value.votes }) : '',
+    props.channel.source,
+  ].filter(Boolean).join(' · ')
+})
 // the source's own synopsis rules: the EPG description is the episode's in
 // Dispatcharr (and whatever the plugin brings); TMDB's show overview is the
 // fallback for when the EPG says nothing
-const summary = computed(() => props.program.description || m.value?.synopsis || '')
+const summary = computed(() => prog.value.description || m.value?.synopsis || '')
 const genres = computed(() => (m.value?.genres?.length ? m.value.genres
-  : props.program.genres) || [])
+  : prog.value.genres) || [])
 const cast = computed(() => m.value?.cast || [])
 const ep = computed(() => {
   const e = m.value?.episode
   if (e) {
     // the episode title comes from TMDB; the EPG's sub_title is the fallback
-    const title = e.title || props.program.sub_title || ''
+    const title = e.title || prog.value.sub_title || ''
     return {
       line: title
         ? t('tv.episodeLine', { s: e.season, e: e.episode, title })
         : t('tv.episodeTE', { s: e.season, e: e.episode }),
       // the EPG episode synopsis already rules the summary: the TMDB episode
       // one only adds something when the summary fell back to the show's
-      synopsis: props.program.description ? '' : (e.synopsis || ''),
+      synopsis: prog.value.description ? '' : (e.synopsis || ''),
     }
   }
   // no TMDB episode, but the EPG itself carried season/episode
-  const p = props.program
+  const p = prog.value
   if (p.season && p.episode)
     return {
       line: p.sub_title
@@ -111,22 +164,18 @@ const ep = computed(() => {
 })
 
 async function loadMatch() {
-  loading.value = true
   match.value = null
+  const p = prog.value
   try {
     const r = await api.get('/api/tv/match', {
-      title: props.program.titulo_completo || props.program.title,
-      year: props.program.year || '',
-      date: Number.isFinite(props.program.start)
-        ? new Date(props.program.start).toISOString() : '',
+      title: p.titulo_completo || p.title,
+      year: p.year || '',
+      date: Number.isFinite(p.start) ? new Date(p.start).toISOString() : '',
       lang: locale.value,
     })
     match.value = r && r.matched ? r : null
   } catch { match.value = null }   // old backend or TMDB down: EPG-only card
-  finally { loading.value = false }
 }
-watch(() => [props.program.title, props.program.start, locale.value],
-      loadMatch, { immediate: true })
 
 // «More like this»: TMDB recommendations of the matched card, the same row
 // the global TMDB detail paints; each poster opens that global card
@@ -142,14 +191,24 @@ async function loadRecs() {
 }
 watch(match, loadRecs)
 
-// «Next on TV»: future airings of this same program. A plugin channel may
-// carry its source's own guide (program.upcoming: the rest of the evening on
-// this channel); otherwise the future Dispatcharr airings of the title,
-// whether or not TMDB matched — for series the upcoming episodes/parts, for
-// movies the reruns on this or other channels
+// «Next on TV»: future airings of this same program. A plugin channel the
+// national grid knows gets its reruns from teleonline (any mapped channel,
+// not just this source's evening window); then the source's own guide
+// (program.upcoming: the rest of the evening on this channel); then the
+// future Dispatcharr airings of the title, whether or not TMDB matched —
+// for series the upcoming episodes/parts, for movies the reruns on this or
+// other channels
 const upcoming = ref([])
 async function loadUpcoming() {
   upcoming.value = []
+  const p = prog.value
+  const title = p.titulo_completo || p.title
+  if (tele.value && title) {
+    try {
+      const r = await api.get('/api/tv/tele/upcoming', { title, days: 7 })
+      if (r?.items?.length) { upcoming.value = r.items; return }
+    } catch { /* old backend: fall back to the source's own guide */ }
+  }
   const own = props.program.upcoming
   if (own?.length) {
     upcoming.value = own.map((u) => ({ ...u, name: u.title,
@@ -157,15 +216,25 @@ async function loadUpcoming() {
                                        logo: props.channel.logo }))
     return
   }
-  if (!props.program.title) return
+  if (!title) return
   try {
-    const r = await api.get('/api/tv/upcoming',
-                            { title: props.program.title, days: 7 })
+    const r = await api.get('/api/tv/upcoming', { title, days: 7 })
     upcoming.value = r?.items || []
   } catch { upcoming.value = [] }   // old backend: no section, no error
 }
-watch(() => [props.program.title, props.program.upcoming, locale.value],
-      loadUpcoming, { immediate: true })
+
+// one sequence: teleonline first (it can rewrite the title TMDB then
+// matches), the TMDB card, and the future slots built from the result
+async function loadAll() {
+  loading.value = true
+  await loadTele()
+  await loadMatch()
+  await loadUpcoming()
+  loading.value = false
+}
+watch(() => [props.program.title, props.program.start, props.program.upcoming,
+             props.channel.name, locale.value],
+      loadAll, { immediate: true })
 const upWhen = (iso) => {
   const d = new Date(iso)
   return `${d.toLocaleDateString(locale.value,
@@ -201,7 +270,7 @@ async function playFromStart(p) {
   starting.value = true
   playMsg.value = ''
   try {
-    const ps = props.program.start
+    const ps = prog.value.start
     await playPluginItem(props.play.provider, props.play.item, {
       player: p,
       programStart: ps / 1000,
@@ -243,7 +312,7 @@ onUnmounted(() => clearInterval(ticker))
         <div :style="{ width: progress + '%' }" />
       </div>
       <div v-if="live" class="air-ends">
-        {{ t('tv.endsAt', { time: hm(program.end) }) }}
+        {{ t('tv.endsAt', { time: hm(prog.end) }) }}
       </div>
     </template>
     <!-- episode line: inside the hero on the page, inside the dialog body
@@ -263,7 +332,7 @@ onUnmounted(() => clearInterval(ticker))
     <template #actions>
       <ChannelPlayButton v-if="play.kind === 'darr'" :src-id="play.srcId"
                          :channel-id="play.channelId" :channel-name="channel.name"
-                         :subtitle="program.title" :thumb="channel.logo" />
+                         :subtitle="prog.title" :thumb="channel.logo" />
       <template v-else>
         <v-menu :offset="8" location="bottom start">
           <template #activator="{ props: mp }">

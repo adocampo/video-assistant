@@ -33,6 +33,7 @@ def _sqlite_pragmas(dbapi_conn, _):
 def init_db() -> None:
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     from . import epg  # noqa: F401  (registers the airings table in metadata)
+    from . import teleonline  # noqa: F401  (registers tele_programme too)
     SQLModel.metadata.create_all(engine)
     _migrate()
 

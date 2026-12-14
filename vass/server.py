@@ -69,6 +69,8 @@ async def lifespan(app: FastAPI):
     await preheat_mod.start()
     from . import epg as epg_mod
     await epg_mod.start()
+    from . import teleonline as teleonline_mod
+    await teleonline_mod.start()
     from . import hadiscover as hadiscover_mod
     await hadiscover_mod.start()
     from . import watch as watch_mod
@@ -78,6 +80,7 @@ async def lifespan(app: FastAPI):
     await plugins_mod.registry.shutdown()
     await preheat_mod.stop()
     await epg_mod.stop()
+    await teleonline_mod.stop()
     await hadiscover_mod.stop()
     await watch_mod.stop()
 

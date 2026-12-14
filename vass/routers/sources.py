@@ -620,6 +620,59 @@ async def tv_upcoming(title: str, days: int = Query(7, ge=1, le=30),
     return {"items": await epg.upcoming(db, title, days, limit)}
 
 
+# --- teleonline: the national grid (plugin channels' EPG) ---
+# The feed (vass/teleonline.py) covers what RTVE's own guide doesn't: the
+# fast channels and episode-level synopses. These endpoints feed the unified
+# card and its «Next on TV» for plugin channels; a 404 means "no teleonline
+# here" and the card falls back to the source's own guide, exactly as before.
+
+def _tele_enabled() -> bool:
+    from .. import settings as settings_mod
+    return bool(settings_mod.current().get("teleEpgEnabled", True))
+
+
+@router.get("/tv/tele/now")
+async def tv_tele_now(channel: str, ts: float = 0,
+                      user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
+    """What one of our channels is airing now and next according to the
+    national grid: {now, next} with episode-level synopses. `ts` (epoch s)
+    pins the moment — the card passes the start of the program it opened
+    with. 404 when the channel has no mapping or no data, or the setting is
+    off: never a regression, the card just keeps the source's own EPG."""
+    from .. import teleonline
+    if not _tele_enabled():
+        raise HTTPException(404, "teleonline guide is off")
+    d = teleonline.now_next(db, channel, ts or None)
+    if not d:
+        raise HTTPException(404, "no teleonline guide for that channel")
+    return d
+
+
+@router.get("/tv/tele/upcoming")
+async def tv_tele_upcoming(title: str, days: int = Query(7, ge=1, le=30),
+                           limit: int = Query(24, ge=1, le=100),
+                           user: User = Depends(require_user),
+                           db: Session = Depends(get_session)):
+    """«Next on TV» for plugin channels: future slots of this title across
+    every mapped channel (normalized match, ordered by start, empty list
+    when nothing is coming or the setting is off)."""
+    from .. import teleonline
+    if not _tele_enabled():
+        return {"items": []}
+    return {"items": teleonline.upcoming(db, title, days, limit)}
+
+
+@router.post("/tv/tele/refresh")
+async def tv_tele_refresh(user: User = Depends(require_user),
+                          db: Session = Depends(get_session)):
+    """Manual feed refresh (shares the lock with the 12 h loop). stored is
+    null when the download failed: the previous data stays in place."""
+    from .. import teleonline
+    n = await teleonline.refresh()
+    return {"stored": n, "updated": teleonline.last_refresh(db)}
+
+
 @router.get("/darr/{source_id}/channels")
 async def darr_channels(source_id: int, user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
