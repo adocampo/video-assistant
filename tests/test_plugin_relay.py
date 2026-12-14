@@ -60,17 +60,45 @@ def test_relay_token_of():
 
 
 # --- recorte DVR -------------------------------------------------------------
+# (semantics fixed per COORDINATION-playback-bugs.md §1: `start` counts
+# seconds BACK from the live edge, so the cut drops `window − start` seconds
+# from the playlist head, and every trimmed snapshot carries EXT-X-START)
 
 def test_trim_anchors_and_rewrites_media_sequence():
-    text = media_playlist(100, 10)
+    text = media_playlist(100, 10)        # window = 50 s
     anchors: dict = {}
     cut = PB.trim_media_playlist(text, "http://o/v.m3u8", 12, anchors)
-    # caen los segmentos que caben enteros antes del offset (2 x 5 s = 10 s)
-    assert anchors["http://o/v.m3u8"] == 102
-    assert "#EXT-X-MEDIA-SEQUENCE:102" in cut
-    assert "seg100.ts" not in cut and "seg101.ts" not in cut
-    assert "seg102.ts" in cut and "seg109.ts" in cut
-    assert cut.count("#EXTINF") == 8
+    # start=12 → drop 38 s from the head: the segments that fit entirely
+    # before the cut fall (7 × 5 s = 35 s), the rest survives
+    assert anchors["http://o/v.m3u8"] == 107
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in cut
+    assert "seg106.ts" not in cut
+    assert "seg107.ts" in cut and "seg109.ts" in cut
+    assert cut.count("#EXTINF") == 3
+    # a trimmed playlist is still live: the start tag keeps players at the cut
+    assert "#EXT-X-START:OFFSET=-12" in cut
+    assert cut.index("#EXT-X-START") > cut.index("#EXT-X-MEDIA-SEQUENCE")
+
+
+def test_trim_start_equal_to_window_starts_at_the_oldest():
+    # the popup sends start = dvrSeconds: nothing to drop, but the hint must
+    # still land the device at the oldest segment instead of the live edge
+    text = media_playlist(100, 10)
+    out = PB.trim_media_playlist(text, "u", 50, {})
+    assert "seg100.ts" in out and "#EXT-X-MEDIA-SEQUENCE:100" in out
+    assert "#EXT-X-START:OFFSET=-50" in out
+
+
+def test_trim_start_beyond_window_caps_the_hint():
+    # the server caps start to the window, but trim doesn't trust the caller
+    out = PB.trim_media_playlist(media_playlist(0, 10), "u", 60, {})
+    assert "#EXT-X-START:OFFSET=-50" in out
+
+
+def test_trim_never_leaves_an_empty_playlist():
+    # start=1 → drop 49 s: nine segments fit before the cut, the last stays
+    cut = PB.trim_media_playlist(media_playlist(100, 10), "u", 1, {})
+    assert cut.count("#EXTINF") == 1 and "seg109.ts" in cut
 
 
 def test_trim_anchor_is_stable_while_the_window_rolls():
@@ -78,11 +106,13 @@ def test_trim_anchor_is_stable_while_the_window_rolls():
     PB.trim_media_playlist(media_playlist(100, 10), "u", 12, anchors)
     # la ventana avanzó: cae menos, pero el punto de corte es el mismo
     rolled = PB.trim_media_playlist(media_playlist(101, 10), "u", 12, anchors)
-    assert "#EXT-X-MEDIA-SEQUENCE:102" in rolled
-    assert "seg101.ts" not in rolled and "seg102.ts" in rolled
-    # y cuando el origen ya olvidó el corte, no se toca nada
-    far = media_playlist(110, 10)
-    assert PB.trim_media_playlist(far, "u", 12, anchors) == far
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in rolled
+    assert "seg106.ts" not in rolled and "seg107.ts" in rolled
+    # and when the origin already forgot the cut, the segments stay as they
+    # are: only the load-time hint is added
+    far = media_playlist(120, 10)
+    out = PB.trim_media_playlist(far, "u", 12, anchors)
+    assert "seg120.ts" in out and "#EXT-X-START:OFFSET=-12" in out
 
 
 def test_trim_noop_without_start_or_on_masters():
@@ -95,9 +125,10 @@ def test_trim_keeps_keys_and_map_before_the_cut():
     text = ("#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:7\n"
             "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\n#EXT-X-MAP:URI=\"i.mp4\"\n"
             + "".join(f"#EXTINF:5.0,\ns{i}.ts\n" for i in range(6)))
+    # window 30 s, start 12 → drop 18: three segments fall (15 s), s10 on
     cut = PB.trim_media_playlist(text, "u", 12, {})
     assert 'URI="k.bin"' in cut and 'URI="i.mp4"' in cut
-    assert "#EXT-X-MEDIA-SEQUENCE:9" in cut and "s7.ts" not in cut
+    assert "#EXT-X-MEDIA-SEQUENCE:10" in cut and "s9.ts" not in cut
 
 
 # --- forzado de rendition ----------------------------------------------------

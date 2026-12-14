@@ -614,36 +614,75 @@ def playlist_window_seconds(text: str) -> int:
     return round(tot)
 
 
-def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
-    """Rolling DVR playlist → the same playlist with its first `start` seconds
-    cut: the segments that fit entirely before the offset are dropped and
-    MEDIA-SEQUENCE is rewritten to the first one kept. The cut is anchored
-    the first time we see each playlist (as an absolute sequence): as the
-    window rolls, fewer segments fall before the anchor, so the stream keeps
-    starting at the same point of the program until the origin itself
-    forgets it. `anchors` (one dict per token) remembers that point."""
-    if start <= 0 or "#EXTINF" not in text:
+def _with_start_tag(text: str, n: int) -> str:
+    """#EXT-X-START:OFFSET=-n after the MEDIA-SEQUENCE (or the header): read
+    when the playlist loads, it tells players that honor it (ExoPlayer,
+    ffmpeg) to begin n seconds before the live edge instead of jumping to
+    it. hls.js ignores the tag: the web player lands on the cut with its
+    own startTrimmed handling."""
+    if n <= 0 or "#EXT-X-START" in text:
         return text
     lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            lines.insert(i + 1, f"#EXT-X-START:OFFSET=-{n}")
+            break
+    else:
+        for i, ln in enumerate(lines):
+            if ln.startswith("#EXTM3U"):
+                lines.insert(i + 1, f"#EXT-X-START:OFFSET=-{n}")
+                break
+    return "\n".join(lines) + "\n"
+
+
+def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
+    """Rolling DVR playlist → the same playlist starting `start` seconds
+    before the live edge — the web's semantics (the card sends
+    `now − program_start`, the popup the whole window). The playlist head
+    already sits `window` seconds behind the edge, so the cut drops
+    `window − start` seconds from its head: the segments that fit entirely
+    before the cut are dropped and MEDIA-SEQUENCE is rewritten to the first
+    one kept — never empty, the last segment always survives. The cut is
+    anchored the first time we see each playlist (as an absolute sequence):
+    as the window rolls, fewer segments fall before the anchor, so the
+    stream keeps starting at the same point of the program until the origin
+    itself forgets it. `anchors` (one dict per token) remembers that point.
+    A trimmed playlist is still live (no ENDLIST) and live players sync to
+    the edge, so every snapshot carries `#EXT-X-START:OFFSET=-N` with
+    N = min(start, window): the tag is read at load time only, which is
+    exactly when we need it."""
+    if start <= 0 or "#EXTINF" not in text:
+        return text
+    start = int(start)
+    window = playlist_window_seconds(text)
+    if window <= 0:
+        return text
+    drop = max(0, window - start)
     m = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
     seq = int(m.group(1)) if m else 0
     anchor = anchors.get(url)
     if anchor is None:
-        cum, drop = 0.0, 0
-        for line in lines:
+        nseg = sum(1 for ln in text.splitlines()
+                   if re.match(r"#EXTINF:([\d.]+)", ln.strip()))
+        cum, cut, seen = 0.0, 0, 0
+        for line in text.splitlines():
             mm = re.match(r"#EXTINF:([\d.]+)", line.strip())
             if not mm:
                 continue
-            if cum + float(mm.group(1)) > start:
-                break
+            seen += 1
+            if seen >= nseg or cum + float(mm.group(1)) > drop:
+                break                   # this one survives (playlist not empty)
             cum += float(mm.group(1))
-            drop += 1
-        anchor = seq + drop
+            cut += 1
+        anchor = seq + cut
         anchors[url] = anchor
+    n = min(start, window)
     if seq >= anchor:
-        return text                     # the window already slid past the cut
+        # nothing left to cut (or the origin already forgot the cut): the
+        # snapshot still carries the hint for whoever loads it now
+        return _with_start_tag(text, n)
     out, skipping, idx = [], False, -1
-    for line in lines:
+    for line in text.splitlines():
         s = line.strip()
         if re.match(r"#EXTINF:([\d.]+)", s):
             idx += 1
@@ -658,7 +697,7 @@ def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
             out.append(f"#EXT-X-MEDIA-SEQUENCE:{anchor}")
             continue
         out.append(line)
-    return "\n".join(out) + "\n"
+    return _with_start_tag("\n".join(out) + "\n", n)
 
 
 async def probe_master(url: str, headers: dict) -> dict:
