@@ -78,7 +78,7 @@ def test_trim_anchors_and_rewrites_media_sequence():
     assert "seg107.ts" in cut and "seg109.ts" in cut
     assert cut.count("#EXTINF") == 3
     # a trimmed playlist is still live: the start tag keeps players at the cut
-    assert "#EXT-X-START:OFFSET=-12" in cut
+    assert "#EXT-X-START:TIME-OFFSET=-12" in cut
     assert cut.index("#EXT-X-START") > cut.index("#EXT-X-MEDIA-SEQUENCE")
 
 
@@ -88,13 +88,13 @@ def test_trim_start_equal_to_window_starts_at_the_oldest():
     text = media_playlist(100, 10)
     out = PB.trim_media_playlist(text, "u", 50, {})
     assert "seg100.ts" in out and "#EXT-X-MEDIA-SEQUENCE:100" in out
-    assert "#EXT-X-START:OFFSET=-50" in out
+    assert "#EXT-X-START:TIME-OFFSET=-50" in out
 
 
 def test_trim_start_beyond_window_caps_the_hint():
     # the server caps start to the window, but trim doesn't trust the caller
     out = PB.trim_media_playlist(media_playlist(0, 10), "u", 60, {})
-    assert "#EXT-X-START:OFFSET=-50" in out
+    assert "#EXT-X-START:TIME-OFFSET=-50" in out
 
 
 def test_trim_never_leaves_an_empty_playlist():
@@ -114,7 +114,7 @@ def test_trim_anchor_is_stable_while_the_window_rolls():
     # are: only the load-time hint is added
     far = media_playlist(120, 10)
     out = PB.trim_media_playlist(far, "u", 12, anchors)
-    assert "seg120.ts" in out and "#EXT-X-START:OFFSET=-12" in out
+    assert "seg120.ts" in out and "#EXT-X-START:TIME-OFFSET=-12" in out
 
 
 def test_trim_noop_without_start_or_on_masters():
@@ -260,3 +260,75 @@ async def test_relay_master_without_pick_is_lean(monkeypatch):
     auds = _media(body, "TYPE=AUDIO")
     assert len(auds) == 1 and "NAME=\"Castellano\"" in auds[0]
     assert "URI=" not in auds[0]
+
+
+# --- the start cut reaches every playlist the player asks for ----------------
+# «Watch from the beginning» failed in the browser because the tag we wrote
+# (`EXT-X-START:OFFSET=-n`) is not the spec attribute (`TIME-OFFSET`): hls.js
+# parsed nothing and synced to the live edge. The master must carry the hint
+# too — hls.js prioritizes the multivariant offset so main, audio and
+# subtitle controllers all start at the same point.
+
+def test_with_start_hint_writes_the_spec_attribute():
+    out = PB.with_start_hint(media_playlist(10, 4), 8)
+    assert "#EXT-X-START:TIME-OFFSET=-8" in out
+    assert out.index("#EXT-X-START") > out.index("#EXT-X-MEDIA-SEQUENCE")
+
+
+def test_with_start_hint_on_a_master_lands_after_the_header():
+    out = PB.with_start_hint(MASTER, 600)
+    assert "#EXT-X-START:TIME-OFFSET=-600" in out
+    assert out.index("#EXT-X-START") < out.index("#EXT-X-MEDIA")
+
+
+def test_with_start_hint_noop_without_n_or_with_a_tag():
+    text = media_playlist(10, 4)
+    assert PB.with_start_hint(text, 0) == text
+    once = PB.with_start_hint(text, 8)
+    assert PB.with_start_hint(once, 9) == once      # never a second tag
+
+
+class _FakeStream:
+    """httpx.AsyncClient answering a fixture stream: master + video variant
+    + a subtitle playlist whose window is one segment ahead (RTVE-style)."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, headers=None):
+        if url.endswith("master.m3u8"):
+            text = MASTER
+        elif url.endswith("v720.m3u8"):
+            text = media_playlist(100, 10)
+        elif url.endswith("sub_spa.m3u8"):
+            text = media_playlist(101, 10)
+        else:
+            return SimpleNamespace(status_code=404, text="", url=url)
+        return SimpleNamespace(status_code=200, text=text, url=url)
+
+
+async def test_relay_serves_the_cut_to_every_playlist(monkeypatch):
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeStream)
+    url = "http://o/live/master.m3u8"
+    tok = PB._plugin_token(url, {}, None, None)
+    ent = PB.plugin_relay(tok)
+    ent["start"] = 12                       # window 50 s → drop 38 s
+    master = (await RP._plugin_m3u8(url, {}, tok, ent)).body.decode()
+    # the master itself can't be cut, but it carries the hint for every
+    # controller that loads a rendition behind it
+    assert "#EXT-X-START:TIME-OFFSET=-12" in master
+    # the variant playlist comes back trimmed: starts at the anchor, and the
+    # spec tag lands the player on the cut instead of the edge
+    var = (await RP._plugin_m3u8("http://o/live/v720.m3u8", {}, tok, ent)).body.decode()
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in var
+    assert "#EXT-X-START:TIME-OFFSET=-12" in var
+    # segments ride the seg-relay (base64 of the origin URL): the cut one is
+    # in, the dropped one is gone
+    assert RP._plugin_b64u("http://o/live/seg107.ts") in var
+    assert RP._plugin_b64u("http://o/live/seg106.ts") not in var

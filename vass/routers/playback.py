@@ -1377,9 +1377,10 @@ async def _plugin_m3u8(url: str, headers: dict, token: str,
     """M3U8 list (master or media) fetched and rewritten whole: every URI
     passes through the seg-relay, resolved against the final URL (RTVE
     redirects). When the token carries a start cut, media playlists come
-    trimmed to it (the DVR window minus its first `start` seconds): the
-    player — hls.js, the portal, or the oven's ffmpeg reading our master —
-    starts at the requested point of the program without knowing about it."""
+    trimmed to it (the DVR window minus its first `start` seconds) and the
+    master carries the same cut as an EXT-X-START hint: the player — hls.js,
+    the portal, or the oven's ffmpeg reading our master — starts at the
+    requested point of the program without knowing about it."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
                                  follow_redirects=True) as client:
         try:
@@ -1390,8 +1391,15 @@ async def _plugin_m3u8(url: str, headers: dict, token: str,
             raise HTTPException(502, f"the plugin's origin responded {r.status_code}")
     text = r.text
     if ent and ent.get("start"):
-        text = playback.trim_media_playlist(text, str(r.url), int(ent["start"]),
-                                            ent.setdefault("trim", {}))
+        if "#EXTINF" in text:
+            text = playback.trim_media_playlist(text, str(r.url), int(ent["start"]),
+                                                ent.setdefault("trim", {}))
+        else:
+            # a master can't be trimmed, but it can carry the cut: hls.js
+            # prioritizes the multivariant EXT-X-START so the main, audio and
+            # subtitle controllers all start at the same offset from the edge
+            # (each media playlist also carries its own hint once loaded)
+            text = playback.with_start_hint(text, int(ent["start"]))
     return Response(_rewrite_hls(text, str(r.url), token, ent, full=full),
                     media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache"})

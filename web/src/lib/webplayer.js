@@ -91,7 +91,16 @@ function destroyHls() {
 // natively. Segments already point at the VASS relay (headers handled there).
 function createHls(url) {
   if (Hls.isSupported()) {
-    hlsPlayer = new Hls({ lowLatencyMode: false, backBufferLength: 90 })
+    const cfg = { lowLatencyMode: false, backBufferLength: 90 }
+    // «from the beginning»: the relay already cut the playlist to the
+    // program start, so the beginning of the window IS the start. Pin
+    // hls.js to position 0 — a live player otherwise syncs to the live
+    // edge, and seeking at MANIFEST_PARSED is useless (empty buffer, the
+    // seek is a no-op hls.js then overrides with its own edge sync). The
+    // trimmed playlists also carry #EXT-X-START:TIME-OFFSET for players
+    // that read the tag; this pin covers hls.js directly.
+    if (fromStart) cfg.startPosition = 0
+    hlsPlayer = new Hls(cfg)
     const me = hlsPlayer
     hlsPlayer.on(Hls.Events.ERROR, (_e, data) => {
       if (me !== hlsPlayer || !data?.fatal) return
@@ -101,12 +110,18 @@ function createHls(url) {
     })
     hlsPlayer.attachMedia(video)
     hlsPlayer.on(Hls.Events.MANIFEST_PARSED, () => {
-      // «from the beginning»: the relay already cut the playlist to the
-      // program start, so the beginning of the window IS the start — hls.js
-      // would otherwise sync to the live edge
-      if (fromStart) { try { video.currentTime = 0 } catch { /* no window yet */ } }
       video.play().catch(() => { /* autoplay blocked: let the user press play */ })
     })
+    if (fromStart) {
+      // belt and braces: once the buffer really exists, if anything still
+      // dragged the playhead toward the live edge, snap it back to the cut
+      hlsPlayer.once(Hls.Events.FRAG_BUFFERED, () => {
+        const d = video?.duration
+        if (video && video.currentTime > 1 && Number.isFinite(d) && d > 2) {
+          try { video.currentTime = 0 } catch { /* detached */ }
+        }
+      })
+    }
     hlsPlayer.loadSource(url)
   } else {
     video.src = url

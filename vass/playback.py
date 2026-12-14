@@ -614,25 +614,30 @@ def playlist_window_seconds(text: str) -> int:
     return round(tot)
 
 
-def _with_start_tag(text: str, n: int) -> str:
-    """#EXT-X-START:OFFSET=-n after the MEDIA-SEQUENCE (or the header): read
-    when the playlist loads, it tells players that honor it (ExoPlayer,
-    ffmpeg) to begin n seconds before the live edge instead of jumping to
-    it. hls.js ignores the tag: the web player lands on the cut with its
-    own startTrimmed handling."""
+def with_start_hint(text: str, n: int) -> str:
+    """#EXT-X-START:TIME-OFFSET=-n after the MEDIA-SEQUENCE (or the header).
+    The spec attribute is TIME-OFFSET — hls.js (1.2+), ExoPlayer and friends
+    parse exactly that name and ignore anything else, so the old «OFFSET=-n»
+    we used to write was decoration: live players kept syncing to the edge.
+    Read at load time only, which is exactly when a trimmed snapshot needs
+    it: it tells the player to begin n seconds before the edge — the cut —
+    instead of jumping to the live edge."""
     if n <= 0 or "#EXT-X-START" in text:
         return text
     lines = text.splitlines()
     for i, ln in enumerate(lines):
         if ln.startswith("#EXT-X-MEDIA-SEQUENCE:"):
-            lines.insert(i + 1, f"#EXT-X-START:OFFSET=-{n}")
+            lines.insert(i + 1, f"#EXT-X-START:TIME-OFFSET=-{n}")
             break
     else:
         for i, ln in enumerate(lines):
             if ln.startswith("#EXTM3U"):
-                lines.insert(i + 1, f"#EXT-X-START:OFFSET=-{n}")
+                lines.insert(i + 1, f"#EXT-X-START:TIME-OFFSET=-{n}")
                 break
     return "\n".join(lines) + "\n"
+
+
+_with_start_tag = with_start_hint      # the trim below keeps the old name
 
 
 def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
@@ -648,9 +653,8 @@ def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
     stream keeps starting at the same point of the program until the origin
     itself forgets it. `anchors` (one dict per token) remembers that point.
     A trimmed playlist is still live (no ENDLIST) and live players sync to
-    the edge, so every snapshot carries `#EXT-X-START:OFFSET=-N` with
-    N = min(start, window): the tag is read at load time only, which is
-    exactly when we need it."""
+    the edge, so every snapshot carries `#EXT-X-START:TIME-OFFSET=-N` with
+    N = min(start, window) (see with_start_hint)."""
     if start <= 0 or "#EXTINF" not in text:
         return text
     start = int(start)
