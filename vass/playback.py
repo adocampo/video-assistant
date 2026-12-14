@@ -640,6 +640,11 @@ def with_start_hint(text: str, n: int) -> str:
 _with_start_tag = with_start_hint      # the trim below keeps the old name
 
 
+# key under which `anchors` remembers the token's first cut, so every
+# playlist sharing that sequence space starts at the same absolute segment
+_SHARED_ANCHOR = "*"
+
+
 def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
     """Rolling DVR playlist → the same playlist starting `start` seconds
     before the live edge — the web's semantics (the card sends
@@ -652,9 +657,16 @@ def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
     as the window rolls, fewer segments fall before the anchor, so the
     stream keeps starting at the same point of the program until the origin
     itself forgets it. `anchors` (one dict per token) remembers that point.
-    A trimmed playlist is still live (no ENDLIST) and live players sync to
-    the edge, so every snapshot carries `#EXT-X-START:TIME-OFFSET=-N` with
-    N = min(start, window) (see with_start_hint)."""
+    One cut serves the whole token: renditions (audio, subs) share the
+    origin's sequence space with the video, so a rendition seen later (or
+    whose window sits a segment ahead — RTVE's subs always do) anchors to
+    the same absolute segment instead of computing its own. Otherwise its
+    head lands a few seconds off the video's and the subtitle clock runs
+    ahead of the audio — the lead the owner saw after a hot swap. A
+    rendition with its own sequence space (the shared anchor falls outside
+    its window) keeps its own arithmetic. A trimmed playlist is still live
+    (no ENDLIST) and live players sync to the edge, so every snapshot
+    carries `#EXT-X-START:TIME-OFFSET=-N` with N = min(start, window)."""
     if start <= 0 or "#EXTINF" not in text:
         return text
     start = int(start)
@@ -668,17 +680,22 @@ def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
     if anchor is None:
         nseg = sum(1 for ln in text.splitlines()
                    if re.match(r"#EXTINF:([\d.]+)", ln.strip()))
-        cum, cut, seen = 0.0, 0, 0
-        for line in text.splitlines():
-            mm = re.match(r"#EXTINF:([\d.]+)", line.strip())
-            if not mm:
-                continue
-            seen += 1
-            if seen >= nseg or cum + float(mm.group(1)) > drop:
-                break                   # this one survives (playlist not empty)
-            cum += float(mm.group(1))
-            cut += 1
-        anchor = seq + cut
+        shared = anchors.get(_SHARED_ANCHOR)
+        if shared is not None and seq <= shared < seq + nseg:
+            anchor = shared               # same absolute cut as the video
+        else:
+            cum, cut, seen = 0.0, 0, 0
+            for line in text.splitlines():
+                mm = re.match(r"#EXTINF:([\d.]+)", line.strip())
+                if not mm:
+                    continue
+                seen += 1
+                if seen >= nseg or cum + float(mm.group(1)) > drop:
+                    break                 # this one survives (playlist not empty)
+                cum += float(mm.group(1))
+                cut += 1
+            anchor = seq + cut
+            anchors.setdefault(_SHARED_ANCHOR, anchor)
         anchors[url] = anchor
     n = min(start, window)
     if seq >= anchor:

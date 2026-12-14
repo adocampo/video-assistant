@@ -332,3 +332,46 @@ async def test_relay_serves_the_cut_to_every_playlist(monkeypatch):
     # in, the dropped one is gone
     assert RP._plugin_b64u("http://o/live/seg107.ts") in var
     assert RP._plugin_b64u("http://o/live/seg106.ts") not in var
+
+
+# --- one cut per token: the renditions anchor to the video's segment ---------
+# RTVE keeps video and subtitle segments in one shared sequence space (segment
+# N covers the same wall-clock seconds in both), but the subs window sits a
+# segment ahead and is fetched at its own moment. If each playlist computed
+# its own cut the subtitle head would land a few seconds off the video head
+# and the VTT clock would run ahead of the audio (owner report after a hot
+# swap). Every playlist whose sequence space contains the token's first cut
+# starts at that same absolute segment.
+
+def test_rendition_shares_the_anchors_cut():
+    anchors: dict = {}
+    PB.trim_media_playlist(media_playlist(100, 10), "http://o/v.m3u8", 12, anchors)
+    # the subs window is one segment ahead (RTVE-style): same absolute cut
+    subs = PB.trim_media_playlist(media_playlist(101, 10), "http://o/s.m3u8", 12, anchors)
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in subs
+    assert "seg107.ts" in subs and "seg106.ts" not in subs
+
+
+def test_rendition_with_its_own_sequence_keeps_its_own_cut():
+    anchors: dict = {}
+    PB.trim_media_playlist(media_playlist(100, 10), "http://o/v.m3u8", 12, anchors)
+    # a rendition whose sn space doesn't contain the shared anchor (its own
+    # encoder, sequences from 0): own arithmetic, nothing forced on it
+    subs = PB.trim_media_playlist(media_playlist(0, 10), "http://o/s.m3u8", 12, anchors)
+    assert "#EXT-X-MEDIA-SEQUENCE:7" in subs
+
+
+async def test_relay_anchors_video_and_subs_to_the_same_segment(monkeypatch):
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeStream)
+    url = "http://o/live/master.m3u8"
+    tok = PB._plugin_token(url, {}, None, None)
+    ent = PB.plugin_relay(tok)
+    ent["start"] = 12
+    await RP._plugin_m3u8(url, {}, tok, ent)
+    var = (await RP._plugin_m3u8("http://o/live/v720.m3u8", {}, tok, ent)).body.decode()
+    subs = (await RP._plugin_m3u8("http://o/live/sub_spa.m3u8", {}, tok, ent)).body.decode()
+    # both served playlists start at the same absolute segment: whatever
+    # aligns by position (portal, Safari) lands the subs on the video, not
+    # a segment ahead of it
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in var
+    assert "#EXT-X-MEDIA-SEQUENCE:107" in subs
