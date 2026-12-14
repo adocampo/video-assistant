@@ -480,9 +480,9 @@ def _match_fresh(db, title: str, year: str, day: str, lang: str) -> dict | None:
     # noise for TMDB. Spanish literals: data, not prose.
     q = re.sub(r"^(?:(?:la\s+pel[ií]cula\s+de\s+la\s+semana|cine\s+de\s+barrio"
                r"|pelicul[óo]n|cine\s+de\s+la\s+2|cine\s+clan|gran\s+pel[ií]cula)"
-               r"[\s:·—-]+|(?:comedia|drama|thriller|terror|acci[oó]n|aventura"
-               r"|western|animaci[oó]n|ciencia\s+ficci[oó]n|comedia\s+rom[aá]ntica)"
-               r"\s*[-–—:]\s*)", "", q, flags=re.I).strip() or q
+               r"[\s:·—-]+|cine\s+|(?:comedia|drama|thriller|terror|acci[oó]n"
+               r"|aventura|western|animaci[oó]n|ciencia\s+ficci[oó]n"
+               r"|comedia\s+rom[aá]ntica)\s*[-–—:]\s*)", "", q, flags=re.I).strip() or q
     langs = _search_langs(lang)
     best = None                      # (key, kind, hit)
     for kind in ("tv", "movie") if (season or episode) else ("movie", "tv"):
