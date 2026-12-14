@@ -4,7 +4,7 @@ RTVE only publishes the evening window of its own channels and nothing for
 the fast ones, so plugin channels arrive with hollow or truncated guides.
 The teleonline feed (https://teleonline.github.io/epg/epg.xml.gz, GitHub
 Pages, updated daily) covers 660+ Spanish channels with episode-level
-synopses, which is exactly what the unified guide card and «Next on TV»
+synopses, which is exactly what the unified guide card and «Next airings»
 need for plugin channels.
 
 The feed is ~5 MB gzipped (~45 MB of XML), so it's parsed with iterparse
@@ -36,7 +36,7 @@ FEED_URL = "https://teleonline.github.io/epg/epg.xml.gz"
 _REFRESH_S = 12 * 3600        # the feed updates daily: twice a day is plenty
 _FAIL_RETRY_S = 600           # a failed download retries soon, not in 12 h
 _BACK_S = 86400               # keep yesterday: cards opened near midnight
-_FWD_S = 7 * 86400            # a week ahead: the card's «Next on TV»
+_FWD_S = 7 * 86400            # a week ahead: the card's «Next airings»
 _LAST_KEY = "tele:last"       # KV: epoch of the last successful store
 
 # our channel name (plugin va-tve / Dispatcharr) → teleonline's channel id.
@@ -328,7 +328,7 @@ def now_next(db: Session, channel_name: str,
 def upcoming(db: Session, title: str, days: int = 7,
              limit: int = 24) -> list[dict]:
     """Future slots of a title across every mapped channel (the plugin card's
-    «Next on TV»): normalized-title match, so the same strip spelled
+    «Next airings»): normalized-title match, so the same strip spelled
     differently by another channel still counts. Empty list when nothing is
     coming: never an error."""
     from . import metadata

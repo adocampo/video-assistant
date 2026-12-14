@@ -8,7 +8,7 @@
 // rating, genres and the episode title, and only backs up where the EPG is
 // silent. Plugin channels get the teleonline national grid first when they
 // have a mapping (/api/tv/tele/now: clean titles and episode synopses RTVE
-// doesn't publish). When TMDB matches, the card also shows «Next on TV»
+// doesn't publish). When TMDB matches, the card also shows «Next airings»
 // (future airings of the program: /api/tv/tele/upcoming for plugin channels,
 // /api/tv/upcoming for Dispatcharr) and «More like this» (TMDB
 // recommendations, linking to the global TMDB card).
@@ -191,7 +191,7 @@ async function loadRecs() {
 }
 watch(match, loadRecs)
 
-// «Next on TV»: when do they air THIS title again — future slots of the
+// «Next airings»: when do they air THIS title again — future slots of the
 // title across the whole grid, never «what's next on this channel» (the
 // source's own epg.upcoming stopped being a source here: for a movie nobody
 // reruns, the honest answer is an empty section, not the evening's news).
@@ -384,7 +384,7 @@ onUnmounted(() => clearInterval(ticker))
     <template #body>
       <!-- when they show it again: future airings on any Dispatcharr channel -->
       <template v-if="upcoming.length">
-        <div class="section-head">{{ t('tv.nextOnTv') }}</div>
+        <div class="section-head">{{ t('tv.nextAirings') }}</div>
         <div class="up-list">
           <div v-for="(u, i) in upcoming" :key="i" class="up-row"
                :class="{ 'up-plain': !u.src_id }" @click="openUpcoming(u)">
@@ -452,7 +452,7 @@ onUnmounted(() => clearInterval(ticker))
 
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }
 
-/* «Next on TV»: one row per future airing (channel, episode/part, when) */
+/* «Next airings»: one row per future airing (channel, episode/part, when) */
 .up-list { display: flex; flex-direction: column; }
 .up-row {
   display: flex; align-items: center; gap: 12px;

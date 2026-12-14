@@ -275,7 +275,7 @@
     "guidePrev": "Anteriores",
     "guideNow": "Ahora",
     "guideNext": "Siguientes",
-    "nextOnTv": "Próximas emisiones"
+    "nextAirings": "Próximas emisiones"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",

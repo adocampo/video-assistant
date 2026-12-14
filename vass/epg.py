@@ -207,7 +207,7 @@ _UP_WORDS = re.compile(r"[a-z0-9]{4,}")
 async def upcoming(db: Session, title: str, days: int = 7,
                    limit: int = 24) -> list[dict]:
     """Future airings of a program on any Dispatcharr channel: the guide
-    card's «Next on TV» («when do they show it again?»). Titles are compared
+    card's «Next airings» («when do they show it again?»). Titles are compared
     normalized (metadata._norm), so the same strip written slightly
     differently by another channel still counts; for a series that brings
     the upcoming episodes/parts, for a movie the reruns wherever they are.

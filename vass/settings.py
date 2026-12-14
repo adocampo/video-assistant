@@ -34,7 +34,7 @@ stay as a fallback for old deployments.
 
 `teleEpgEnabled` (on by default): the teleonline national grid — the XMLTV
 feed that gives plugin channels (RTVE fast ones included) episode-level
-synopses and «Next on TV». Off, every flow behaves as if it didn't exist.
+synopses and «Next airings». Off, every flow behaves as if it didn't exist.
 
 `partRegex`/`cutRegex`/`junkRegex`: the guts of the title matcher, tunable
 per deployment without touching code. The first marks which markers group

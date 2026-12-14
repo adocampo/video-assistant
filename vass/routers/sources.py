@@ -613,7 +613,7 @@ async def tv_upcoming(title: str, days: int = Query(7, ge=1, le=30),
                       limit: int = Query(24, ge=1, le=100),
                       user: User = Depends(require_user),
                       db: Session = Depends(get_session)):
-    """«Next on TV»: future airings of this program title on any Dispatcharr
+    """«Next airings»: future airings of this program title on any Dispatcharr
     channel (the guide card's «when do they show it again?»). Titles are
     compared normalized, so reruns on other channels count too; ordered by
     start, empty list when nothing is coming."""
@@ -623,7 +623,7 @@ async def tv_upcoming(title: str, days: int = Query(7, ge=1, le=30),
 # --- teleonline: the national grid (plugin channels' EPG) ---
 # The feed (vass/teleonline.py) covers what RTVE's own guide doesn't: the
 # fast channels and episode-level synopses. These endpoints feed the unified
-# card and its «Next on TV» for plugin channels; a 404 means "no teleonline
+# card and its «Next airings» for plugin channels; a 404 means "no teleonline
 # here" and the card falls back to the source's own guide, exactly as before.
 
 def _tele_enabled() -> bool:
@@ -654,7 +654,7 @@ async def tv_tele_upcoming(title: str, days: int = Query(7, ge=1, le=30),
                            limit: int = Query(24, ge=1, le=100),
                            user: User = Depends(require_user),
                            db: Session = Depends(get_session)):
-    """«Next on TV» for plugin channels: future slots of this title across
+    """«Next airings» for plugin channels: future slots of this title across
     every mapped channel (normalized match, ordered by start, empty list
     when nothing is coming or the setting is off)."""
     from .. import teleonline
