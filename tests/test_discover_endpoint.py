@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from sqlmodel import Session, col, delete
 
@@ -40,9 +41,11 @@ def _caches(db, monkeypatch):
     monkeypatch.setattr(discover.darrvod, "ensure_libs", lambda db: None)
     discover._mem.clear()
     discover._refreshing.clear()
+    discover._darr_locks.clear()
     yield
     discover._mem.clear()
     discover._refreshing.clear()
+    discover._darr_locks.clear()
     db.exec(delete(KV).where(col(KV.key).like("discover:trending:%")))
     db.commit()
 
@@ -324,6 +327,38 @@ async def test_nowon_badges_name_the_broadcaster(db, track, monkeypatch):
     assert by_title["Telediario"]["source_name"] == "Dispatcharr"
     assert by_title["Telediario 1"]["source"] == "plugin"
     assert by_title["Telediario 1"]["source_name"] == "RTVE Play"
+
+
+async def test_darr_token_refresh_is_single_flight(db, track, monkeypatch):
+    # the JWT dies every half hour: two builds racing after the same expiry
+    # must produce exactly one POST /accounts/token/ — Dispatcharr 429s the
+    # loser, and that build used to lose every Dispatcharr channel from its
+    # row (seen live 2026-12-14)
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "old"}'))
+    refreshes = []
+
+    async def flaky_list(base, tok):
+        if tok == "old":
+            req = httpx.Request("GET", base)
+            raise httpx.HTTPStatusError("401", request=req,
+                                        response=httpx.Response(401, request=req))
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": None}]
+
+    async def slow_refresh(cfg):
+        refreshes.append(cfg["token"])
+        await asyncio.sleep(0.05)           # widen the race window
+        return "new", {**cfg, "token": "new"}
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", flaky_list)
+    monkeypatch.setattr(discover.dispatcharr, "refresh_token", slow_refresh)
+
+    async def one():
+        with Session(engine) as own:        # each build has its own session
+            return await discover._darr_channels(own, own.get(Source, src.id))
+
+    a, b = await asyncio.gather(one(), one())
+    assert len(a) == len(b) == 1            # both rows got their channels
+    assert len(refreshes) == 1              # the loser re-read the winner's token
 
 
 # ---- recent: the newest additions across every library ------------------------------

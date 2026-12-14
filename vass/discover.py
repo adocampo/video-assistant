@@ -98,6 +98,7 @@ _TRENDING_KEY = "discover:trending:v3"   # KV prefix, one entry per language
 
 _mem: dict[str, tuple[float, list[dict]]] = {}    # key -> (valid_until, items)
 _refreshing: set[str] = set()                     # keys with a bg refresh on
+_darr_locks: dict[int, asyncio.Lock] = {}         # one JWT refresh per source
 
 
 # --- cache -------------------------------------------------------------------
@@ -359,18 +360,31 @@ async def _darr_nowon(db: Session, s: Source) -> list[dict]:
 
 async def _darr_channels(db: Session, s: Source) -> list[dict]:
     """Channel names/numbers/logos of a Dispatcharr source (the JWT may have
-    expired: refresh and retry once, like the channel list does)."""
+    expired: refresh and retry once, like the channel list does).
+
+    The refresh is single-flight per source: the JWT dies every half hour and
+    two section builds racing after the same expiry both used to POST
+    /accounts/token/ — Dispatcharr answers 429 to the loser and that build
+    lost every Dispatcharr channel from its row (seen live 2026-12-14)."""
     cfg = json.loads(s.config_json or "{}")
     try:
         return await dispatcharr.list_channels(cfg["url"], cfg["token"])
     except httpx.HTTPStatusError as e:
         if e.response.status_code != 401:
             raise
-        tok, cfg = await dispatcharr.refresh_token(cfg)
-        s.config_json = json.dumps(cfg)
-        db.add(s)
-        db.commit()
-        return await dispatcharr.list_channels(cfg["url"], tok)
+    async with _darr_locks.setdefault(s.id, asyncio.Lock()):
+        db.refresh(s)                   # a parallel refresh may have won
+        cfg = json.loads(s.config_json or "{}")
+        try:
+            return await dispatcharr.list_channels(cfg["url"], cfg["token"])
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 401:
+                raise
+            tok, cfg = await dispatcharr.refresh_token(cfg)
+            s.config_json = json.dumps(cfg)
+            db.add(s)
+            db.commit()
+            return await dispatcharr.list_channels(cfg["url"], tok)
 
 
 async def _plugin_nowon(db: Session, p: dict) -> list[dict]:
