@@ -95,6 +95,7 @@ _RECENT_CAP = 20         # the contract's «top ~20»
 _TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
 
 _TRENDING_KEY = "discover:trending:v3"   # KV prefix, one entry per language
+_CHANS_KEY = "darrchans:{}"               # KV: each source's last known channels
 
 _mem: dict[str, tuple[float, list[dict]]] = {}    # key -> (valid_until, items)
 _refreshing: set[str] = set()                     # keys with a bg refresh on
@@ -365,7 +366,29 @@ async def _darr_channels(db: Session, s: Source) -> list[dict]:
     The refresh is single-flight per source: the JWT dies every half hour and
     two section builds racing after the same expiry both used to POST
     /accounts/token/ — Dispatcharr answers 429 to the loser and that build
-    lost every Dispatcharr channel from its row (seen live 2026-12-14)."""
+    lost every Dispatcharr channel from its row (seen live 2026-12-14).
+
+    A good answer is remembered in KV: when Dispatcharr is down or still
+    rate-limiting the token endpoint, nowon keeps painting its channels from
+    the last known names (the guide already lives in the DB) instead of
+    dropping the whole source from the row and leaving it to one plugin."""
+    try:
+        chans = await _darr_channels_live(db, s)
+    except Exception as e:        # noqa: BLE001 — stale names beat no names
+        stale = db.get(KV, _CHANS_KEY.format(s.id))
+        if not stale:
+            raise
+        log.warning("discover nowon %s: %s — answering with the last known "
+                    "channels", s.name, _why(e))
+        try:
+            return json.loads(stale.value)
+        except ValueError:
+            raise e
+    kv_put(db, _CHANS_KEY.format(s.id), json.dumps(chans))
+    return chans
+
+
+async def _darr_channels_live(db: Session, s: Source) -> list[dict]:
     cfg = json.loads(s.config_json or "{}")
     try:
         return await dispatcharr.list_channels(cfg["url"], cfg["token"])

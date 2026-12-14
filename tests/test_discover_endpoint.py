@@ -47,6 +47,7 @@ def _caches(db, monkeypatch):
     discover._refreshing.clear()
     discover._darr_locks.clear()
     db.exec(delete(KV).where(col(KV.key).like("discover:trending:%")))
+    db.exec(delete(KV).where(col(KV.key).like("darrchans:%")))
     db.commit()
 
 
@@ -359,6 +360,74 @@ async def test_darr_token_refresh_is_single_flight(db, track, monkeypatch):
     a, b = await asyncio.gather(one(), one())
     assert len(a) == len(b) == 1            # both rows got their channels
     assert len(refreshes) == 1              # the loser re-read the winner's token
+
+
+async def test_nowon_keeps_the_mix_when_dispatcharr_dies(db, track, monkeypatch):
+    # the row's mix survives a Dispatcharr outage: the first good build
+    # remembers the channel names (KV), and while Dispatcharr is down the
+    # section paints from those names instead of dropping the whole source
+    # and leaving the row to one plugin (what the owner saw: RTVE-only)
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    for cid in (5, 6):
+        track(Airing(source_id=src.id, channel_id=cid, start=now - 60,
+                     end=now + 600, title=f"Programa {cid}"))
+
+    async def good_list(base, tok):
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": None},
+                {"id": 6, "name": "La 2", "number": 2, "logo_id": None}]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", good_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "plugin": "RTVE Play", "media": "tv"}])
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "channel": "La 1", "live": True,
+                 "epg": {"now": {"titulo": "Telediario 1",
+                                 "fin": "2026-12-14T22:00:00+01:00"}}}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)
+
+    first = await discover.nowon_items(db, "es")
+    kinds = [i["action"]["target"]["kind"] for i in first]
+    assert "darr" in kinds and "plugin" in kinds
+
+    # Dispatcharr dies (429 on the token endpoint, connection refused…): the
+    # next build answers with the remembered names, the row keeps alternating
+    async def dead_list(base, tok):
+        raise httpx.ConnectError("Dispatcharr down")
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", dead_list)
+    discover._mem.clear()
+    second = await discover.nowon_items(db, "es")
+    kinds = [i["action"]["target"]["kind"] for i in second]
+    assert kinds[:2] == ["darr", "plugin"]
+    assert sum(1 for k in kinds if k == "darr") == 2
+
+
+async def test_nowon_without_names_and_without_history_drops_the_source(db, track, monkeypatch):
+    # a brand-new source that has never answered and is down now: nothing to
+    # paint for it (no names, no stale names) — the plugin alone carries the
+    # section, and the log says why
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    track(Airing(source_id=src.id, channel_id=5, start=now - 60,
+                 end=now + 600, title="Programa 5"))
+
+    async def dead_list(base, tok):
+        raise httpx.ConnectError("Dispatcharr down")
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", dead_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "plugin": "RTVE Play", "media": "tv"}])
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "channel": "La 1", "live": True,
+                 "epg": {"now": {"titulo": "Telediario 1",
+                                 "fin": "2026-12-14T22:00:00+01:00"}}}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)
+    items = await discover.nowon_items(db, "es")
+    assert [i["action"]["target"]["kind"] for i in items] == ["plugin"]
 
 
 # ---- recent: the newest additions across every library ------------------------------

@@ -6,15 +6,48 @@ logos GET /api/channels/logos/{id}/image/; channel streams
 GET /api/channels/channels/{id}/streams/; own proxy
 GET /stream/channel/{id}/master.m3u8.
 """
+import asyncio
+import time
+
 import httpx
+
+# --- token minting: one refresh per account, shared by the whole app ---------
+# The JWT dies every half hour, and every subsystem that talks to Dispatcharr
+# (discover, the EPG refresh, darrvod, playback) used to stampede POST
+# /accounts/token/ the moment it expired. Dispatcharr rate-limits that
+# endpoint and answers 429 to the losers, and every build that lost walked
+# away with zero channels (the nowon row went RTVE-only, seen live
+# 2026-12-14). Every caller now funnels through get_token: one refresh is in
+# flight per account at a time, and a freshly minted token is handed to the
+# followers instead of a second POST.
+
+_token_locks: dict[str, asyncio.Lock] = {}
+_fresh: dict[str, tuple[float, str]] = {}     # "base|user" -> (minted, token)
+_FRESH_WINDOW = 20.0    # s a fresh token is reused across callers
+_RETRY_DELAY = 1.5      # s to wait before retrying a rate-limited mint
 
 
 async def get_token(base: str, username: str, password: str) -> str:
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.post(f"{base}/api/accounts/token/",
-                         json={"username": username, "password": password})
-        r.raise_for_status()
-        return r.json()["access"]
+    key = f"{base}|{username}"
+    async with _token_locks.setdefault(key, asyncio.Lock()):
+        hit = _fresh.get(key)
+        if hit and time.monotonic() - hit[0] < _FRESH_WINDOW:
+            return hit[1]         # a parallel caller just minted it
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = None
+            for attempt in (0, 1):
+                r = await c.post(f"{base}/api/accounts/token/",
+                                 json={"username": username,
+                                       "password": password})
+                if r.status_code != 429 or attempt:
+                    break
+                # rate limited: one quiet retry — the limiter is per minute,
+                # and a second burst only digs the hole deeper
+                await asyncio.sleep(_RETRY_DELAY)
+            r.raise_for_status()
+            tok = r.json()["access"]
+            _fresh[key] = (time.monotonic(), tok)
+            return tok
 
 
 async def refresh_token(cfg: dict) -> tuple[str, dict]:
