@@ -15,8 +15,18 @@ const { t } = useI18n()
 const busy = ref(false)
 
 const toast = (msg) => window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
-const trackName = (x) =>
-  [x.name || t('play.audioN', { n: x.index + 1 }), x.lang].filter(Boolean).join(' · ')
+// Display names: the stream's own label wins; a bare language code gets a
+// human name (Spanish literals: data). «qaa»/«mul» are how RTVE labels the
+// original version — meaningless for the user, so they read «V.O.». The wire
+// values (index/lang) travel untouched.
+const LANG_ES = { es: 'Español', spa: 'Español', ca: 'Català', cat: 'Català',
+                  gl: 'Galego', glg: 'Galego', eu: 'Euskera', eus: 'Euskera',
+                  en: 'Inglés', eng: 'Inglés', fr: 'Francés', fra: 'Francés',
+                  de: 'Alemán', deu: 'Alemán', it: 'Italiano', ita: 'Italiano',
+                  pt: 'Portugués', por: 'Portugués', qaa: 'V.O.', mul: 'V.O.' }
+const trackName = (x) => x.name
+  || LANG_ES[String(x.lang || '').toLowerCase()] || x.lang
+  || t('play.audioN', { n: x.index + 1 })
 const audioItems = computed(() => [
   { title: t('play.default'), value: '' },
   ...(props.info.tracks?.audio || []).map((a) => ({ title: trackName(a), value: String(a.index) })),

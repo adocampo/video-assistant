@@ -1,5 +1,7 @@
 """El relay de plugins: pistas anunciadas, recorte del DVR y forzado de
 rendition. Todo con masters fixture (RTVE-style), sin red."""
+from types import SimpleNamespace
+
 import pytest
 
 from vass import playback as PB
@@ -200,3 +202,61 @@ def test_rewritten_uris_go_through_the_relay():
     out = RP._rewrite_hls(MASTER, BASE, "tok", None)
     assert "/play/plugin/tok/seg.m3u8?u=" in out
     assert "v720.m3u8" not in out               # la URI original, relayizada
+
+
+# --- end-to-end through the relay (COORDINATION-playback-bugs.md §2) ---------
+# The rewrite was healthy in isolation; what had to be proven is the whole
+# path a track swap takes: fresh token → GET the master the relay serves →
+# the requested track is the DEFAULT one and its rivals are gone (a new
+# token means a new URL, so no device can be stuck on a cached master).
+
+class _FakeOrigin:
+    """httpx.AsyncClient that always answers with the fixture master."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, headers=None):
+        return SimpleNamespace(status_code=200, text=MASTER, url=url)
+
+
+async def test_relay_master_forces_the_pick_by_index(monkeypatch):
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeOrigin)
+    url = "http://o/live/master.m3u8"
+    tok = PB._plugin_token(url, {}, 1, None)        # «Original», master index
+    body = (await RP._plugin_m3u8(url, {}, tok, PB.plugin_relay(tok))).body.decode()
+    auds = _media(body, "TYPE=AUDIO")
+    assert len(auds) == 2                           # the muxed line is gone
+    assert "NAME=\"Castellano\"" not in " ".join(auds)
+    assert "DEFAULT=YES" in _media(body, "NAME=\"Original\"")[0]
+    assert "/play/plugin/" + tok + "/seg.m3u8?u=" in body   # served by us
+
+
+async def test_relay_master_forces_the_pick_by_language(monkeypatch):
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeOrigin)
+    url = "http://o/live/master.m3u8"
+    tok = PB._plugin_token(url, {}, "egl", None)    # «Original» by language
+    body = (await RP._plugin_m3u8(url, {}, tok, PB.plugin_relay(tok))).body.decode()
+    auds = _media(body, "TYPE=AUDIO")
+    assert len(auds) == 2                           # the muxed line is gone
+    assert "NAME=\"Castellano\"" not in " ".join(auds)
+    assert "DEFAULT=YES" in _media(body, "NAME=\"Original\"")[0]
+
+
+async def test_relay_master_without_pick_is_lean(monkeypatch):
+    # nobody picked a track: the relay shapes the master like Dispatcharr's
+    # (muxed audio only, renditions stripped) so dumb devices and ffmpeg
+    # don't drown in the group — that's the deliberate «lean» behavior
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeOrigin)
+    url = "http://o/live/master.m3u8"
+    tok = PB._plugin_token(url, {}, None, None)
+    body = (await RP._plugin_m3u8(url, {}, tok, PB.plugin_relay(tok))).body.decode()
+    auds = _media(body, "TYPE=AUDIO")
+    assert len(auds) == 1 and "NAME=\"Castellano\"" in auds[0]
+    assert "URI=" not in auds[0]

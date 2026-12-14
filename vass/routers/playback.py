@@ -219,6 +219,14 @@ class PlayIn(BaseModel):
 async def play(payload: PlayIn, request: Request,
                user: User = Depends(require_user),
                db: Session = Depends(get_session)):
+    # what the device is actually being asked for: the track-swap mystery
+    # («the popup picks Original but the box keeps the muxed audio») can only
+    # be closed seeing whether the relaunch arrives with the new pick
+    tgt = payload.target or {}
+    log.info("play: player=%s target=%s %r audio=%r subs=%r start=%s",
+             payload.player_id, tgt.get("kind") or "?",
+             tgt.get("ref") or tgt.get("path") or tgt.get("url") or "",
+             payload.audio, payload.subs, payload.start)
     return await playback.play(db, request, user.id, payload.player_id,
                                payload.target, payload.audio, payload.subs,
                                payload.caps or None, payload.members,
