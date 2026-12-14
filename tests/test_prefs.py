@@ -1,0 +1,70 @@
+"""/api/prefs — per-user preferences (today: the web player's subtitle style).
+
+They live in KV under prefs:{user.id}: the style follows the user across
+browsers and never leaks into the global settings (whoever shares the server
+paints their own subtitles)."""
+import itertools
+
+import pytest
+from pydantic import ValidationError
+from sqlmodel import Session, delete
+
+from vass.db import KV, User, engine
+from vass.routers import settings as settings_router
+
+_c = itertools.count()
+
+
+@pytest.fixture()
+def db():
+    with Session(engine) as s:
+        yield s
+
+
+def _user(db, tag):
+    u = User(username=f"prefs-{tag}-{next(_c)}")
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+def _clean(db, u):
+    db.exec(delete(KV).where(KV.key == f"prefs:{u.id}"))
+    db.delete(u)
+    db.commit()
+
+
+def test_prefs_answer_the_defaults(db):
+    u = _user(db, "def")
+    assert settings_router.get_prefs(u, db) == {"subStyle": "default",
+                                                "subColor": "white"}
+    _clean(db, u)
+
+
+def test_prefs_put_merges_and_persists(db):
+    u = _user(db, "put")
+    r = settings_router.put_prefs(settings_router.PrefsIn(subStyle="box"), u, db)
+    assert r == {"subStyle": "box", "subColor": "white"}
+    # the second call only touches the color: the style stays
+    r = settings_router.put_prefs(settings_router.PrefsIn(subColor="yellow"), u, db)
+    assert r == {"subStyle": "box", "subColor": "yellow"}
+    assert settings_router.get_prefs(u, db) == r
+    _clean(db, u)
+
+
+def test_prefs_are_per_user(db):
+    a, b = _user(db, "a"), _user(db, "b")
+    settings_router.put_prefs(settings_router.PrefsIn(subStyle="outline"), a, db)
+    assert settings_router.get_prefs(a, db)["subStyle"] == "outline"
+    assert settings_router.get_prefs(b, db)["subStyle"] == "default"
+    _clean(db, a)
+    _clean(db, b)
+
+
+def test_prefs_reject_unknown_styles():
+    # the style is painted through ::cue: only the three known ones exist
+    with pytest.raises(ValidationError):
+        settings_router.PrefsIn(subStyle="vhs-burn-in")
+    with pytest.raises(ValidationError):
+        settings_router.PrefsIn(subColor="chartreuse")

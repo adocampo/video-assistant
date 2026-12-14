@@ -732,7 +732,16 @@
     "warmButton": "Precalentar metadatos",
     "warmLibs": "Recorriendo librerías… {current}",
     "warmOf": "{done} de {total} fichas",
-    "warmDone": "Última pasada: {series} series y {movies} películas cacheadas."
+    "warmDone": "Última pasada: {series} series y {movies} películas cacheadas.",
+    "subStyle": "Estilo de subtítulos (reproductor web)",
+    "subStyleDesc": "Cómo pinta el reproductor integrado los subtítulos (el tuyo, no el del origen). Afecta a la reproducción Web en este navegador.",
+    "subStyleDefault": "Por defecto (navegador)",
+    "subStyleBox": "Caja translúcida",
+    "subStyleOutline": "Contorno (sin caja)",
+    "subColor": "Color de subtítulo",
+    "subColorDesc": "Color del texto del estilo de arriba.",
+    "subColorWhite": "Blanco",
+    "subColorYellow": "Amarillo"
   },
   "about": {
     "title": "Acerca de",

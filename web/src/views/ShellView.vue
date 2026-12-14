@@ -14,6 +14,7 @@ import { startNowPolling } from '../lib/players'
 import { loadWatch, loadPrefs } from '../lib/watch'
 import { currentTask, startTask, endTask } from '../lib/tasks'
 import { loadSettings } from '../lib/settings'
+import { loadUserPrefs } from '../lib/prefs'
 import { loadLibraries, libraryOf } from '../lib/libraries'
 import PlayerBar from '../components/PlayerBar.vue'
 import VassLogo from '../components/VassLogo.vue'
@@ -63,6 +64,7 @@ onMounted(async () => {
   startNowPolling()
   loadWatch()
   loadPrefs()      // audio/subs tracks chosen per item
+  loadUserPrefs()  // per-user web-player look (subtitle style) — paints its <style>
   loadSettings()   // e.g. movieDetail decides whether the movie opens as a page or a popup
   loadLibraries().catch(() => {})   // the toolbar wants the library name right away
   // ProfileView notifies when the profile changes (avatar, name…)

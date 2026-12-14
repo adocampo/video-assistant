@@ -732,7 +732,16 @@
     "warmButton": "Pre-warm metadata",
     "warmLibs": "Scanning libraries… {current}",
     "warmOf": "{done} of {total} entries",
-    "warmDone": "Last run: {series} series and {movies} movies cached."
+    "warmDone": "Last run: {series} series and {movies} movies cached.",
+    "subStyle": "Subtitle style (web player)",
+    "subStyleDesc": "How the integrated player paints subtitles (yours, not the source's). Applies to Web playback in this browser.",
+    "subStyleDefault": "Browser default",
+    "subStyleBox": "Translucent box",
+    "subStyleOutline": "Outline (no box)",
+    "subColor": "Subtitle color",
+    "subColorDesc": "Text color of the style above.",
+    "subColorWhite": "White",
+    "subColorYellow": "Yellow"
   },
   "about": {
     "title": "About",

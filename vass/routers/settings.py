@@ -1,13 +1,20 @@
 """Global settings: today only PGS subtitle burning (hidden in
 Settings → System). Applied hot: transcode and preheat read the in-memory
-flag that vass/settings.py synchronizes."""
+flag that vass/settings.py synchronizes.
+
+Also here: per-user preferences (GET/PUT /api/prefs). They live in KV under
+prefs:{user.id} so they follow the user across browsers — today the subtitle
+style of the integrated web player."""
+import json
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, delete
 
 from .. import settings as settings_mod
 from ..auth import require_user
-from ..db import KV, User, get_session
+from ..db import KV, User, get_session, kv_put
 
 router = APIRouter(prefix="/api", tags=["settings"])
 
@@ -47,6 +54,47 @@ def put_settings(payload: SettingsIn, user: User = Depends(require_user),
         return settings_mod.save(db, payload.model_dump(exclude_none=True))
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+# --- per-user preferences -------------------------------------------------------
+#
+# The web player's subtitle style: RTVE's VTT carries no STYLE block, so the
+# opaque box the owner saw is the browser's own cue rendering — restyleable
+# from our side with ::cue. The style is per user (KV prefs:{user.id}), not a
+# global setting: whoever shares the server paints their own subtitles.
+
+PREF_DEFAULTS = {"subStyle": "default", "subColor": "white"}
+
+
+class PrefsIn(BaseModel):
+    subStyle: Literal["default", "box", "outline"] | None = None
+    subColor: Literal["white", "yellow"] | None = None
+
+
+def _prefs_of(db: Session, user: User) -> dict:
+    d = dict(PREF_DEFAULTS)
+    r = db.get(KV, f"prefs:{user.id}")
+    if r:
+        try:
+            d.update(json.loads(r.value))
+        except ValueError:
+            pass          # a broken blob is no reason to lose the defaults
+    return d
+
+
+@router.get("/prefs")
+def get_prefs(user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    return _prefs_of(db, user)
+
+
+@router.put("/prefs")
+def put_prefs(payload: PrefsIn, user: User = Depends(require_user),
+              db: Session = Depends(get_session)):
+    d = _prefs_of(db, user)
+    d.update(payload.model_dump(exclude_none=True))
+    kv_put(db, f"prefs:{user.id}", json.dumps(d))
+    return d
 
 
 @router.post("/settings/clear_match_cache")
