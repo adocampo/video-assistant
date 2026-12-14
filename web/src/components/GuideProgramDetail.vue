@@ -191,32 +191,26 @@ async function loadRecs() {
 }
 watch(match, loadRecs)
 
-// «Next on TV»: future airings of this same program. A plugin channel the
-// national grid knows gets its reruns from teleonline (any mapped channel,
-// not just this source's evening window); then the source's own guide
-// (program.upcoming: the rest of the evening on this channel); then the
-// future Dispatcharr airings of the title, whether or not TMDB matched —
-// for series the upcoming episodes/parts, for movies the reruns on this or
-// other channels
+// «Next on TV»: when do they air THIS title again — future slots of the
+// title across the whole grid, never «what's next on this channel» (the
+// source's own epg.upcoming stopped being a source here: for a movie nobody
+// reruns, the honest answer is an empty section, not the evening's news).
+// Plugin channels the national grid knows ask teleonline first (any mapped
+// channel); then the future Dispatcharr airings of the title, whether or not
+// TMDB matched — for series the upcoming episodes/parts, for movies the
+// reruns on this or other channels
 const upcoming = ref([])
 async function loadUpcoming() {
   upcoming.value = []
   const p = prog.value
   const title = p.titulo_completo || p.title
-  if (tele.value && title) {
+  if (!title) return
+  if (tele.value) {
     try {
       const r = await api.get('/api/tv/tele/upcoming', { title, days: 7 })
       if (r?.items?.length) { upcoming.value = r.items; return }
-    } catch { /* old backend: fall back to the source's own guide */ }
+    } catch { /* old backend: fall through to the Dispatcharr grid */ }
   }
-  const own = props.program.upcoming
-  if (own?.length) {
-    upcoming.value = own.map((u) => ({ ...u, name: u.title,
-                                       channel: props.channel.name,
-                                       logo: props.channel.logo }))
-    return
-  }
-  if (!title) return
   try {
     const r = await api.get('/api/tv/upcoming', { title, days: 7 })
     upcoming.value = r?.items || []
@@ -232,7 +226,7 @@ async function loadAll() {
   await loadUpcoming()
   loading.value = false
 }
-watch(() => [props.program.title, props.program.start, props.program.upcoming,
+watch(() => [props.program.title, props.program.start,
              props.channel.name, locale.value],
       loadAll, { immediate: true })
 const upWhen = (iso) => {
