@@ -19,6 +19,7 @@ from . import preheat as preheat_mod
 from . import settings as settings_mod
 from .db import engine, init_db
 from .routers import auth as auth_router
+from .routers import discover as discover_router
 from .routers import plex as plex_router
 from .routers import playback as playback_router
 from .routers import plugins as plugins_router
@@ -105,6 +106,7 @@ def _remount_sources() -> None:
 def create_app() -> FastAPI:
     app = FastAPI(title="Video Assistant", version=__version__, lifespan=lifespan)
     app.include_router(auth_router.router)
+    app.include_router(discover_router.router)
     app.include_router(plex_router.router)
     app.include_router(sources_router.router)
     app.include_router(playback_router.api)

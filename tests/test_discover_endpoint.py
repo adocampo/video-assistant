@@ -1,0 +1,471 @@
+"""GET /api/discover — the picker home: four sections, each on its own clock.
+
+The contract (COORDINATION-discover-sections.md): cont → nowon → recent →
+trending, in that order; a section without source, without data or with a
+failure is ABSENT (a broken source never blocks the home); actions are the
+payloads the picker already knows how to launch (a play target for the
+channel/title, a search query for a trend); and every section is cached so a
+warm answer costs nothing. TMDB is mocked; Plex, Dispatcharr and the plugins
+are faked at their client boundary."""
+import asyncio
+import itertools
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from sqlmodel import Session, col, delete
+
+from vass import discover, metadata, plex as plex_mod
+from vass.db import KV, Library, Source, User, WatchState, engine, kv_put
+from vass.epg import Airing
+from vass.routers import discover as discover_router
+from vass.routers import watch as watch_router
+
+_c = itertools.count()
+
+
+@pytest.fixture()
+def db():
+    with Session(engine) as s:
+        yield s
+
+
+@pytest.fixture(autouse=True)
+def _caches(db, monkeypatch):
+    # ensure_libs is /api/libraries' business (it would seed virtual VOD
+    # libraries from the tests' Dispatcharr sources and leak them)
+    monkeypatch.setattr(discover.darrvod, "ensure_libs", lambda db: None)
+    discover._mem.clear()
+    discover._refreshing.clear()
+    yield
+    discover._mem.clear()
+    discover._refreshing.clear()
+    db.exec(delete(KV).where(col(KV.key).like("discover:trending:%")))
+    db.commit()
+
+
+@pytest.fixture()
+def track(db):
+    """Rows created by a test, deleted again when it ends."""
+    made = []
+
+    def add(obj):
+        db.add(obj)
+        db.commit()
+        db.refresh(obj)
+        made.append(obj)
+        return obj
+    yield add
+    for o in reversed(made):
+        db.delete(o)
+    db.commit()
+
+
+def _hm(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%H:%M")
+
+
+# ---- the empty server: no sections at all --------------------------------------
+
+async def test_nothing_configured_no_sections(db, monkeypatch):
+    # no history, no TV source, no plugin channels, no libraries, no TMDB key:
+    # the honest answer is an empty home, not four empty rows
+    monkeypatch.setattr(discover, "_tv_sources", lambda db: [])
+    monkeypatch.setattr(discover, "_libraries", lambda db: [])
+    monkeypatch.setattr(discover.darrvod, "ensure_libs", lambda db: None)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [])
+    assert await discover.sections(db, 424242, f"t{next(_c)}") == []
+
+
+# ---- cont: the watchlist that already existed ------------------------------------
+
+async def test_cont_maps_resume_rows(db, track, monkeypatch):
+    u = track(User(username=f"dc-u-{next(_c)}"))
+    lib = track(Library(source_id=0, source_key="1", title="Movies",
+                        kind="movie", added=True,
+                        config_json=json.dumps({"base": "http://p:32400",
+                                                "access_token": "t"})))
+
+    async def boom(*a, **k):
+        raise RuntimeError("plex down")
+    monkeypatch.setattr(plex_mod, "get_item", boom)
+    monkeypatch.setattr(plex_mod, "on_deck", boom)
+    track(WatchState(user_id=u.id, item_key=f"plex:{lib.id}:42",
+                     kind="movie", title="Dune", position_s=600,
+                     duration_s=3000))
+    secs = await discover.sections(db, u.id, f"t{next(_c)}")
+    assert [s["id"] for s in secs] == ["cont"]
+    assert secs[0]["title_key"] == "cont"
+    it = secs[0]["items"][0]
+    assert it["title"] == "Dune"
+    assert it["action"] == {"type": "play", "start": 600,
+                            "target": {"kind": "plex", "lib_id": lib.id,
+                                       "rating_key": "42"}}
+    assert it["progress"] == 0.2
+
+
+async def test_cont_absent_when_user_has_no_history(db, track):
+    u = track(User(username=f"dc-e-{next(_c)}"))
+    assert await discover.sections(db, u.id, f"t{next(_c)}") == []
+
+
+async def test_resume_row_endpoint_still_wraps_items(db):
+    # the refactor kept /api/watch/resume's shape intact
+    out = await watch_router.resume_row(lang="es",
+                                        user=SimpleNamespace(id=987654),
+                                        db=db)
+    assert out == {"items": []}
+
+
+# ---- nowon: what every channel is airing right now ---------------------------------
+
+async def test_nowon_dispatcharr_now(db, track, monkeypatch):
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+
+    def air(cid, s, e, title):
+        track(Airing(source_id=src.id, channel_id=cid, start=now + s,
+                     end=now + e, title=title))
+    air(5, -3600, 60, "Primer")            # overlapped: the later start wins
+    air(5, -600, 1800, "El Noticiario")
+    air(5, -7200, -600, "Ayer")            # already over
+    air(6, -60, 60, "Sobremesa")
+
+    async def fake_list(base, tok):
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": 7},
+                {"id": 6, "name": "La 2", "number": 2, "logo_id": None}]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    secs = await discover.sections(db, 1, f"t{next(_c)}")
+    s = next(s for s in secs if s["id"] == "nowon")
+    assert s["title_key"] == "tvnow"
+    by_title = {i["title"]: i for i in s["items"]}
+    assert set(by_title) == {"El Noticiario", "Sobremesa"}
+    n = by_title["El Noticiario"]
+    assert n["subtitle"] == f"La 1 · {_hm(now + 1800)}"
+    assert n["poster_url"] == f"/api/darr/{src.id}/logo/7"
+    assert n["action"] == {"type": "play",
+                           "target": {"kind": "darr", "src_id": src.id,
+                                      "channel_id": 5}}
+    assert by_title["Sobremesa"]["poster_url"] == ""
+
+
+async def test_nowon_plugin_prefers_teleonline(db, monkeypatch):
+    monkeypatch.setattr(discover, "_tv_sources", lambda db: [])
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "title": "RTVE", "plugin": "va-tve",
+         "plugin_id": "va-tve", "media": "tv", "detail": False}])
+    end = datetime(2026, 12, 14, 22, 0, tzinfo=timezone(timedelta(hours=1)))
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "title": "La 1 · Telediario",
+                 "channel": "La 1", "live": True, "poster": "http://logo/la1.png",
+                 "epg": {"now": {"titulo": "Telediario 1",
+                                 "inicio": "2026-12-14T21:00:00+01:00",
+                                 "fin": end.isoformat()}}},
+                {"ref": "vod:9", "title": "Película", "live": False},
+                {"title": "sin ref", "live": True}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    tele_end = datetime(2026, 12, 14, 22, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: {
+                            "now": {"title": "Telediario 24 h",
+                                    "end": tele_end.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                            "next": None})
+    items = await discover.nowon_items(db, "es")
+    assert len(items) == 1        # the VOD item and the ref-less one are out
+    it = items[0]
+    assert it["title"] == "Telediario 24 h"          # teleonline wins
+    assert it["subtitle"] == f"La 1 · {_hm(tele_end.timestamp())}"
+    assert it["poster_url"] == "http://logo/la1.png"
+    assert it["action"] == {"type": "play",
+                            "target": {"kind": "plugin", "provider": "tve_live",
+                                       "ref": "live:la-1"}}
+
+
+async def test_nowon_plugin_falls_back_to_its_own_epg(db, monkeypatch):
+    monkeypatch.setattr(discover, "_tv_sources", lambda db: [])
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "media": "tv"}])
+    end = datetime(2026, 12, 14, 22, 0, tzinfo=timezone(timedelta(hours=1)))
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "channel": "La 1", "live": True,
+                 "epg": {"now": {"titulo": "Telediario 1",
+                                 "fin": end.isoformat()}}}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)   # unmapped channel
+    items = await discover.nowon_items(db, "es")
+    assert items[0]["title"] == "Telediario 1"
+    assert items[0]["subtitle"] == f"La 1 · {_hm(end.timestamp())}"
+
+
+async def test_nowon_absent_without_tv(db, monkeypatch):
+    monkeypatch.setattr(discover, "_tv_sources", lambda db: [])
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [])
+    secs = await discover.sections(db, 1, f"t{next(_c)}")
+    assert "nowon" not in [s["id"] for s in secs]
+
+
+# ---- recent: the newest additions across every library ------------------------------
+
+def _fake_plex_page(monkeypatch, items):
+    async def fake(base, tok, cid, key, start=0, size=60,
+                   sort="addedAt:desc", **kw):
+        return {"total": len(items), "start": 0, "items": items}
+    monkeypatch.setattr(discover.plex, "list_items", fake)
+
+
+async def test_recent_merges_and_maps_targets(db, track, monkeypatch):
+    now = time.time()
+    plex_src = track(Source(kind="plex", name=f"dc-plex-{next(_c)}"))
+    plex_lib = track(Library(source_id=plex_src.id, source_key="1",
+                             title="Movies", kind="movie", added=True,
+                             config_json=json.dumps({"base": "http://p:32400",
+                                                     "access_token": "t"})))
+    fs_src = track(Source(kind="local", name=f"dc-local-{next(_c)}"))
+    fs_lib = track(Library(source_id=fs_src.id, source_key="p",
+                           title="Pelis", kind="movie", added=True))
+    darr_src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}"))
+    darr_lib = track(Library(source_id=darr_src.id, source_key="vod:movies",
+                             title="Darr Pelis", kind="movie", added=True))
+    _fake_plex_page(monkeypatch, [
+        {"ratingKey": "10", "title": "Plex New", "year": 2026,
+         "addedAt": now, "thumb": "/t/10.jpg", "kind": "movie"},
+        {"ratingKey": "11", "title": "Plex Old", "year": 2020,
+         "addedAt": now - 86400, "kind": "movie"}])
+
+    def fake_fs(lib_id, start, size, sort, q, lang):
+        return {"total": 1, "start": 0, "items": [
+            {"ratingKey": "f1", "title": "FS New", "addedAt": now - 60,
+             "thumb": "https://image.tmdb.org/x.jpg", "kind": "movie",
+             "_fs": {"src": fs_src.id, "path": "peli.mkv"}}]}
+    monkeypatch.setattr(discover.fslib, "items", fake_fs)
+
+    async def fake_darr(db_, lib_, start, size, sort, q, lang):
+        return {"total": 1, "start": 0, "items": [
+            {"ratingKey": "77", "title": "VOD New", "year": "2025",
+             "addedAt": int((now - 30) * 1000),   # VOD stores milliseconds
+             "kind": "movie",
+             "_darr": {"src": darr_src.id, "uuid": "u1", "ctype": "movie"}}]}
+    monkeypatch.setattr(discover.darrvod, "items", fake_darr)
+
+    items = await discover.recent_items(db, "es")
+    assert [i["title"] for i in items] == ["Plex New", "VOD New", "FS New",
+                                           "Plex Old"]
+    assert items[0]["action"] == {"type": "play", "start": 0,
+                                  "target": {"kind": "plex",
+                                             "lib_id": plex_lib.id,
+                                             "rating_key": "10"}}
+    assert items[0]["subtitle"] == "2026"
+    assert items[0]["poster_url"] == \
+        f"/api/plex/image/{plex_lib.id}?path=%2Ft%2F10.jpg"
+    assert items[1]["action"]["target"] == {"kind": "darrvod",
+                                            "src_id": darr_src.id,
+                                            "ctype": "movie", "uuid": "u1"}
+    assert items[2]["action"]["target"] == {"kind": "file",
+                                            "src_id": fs_src.id,
+                                            "path": "peli.mkv"}
+    assert items[2]["poster_url"] == "https://image.tmdb.org/x.jpg"
+
+
+async def test_recent_caps_at_twenty(db, track, monkeypatch):
+    src = track(Source(kind="plex", name=f"dc-plex-{next(_c)}"))
+    track(Library(source_id=src.id, source_key="1", title="Movies",
+                  kind="movie", added=True,
+                  config_json=json.dumps({"base": "http://p:32400",
+                                          "access_token": "t"})))
+    now = time.time()
+    _fake_plex_page(monkeypatch, [
+        {"ratingKey": str(i), "title": f"Peli {i}", "addedAt": now - i}
+        for i in range(25)])
+    items = await discover.recent_items(db, "es")
+    assert len(items) == 20
+    assert items[0]["title"] == "Peli 0"
+
+
+async def test_recent_dead_library_never_kills_the_section(db, track,
+                                                           monkeypatch):
+    now = time.time()
+    dead = track(Source(kind="plex", name=f"dc-dead-{next(_c)}"))
+    track(Library(source_id=dead.id, source_key="1", title="Dead",
+                  kind="movie", added=True,
+                  config_json=json.dumps({"base": "http://p:32400",
+                                          "access_token": "t"})))
+    alive = track(Source(kind="local", name=f"dc-alive-{next(_c)}"))
+    track(Library(source_id=alive.id, source_key="p", title="Pelis",
+                  kind="movie", added=True))
+
+    async def boom(*a, **k):
+        raise RuntimeError("plex down")
+    monkeypatch.setattr(discover.plex, "list_items", boom)
+
+    def fake_fs(lib_id, start, size, sort, q, lang):
+        return {"total": 1, "start": 0, "items": [
+            {"ratingKey": "f1", "title": "FS New", "addedAt": now,
+             "_fs": {"src": alive.id, "path": "peli.mkv"}}]}
+    monkeypatch.setattr(discover.fslib, "items", fake_fs)
+    items = await discover.recent_items(db, "es")
+    assert [i["title"] for i in items] == ["FS New"]
+
+
+async def test_recent_absent_without_libraries(db, monkeypatch):
+    monkeypatch.setattr(discover, "_libraries", lambda db: [])
+    secs = await discover.sections(db, 1, f"t{next(_c)}")
+    assert "recent" not in [s["id"] for s in secs]
+
+
+# ---- trending: TMDB trends and premieres ---------------------------------------------
+
+def _fake_tmdb(monkeypatch, calls=None):
+    def fake(path, params, lang="en"):
+        if calls is not None:
+            calls.append((path, lang))
+        if path == "/trending/movie/week":
+            return {"results": [{"id": 1, "title": "Duna",
+                                 "poster_path": "/d.jpg",
+                                 "release_date": "2024-03-01"}]}
+        if path == "/trending/tv/week":
+            return {"results": [{"id": 2, "name": "La Casa",
+                                 "poster_path": "/c.jpg",
+                                 "first_air_date": "2023-06-01"}]}
+        if path == "/movie/upcoming":
+            return {"results": [{"id": 1, "title": "Duna",
+                                 "release_date": "2024-03-01"},
+                                {"id": 3, "title": "Por Estrenar",
+                                 "release_date": "2026-01-01"}]}
+        if path == "/tv/on_the_air":
+            return {"results": [{"id": 2, "name": "La Casa",
+                                 "first_air_date": "2023-06-01"}]}
+        raise AssertionError(f"unexpected TMDB call: {path}")
+    monkeypatch.setattr(metadata, "_tmdb", fake)
+    monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
+    return fake
+
+
+async def test_trending_absent_without_key(db):
+    # the default settings carry no TMDB key: the section simply doesn't exist
+    assert await discover.trending_items(db, f"tt{next(_c)}") == []
+
+
+async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
+    lang = f"tt{next(_c)}"
+    calls = []
+    _fake_tmdb(monkeypatch, calls)
+    items = await discover.trending_items(db, lang)
+    # trends first, premieres after, the double Duna/La Casa deduped
+    assert [i["title"] for i in items] == ["Duna", "La Casa", "Por Estrenar"]
+    assert items[0]["subtitle"] == "2024 · Movie"
+    assert items[1]["subtitle"] == "2023 · Series"
+    assert items[0]["action"] == {"type": "search", "query": "Duna"}
+    assert items[0]["poster_url"].endswith("/w500/d.jpg")
+    assert all(c[1] == lang for c in calls), "TMDB answers in the user's language"
+    n = len(calls)
+    again = await discover.trending_items(db, lang)
+    assert [i["title"] for i in again] == [i["title"] for i in items]
+    assert len(calls) == n, "the disk cache must answer the second call"
+
+
+async def test_trending_failure_serves_the_stale_cache(db, monkeypatch):
+    lang = f"tt{next(_c)}"
+    kv_put(db, f"{discover._TRENDING_KEY}:{lang}",
+           json.dumps({"fresh": time.time() - 86400,
+                       "data": [{"title": "De Ayer"}]}))
+
+    def boom(path, params, lang="en"):
+        raise OSError("TMDB unreachable")
+    monkeypatch.setattr(metadata, "_tmdb", boom)
+    monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
+    items = await discover.trending_items(db, lang)
+    assert [i["title"] for i in items] == ["De Ayer"]
+
+
+async def test_trending_failure_without_cache_is_absent(db, monkeypatch):
+    def boom(path, params, lang="en"):
+        raise OSError("TMDB unreachable")
+    monkeypatch.setattr(metadata, "_tmdb", boom)
+    monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
+    assert await discover.trending_items(db, f"tt{next(_c)}") == []
+
+
+# ---- order, isolation and the caches ---------------------------------------------------
+
+def _patch_builders(monkeypatch, cont=None, nowon=None, recent=None,
+                    trending=None):
+    async def c(d, u, l):
+        return cont if cont is not None else []
+
+    async def n(d, l):
+        return nowon if nowon is not None else []
+
+    async def r(d, l):
+        return recent if recent is not None else []
+
+    async def t(d, l):
+        return trending if trending is not None else []
+    monkeypatch.setattr(discover, "cont_items", c)
+    monkeypatch.setattr(discover, "nowon_items", n)
+    monkeypatch.setattr(discover, "recent_items", r)
+    monkeypatch.setattr(discover, "trending_items", t)
+
+
+async def test_order_and_failed_section_never_blocks(db, monkeypatch):
+    async def c(d, u, l):
+        return [{"title": "a"}]
+
+    async def n(d, l):
+        return [{"title": "b"}]
+
+    async def dead(d, l):
+        raise RuntimeError("dead library world")
+
+    async def t(d, l):
+        return [{"title": "d"}]
+    monkeypatch.setattr(discover, "cont_items", c)
+    monkeypatch.setattr(discover, "nowon_items", n)
+    monkeypatch.setattr(discover, "recent_items", dead)
+    monkeypatch.setattr(discover, "trending_items", t)
+    secs = await discover.sections(db, 1, f"t{next(_c)}")
+    assert [s["id"] for s in secs] == ["cont", "nowon", "trending"]
+    assert secs[0]["title_key"] == "cont"
+    assert secs[1]["title_key"] == "tvnow"
+    assert secs[2]["title_key"] == "trending"
+
+
+async def test_warm_cache_does_not_rebuild(db, monkeypatch):
+    lang = f"t{next(_c)}"
+    n = {"c": 0}
+
+    async def counting(d, u, l):
+        n["c"] += 1
+        return [{"title": "a"}]
+    monkeypatch.setattr(discover, "cont_items", counting)
+    _patch_builders(monkeypatch)
+    monkeypatch.setattr(discover, "cont_items", counting)
+    await discover.sections(db, 5, lang)
+    await discover.sections(db, 5, lang)
+    assert n["c"] == 1, "the second call must be answered from the cache"
+
+
+async def test_stale_served_while_refreshing(db, monkeypatch):
+    lang = f"t{next(_c)}"
+    discover._mem[f"cont:9:{lang}"] = (time.time() - 1, [{"title": "stale"}])
+    _patch_builders(monkeypatch)
+
+    async def slow(d, u, l):
+        await asyncio.sleep(0.05)
+        return [{"title": "fresh"}]
+    monkeypatch.setattr(discover, "cont_items", slow)
+    secs = await discover.sections(db, 9, lang)
+    # the home never waits: the stale answer goes out and the refresh runs behind
+    assert secs[0]["items"][0]["title"] == "stale"
+    await asyncio.sleep(0.15)     # let the background refresh land
+    assert discover._mem[f"cont:9:{lang}"][1][0]["title"] == "fresh"
+
+
+async def test_endpoint_shape(db, monkeypatch):
+    _patch_builders(monkeypatch, cont=[{"title": "a"}])
+    out = await discover_router.discover(lang="es",
+                                         user=SimpleNamespace(id=3), db=db)
+    assert [s["id"] for s in out["sections"]] == ["cont"]

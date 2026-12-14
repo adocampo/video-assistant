@@ -1,0 +1,473 @@
+"""Discovery sections for the touch picker's home (GET /api/discover).
+
+The picker composes nothing: it paints the rows it receives here, in the
+order they arrive. Each section is built independently and lives on its own
+clock — the resume row and the guide for a minute, the recent additions for
+ten, the TMDB trends for twelve hours on disk — so a warm answer is a few
+SQLite reads and the endpoint replies in well under half a second. A section
+that fails, has no source or has nothing to show is simply ABSENT: the home
+never waits for a broken source and never paints an empty row.
+
+The item shape (the contract, COORDINATION-discover-sections.md):
+
+    {"id": ..., "title_key": ..., "items": [
+        {"title": ..., "subtitle": ..., "poster_url": ..., "action": {...}}]}
+
+`title_key` is the picker's i18n key (cont / tvnow / recent / trending).
+`action` is a payload the picker already knows how to launch:
+
+    {"type": "play", "target": {...}, "start": s}
+        the target is exactly what POST /api/play accepts (kind plex | file
+        | darr | darrvod | plugin); `start` is the resume position in
+        seconds, 0 for a fresh pick
+    {"type": "search", "query": "..."}
+        the ordinary search flow, so a trend lands on whatever the user
+        actually has (Dispatcharr, Plex, files)
+
+`poster_url` is either absolute (TMDB's CDN, a plugin's logo: fetched as is)
+or a path on this server (the Plex image proxy, a Dispatcharr logo: fetched
+with the device's own token). `progress`, when present, is the fraction
+already watched, for the row's progress bar.
+
+Caching: fresh entries answer from memory; a stale entry answers at once
+while a background task refreshes it (stale-while-revalidate), so a slow
+source is paid for once, never on the home. A cold failure is remembered as
+empty for half a minute instead of being retried on every request.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime
+from urllib.parse import quote
+
+import httpx
+from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
+
+from . import darrvod, dispatcharr, fslib, metadata, plex, teleonline
+from .db import KV, Library, Source, engine, kv_put
+from .epg import Airing
+from .plugins import registry
+
+log = logging.getLogger("vass.discover")
+
+# section clocks (s): how long each answer is served from cache
+_CONT_TTL = 60.0
+_NOWON_TTL = 60.0
+_RECENT_TTL = 600.0
+_TRENDING_TTL = 12 * 3600.0      # trends live on disk (KV), not just memory
+_NEG_TTL = 30.0                  # an empty or failed build retries after this
+
+# cold-build budgets (s): a dead source must not hang the home. The picker
+# already waits half a minute for the resume row; the rest are LAN calls.
+_BUDGET_CONT = 25.0
+_BUDGET_SECTION = 10.0
+_BUDGET_TRENDING = 15.0
+
+_NOWON_CAP = 30          # a horizontal row stays a row, not a wall
+_RECENT_CAP = 20         # the contract's «top ~20»
+_TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
+
+_TRENDING_KEY = "discover:trending:v1"   # KV prefix, one entry per language
+
+_mem: dict[str, tuple[float, list[dict]]] = {}    # key -> (valid_until, items)
+_refreshing: set[str] = set()                     # keys with a bg refresh on
+
+
+# --- cache -------------------------------------------------------------------
+
+async def _cached(key: str, ttl: float, budget: float, build, db: Session):
+    """Items from the cache, building them the first time.
+
+    `build(db)` is what hits the world outside (Plex, Dispatcharr, TMDB).
+    While the entry is fresh the answer is the cache; when it went stale the
+    stale answer goes out at once and the refresh happens in the background,
+    so the home never pays for a slow source twice. A cold failure (or a
+    timeout) is remembered as empty for _NEG_TTL: the section is absent for
+    half a minute instead of every request queueing behind a dead host."""
+    hit = _mem.get(key)
+    now = time.time()
+    if hit and now < hit[0]:
+        return hit[1]
+    if hit is not None:
+        if key not in _refreshing:
+            _refreshing.add(key)
+            asyncio.create_task(_refresh(key, ttl, budget, build, hit))
+        return hit[1]
+    try:
+        items = await asyncio.wait_for(build(db), budget)
+    except Exception as e:        # noqa: BLE001 — an absent section beats a hung home
+        log.warning("discover %s: %s", key, e)
+        items = []
+    _mem[key] = (now + (ttl if items else _NEG_TTL), items)
+    return items
+
+
+async def _refresh(key: str, ttl: float, budget: float, build, hit):
+    """Background rebuild of a stale entry; the stale answer keeps serving
+    when the world is still down."""
+    try:
+        with Session(engine) as db:
+            items = await asyncio.wait_for(build(db), budget)
+        _mem[key] = (time.time() + (ttl if items else _NEG_TTL), items)
+    except Exception as e:        # noqa: BLE001
+        log.warning("discover %s refresh: %s", key, e)
+        _mem[key] = (time.time() + _NEG_TTL, hit[1])
+    finally:
+        _refreshing.discard(key)
+
+
+async def _safe(coro):
+    """Last net under the gather: one section dying is never the home's."""
+    try:
+        return await coro
+    except Exception as e:        # noqa: BLE001
+        log.warning("discover section failed: %s", e)
+        return []
+
+
+# --- helpers -------------------------------------------------------------------
+
+def _poster(thumb, lib_id) -> str:
+    """poster_url from a provider's thumb: absolute URLs (TMDB, plugin
+    logos) travel as they are; Plex paths ride our image proxy, which is the
+    only door the device has to the media server's pictures."""
+    t = str(thumb or "")
+    if t.startswith("http://") or t.startswith("https://"):
+        return t
+    if t.startswith("/") and lib_id:
+        return f"/api/plex/image/{lib_id}?path={quote(t, safe='')}"
+    return ""
+
+
+def _hm(ts: float) -> str:
+    """epoch → «21:30» in the server's local time (the picker's household)."""
+    return datetime.fromtimestamp(ts).strftime("%H:%M") if ts else ""
+
+
+def _iso_ts(s) -> float:
+    """ISO instant (Z or offset) → epoch; 0.0 when it isn't one."""
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _tv_sources(db: Session) -> list[Source]:
+    """Enabled Dispatcharr sources: the TV grids we know without plugins."""
+    return db.exec(select(Source).where(Source.kind == "dispatcharr",
+                                        Source.enabled == True)).all()  # noqa: E712
+
+
+def _libraries(db: Session) -> list[Library]:
+    return db.exec(select(Library)).all()
+
+
+# --- cont: the watchlist that already existed ----------------------------------
+
+async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
+    """«Continue watching» as section items: the very rows /api/watch/resume
+    answers (same code path, same data), each with the play target and the
+    position to resume from. Entries the device can't play (unknown prefixes,
+    Dispatcharr VOD rows without a VOD target) are dropped, exactly as the
+    picker drops them today."""
+    from .routers.watch import resume_items
+    out = []
+    for e in await resume_items(db, user_id, lang):
+        if e["source"] == "plex" and e.get("lib_id") and e.get("rating_key"):
+            target = {"kind": "plex", "lib_id": e["lib_id"],
+                      "rating_key": e["rating_key"]}
+        elif e["source"] == "file" and e.get("src_id") and e.get("path"):
+            target = {"kind": "file", "src_id": e["src_id"], "path": e["path"]}
+        else:
+            continue
+        item = {"title": e["title"], "subtitle": _cont_subtitle(e),
+                "poster_url": _poster(e.get("thumb"), e.get("lib_id")),
+                "action": {"type": "play", "target": target,
+                           "start": int(e.get("position") or 0)}}
+        dur = int(e.get("duration") or 0)
+        if dur > 0:
+            item["progress"] = round(min(1.0, int(e.get("position") or 0) / dur), 3)
+        out.append(item)
+    return out
+
+
+def _cont_subtitle(e: dict) -> str:
+    if e.get("kind") == "episode" and e.get("show"):
+        s, ep = e.get("season"), e.get("ep")
+        if s is not None and ep is not None:
+            return f"{e['show']} · S{s}E{ep}"
+        return e["show"]
+    return e.get("year") or ""
+
+
+# --- nowon: what every channel is airing right now ------------------------------
+
+async def nowon_items(db: Session, lang: str) -> list[dict]:
+    """One «now» per channel: Dispatcharr's stored guide (a DB read, so the
+    section survives Dispatcharr being down as long as the channel names are
+    known) plus the live channels plugins provide (teleonline first, the
+    plugin's own EPG as fallback). Tap plays the channel live, the same
+    target the channel list uses today. Absent when no source brings any
+    channel."""
+    items: list[dict] = []
+    for s in _tv_sources(db):
+        try:
+            chans = {c["id"]: c for c in await _darr_channels(db, s)}
+        except Exception as e:    # noqa: BLE001 — names unknown: this source waits
+            log.warning("discover nowon %s: no channel names (%s)", s.name, e)
+            chans = {}
+        now = time.time()
+        cur: dict[int, Airing] = {}
+        for a in db.exec(select(Airing).where(
+                Airing.source_id == s.id, Airing.start <= now,
+                Airing.end > now)).all():
+            # the grid readjusts hours: on an overlap the latest start wins
+            if a.channel_id not in cur or a.start > cur[a.channel_id].start:
+                cur[a.channel_id] = a
+        for cid, a in sorted(cur.items()):
+            c = chans.get(cid)
+            if not c or not a.title:
+                continue          # no name without Dispatcharr: nothing to show
+            sub = str(c.get("name") or "")
+            if a.end:
+                sub = f"{sub} · {_hm(a.end)}".strip(" ·")
+            items.append({"title": a.title, "subtitle": sub,
+                          "poster_url": (f"/api/darr/{s.id}/logo/{c['logo_id']}"
+                                         if c.get("logo_id") else ""),
+                          "action": {"type": "play",
+                                     "target": {"kind": "darr", "src_id": s.id,
+                                                "channel_id": cid}}})
+    items += await _plugin_nowon(db)
+    return items[:_NOWON_CAP]
+
+
+async def _darr_channels(db: Session, s: Source) -> list[dict]:
+    """Channel names/numbers/logos of a Dispatcharr source (the JWT may have
+    expired: refresh and retry once, like the channel list does)."""
+    cfg = json.loads(s.config_json or "{}")
+    try:
+        return await dispatcharr.list_channels(cfg["url"], cfg["token"])
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 401:
+            raise
+        tok, cfg = await dispatcharr.refresh_token(cfg)
+        s.config_json = json.dumps(cfg)
+        db.add(s)
+        db.commit()
+        return await dispatcharr.list_channels(cfg["url"], tok)
+
+
+async def _plugin_nowon(db: Session) -> list[dict]:
+    """The «now» of every live channel a plugin provides. teleonline (the
+    national grid, a local read with clean titles) wins when it knows the
+    channel; the plugin's own EPG (Spanish wire keys: titulo/inicio/fin) is
+    the fallback. A lazy plugin just doesn't contribute this round."""
+    from .settings import current as cur_settings
+    tele_on = bool(cur_settings().get("teleEpgEnabled", True))
+    out = []
+    for p in registry.browsable():
+        if p.get("media") not in ("", "tv"):
+            continue
+        try:
+            browsed = await registry.browse(p["id"], None, 100)
+        except Exception as e:    # noqa: BLE001 — the plugin is quiet this minute
+            log.debug("discover nowon %s: %s", p["id"], e)
+            continue
+        for it in browsed or []:
+            if not it.get("live") or not it.get("ref"):
+                continue
+            name = str(it.get("channel") or it.get("title") or "")
+            if not name:
+                continue
+            title, end = "", 0.0
+            if tele_on:
+                prog = (teleonline.now_next(db, name) or {}).get("now") or {}
+                title = str(prog.get("title") or "")
+                end = _iso_ts(prog.get("end"))
+            if not title:
+                prog = (it.get("epg") or {}).get("now") or {}
+                title = str(prog.get("titulo") or "")
+                end = _iso_ts(prog.get("fin"))
+            if not title:
+                continue
+            out.append({"title": title,
+                        "subtitle": f"{name} · {_hm(end)}" if end else name,
+                        "poster_url": str(it.get("poster") or ""),
+                        "action": {"type": "play",
+                                   "target": {"kind": "plugin",
+                                              "provider": p["id"],
+                                              "ref": str(it["ref"])}}})
+    return out
+
+
+# --- recent: the newest additions across every library ---------------------------
+
+async def recent_items(db: Session, lang: str) -> list[dict]:
+    """The newest additions of every configured library (Plex, local/NFS/CIFS
+    and Dispatcharr VOD all answer /api/libraries/{id}/items semantics; there
+    is no other media-server kind yet — when Jellyfin arrives it will feed
+    this through its own items adapter). Merged by addition date, top 20; a
+    library that doesn't answer is skipped, never fatal. Absent when there
+    aren't libraries."""
+    darrvod.ensure_libs(db)
+    libs = _libraries(db)
+    if not libs:
+        return []
+    pages = await asyncio.gather(
+        *(_recent_page(db, lib, lang) for lib in libs))
+    pool: list[tuple[float, dict]] = []
+    for p in pages:
+        pool += p
+    pool.sort(key=lambda t: -t[0])
+    return [it for _, it in pool[:_RECENT_CAP]]
+
+
+async def _recent_page(db: Session, lib: Library, lang: str) -> list[tuple[float, dict]]:
+    """One library's newest items as (added_epoch, item); empty on any
+    failure (the library is simply not represented this round)."""
+    res: dict = {}
+    try:
+        if fslib.is_fs(db, lib):
+            res = await run_in_threadpool(fslib.items, lib.id, 0,
+                                          _RECENT_CAP, "addedAt:desc", None, lang)
+        elif darrvod.is_darr(db, lib):
+            res = await darrvod.items(db, lib, 0, _RECENT_CAP,
+                                      "addedAt:desc", None, lang)
+        else:
+            cfg = json.loads(lib.config_json or "{}")
+            if not cfg.get("base") or not cfg.get("access_token"):
+                return []
+            from .routers.plex import client_id
+            res = await plex.list_items(cfg["base"], cfg["access_token"],
+                                        client_id(), lib.source_key,
+                                        start=0, size=_RECENT_CAP,
+                                        sort="addedAt:desc")
+    except Exception as e:        # noqa: BLE001 — one dead library, one less page
+        log.debug("discover recent: library %s skipped (%s)", lib.id, e)
+        return []
+    out = []
+    for it in res.get("items") or []:
+        item = _recent_item(lib, it)
+        if item:
+            out.append((_added_ts(it), item))
+    return out
+
+
+def _recent_item(lib: Library, it: dict) -> dict | None:
+    """A grid item → a section row. The play target follows the item's real
+    origin: files carry `_fs`, Dispatcharr VOD `_darr`, Plex is the rest."""
+    title = str(it.get("title") or "")
+    if not title:
+        return None
+    fs = it.get("_fs")
+    darr = it.get("_darr")
+    if fs:
+        target = {"kind": "file", "src_id": fs["src"], "path": fs["path"]}
+    elif darr:
+        target = {"kind": "darrvod", "src_id": darr["src"],
+                  "ctype": darr.get("ctype") or "movie",
+                  "uuid": darr.get("uuid")}
+    elif it.get("ratingKey"):
+        target = {"kind": "plex", "lib_id": lib.id,
+                  "rating_key": str(it["ratingKey"])}
+    else:
+        return None
+    return {"title": title, "subtitle": str(it.get("year") or "")[:4],
+            "poster_url": _poster(it.get("thumb"), lib.id),
+            "action": {"type": "play", "target": target, "start": 0}}
+
+
+def _added_ts(it: dict) -> float:
+    """`addedAt` normalized to epoch seconds: Plex and the file walk store
+    seconds, Dispatcharr VOD milliseconds."""
+    try:
+        v = float(it.get("addedAt") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v / 1000.0 if v > 1e11 else v
+
+
+# --- trending: TMDB trends and premieres ------------------------------------------
+
+def _trending_fresh(lang: str) -> list[dict]:
+    """The four TMDB lists, trends first then premieres, deduped by
+    (kind, id). Titles come in the user's language (the metadata client
+    handles it); the subtitle is year and type. A tap searches the title
+    through the ordinary flow, so it lands on whatever the user has."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for path, kind in (("/trending/movie/week", "movie"),
+                       ("/trending/tv/week", "tv"),
+                       ("/movie/upcoming", "movie"),
+                       ("/tv/on_the_air", "tv")):
+        data = metadata._tmdb(path, {}, lang) or {}
+        for x in data.get("results") or []:
+            tid = x.get("id")
+            title = str(x.get("title") or x.get("name") or "")
+            if not tid or not title or (kind, tid) in seen:
+                continue
+            seen.add((kind, tid))
+            year = str(x.get("release_date") or x.get("first_air_date") or "")[:4]
+            kind_label = "Movie" if kind == "movie" else "Series"
+            out.append({"title": title,
+                        "subtitle": f"{year} · {kind_label}".strip(" ·"),
+                        "poster_url": metadata._img(x.get("poster_path"), "w500"),
+                        "action": {"type": "search", "query": title}})
+    return out[:_TRENDING_CAP]
+
+
+async def trending_items(db: Session, lang: str) -> list[dict]:
+    """TMDB trends and premieres, cached on disk (KV) for twelve hours per
+    language: the list is the same for every device and TMDB doesn't deserve
+    more. Without a TMDB key the section doesn't exist; with TMDB down the
+    stale cache keeps serving — and with neither, nothing."""
+    if not metadata.tmdb_configured():
+        return []
+    ck = f"{_TRENDING_KEY}:{metadata._lang_chain(lang)}"
+    stale: list[dict] = []
+    r = db.get(KV, ck)
+    if r:
+        try:
+            blob = json.loads(r.value)
+            stale = blob.get("data") or []
+            if blob.get("fresh", 0) > time.time() - _TRENDING_TTL:
+                return stale
+        except ValueError:
+            pass
+    try:
+        items = await asyncio.wait_for(
+            run_in_threadpool(_trending_fresh, lang), _BUDGET_TRENDING)
+    except Exception as e:        # noqa: BLE001 — the stale cache beats a hung home
+        log.warning("discover trending: %s", e)
+        return stale
+    kv_put(db, ck, json.dumps({"fresh": time.time(), "data": items}))
+    return items
+
+
+# --- the assembled home -------------------------------------------------------------
+
+async def sections(db: Session, user_id: int, lang: str) -> list[dict]:
+    """The picker home: cont (if not empty) → nowon (if there's TV) → recent
+    (if there are libraries) → trending (if TMDB answered), in that order.
+    Built concurrently; a section that fails or has nothing is absent, so a
+    broken source never blocks the home."""
+    cont, nowon, recent, trending = await asyncio.gather(
+        _safe(_cached(f"cont:{user_id}:{lang}", _CONT_TTL, _BUDGET_CONT,
+                      lambda d: cont_items(d, user_id, lang), db)),
+        _safe(_cached(f"nowon:{lang}", _NOWON_TTL, _BUDGET_SECTION,
+                      lambda d: nowon_items(d, lang), db)),
+        _safe(_cached(f"recent:{lang}", _RECENT_TTL, _BUDGET_SECTION,
+                      lambda d: recent_items(d, lang), db)),
+        _safe(trending_items(db, lang)))
+    out = []
+    for sid, tkey, items in (("cont", "cont", cont),
+                             ("nowon", "tvnow", nowon),
+                             ("recent", "recent", recent),
+                             ("trending", "trending", trending)):
+        if items:
+            out.append({"id": sid, "title_key": tkey, "items": items})
+    return out
