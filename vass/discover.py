@@ -58,6 +58,14 @@ from .plugins import registry
 
 log = logging.getLogger("vass.discover")
 
+
+def _why(e: BaseException) -> str:
+    """An exception's name and message in one string. A bare TimeoutError has
+    an empty str(), and a warning that prints nothing is exactly how a whole
+    section disappeared without a trace once (nowon, 2026-12-14): mute
+    exceptions must never be invisible again."""
+    return f"{type(e).__name__}: {e}" if str(e) else repr(e)
+
 # section clocks (s): how long each answer is served from cache
 _CONT_TTL = 60.0
 _NOWON_TTL = 60.0
@@ -70,6 +78,12 @@ _NEG_TTL = 30.0                  # an empty or failed build retries after this
 _BUDGET_CONT = 25.0
 _BUDGET_SECTION = 10.0
 _BUDGET_TRENDING = 15.0
+# per-source budgets (s): inside a section every source gets its own clock,
+# under the section's. A slow source (a plugin whose portal is crawling) is
+# dropped from this build — the section paints with whoever answered — and
+# never eats the whole section again. Must stay under _BUDGET_SECTION.
+_BUDGET_TV_SOURCE = 8.0
+_BUDGET_RECENT_LIB = 8.0
 
 _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
 _RECENT_CAP = 20         # the contract's «top ~20»
@@ -104,7 +118,7 @@ async def _cached(key: str, ttl: float, budget: float, build, db: Session):
     try:
         items = await asyncio.wait_for(build(db), budget)
     except Exception as e:        # noqa: BLE001 — an absent section beats a hung home
-        log.warning("discover %s: %s", key, e)
+        log.warning("discover %s: %s", key, _why(e))
         items = []
     _mem[key] = (now + (ttl if items else _NEG_TTL), items)
     return items
@@ -118,7 +132,7 @@ async def _refresh(key: str, ttl: float, budget: float, build, hit):
             items = await asyncio.wait_for(build(db), budget)
         _mem[key] = (time.time() + (ttl if items else _NEG_TTL), items)
     except Exception as e:        # noqa: BLE001
-        log.warning("discover %s refresh: %s", key, e)
+        log.warning("discover %s refresh: %s", key, _why(e))
         _mem[key] = (time.time() + _NEG_TTL, hit[1])
     finally:
         _refreshing.discard(key)
@@ -129,7 +143,19 @@ async def _safe(coro):
     try:
         return await coro
     except Exception as e:        # noqa: BLE001
-        log.warning("discover section failed: %s", e)
+        log.warning("discover section failed: %s", _why(e))
+        return []
+
+
+async def _capped(coro, what: str, budget: float) -> list:
+    """One source with its own clock, inside a section's build: a source that
+    overruns is dropped from this build (the section paints with whoever
+    answered) and says who was slow, with the exception's name so a mute
+    TimeoutError still names itself in the log."""
+    try:
+        return await asyncio.wait_for(coro, budget)
+    except Exception as e:        # noqa: BLE001 — one slow source is not the section's
+        log.warning("discover %s skipped: %s", what, _why(e))
         return []
 
 
@@ -258,13 +284,23 @@ async def nowon_items(db: Session, lang: str) -> list[dict]:
     plugin's own EPG as fallback). Tap plays the channel live, the same
     target the channel list uses today. Absent when no source brings any
     channel. Sources alternate into the cap so a big IPTV grid doesn't erase
-    the plugin channels from the row."""
+    the plugin channels from the row.
+
+    Every source runs concurrently on its own clock (_BUDGET_TV_SOURCE): a
+    slow one is dropped from this build and the row paints with the rest —
+    one crawling portal must never take the whole section down again."""
+    jobs = [_capped(_darr_nowon(db, s), f"nowon dispatcharr «{s.name}»",
+                    _BUDGET_TV_SOURCE) for s in _tv_sources(db)]
+    for p in registry.browsable():
+        if p.get("media") not in ("", "tv"):
+            continue
+        jobs.append(_capped(_plugin_nowon(db, p),
+                            f"nowon plugin «{p.get('id')}»",
+                            _BUDGET_TV_SOURCE))
     groups: list[list[dict]] = []
-    for s in _tv_sources(db):
-        g = await _darr_nowon(db, s)
+    for g in await asyncio.gather(*jobs):
         if g:
             groups.append(g)
-    groups += await _plugin_nowon(db)
     out: list[dict] = []
     i = 0
     while len(out) < _NOWON_CAP and any(len(g) > i for g in groups):
@@ -282,7 +318,7 @@ async def _darr_nowon(db: Session, s: Source) -> list[dict]:
     try:
         chans = {c["id"]: c for c in await _darr_channels(db, s)}
     except Exception as e:        # noqa: BLE001 — names unknown: this source waits
-        log.warning("discover nowon %s: no channel names (%s)", s.name, e)
+        log.warning("discover nowon %s: no channel names (%s)", s.name, _why(e))
         chans = {}
     now = time.time()
     cur: dict[int, Airing] = {}
@@ -329,51 +365,44 @@ async def _darr_channels(db: Session, s: Source) -> list[dict]:
         return await dispatcharr.list_channels(cfg["url"], tok)
 
 
-async def _plugin_nowon(db: Session) -> list[list[dict]]:
-    """The «now» of every live channel a plugin provides, one group per
-    provider. teleonline (the national grid, a local read with clean titles)
-    wins when it knows the channel; the plugin's own EPG (Spanish wire keys:
-    titulo/inicio/fin) is the fallback. A lazy plugin just doesn't contribute
-    this round."""
+async def _plugin_nowon(db: Session, p: dict) -> list[dict]:
+    """The «now» of one live provider: teleonline (the national grid, a local
+    read with clean titles) wins when it knows the channel; the plugin's own
+    EPG (Spanish wire keys: titulo/inicio/fin) is the fallback. A lazy plugin
+    just doesn't contribute this round."""
     from .settings import current as cur_settings
     tele_on = bool(cur_settings().get("teleEpgEnabled", True))
-    groups: list[list[dict]] = []
-    for p in registry.browsable():
-        if p.get("media") not in ("", "tv"):
+    try:
+        browsed = await registry.browse(p["id"], None, 100)
+    except Exception as e:    # noqa: BLE001 — the plugin is quiet this minute
+        log.debug("discover nowon %s: %s", p["id"], _why(e))
+        return []
+    group = []
+    for it in browsed or []:
+        if not it.get("live") or not it.get("ref"):
             continue
-        try:
-            browsed = await registry.browse(p["id"], None, 100)
-        except Exception as e:    # noqa: BLE001 — the plugin is quiet this minute
-            log.debug("discover nowon %s: %s", p["id"], e)
+        name = str(it.get("channel") or it.get("title") or "")
+        if not name:
             continue
-        group = []
-        for it in browsed or []:
-            if not it.get("live") or not it.get("ref"):
-                continue
-            name = str(it.get("channel") or it.get("title") or "")
-            if not name:
-                continue
-            title, end = "", 0.0
-            if tele_on:
-                prog = (teleonline.now_next(db, name) or {}).get("now") or {}
-                title = str(prog.get("title") or "")
-                end = _iso_ts(prog.get("end"))
-            if not title:
-                prog = (it.get("epg") or {}).get("now") or {}
-                title = str(prog.get("titulo") or "")
-                end = _iso_ts(prog.get("fin"))
-            if not title:
-                continue
-            group.append({"title": title,
-                          "subtitle": f"{name} · {_hm(end)}" if end else name,
-                          "poster_url": str(it.get("poster") or ""),
-                          "action": {"type": "play",
-                                     "target": {"kind": "plugin",
-                                                "provider": p["id"],
-                                                "ref": str(it["ref"])}}})
-        if group:
-            groups.append(group)
-    return groups
+        title, end = "", 0.0
+        if tele_on:
+            prog = (teleonline.now_next(db, name) or {}).get("now") or {}
+            title = str(prog.get("title") or "")
+            end = _iso_ts(prog.get("end"))
+        if not title:
+            prog = (it.get("epg") or {}).get("now") or {}
+            title = str(prog.get("titulo") or "")
+            end = _iso_ts(prog.get("fin"))
+        if not title:
+            continue
+        group.append({"title": title,
+                      "subtitle": f"{name} · {_hm(end)}" if end else name,
+                      "poster_url": str(it.get("poster") or ""),
+                      "action": {"type": "play",
+                                 "target": {"kind": "plugin",
+                                            "provider": p["id"],
+                                            "ref": str(it["ref"])}}})
+    return group
 
 
 # --- recent: the newest additions across every library ---------------------------
@@ -389,8 +418,11 @@ async def recent_items(db: Session, lang: str) -> list[dict]:
     libs = _libraries(db)
     if not libs:
         return []
+    # every library on its own clock: a hung Plex paints the row with the
+    # libraries that answered instead of losing the section
     pages = await asyncio.gather(
-        *(_recent_page(db, lib, lang) for lib in libs))
+        *(_capped(_recent_page(db, lib, lang), f"recent library {lib.id}",
+                  _BUDGET_RECENT_LIB) for lib in libs))
     pool: list[tuple[float, dict]] = []
     for p in pages:
         pool += p
@@ -419,7 +451,7 @@ async def _recent_page(db: Session, lib: Library, lang: str) -> list[tuple[float
                                         start=0, size=_RECENT_CAP,
                                         sort="addedAt:desc")
     except Exception as e:        # noqa: BLE001 — one dead library, one less page
-        log.debug("discover recent: library %s skipped (%s)", lib.id, e)
+        log.debug("discover recent: library %s skipped (%s)", lib.id, _why(e))
         return []
     out = []
     for it in res.get("items") or []:
@@ -525,7 +557,7 @@ def _tv_season_label(tid: int, lang: str) -> str:
     try:
         d = metadata._tmdb(f"/tv/{tid}", {}, lang) or {}
     except Exception as e:      # noqa: BLE001 — the plain «year · Series» stays
-        log.debug("discover trending: tv/%s detail failed (%s)", tid, e)
+        log.debug("discover trending: tv/%s detail failed (%s)", tid, _why(e))
         return ""
     ep = d.get("last_episode_to_air") or {}
     season = ep.get("season_number") or d.get("number_of_seasons")
@@ -575,7 +607,7 @@ async def trending_items(db: Session, lang: str) -> list[dict]:
         items = await asyncio.wait_for(
             run_in_threadpool(_trending_fresh, lang), _BUDGET_TRENDING)
     except Exception as e:        # noqa: BLE001 — the stale cache beats a hung home
-        log.warning("discover trending: %s", e)
+        log.warning("discover trending: %s", _why(e))
         return stale
     kv_put(db, ck, json.dumps({"fresh": time.time(), "data": items}))
     return items

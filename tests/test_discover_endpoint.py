@@ -10,6 +10,7 @@ are faked at their client boundary."""
 import asyncio
 import itertools
 import json
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -266,6 +267,35 @@ async def test_nowon_sources_alternate_into_the_cap(db, track, monkeypatch):
     assert kinds.count("plugin") == 5             # every plugin channel fits
 
 
+async def test_nowon_slow_source_paints_with_the_rest(db, track, monkeypatch,
+                                                      caplog):
+    # a crawling portal costs the row its own channels, never the section:
+    # Dispatcharr answers fast, the plugin hangs past its own clock, and the
+    # row still paints with what answered (and the log says who was slow,
+    # naming even a mute TimeoutError)
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    track(Airing(source_id=src.id, channel_id=5, start=now - 60,
+                 end=now + 600, title="Directo al grano"))
+
+    async def fake_list(base, tok):
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": None}]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "plugin": "RTVE Play", "media": "tv"}])
+
+    async def hang(pid, q, limit, offset=0):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(discover.registry, "browse", hang)
+    monkeypatch.setattr(discover, "_BUDGET_TV_SOURCE", 0.2)
+    with caplog.at_level(logging.WARNING, logger="vass.discover"):
+        items = await discover.nowon_items(db, "es")
+    assert [i["title"] for i in items] == ["Directo al grano"]
+    assert "nowon plugin «tve_live» skipped" in caplog.text
+    assert "TimeoutError" in caplog.text
+
+
 # ---- recent: the newest additions across every library ------------------------------
 
 def _fake_plex_page(monkeypatch, items):
@@ -393,6 +423,45 @@ async def test_recent_dead_library_never_kills_the_section(db, track,
     monkeypatch.setattr(discover.fslib, "items", fake_fs)
     items = await discover.recent_items(db, "es")
     assert [i["title"] for i in items] == ["FS New"]
+
+
+async def test_recent_slow_library_never_kills_the_section(db, track,
+                                                           monkeypatch):
+    # a hung Plex is paid for on its own clock: the libraries that answer
+    # still paint the row
+    now = time.time()
+    slow = track(Source(kind="plex", name=f"dc-slow-{next(_c)}"))
+    track(Library(source_id=slow.id, source_key="1", title="Slow",
+                  kind="movie", added=True,
+                  config_json=json.dumps({"base": "http://p:32400",
+                                          "access_token": "t"})))
+    alive = track(Source(kind="local", name=f"dc-alive-{next(_c)}"))
+    track(Library(source_id=alive.id, source_key="p", title="Pelis",
+                  kind="movie", added=True))
+
+    async def hang(*a, **k):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(discover.plex, "list_items", hang)
+
+    def fake_fs(lib_id, start, size, sort, q, lang):
+        return {"total": 1, "start": 0, "items": [
+            {"ratingKey": "f1", "title": "FS New", "addedAt": now,
+             "_fs": {"src": alive.id, "path": "peli.mkv"}}]}
+    monkeypatch.setattr(discover.fslib, "items", fake_fs)
+    monkeypatch.setattr(discover, "_BUDGET_RECENT_LIB", 0.2)
+    items = await discover.recent_items(db, "es")
+    assert [i["title"] for i in items] == ["FS New"]
+
+
+async def test_mute_exception_names_itself_in_the_log(db, caplog):
+    # a bare TimeoutError has an empty str(): the warning must still say what
+    # killed the build — that silence is how nowon vanished unnoticed once
+    async def boom(db_):
+        raise TimeoutError()
+    with caplog.at_level(logging.WARNING, logger="vass.discover"):
+        items = await discover._cached("mute:test", 60.0, 5.0, boom, db)
+    assert items == []
+    assert "discover mute:test: TimeoutError()" in caplog.text
 
 
 async def test_recent_absent_without_libraries(db, monkeypatch):
