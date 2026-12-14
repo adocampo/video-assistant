@@ -212,37 +212,56 @@ async def nowon_items(db: Session, lang: str) -> list[dict]:
     known) plus the live channels plugins provide (teleonline first, the
     plugin's own EPG as fallback). Tap plays the channel live, the same
     target the channel list uses today. Absent when no source brings any
-    channel."""
-    items: list[dict] = []
+    channel. Sources alternate into the cap so a big IPTV grid doesn't erase
+    the plugin channels from the row."""
+    groups: list[list[dict]] = []
     for s in _tv_sources(db):
-        try:
-            chans = {c["id"]: c for c in await _darr_channels(db, s)}
-        except Exception as e:    # noqa: BLE001 — names unknown: this source waits
-            log.warning("discover nowon %s: no channel names (%s)", s.name, e)
-            chans = {}
-        now = time.time()
-        cur: dict[int, Airing] = {}
-        for a in db.exec(select(Airing).where(
-                Airing.source_id == s.id, Airing.start <= now,
-                Airing.end > now)).all():
-            # the grid readjusts hours: on an overlap the latest start wins
-            if a.channel_id not in cur or a.start > cur[a.channel_id].start:
-                cur[a.channel_id] = a
-        for cid, a in sorted(cur.items()):
-            c = chans.get(cid)
-            if not c or not a.title:
-                continue          # no name without Dispatcharr: nothing to show
-            sub = str(c.get("name") or "")
-            if a.end:
-                sub = f"{sub} · {_hm(a.end)}".strip(" ·")
-            items.append({"title": a.title, "subtitle": sub,
-                          "poster_url": (f"/api/darr/{s.id}/logo/{c['logo_id']}"
-                                         if c.get("logo_id") else ""),
-                          "action": {"type": "play",
-                                     "target": {"kind": "darr", "src_id": s.id,
-                                                "channel_id": cid}}})
-    items += await _plugin_nowon(db)
-    return items[:_NOWON_CAP]
+        g = await _darr_nowon(db, s)
+        if g:
+            groups.append(g)
+    groups += await _plugin_nowon(db)
+    out: list[dict] = []
+    i = 0
+    while len(out) < _NOWON_CAP and any(len(g) > i for g in groups):
+        for g in groups:
+            if i < len(g):
+                out.append(g[i])
+                if len(out) == _NOWON_CAP:
+                    break
+        i += 1
+    return out
+
+
+async def _darr_nowon(db: Session, s: Source) -> list[dict]:
+    """The source's channels with their current airing, by channel id."""
+    try:
+        chans = {c["id"]: c for c in await _darr_channels(db, s)}
+    except Exception as e:        # noqa: BLE001 — names unknown: this source waits
+        log.warning("discover nowon %s: no channel names (%s)", s.name, e)
+        chans = {}
+    now = time.time()
+    cur: dict[int, Airing] = {}
+    for a in db.exec(select(Airing).where(
+            Airing.source_id == s.id, Airing.start <= now,
+            Airing.end > now)).all():
+        # the grid readjusts hours: on an overlap the latest start wins
+        if a.channel_id not in cur or a.start > cur[a.channel_id].start:
+            cur[a.channel_id] = a
+    out = []
+    for cid, a in sorted(cur.items()):
+        c = chans.get(cid)
+        if not c or not a.title:
+            continue              # no name without Dispatcharr: nothing to show
+        sub = str(c.get("name") or "")
+        if a.end:
+            sub = f"{sub} · {_hm(a.end)}".strip(" ·")
+        out.append({"title": a.title, "subtitle": sub,
+                    "poster_url": (f"/api/darr/{s.id}/logo/{c['logo_id']}"
+                                   if c.get("logo_id") else ""),
+                    "action": {"type": "play",
+                               "target": {"kind": "darr", "src_id": s.id,
+                                          "channel_id": cid}}})
+    return out
 
 
 async def _darr_channels(db: Session, s: Source) -> list[dict]:
@@ -261,14 +280,15 @@ async def _darr_channels(db: Session, s: Source) -> list[dict]:
         return await dispatcharr.list_channels(cfg["url"], tok)
 
 
-async def _plugin_nowon(db: Session) -> list[dict]:
-    """The «now» of every live channel a plugin provides. teleonline (the
-    national grid, a local read with clean titles) wins when it knows the
-    channel; the plugin's own EPG (Spanish wire keys: titulo/inicio/fin) is
-    the fallback. A lazy plugin just doesn't contribute this round."""
+async def _plugin_nowon(db: Session) -> list[list[dict]]:
+    """The «now» of every live channel a plugin provides, one group per
+    provider. teleonline (the national grid, a local read with clean titles)
+    wins when it knows the channel; the plugin's own EPG (Spanish wire keys:
+    titulo/inicio/fin) is the fallback. A lazy plugin just doesn't contribute
+    this round."""
     from .settings import current as cur_settings
     tele_on = bool(cur_settings().get("teleEpgEnabled", True))
-    out = []
+    groups: list[list[dict]] = []
     for p in registry.browsable():
         if p.get("media") not in ("", "tv"):
             continue
@@ -277,6 +297,7 @@ async def _plugin_nowon(db: Session) -> list[dict]:
         except Exception as e:    # noqa: BLE001 — the plugin is quiet this minute
             log.debug("discover nowon %s: %s", p["id"], e)
             continue
+        group = []
         for it in browsed or []:
             if not it.get("live") or not it.get("ref"):
                 continue
@@ -294,14 +315,16 @@ async def _plugin_nowon(db: Session) -> list[dict]:
                 end = _iso_ts(prog.get("fin"))
             if not title:
                 continue
-            out.append({"title": title,
-                        "subtitle": f"{name} · {_hm(end)}" if end else name,
-                        "poster_url": str(it.get("poster") or ""),
-                        "action": {"type": "play",
-                                   "target": {"kind": "plugin",
-                                              "provider": p["id"],
-                                              "ref": str(it["ref"])}}})
-    return out
+            group.append({"title": title,
+                          "subtitle": f"{name} · {_hm(end)}" if end else name,
+                          "poster_url": str(it.get("poster") or ""),
+                          "action": {"type": "play",
+                                     "target": {"kind": "plugin",
+                                                "provider": p["id"],
+                                                "ref": str(it["ref"])}}})
+        if group:
+            groups.append(group)
+    return groups
 
 
 # --- recent: the newest additions across every library ---------------------------

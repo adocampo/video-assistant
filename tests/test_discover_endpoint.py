@@ -208,6 +208,36 @@ async def test_nowon_absent_without_tv(db, monkeypatch):
     assert "nowon" not in [s["id"] for s in secs]
 
 
+async def test_nowon_sources_alternate_into_the_cap(db, track, monkeypatch):
+    # a big IPTV grid must not erase the plugin channels from the row
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    for cid in range(1, 41):      # 40 channels: past the cap on its own
+        track(Airing(source_id=src.id, channel_id=cid, start=now - 60,
+                     end=now + 600, title=f"Programa {cid}"))
+
+    async def fake_list(base, tok):
+        return [{"id": cid, "name": f"Canal {cid}", "number": cid,
+                 "logo_id": None} for cid in range(1, 41)]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "media": "tv"}])
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": f"live:rt{r}", "channel": f"La 1 {r}", "live": True,
+                 "epg": {"now": {"titulo": f"Directo {r}",
+                                 "fin": "2026-12-14T22:00:00+01:00"}}}
+                for r in range(5)]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)
+    items = await discover.nowon_items(db, "es")
+    assert len(items) == discover._NOWON_CAP
+    kinds = [i["action"]["target"]["kind"] for i in items]
+    assert kinds[:2] == ["darr", "plugin"]        # they alternate
+    assert kinds.count("plugin") == 5             # every plugin channel fits
+
+
 # ---- recent: the newest additions across every library ------------------------------
 
 def _fake_plex_page(monkeypatch, items):
