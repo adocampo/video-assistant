@@ -313,19 +313,25 @@ async def program_detail(db: Session, s: Source, channel_id: int,
 
 _MATCH_TTL = 86400          # s the answer lives in KV (positive and negative)
 
-# episode hints the EPG puts inside the title: «T3/E5», «T3 · E5», «S02E05»
-_EP_TE = re.compile(r"\b[TS](\d{1,2})\s*[/·.\-]?\s*E(?:P(?:isodio)?)?\s*(\d{1,2})\b",
+# episode hints the EPG puts inside the title: «T3/E5», «T3 · E5», «S02E05».
+# Episodes go to three digits: the daily serials number them «T1 E968».
+_EP_TE = re.compile(r"\b[TS](\d{1,2})\s*[/·.\-]?\s*E(?:P(?:isodio)?)?\s*(\d{1,3})\b",
                     re.I)
 
 
 def _ep_hint(title: str) -> tuple[int | None, int | None, str]:
     """(season, episode, title without the hint) parsed from the EPG title.
-    (None, None, title) when it carries none."""
+    (None, None, title) when it carries none. The query stops AT the hint:
+    what rides after it is the episode's own title («Una casa de locos
+    T2 E7 · De armas tomar»), and TMDB searches for the show — leaving the
+    episode title in was sinking the match and leaving the card posterless."""
     m = _EP_TE.search(title or "")
     if not m:
         return None, None, (title or "").strip()
-    return int(m.group(1)), int(m.group(2)), \
-        re.sub(r"\s{2,}", " ", _EP_TE.sub(" ", title)).strip(" -–—()[]")
+    head = re.sub(r"\s{2,}", " ", (title or "")[:m.start()]).strip(" -–—()[]·;,:")
+    if not head:                    # hint at the very head: old arithmetic
+        head = re.sub(r"\s{2,}", " ", _EP_TE.sub(" ", title)).strip(" -–—()[]")
+    return int(m.group(1)), int(m.group(2)), head
 
 
 def _date_str(s: str) -> str:
@@ -519,7 +525,7 @@ async def match_program(db, title: str, year: str = "", date: str = "",
         return {"matched": False}
     day = _date_str(date)
     from . import metadata as _md
-    ck = f"epgmatch:v2:{_md._norm(title)}:{year or ''}:{day}:{_md._lang_chain(lang)}"
+    ck = f"epgmatch:v3:{_md._norm(title)}:{year or ''}:{day}:{_md._lang_chain(lang)}"
     r = db.get(KV, ck)
     if r:
         try:

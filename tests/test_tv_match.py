@@ -170,6 +170,17 @@ def test_ep_hint_parses_the_usual_spellings():
     assert epg._ep_hint("Teletienda") == (None, None, "Teletienda")
     # a T/S glued to a letter isn't an episode marker
     assert epg._ep_hint("La Tentación T2") == (None, None, "La Tentación T2")
+    # teleonline's format: the episode's own title rides after the hint and
+    # is noise for TMDB — the query stops at the hint (black-poster Clan card)
+    assert epg._ep_hint("Una casa de locos T2 E7 · De armas tomar") == \
+        (2, 7, "Una casa de locos")
+    assert epg._ep_hint("Una casa de locos T2 E7 · De armas tomar; La foto completa") == \
+        (2, 7, "Una casa de locos")
+    # a subtitle BEFORE the hint is part of the show's EPG name and stays
+    assert epg._ep_hint("La hora de La 1: La hora de la actualidad T10 E246") == \
+        (10, 246, "La hora de La 1: La hora de la actualidad")
+    # the daily serials number their episodes with three digits
+    assert epg._ep_hint("La Promesa T1 E968") == (1, 968, "La Promesa")
 
 
 def test_date_str_normalizes():
