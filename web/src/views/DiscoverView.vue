@@ -1,93 +1,119 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
-import { imgUrl } from '../lib/plex'
 import { watchMap, markSeen } from '../lib/watch'
+import { players, playCtx, defaultPlayer, playOn } from '../lib/players'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import FileDetailDialog from '../components/FileDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
 
-// Discover: "Continue watching", everything left half-finished regardless of
-// its origin (Plex movies and shows, loose files, and whatever else comes:
-// YouTube, Dispatcharr…). Poster with the progress bar underneath so you can
-// see at a glance how much of each is left. A click opens the usual detail
-// page, which asks whether to continue where you left off or start over.
+// Discover: the home the server composes. GET /api/discover answers the
+// sections already in order — «Continue watching», what's on TV now, the
+// newest library additions and TMDB trends — and this view paints exactly
+// what arrives, row by row: a section that's absent (no TV source, no
+// libraries, TMDB down) simply isn't here. Each card carries its own action:
+// plex/file items open the usual detail (which asks resume or from-zero),
+// live channels and VOD go straight to the current screen, trends run the
+// ordinary search so they land on whatever the user actually has.
 
 const { t, locale } = useI18n()
-const items = ref([])
+const router = useRouter()
+const sections = ref([])
 const loading = ref(false)
 const broken = ref(new Set())
 const detail = ref(null)       // plex: { libId, ratingKey } → ItemDetailDialog
 const fileDetail = ref(null)   // file: { srcId, path, name } → FileDetailDialog
 
+const ICONS = { cont: 'mdi-play-circle-outline', tvnow: 'mdi-television-classic',
+                recent: 'mdi-plus-box-outline', trending: 'mdi-fire' }
+
 async function load() {
   loading.value = true
   try {
-    const d = await api.get('/api/watch/resume', { lang: locale.value })
-    items.value = Array.isArray(d?.items) ? d.items : []
+    const d = await api.get('/api/discover', { lang: locale.value })
+    sections.value = Array.isArray(d?.sections) ? d.sections : []
   } catch {
-    items.value = []
+    sections.value = []
   } finally {
     loading.value = false
   }
 }
 onMounted(load)
+watch(locale, load)
 
-// the player keeps updating watchMap with its heartbeats: we refresh the row
-// with a debounce so we don't hammer the server on every beat
+// the player keeps updating watchMap with its heartbeats: we refresh the rows
+// with a debounce so we don't hammer the server on every beat (the sections
+// are cached server-side, so a warm reload is cheap)
 let deb = null
 watch(watchMap, () => { clearTimeout(deb); deb = setTimeout(load, 3000) }, { deep: true })
 onUnmounted(() => clearTimeout(deb))
 
+function cardKey(sec, it, i) {
+  return it.item_key || `${sec.id}:${i}:${it.title}`
+}
 function pct(it) {
-  if (!it.duration) return 0
-  return Math.min(100, Math.round((it.position / it.duration) * 100))
+  return Math.round(Math.min(1, it.progress || 0) * 100)
 }
 function remaining(it) {
   if (!it.duration) return ''
-  const s = Math.max(0, it.duration - it.position)
+  const s = Math.max(0, Math.round(it.duration * (1 - (it.progress || 0))))
   const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60)
   return t('discover.remaining', { time: h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m` })
 }
-function subLine(it) {
-  if (it.show && it.season != null && it.ep != null)
-    return `${it.show} · ${t('discover.epLabel', { s: it.season, e: it.ep })}`
-  if (it.show) return it.show
-  return it.year || ''
-}
-function poster(it) {
-  if (!it.thumb || broken.value.has(it.item_key)) return ''
-  // plex: relative path through our proxy (the token isn't visible to the browser);
-  // files: absolute TMDB URL, as is
-  return it.source === 'plex' ? imgUrl(it.lib_id, it.thumb) : it.thumb
-}
-function fallbackIcon(it) {
-  if (it.kind === 'episode') return 'mdi-television-classic'
-  if (it.source === 'other') return 'mdi-play-box-multiple-outline'
-  return 'mdi-filmstrip'
-}
-function onCard(it) {
-  if (it.source === 'plex')
-    detail.value = { libId: it.lib_id, ratingKey: it.rating_key }
-  else if (it.source === 'file')
-    fileDetail.value = { srcId: it.src_id, path: it.path,
-                         name: it.path.split('/').pop() }
-  else
-    window.dispatchEvent(new CustomEvent('vass:toast',
-      { detail: t('discover.notResumable') }))
+function fallbackIcon(sec) {
+  if (sec.id === 'tvnow') return 'mdi-television-classic'
+  if (sec.id === 'cont') return 'mdi-filmstrip'
+  return 'mdi-image-outline'
 }
 function toast(msg) {
   window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
+
+// one tap, whatever the section: the item's own action decides the flow
+async function onAction(sec, it) {
+  const a = it.action || {}
+  if (a.type === 'search') {
+    router.push(`/search?q=${encodeURIComponent(a.query || it.title)}`)
+    return
+  }
+  if (a.type !== 'play') return
+  const tg = a.target || {}
+  // library items open the normal detail: it asks resume / from-zero and
+  // knows its posters, seasons and seen state (the cont row's resume start
+  // is the detail's business, same as always)
+  if (tg.kind === 'plex') {
+    detail.value = { libId: tg.lib_id, ratingKey: tg.rating_key }
+    return
+  }
+  if (tg.kind === 'file') {
+    fileDetail.value = { srcId: tg.src_id, path: tg.path,
+                         name: tg.path.split('/').pop() }
+    return
+  }
+  // live channels, Dispatcharr VOD, plugins: straight to the screen that's
+  // current — the same gesture the channel lists make
+  try {
+    const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
+    if (!p) { toast(t('players.none')); return }
+    const r = await playOn(p.id, { ...tg, title: it.title }, '', '',
+                           { title: it.title, subtitle: it.subtitle,
+                             thumb: it.poster_url || '' }, a.start || 0)
+    toast(t('play.started', { title: r.title, player: r.player }))
+  } catch (e) {
+    toast(e?.message || t('discover.actionFailed'))
+  }
+}
+
 // Mark as seen right from the card (works for Plex, VOD, files…): the backend
-// propagates the seen status to Plex if the item is from Plex, and the row is
-// refreshed by the watchMap debounce; we remove it right away so it doesn't flicker
+// propagates the seen status to Plex if the item is from Plex; we remove it
+// from the row right away so it doesn't flicker until the reload agrees
 async function doSeen(it) {
   try {
     await markSeen({ itemKey: it.item_key, kind: it.kind,
                      title: it.title, duration: it.duration })
-    items.value = items.value.filter((x) => x.item_key !== it.item_key)
+    dropFromCont(it)
   } catch { toast(t('discover.actionFailed')) }
 }
 // Remove from the row without marking seen and without touching Plex: it comes
@@ -95,25 +121,30 @@ async function doSeen(it) {
 async function doHide(it) {
   try {
     await api.post('/api/watch/hide', { item_key: it.item_key })
-    items.value = items.value.filter((x) => x.item_key !== it.item_key)
+    dropFromCont(it)
   } catch { toast(t('discover.actionFailed')) }
+}
+function dropFromCont(it) {
+  const sec = sections.value.find((s) => s.id === 'cont')
+  if (sec) sec.items = sec.items.filter((x) => x.item_key !== it.item_key)
 }
 </script>
 
 <template>
   <div>
-    <v-progress-linear v-if="loading && !items.length" indeterminate color="primary" />
+    <v-progress-linear v-if="loading && !sections.length" indeterminate color="primary" />
 
-    <section v-else-if="items.length">
+    <section v-for="sec in sections" :key="sec.id" v-show="sec.items.length" class="disc-sec">
       <div class="section-head">
-        <v-icon class="mr-2" color="primary" size="20">mdi-play-circle-outline</v-icon>
-        <span class="text-subtitle-1">{{ t('discover.continueWatching') }}</span>
+        <v-icon class="mr-2" color="primary" size="20">{{ ICONS[sec.id] || 'mdi-postage-stamp' }}</v-icon>
+        <span class="text-subtitle-1">{{ t(`discover.${sec.title_key}`) }}</span>
       </div>
       <div class="cw-row">
-        <div v-for="it in items" :key="it.item_key" class="cw-card" @click="onCard(it)">
+        <div v-for="(it, i) in sec.items" :key="cardKey(sec, it, i)"
+             class="cw-card" @click="onAction(sec, it)">
           <div class="cw-poster">
-            <ProviderBadge :provider="it.provider || 'other'" />
-            <div class="cw-actions">
+            <ProviderBadge v-if="sec.id === 'cont'" :provider="it.provider || 'other'" />
+            <div v-if="sec.id === 'cont'" class="cw-actions">
               <v-btn icon size="x-small" variant="tonal" color="success"
                      :title="t('play.markSeen')" @click.stop="doSeen(it)">
                 <v-icon size="15">mdi-check</v-icon>
@@ -123,25 +154,26 @@ async function doHide(it) {
                 <v-icon size="15">mdi-close</v-icon>
               </v-btn>
             </div>
-            <img v-if="poster(it)" :src="poster(it)" loading="lazy" :alt="it.title"
-                 @error="broken.add(it.item_key)" />
+            <img v-if="it.poster_url && !broken.has(cardKey(sec, it, i))"
+                 :src="it.poster_url" loading="lazy" :alt="it.title"
+                 @error="broken.add(cardKey(sec, it, i))" />
             <div v-else class="cw-fallback">
-              <v-icon size="30">{{ fallbackIcon(it) }}</v-icon>
+              <v-icon size="30">{{ fallbackIcon(sec) }}</v-icon>
             </div>
             <div class="cw-play">
               <v-icon size="34" color="white">mdi-play-circle-outline</v-icon>
             </div>
           </div>
           <!-- the VASS bar UNDER the poster: how much is left, at a glance -->
-          <div class="cw-bar"><div :style="{ width: pct(it) + '%' }" /></div>
+          <div v-if="sec.id === 'cont'" class="cw-bar"><div :style="{ width: pct(it) + '%' }" /></div>
           <div class="cw-title text-truncate">{{ it.title }}</div>
-          <div class="cw-sub text-truncate">{{ subLine(it) }}</div>
-          <div class="cw-left">{{ remaining(it) }}</div>
+          <div class="cw-sub text-truncate">{{ it.subtitle }}</div>
+          <div v-if="sec.id === 'cont'" class="cw-left">{{ remaining(it) }}</div>
         </div>
       </div>
     </section>
 
-    <div v-else-if="!loading" class="cw-empty text-medium-emphasis">
+    <div v-if="!loading && !sections.length" class="cw-empty text-medium-emphasis">
       <v-icon size="46" class="mb-3">mdi-play-circle-outline</v-icon>
       <div>{{ t('discover.empty') }}</div>
     </div>
@@ -155,6 +187,7 @@ async function doHide(it) {
 </template>
 
 <style scoped>
+.disc-sec { margin-bottom: 10px; }
 .section-head { display: flex; align-items: center; margin-bottom: 12px; }
 .cw-row {
   display: flex; gap: 16px;

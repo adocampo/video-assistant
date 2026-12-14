@@ -80,21 +80,28 @@
     "placeholder": "Buscar series, películas, emisiones…",
     "hint": "Escribe para buscar en tus librerías y en la guía de programación.",
     "tv": "TV",
-    "tv": "TV",
     "live": "En directo",
     "pluginsLoading": "Buscando en los plugins…"
   },
   "tv": {
-    "search": "Buscar canales o programas…",
+    "now": "Ahora",
+    "next": "Después",
+    "schedule": "Programación",
+    "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
+    "live": "En directo",
+    "endsAt": "termina a las {time}",
+    "episodeLine": "T{s}·E{e} — {title}",
+    "episodeTE": "T{s} · E{e}",
+    "search": "Buscar canales",
     "allSources": "Todas las fuentes",
-    "then": "Después",
-    "noEpg": "Sin datos de programación",
-    "empty": "Todavía no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de televisión.",
     "tabChannels": "Canales",
     "tabGuide": "Guía",
+    "then": "A continuación",
+    "empty": "Aún no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de TV.",
+    "guidePrev": "Anteriores",
     "guideNow": "Ahora",
-    "guidePrev": "Horas anteriores",
-    "guideNext": "Próximas horas"
+    "guideNext": "Siguientes",
+    "nextAirings": "Próximas emisiones"
   },
   "pluginFicha": {
     "geo": "restrito por zona",
@@ -256,26 +263,6 @@
     "cast": "Reparto",
     "fixDone": "Metadatos actualizados",
     "fixCleared": "Vuelta a la coincidencia automática"
-  },
-  "tv": {
-    "now": "Ahora",
-    "next": "Después",
-    "schedule": "Programación",
-    "noEpg": "Este canal no tiene guía de programación en Dispatcharr.",
-    "live": "En directo",
-    "endsAt": "termina a las {time}",
-    "episodeLine": "T{s}·E{e} — {title}",
-    "episodeTE": "T{s} · E{e}",
-    "search": "Buscar canales",
-    "allSources": "Todas las fuentes",
-    "tabChannels": "Canales",
-    "tabGuide": "Guía",
-    "then": "A continuación",
-    "empty": "Aún no hay fuentes de TV: añade una fuente Dispatcharr o instala un plugin de TV.",
-    "guidePrev": "Anteriores",
-    "guideNow": "Ahora",
-    "guideNext": "Siguientes",
-    "nextAirings": "Próximas emisiones"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",
@@ -577,7 +564,11 @@
     "epLabel": "T{s} · E{e}",
     "notResumable": "Esto no se puede reanudar desde aquí.",
     "hideFromRow": "Quitar de la fila (vuelve si hay progreso nuevo)",
-    "actionFailed": "No lo he podido hacer, inténtalo otra vez."
+    "actionFailed": "No lo he podido hacer, inténtalo otra vez.",
+    "cont": "Seguir viendo",
+    "tvnow": "Ahora en televisión",
+    "recent": "Últimos añadidos",
+    "trending": "Tendencias y estrenos"
   },
   "transcode": {
     "title": "Transcodificación",
@@ -634,10 +625,6 @@
     "homeassistant": {
       "title": "Home Assistant",
       "desc": "Conexión con Home Assistant para reproductores y login"
-    },
-    "plugins": {
-      "title": "Plugins",
-      "desc": "Plugins instalados y catálogo de la comunidad"
     },
     "plugins": {
       "title": "Plugins",

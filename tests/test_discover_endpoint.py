@@ -104,6 +104,11 @@ async def test_cont_maps_resume_rows(db, track, monkeypatch):
                             "target": {"kind": "plex", "lib_id": lib.id,
                                        "rating_key": "42"}}
     assert it["progress"] == 0.2
+    # the web row keeps its per-card actions (seen / hide): the resume
+    # identity travels with the item (extra fields, contract unchanged)
+    assert it["item_key"] == f"plex:{lib.id}:42"
+    assert it["kind"] == "movie"
+    assert it["duration"] == 3000
 
 
 async def test_cont_absent_when_user_has_no_history(db, track):

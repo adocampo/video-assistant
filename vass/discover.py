@@ -191,6 +191,14 @@ async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
         dur = int(e.get("duration") or 0)
         if dur > 0:
             item["progress"] = round(min(1.0, int(e.get("position") or 0) / dur), 3)
+        # the web row keeps its per-card actions (mark seen, hide from row):
+        # they work on the resume identity, so it travels with the item.
+        # The touch picker ignores these extra fields — the contract's four
+        # keys are untouched.
+        item["item_key"] = e.get("item_key") or ""
+        item["kind"] = e.get("kind") or ""
+        item["provider"] = e.get("provider") or ""
+        item["duration"] = dur
         out.append(item)
     return out
 

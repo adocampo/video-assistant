@@ -80,21 +80,28 @@
     "placeholder": "Search series, movies, broadcasts…",
     "hint": "Type to search your libraries and the TV guide.",
     "tv": "TV",
-    "tv": "TV",
     "live": "Live",
     "pluginsLoading": "Searching plugins…"
   },
   "tv": {
-    "search": "Search channels or programmes…",
+    "now": "Now",
+    "next": "Next",
+    "schedule": "Schedule",
+    "noEpg": "This channel has no programme guide in Dispatcharr.",
+    "live": "Live",
+    "endsAt": "ends at {time}",
+    "episodeLine": "T{s}·E{e} — {title}",
+    "episodeTE": "T{s} · E{e}",
+    "search": "Search channels",
     "allSources": "All sources",
-    "then": "Next",
-    "noEpg": "No programme data",
-    "empty": "No TV sources yet: add a Dispatcharr source or install a live-TV plugin.",
     "tabChannels": "Channels",
     "tabGuide": "Guide",
+    "then": "Then",
+    "empty": "No TV sources yet: add a Dispatcharr source or install a TV plugin.",
+    "guidePrev": "Earlier",
     "guideNow": "Now",
-    "guidePrev": "Previous hours",
-    "guideNext": "Next hours"
+    "guideNext": "Later",
+    "nextAirings": "Next airings"
   },
   "pluginFicha": {
     "geo": "geo-restricted",
@@ -256,26 +263,6 @@
     "cast": "Cast",
     "fixDone": "Metadata updated",
     "fixCleared": "Back to automatic match"
-  },
-  "tv": {
-    "now": "Now",
-    "next": "Next",
-    "schedule": "Schedule",
-    "noEpg": "This channel has no programme guide in Dispatcharr.",
-    "live": "Live",
-    "endsAt": "ends at {time}",
-    "episodeLine": "T{s}·E{e} — {title}",
-    "episodeTE": "T{s} · E{e}",
-    "search": "Search channels",
-    "allSources": "All sources",
-    "tabChannels": "Channels",
-    "tabGuide": "Guide",
-    "then": "Then",
-    "empty": "No TV sources yet: add a Dispatcharr source or install a TV plugin.",
-    "guidePrev": "Earlier",
-    "guideNow": "Now",
-    "guideNext": "Later",
-    "nextAirings": "Next airings"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",
@@ -577,7 +564,11 @@
     "epLabel": "S{s} · E{e}",
     "notResumable": "This item can't be resumed from here.",
     "hideFromRow": "Remove from row (comes back on new progress)",
-    "actionFailed": "Couldn't do that — try again."
+    "actionFailed": "Couldn't do that — try again.",
+    "cont": "Continue watching",
+    "tvnow": "On TV now",
+    "recent": "Recently added",
+    "trending": "Trending & premieres"
   },
   "transcode": {
     "title": "Transcoding",
