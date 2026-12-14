@@ -43,6 +43,7 @@ import asyncio
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import quote
 
@@ -453,7 +454,43 @@ def _trending_fresh(lang: str) -> list[dict]:
                         "poster_url": metadata._img(x.get("poster_path"), "w500"),
                         "tmdb_kind": kind, "tmdb_id": int(tid),
                         "action": {"type": "search", "query": title}})
-    return out[:_TRENDING_CAP]
+    out = out[:_TRENDING_CAP]
+    _enrich_tv_seasons(out, lang)
+    return out
+
+
+def _tv_season_label(tid: int, lang: str) -> str:
+    """«T5 · 2025» for one series: the season of the last episode aired (or
+    the season count when nothing has aired yet) and the year of that
+    episode. '' when TMDB doesn't tell us anything useful."""
+    try:
+        d = metadata._tmdb(f"/tv/{tid}", {}, lang) or {}
+    except Exception as e:      # noqa: BLE001 — the plain «year · Series» stays
+        log.debug("discover trending: tv/%s detail failed (%s)", tid, e)
+        return ""
+    ep = d.get("last_episode_to_air") or {}
+    season = ep.get("season_number") or d.get("number_of_seasons")
+    if not season:
+        return ""
+    year = str(ep.get("air_date") or d.get("first_air_date") or "")[:4]
+    return f"T{season} · {year}".strip(" ·")
+
+
+def _enrich_tv_seasons(items: list[dict], lang: str) -> None:
+    """Series say which season they're on: a show that started in 2006 and
+    is trending with «2006» under its poster reads like a brand-new release,
+    so every tv item gets a «T5 · 2025» label from its TMDB detail. One call
+    per series, in parallel, on a build that lives on a 12 h disk cache — the
+    home never pays for it twice. A series whose detail fails keeps the
+    plain subtitle."""
+    tv = [it for it in items if it.get("tmdb_kind") == "tv"]
+    if not tv:
+        return
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        labels = list(ex.map(lambda it: _tv_season_label(it["tmdb_id"], lang), tv))
+    for it, label in zip(tv, labels):
+        if label:
+            it["subtitle"] = label
 
 
 async def trending_items(db: Session, lang: str) -> list[dict]:

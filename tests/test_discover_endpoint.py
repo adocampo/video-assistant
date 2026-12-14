@@ -373,6 +373,10 @@ def _fake_tmdb(monkeypatch, calls=None):
         if path == "/tv/on_the_air":
             return {"results": [{"id": 2, "name": "La Casa",
                                  "first_air_date": "2023-06-01"}]}
+        if path == "/tv/2":     # the season enrichment of «La Casa»
+            return {"number_of_seasons": 2,
+                    "last_episode_to_air": {"season_number": 2,
+                                            "air_date": "2023-06-01"}}
         raise AssertionError(f"unexpected TMDB call: {path}")
     monkeypatch.setattr(metadata, "_tmdb", fake)
     monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
@@ -392,7 +396,8 @@ async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
     # trends first, premieres after, the double Duna/La Casa deduped
     assert [i["title"] for i in items] == ["Duna", "La Casa", "Por Estrenar"]
     assert items[0]["subtitle"] == "2024 · Movie"
-    assert items[1]["subtitle"] == "2023 · Series"
+    # the series says which season it's on (its detail says 2, aired 2023)
+    assert items[1]["subtitle"] == "T2 · 2023"
     assert items[0]["action"] == {"type": "search", "query": "Duna"}
     assert items[0]["poster_url"].endswith("/w500/d.jpg")
     # the web home routes trends to the TMDB card with these (the picker
@@ -404,6 +409,31 @@ async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
     again = await discover.trending_items(db, lang)
     assert [i["title"] for i in again] == [i["title"] for i in items]
     assert len(calls) == n, "the disk cache must answer the second call"
+
+
+async def test_trending_series_show_their_season(db, monkeypatch):
+    # a 2006 show in the trends must not read like a premiere: the tv items
+    # carry «T5 · 2025» (last episode aired), and one that TMDB won't answer
+    # for keeps the plain «year · Series» instead of guessing
+    lang = f"tt{next(_c)}"
+
+    def fake(path, params, lang="en"):
+        if path in ("/trending/movie/week", "/movie/upcoming", "/tv/on_the_air"):
+            return {"results": []}
+        if path == "/trending/tv/week":
+            return {"results": [
+                {"id": 10, "name": "Veterana", "first_air_date": "2006-05-01"},
+                {"id": 11, "name": "SinDetalle", "first_air_date": "2020-01-01"}]}
+        if path == "/tv/10":
+            return {"number_of_seasons": 5,
+                    "last_episode_to_air": {"season_number": 5,
+                                            "air_date": "2025-11-30"}}
+        raise OSError("TMDB down for /tv/11")
+    monkeypatch.setattr(metadata, "_tmdb", fake)
+    monkeypatch.setattr(metadata, "tmdb_configured", lambda: True)
+    items = await discover.trending_items(db, lang)
+    assert items[0]["subtitle"] == "T5 · 2025"
+    assert items[1]["subtitle"] == "2020 · Series"
 
 
 async def test_trending_failure_serves_the_stale_cache(db, monkeypatch):
