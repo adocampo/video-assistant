@@ -15,8 +15,9 @@ import ProviderBadge from '../components/ProviderBadge.vue'
 // what arrives, row by row: a section that's absent (no TV source, no
 // libraries, TMDB down) simply isn't here. Each card carries its own action:
 // plex/file items open the usual detail (which asks resume or from-zero),
-// live channels and VOD go straight to the current screen, trends run the
-// ordinary search so they land on whatever the user actually has.
+// live channels and VOD go straight to the current screen, and trends open
+// the full TMDB card (the picker keeps searching them: same payload, extra
+// tmdb fields only the web reads).
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -102,6 +103,13 @@ function toast(msg) {
 
 // one tap, whatever the section: the item's own action decides the flow
 async function onAction(sec, it) {
+  // trends and premieres open the full TMDB card: the search flow died on
+  // the search tab, and the card shows everything TMDB knows (and says so
+  // when you already have it). The item's search action stays for the picker
+  if (it.tmdb_id && it.tmdb_kind) {
+    router.push(`/tmdb/${it.tmdb_kind}/${it.tmdb_id}`)
+    return
+  }
   const a = it.action || {}
   if (a.type === 'search') {
     router.push(`/search?q=${encodeURIComponent(a.query || it.title)}`)

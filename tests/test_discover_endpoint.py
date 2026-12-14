@@ -395,6 +395,10 @@ async def test_trending_merges_dedupes_and_caches_on_disk(db, monkeypatch):
     assert items[1]["subtitle"] == "2023 · Series"
     assert items[0]["action"] == {"type": "search", "query": "Duna"}
     assert items[0]["poster_url"].endswith("/w500/d.jpg")
+    # the web home routes trends to the TMDB card with these (the picker
+    # ignores them and keeps the search action above)
+    assert (items[0]["tmdb_kind"], items[0]["tmdb_id"]) == ("movie", 1)
+    assert (items[1]["tmdb_kind"], items[1]["tmdb_id"]) == ("tv", 2)
     assert all(c[1] == lang for c in calls), "TMDB answers in the user's language"
     n = len(calls)
     again = await discover.trending_items(db, lang)

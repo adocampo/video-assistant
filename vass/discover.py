@@ -22,7 +22,10 @@ The item shape (the contract, COORDINATION-discover-sections.md):
         seconds, 0 for a fresh pick
     {"type": "search", "query": "..."}
         the ordinary search flow, so a trend lands on whatever the user
-        actually has (Dispatcharr, Plex, files)
+        actually has (Dispatcharr, Plex, files). Trending items also carry
+        `tmdb_kind`/`tmdb_id`: the web home opens the full TMDB card with
+        them (the picker keeps searching — its contract is the four keys
+        above, the extras are ignored there)
 
 `poster_url` is either absolute (TMDB's CDN, a plugin's logo: fetched as is)
 or a path on this server (the Plex image proxy, a Dispatcharr logo: fetched
@@ -71,7 +74,7 @@ _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
 _RECENT_CAP = 20         # the contract's «top ~20»
 _TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
 
-_TRENDING_KEY = "discover:trending:v1"   # KV prefix, one entry per language
+_TRENDING_KEY = "discover:trending:v2"   # KV prefix, one entry per language
 
 _mem: dict[str, tuple[float, list[dict]]] = {}    # key -> (valid_until, items)
 _refreshing: set[str] = set()                     # keys with a bg refresh on
@@ -427,8 +430,9 @@ def _added_ts(it: dict) -> float:
 def _trending_fresh(lang: str) -> list[dict]:
     """The four TMDB lists, trends first then premieres, deduped by
     (kind, id). Titles come in the user's language (the metadata client
-    handles it); the subtitle is year and type. A tap searches the title
-    through the ordinary flow, so it lands on whatever the user has."""
+    handles it); the subtitle is year and type. The web home opens the TMDB
+    card (tmdb_kind/tmdb_id travel for it); the picker still taps the plain
+    search, which lands on whatever the user actually has."""
     out: list[dict] = []
     seen: set[tuple] = set()
     for path, kind in (("/trending/movie/week", "movie"),
@@ -447,6 +451,7 @@ def _trending_fresh(lang: str) -> list[dict]:
             out.append({"title": title,
                         "subtitle": f"{year} · {kind_label}".strip(" ·"),
                         "poster_url": metadata._img(x.get("poster_path"), "w500"),
+                        "tmdb_kind": kind, "tmdb_id": int(tid),
                         "action": {"type": "search", "query": title}})
     return out[:_TRENDING_CAP]
 
