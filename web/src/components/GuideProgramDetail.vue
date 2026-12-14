@@ -250,11 +250,21 @@ function openUpcoming(u) {
 // gesture); Dispatcharr reuses ChannelPlayButton's screen menu
 const playing = ref(false)
 const playMsg = ref('')
+// the guide's clock travels with the target: the bar paints the program's
+// real progress on live (and «from the beginning» knows where it began)
+function progTimes() {
+  const p = prog.value
+  const o = {}
+  if (Number.isFinite(p.start)) o.programStart = Math.round(p.start / 1000)
+  if (Number.isFinite(p.end)) o.programEnd = Math.round(p.end / 1000)
+  return o
+}
 async function playOn(p) {
   playing.value = true
   playMsg.value = ''
   try {
-    await playPluginItem(props.play.provider, props.play.item, { player: p })
+    await playPluginItem(props.play.provider, props.play.item,
+                         { player: p, ...progTimes() })
   } catch (e) {
     playMsg.value = e.message || String(e)
   } finally {
@@ -273,6 +283,7 @@ async function playFromStart(p) {
     const ps = prog.value.start
     await playPluginItem(props.play.provider, props.play.item, {
       player: p,
+      ...progTimes(),
       programStart: ps / 1000,
       start: Math.max(0, Math.round((Date.now() - ps) / 1000)),
     })

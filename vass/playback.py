@@ -784,6 +784,11 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # epoch seconds of the airing on air (the guide card knows it): the
         # web control offers «from the beginning» with it
         ent["program_start"] = int(ps)
+    pe = str(target.get("program_end") or "")
+    if pe.isdigit():
+        # and its end: with both the bar paints the program's real progress
+        # instead of a meaningless 0:00/0:00 on live
+        ent["program_end"] = int(pe)
     # the relay URL carries a format track: the SPA chooses hls.js or <video>
     # without having to look inside the relay
     # the official Portal (discovery's portal flag) is an Android: it eats
@@ -1492,6 +1497,7 @@ async def now_playing(db: Session) -> list[dict]:
                 e["subs"] = "" if ent.get("subs") is None else str(ent["subs"])
                 e["start_back"] = int(ent.get("start") or 0)
                 e["program_start"] = int(ent.get("program_start") or 0)
+                e["program_end"] = int(ent.get("program_end") or 0)
         entries[p.id] = e
         out.append(e)
     # groups have no sensor of their own: their state is their members'

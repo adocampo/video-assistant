@@ -163,7 +163,15 @@ async function playPicked(p) {
   picking.value = true
   playMsg.value = ''
   try {
-    await playPluginItem(pick.value.src.provider, pick.value.item, { player: p })
+    // the channel's current program travels along: the bar paints its real
+    // progress on live instead of a bare 0:00
+    const n = pick.value.now
+    const times = n && Number.isFinite(n.start) && Number.isFinite(n.end)
+      ? { programStart: Math.round(n.start / 1000),
+          programEnd: Math.round(n.end / 1000) }
+      : {}
+    await playPluginItem(pick.value.src.provider, pick.value.item,
+                         { player: p, ...times })
     pick.value = null      // playPluginItem already dispatches the toast
   } catch (e) {
     playMsg.value = e.message || String(e)

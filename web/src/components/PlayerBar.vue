@@ -326,6 +326,31 @@ const extPos = computed(() => {
   const p = n.position + extra
   return extDur.value ? Math.min(p, extDur.value) : p
 })
+// live program progress: the guide's clock, not the stream's. Plugin live
+// has no duration (the relay streams a rolling window), so with the airing's
+// program_start/program_end — carried by the target and echoed by the relay
+// through /api/play/now — the bar shows where the program really stands
+// (elapsed/total + LIVE). Without them but with a DVR window, the bar is
+// relative to the window (we sit dvr−start_back seconds into it). With
+// neither: a static LIVE chip — never 0:00/0:00.
+const liveProg = computed(() => {
+  const src = isWeb.value ? (playCtx.target || {}) : (extNow.value || {})
+  const ps = Number(src.program_start) || 0
+  const pe = Number(src.program_end) || 0
+  if (ps && pe > ps) {
+    const total = pe - ps
+    return { pos: Math.min(Math.max(0, nowTick.value / 1000 - ps), total),
+             total, live: true }
+  }
+  const dvr = Number(isWeb.value ? playCtx.dvrSeconds
+                                 : extNow.value?.dvr_seconds) || 0
+  if (dvr > 0) {
+    const back = Number(isWeb.value ? playCtx.startBack
+                                    : extNow.value?.start_back) || 0
+    return { pos: Math.max(0, dvr - back), total: dvr, live: false }
+  }
+  return null
+})
 // --- external seek (Show): the device can't jump, the server stops and
 // relaunches with an offset. The local bar runs ahead to the target
 // (optimistic) and the server corrects in the background; while dragging the
@@ -582,6 +607,14 @@ onUnmounted(() => {
                         :model-value="webPlayer.currentTime" color="grey" disabled />
               <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
             </template>
+            <template v-else-if="liveProg">
+              <!-- live: the program's own clock (or the DVR window), never 0:00 -->
+              <span class="wp-time">{{ fmt(liveProg.pos) }}</span>
+              <v-slider hide-details class="wp-seek" :model-value="liveProg.pos"
+                        :max="liveProg.total" disabled color="grey" />
+              <span class="wp-time">{{ fmt(liveProg.total) }}</span>
+              <span v-if="liveProg.live" class="wp-live-chip">{{ t('play.live') }}</span>
+            </template>
             <template v-else-if="isWeb">
               <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
             </template>
@@ -603,6 +636,10 @@ onUnmounted(() => {
               <v-slider hide-details class="wp-seek" :model-value="extPos"
                         :max="extDur" disabled color="grey" />
               <span class="wp-time">{{ fmt(extDur) }}</span>
+            </template>
+            <template v-else-if="active">
+              <!-- live with no clock to show: a bare LIVE, not a fake 0:00 -->
+              <span class="wp-live-chip">{{ t('play.live') }}</span>
             </template>
             <template v-else>
               <span class="wp-time">0:00</span>
@@ -679,6 +716,13 @@ onUnmounted(() => {
             <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
                       v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
             <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
+          </div>
+          <div v-else-if="liveProg" class="wp-fs-row">
+            <span class="wp-time">{{ fmt(liveProg.pos) }}</span>
+            <v-slider hide-details class="wp-seek" :model-value="liveProg.pos"
+                      :max="liveProg.total" disabled color="grey" />
+            <span class="wp-time">{{ fmt(liveProg.total) }}</span>
+            <span v-if="liveProg.live" class="wp-live-chip">{{ t('play.live') }}</span>
           </div>
           <div class="wp-fs-row wp-fs-center">
             <button class="wp-ctl" disabled><v-icon size="26">mdi-skip-previous</v-icon></button>
@@ -795,6 +839,13 @@ onUnmounted(() => {
           <v-slider hide-details class="wp-seek" :model-value="extPos"
                     :max="extDur" disabled color="grey" />
           <span class="wp-time">{{ fmt(extDur) }}</span>
+        </div>
+        <div v-else-if="liveProg" class="wp-fs-row">
+          <span class="wp-time">{{ fmt(liveProg.pos) }}</span>
+          <v-slider hide-details class="wp-seek" :model-value="liveProg.pos"
+                    :max="liveProg.total" disabled color="grey" />
+          <span class="wp-time">{{ fmt(liveProg.total) }}</span>
+          <span v-if="liveProg.live" class="wp-live-chip">{{ t('play.live') }}</span>
         </div>
         <div class="wp-fs-row wp-fs-center">
           <button class="wp-big" :title="bigTitle" @click="bigBtn">

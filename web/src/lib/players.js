@@ -224,8 +224,9 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
 // opts.audio / opts.subs: track chosen on the detail page (master index or
 // language); they travel as aindex/sindex travel for devices.
 // opts.start: seconds back from the live edge to launch at (the relay cuts
-// the DVR window there); opts.programStart: epoch seconds of the airing on
-// air — the target carries it so the bar can offer «from the beginning».
+// the DVR window there); opts.programStart / opts.programEnd: epoch seconds
+// of the airing on air — the target carries them so the bar can offer «from
+// the beginning» and paint the program's real progress on live.
 export async function playPluginItem(provider, item, opts = {}) {
   const p = opts.player || players.value.find((x) => x.id === playCtx.playerId)
                 || defaultPlayer()
@@ -234,6 +235,7 @@ export async function playPluginItem(provider, item, opts = {}) {
                    title: item.title, duration: item.duration
                    || Math.round((item.duration_ms || 0) / 1000) }
   if (opts.programStart) target.program_start = Math.round(opts.programStart)
+  if (opts.programEnd) target.program_end = Math.round(opts.programEnd)
   const meta = { title: item.title,
                  subtitle: item.program || item.channel || '',
                  thumb: item.poster || '' }
