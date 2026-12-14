@@ -570,7 +570,11 @@
     "recent": "Últimos añadidos",
     "trending": "Tendencias y estrenos",
     "scrollLeft": "Desplazar a la izquierda",
-    "scrollRight": "Desplazar a la derecha"
+    "scrollRight": "Desplazar a la derecha",
+    "srcPlex": "Plex",
+    "srcLocal": "Local",
+    "srcDispatcharr": "Dispatcharr",
+    "srcPlugin": "Plugin"
   },
   "transcode": {
     "title": "Transcodificación",

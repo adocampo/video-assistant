@@ -296,6 +296,36 @@ async def test_nowon_slow_source_paints_with_the_rest(db, track, monkeypatch,
     assert "TimeoutError" in caplog.text
 
 
+async def test_nowon_badges_name_the_broadcaster(db, track, monkeypatch):
+    # each nowon card carries who broadcasts it (source + source_name): the
+    # web paints the corner badge, the picker ignores the extra fields
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    track(Airing(source_id=src.id, channel_id=5, start=now - 60,
+                 end=now + 600, title="Telediario"))
+
+    async def fake_list(base, tok):
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": None}]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "title": "RTVE Live", "plugin": "RTVE Play",
+         "media": "tv"}])
+    end = datetime(2026, 12, 14, 22, 0, tzinfo=timezone(timedelta(hours=1)))
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "channel": "La 1", "live": True,
+                 "epg": {"now": {"titulo": "Telediario 1",
+                                 "fin": end.isoformat()}}}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)
+    by_title = {i["title"]: i for i in await discover.nowon_items(db, "es")}
+    assert by_title["Telediario"]["source"] == "dispatcharr"
+    assert by_title["Telediario"]["source_name"] == "Dispatcharr"
+    assert by_title["Telediario 1"]["source"] == "plugin"
+    assert by_title["Telediario 1"]["source_name"] == "RTVE Play"
+
+
 # ---- recent: the newest additions across every library ------------------------------
 
 def _fake_plex_page(monkeypatch, items):
@@ -356,6 +386,11 @@ async def test_recent_merges_and_maps_targets(db, track, monkeypatch):
                                             "src_id": fs_src.id,
                                             "path": "peli.mkv"}
     assert items[2]["poster_url"] == "https://image.tmdb.org/x.jpg"
+    # each card carries its real origin for the web's corner badge
+    assert (items[0]["source"], items[0]["source_name"]) == ("plex", "Plex")
+    assert (items[1]["source"], items[1]["source_name"]) == ("dispatcharr",
+                                                             "Dispatcharr")
+    assert (items[2]["source"], items[2]["source_name"]) == ("local", "Local")
     # every recent item says which full-screen page the web should open
     assert items[0]["detail"] == {"page": "movie", "lib": plex_lib.id,
                                   "key": "10"}

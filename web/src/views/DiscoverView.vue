@@ -75,6 +75,28 @@ function fallbackIcon(sec) {
   return 'mdi-image-outline'
 }
 
+// Corner badges: recent says where the card really lives (Plex / Local /
+// Dispatcharr), nowon says who broadcasts the channel (Dispatcharr, or the
+// plugin's own name). Both fields are optional extras from the server (the
+// picker ignores them): recent can still be derived from the play target's
+// kind when an older answer arrives without them.
+const SRC_KEYS = { plex: 'srcPlex', local: 'srcLocal', dispatcharr: 'srcDispatcharr' }
+function badgeFor(sec, it) {
+  if (sec.id === 'recent') {
+    const k = it.source
+      || { plex: 'plex', file: 'local', darrvod: 'dispatcharr' }[it.action?.target?.kind]
+    if (!SRC_KEYS[k]) return null
+    return { provider: k, label: t(`discover.${SRC_KEYS[k]}`) }
+  }
+  if (sec.id === 'nowon' && it.source) {
+    const label = it.source === 'dispatcharr'
+      ? t('discover.srcDispatcharr')
+      : (it.source_name || t('discover.srcPlugin'))
+    return { provider: it.source, label }
+  }
+  return null
+}
+
 // Netflix-style edge arrows: hovering a row reveals a chevron on each end
 // (only where there's more to see) so nobody has to hunt for the thin
 // scrollbar. Touch screens keep swiping and get no arrows.
@@ -208,6 +230,7 @@ function dropFromCont(it) {
              class="cw-card" @click="onAction(sec, it)">
           <div class="cw-poster">
             <ProviderBadge v-if="sec.id === 'cont'" :provider="it.provider || 'other'" />
+            <ProviderBadge v-else-if="badgeFor(sec, it)" v-bind="badgeFor(sec, it)" />
             <div v-if="sec.id === 'cont'" class="cw-actions">
               <v-btn icon size="x-small" variant="tonal" color="success"
                      :title="t('play.markSeen')" @click.stop="doSeen(it)">

@@ -32,6 +32,11 @@ or a path on this server (the Plex image proxy, a Dispatcharr logo: fetched
 with the device's own token). `progress`, when present, is the fraction
 already watched, for the row's progress bar.
 
+`source`/`source_name`, when present, name the origin of the card (the web
+paints a corner badge from them; the picker ignores them): `source` is a
+machine kind (`plex` | `local` | `dispatcharr` | `plugin`) and `source_name`
+the display name («Plex», «Dispatcharr», the plugin's name…).
+
 Caching: fresh entries answer from memory; a stale entry answers at once
 while a background task refreshes it (stale-while-revalidate), so a slow
 source is paid for once, never on the home. A cold failure is remembered as
@@ -345,7 +350,10 @@ async def _darr_nowon(db: Session, s: Source) -> list[dict]:
                                "channel": cid, "start": int(a.start)},
                     "action": {"type": "play",
                                "target": {"kind": "darr", "src_id": s.id,
-                                          "channel_id": cid}}})
+                                          "channel_id": cid}},
+                    # the web badges the card with its broadcaster (optional
+                    # extra fields: the picker ignores them)
+                    "source": "dispatcharr", "source_name": "Dispatcharr"})
     return out
 
 
@@ -401,7 +409,12 @@ async def _plugin_nowon(db: Session, p: dict) -> list[dict]:
                       "action": {"type": "play",
                                  "target": {"kind": "plugin",
                                             "provider": p["id"],
-                                            "ref": str(it["ref"])}}})
+                                            "ref": str(it["ref"])}},
+                      # the web badges the card with the plugin that streams
+                      # the channel (optional extra: the picker ignores it)
+                      "source": "plugin",
+                      "source_name": str(p.get("plugin") or p.get("title")
+                                         or p["id"])})
     return group
 
 
@@ -463,7 +476,10 @@ async def _recent_page(db: Session, lib: Library, lang: str) -> list[tuple[float
 
 def _recent_item(lib: Library, it: dict) -> dict | None:
     """A grid item → a section row. The play target follows the item's real
-    origin: files carry `_fs`, Dispatcharr VOD `_darr`, Plex is the rest."""
+    origin: files carry `_fs`, Dispatcharr VOD `_darr`, Plex is the rest.
+    The same origin travels as `source`/`source_name` so the web can badge
+    the card with where the copy really lives (optional extra: the picker
+    ignores those fields)."""
     title = str(it.get("title") or "")
     if not title:
         return None
@@ -471,17 +487,21 @@ def _recent_item(lib: Library, it: dict) -> dict | None:
     darr = it.get("_darr")
     if fs:
         target = {"kind": "file", "src_id": fs["src"], "path": fs["path"]}
+        source, source_name = "local", "Local"
     elif darr:
         target = {"kind": "darrvod", "src_id": darr["src"],
                   "ctype": darr.get("ctype") or "movie",
                   "uuid": darr.get("uuid")}
+        source, source_name = "dispatcharr", "Dispatcharr"
     elif it.get("ratingKey"):
         target = {"kind": "plex", "lib_id": lib.id,
                   "rating_key": str(it["ratingKey"])}
+        source, source_name = "plex", "Plex"
     else:
         return None
     item = {"title": title, "subtitle": str(it.get("year") or "")[:4],
             "poster_url": _poster(it.get("thumb"), lib.id),
+            "source": source, "source_name": source_name,
             "action": {"type": "play", "target": target, "start": 0}}
     # the web opens every click on a full-screen card (the picker ignores
     # this extra field): the item's own library page. An episode opens its

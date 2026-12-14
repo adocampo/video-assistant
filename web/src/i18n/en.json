@@ -570,7 +570,11 @@
     "recent": "Recently added",
     "trending": "Trending & premieres",
     "scrollLeft": "Scroll left",
-    "scrollRight": "Scroll right"
+    "scrollRight": "Scroll right",
+    "srcPlex": "Plex",
+    "srcLocal": "Local",
+    "srcDispatcharr": "Dispatcharr",
+    "srcPlugin": "Plugin"
   },
   "transcode": {
     "title": "Transcoding",

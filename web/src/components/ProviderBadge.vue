@@ -19,6 +19,7 @@ const P = {
 const props = defineProps({
   provider: { type: String, default: 'other' },
   text: Boolean, // full name (detail-page titles) instead of the icon
+  label: String, // corner chip with this text instead of the bare icon
 })
 const p = computed(() => P[props.provider] || P.other)
 </script>
@@ -30,6 +31,8 @@ const p = computed(() => P[props.provider] || P.other)
         :style="{ background: p.bg, color: p.fg }">
     <v-icon size="12">{{ p.icon }}</v-icon>{{ p.name }}
   </span>
+  <span v-else-if="label" class="prov prov-chip" :title="label"
+        :style="{ background: p.bg, color: p.fg }">{{ label }}</span>
   <span v-else class="prov" :title="p.name"
         :style="{ background: p.bg, color: p.fg }">
     <v-icon size="13">{{ p.icon }}</v-icon>
@@ -42,6 +45,13 @@ const p = computed(() => P[props.provider] || P.other)
   display: flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border-radius: 6px; line-height: 0;
   box-shadow: 0 1px 3px #00000070;
+}
+/* corner text chip (Discover rows): small enough to never eat the poster */
+.prov-chip {
+  width: auto; height: auto; padding: 2px 7px; line-height: 1.4;
+  font-size: 10px; font-weight: 700; letter-spacing: .3px;
+  max-width: calc(100% - 12px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* in em: the badge scales with the title size (hero h1, detail-page h5) */
 .prov-text {
