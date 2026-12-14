@@ -6,6 +6,7 @@ import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarAction, toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -82,6 +83,9 @@ async function load(reset = true) {
         const ic = SRC_ICONS[r.icon] || SRC_ICONS.harddisk
         return {
           folder: true, title: r.title, icon: ic.icon, color: ic.color,
+          // branded sources wear their logo in the list (SourceIcon decides)
+          sourceKind: ['dispatcharr', 'plugin'].includes(r.kind) ? r.kind : '',
+          sourceName: r.title,
           sub: r.kind === 'library'
             ? `${r.sub} · ${r.lib_kind === 'movie' ? t('nav.movies') : t('nav.shows')}`
             : r.sub,
@@ -210,7 +214,9 @@ onUnmounted(() => {
       <template v-for="(r, i) in rows" :key="r.ratingKey || r.title || i">
         <div v-if="r.folder" class="row" @click="openRow(r)">
           <div class="row-icon">
-            <v-icon size="36" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
+            <SourceIcon v-if="r.sourceKind" :source="r.sourceKind"
+                        :name="r.sourceName" :size="30" />
+            <v-icon v-else size="36" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
           </div>
           <div class="row-text">
             <div class="row-title">{{ r.title }}</div>
@@ -240,7 +246,9 @@ onUnmounted(() => {
       <template v-for="(r, i) in rows" :key="r.ratingKey || r.title || i">
         <div v-if="r.folder" class="tile" @click="openRow(r)">
           <div class="tile-img tile-folder">
-            <v-icon size="64" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
+            <SourceIcon v-if="r.sourceKind" :source="r.sourceKind"
+                        :name="r.sourceName" :size="40" />
+            <v-icon v-else size="64" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
           </div>
           <div class="tile-title text-truncate">{{ r.title }}</div>
           <div class="tile-sub">{{ r.sub }}</div>

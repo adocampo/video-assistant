@@ -12,6 +12,8 @@ import { loadPluginSources, parseRtveDate } from '../lib/plugins'
 import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 import GuideProgramDetail from '../components/GuideProgramDetail.vue'
+import SourceIcon from '../components/SourceIcon.vue'
+import { sourceLogo } from '../lib/sources'
 
 const { t, locale } = useI18n()
 
@@ -20,6 +22,8 @@ const srcs = ref([])          // [{key, title, kind, srcId?, provider?, channels
 const loading = ref(false)
 const active = ref(null)      // source key; null = all
 const q = ref('')
+// the source legend under a channel logo: the brand logo when it has one
+const chLogo = (s) => sourceLogo(s.kind, s.title)
 const broken = ref(new Set())
 const detail = ref(null)      // {srcId, channel} Dispatcharr detail dialog
 const snackbar = ref({ show: false, text: '' })
@@ -325,6 +329,7 @@ onUnmounted(() => {
       <v-chip v-for="s in srcs" :key="s.key" size="small" color="primary"
               :variant="active === s.key ? 'flat' : 'outlined'"
               @click="active = s.key">
+        <SourceIcon :source="s.kind" :name="s.title" :size="14" class="mr-1" />
         {{ s.title }}
       </v-chip>
     </div>
@@ -340,10 +345,7 @@ onUnmounted(() => {
     <template v-for="s in srcs.filter((x) => !active || x.key === active)"
               :key="s.key">
       <div v-if="!active && srcs.length > 1" class="section-head">
-        <v-icon size="15" class="mr-1"
-                :color="s.kind === 'plugin' ? 'primary' : 'teal'">
-          {{ s.kind === 'plugin' ? 'mdi-puzzle-outline' : 'mdi-television-classic' }}
-        </v-icon>
+        <SourceIcon :source="s.kind" :name="s.title" :size="15" class="mr-1" />
         <span>{{ s.title }}</span>
       </div>
       <div class="rows">
@@ -354,7 +356,11 @@ onUnmounted(() => {
             <img v-if="c.logo && !broken.has(`${s.key}-${i}`)" :src="c.logo"
                  loading="lazy" :alt="c.name" @error="broken.add(`${s.key}-${i}`)" />
             <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
-            <span class="ch-badge" :class="s.kind">{{ s.title }}</span>
+            <span class="ch-badge" :class="s.kind">
+              <img v-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
+                   :title="s.title" class="ch-badge-logo" />
+              <template v-else>{{ s.title }}</template>
+            </span>
           </div>
           <div class="ch-main">
             <div class="ch-name" @click.stop="openChannel(c)">
@@ -502,6 +508,8 @@ onUnmounted(() => {
   background: #00897bdd; color: #fff;
 }
 .ch-badge.plugin { background: #7e57c2dd; }
+/* the brand logo rides white on the badge: readable on any badge color */
+.ch-badge-logo { height: 9px; filter: brightness(0) invert(1); }
 .ch-main { flex: 1; min-width: 0; }
 .ch-name { font-size: 14px; font-weight: 500; }
 .ch-num {

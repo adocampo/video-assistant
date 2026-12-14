@@ -79,7 +79,9 @@ function fallbackIcon(sec) {
 // Dispatcharr), nowon says who broadcasts the channel (Dispatcharr, or the
 // plugin's own name). Both fields are optional extras from the server (the
 // picker ignores them): recent can still be derived from the play target's
-// kind when an older answer arrives without them.
+// kind when an older answer arrives without them. The badge wears the
+// source's logo (source_name tells the plugin logos apart); the label rides
+// as the tooltip.
 const SRC_KEYS = { plex: 'srcPlex', local: 'srcLocal', dispatcharr: 'srcDispatcharr' }
 function badgeFor(sec, it) {
   if (sec.id === 'recent') {
@@ -92,7 +94,7 @@ function badgeFor(sec, it) {
     const label = it.source === 'dispatcharr'
       ? t('discover.srcDispatcharr')
       : (it.source_name || t('discover.srcPlugin'))
-    return { provider: it.source, label }
+    return { provider: it.source, label, name: it.source_name || '' }
   }
   return null
 }

@@ -7,6 +7,7 @@ import { toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
 import { useHubView } from '../lib/hubview'
 import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -351,7 +352,7 @@ async function delSource() {
       <div v-for="s in shown" :key="`${s.kind}-${s.id}`" class="src-row"
            @click="open(s)">
         <v-avatar color="surface-variant" size="40" :style="{ background: 'transparent' }">
-          <v-icon size="26" :color="ICONS[s.kind].color">{{ ICONS[s.kind].icon }}</v-icon>
+          <SourceIcon :source="s.kind" :name="s.name" :size="26" />
         </v-avatar>
         <div class="row-text">
           <div class="row-title">{{ s.name }}</div>
@@ -407,9 +408,8 @@ async function delSource() {
         </div>
         <div v-if="expanded === p.id" class="plug-body">
           <div v-for="pr in p.providers_detail" :key="pr.id" class="plug-prov">
-            <v-icon size="16" class="mr-2"
-                    :color="pr.enabled && enabled(p) ? 'primary' : 'disabled'"
-                    >mdi-puzzle-outline</v-icon>
+            <SourceIcon source="plugin" :name="p.name" :size="16" class="mr-2"
+                        :style="{ opacity: pr.enabled && enabled(p) ? 1 : 0.38 }" />
             <span class="plug-prov-name">{{ pr.title }}</span>
             <v-spacer />
             <v-btn v-if="pr.browsable && pr.enabled && enabled(p)" icon variant="text"
@@ -483,7 +483,7 @@ async function delSource() {
              variant="flat" @click="open(s)">
         <div class="d-flex align-center" style="gap: 14px">
           <v-avatar color="surface-variant" size="44">
-            <v-icon size="22" :color="ICONS[s.kind].color">{{ ICONS[s.kind].icon }}</v-icon>
+            <SourceIcon :source="s.kind" :name="s.name" :size="22" />
           </v-avatar>
           <div style="min-width: 0">
             <div class="src-title">{{ s.name }}</div>
@@ -500,7 +500,7 @@ async function delSource() {
              variant="flat" @click="expandFromGrid(p)">
         <div class="d-flex align-center" style="gap: 14px">
           <v-avatar color="surface-variant" size="44">
-            <v-icon size="22" color="#7e57c2">mdi-puzzle-outline</v-icon>
+            <SourceIcon source="plugin" :name="p.name" :size="22" />
           </v-avatar>
           <div style="min-width: 0">
             <div class="src-title">{{ p.name }}</div>
@@ -521,11 +521,11 @@ async function delSource() {
       <v-card variant="flat" color="surface" class="pa-2">
         <v-card-title class="text-h6">{{ t('sourcesHub.add') }}</v-card-title>
         <v-list variant="flat" color="transparent" density="compact" class="py-0">
-          <template v-for="(meta, kind) in ICONS" :key="kind">
+          <template v-for="kind in Object.keys(ICONS)" :key="kind">
             <v-list-item v-if="kind !== 'plugin'"
                          :disabled="kind === 'plex'" @click="openForm(kind)">
               <template #prepend>
-                <v-icon :color="meta.color">{{ meta.icon }}</v-icon>
+                <SourceIcon :source="kind" :size="20" />
               </template>
               <v-list-item-title>{{ t(`sourcesHub.kinds.${kind}`) }}</v-list-item-title>
               <v-list-item-subtitle>{{ t(`sourcesHub.kindDesc.${kind}`) }}</v-list-item-subtitle>
@@ -542,7 +542,7 @@ async function delSource() {
           <v-list variant="flat" color="transparent" density="compact" class="py-0">
             <v-list-item v-for="p in plugins" :key="p.id">
               <template #prepend>
-                <v-icon color="#7e57c2">mdi-puzzle-outline</v-icon>
+                <SourceIcon source="plugin" :name="p.name" :size="20" />
               </template>
               <v-list-item-title>{{ p.name }}</v-list-item-title>
               <v-list-item-subtitle>

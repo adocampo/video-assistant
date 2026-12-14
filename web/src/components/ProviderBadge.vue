@@ -1,14 +1,17 @@
 <script setup>
-// Content origin badge: icon for posters, full name for detail pages.
-// Brand colors: told apart at a glance. In icon mode the parent must have
+// Content origin badge: the source's brand logo where we ship one (corner
+// chips and detail-page titles alike — no more text-only chips), its mdi
+// glyph on the brand color for the rest. In icon mode the parent must have
 // position: relative (posters already have it).
 import { computed } from 'vue'
+import SourceIcon from './SourceIcon.vue'
+import { sourceLogo } from '../lib/sources'
 
 const P = {
   plex:        { icon: 'mdi-plex',               name: 'Plex',     bg: '#e5a00d', fg: '#241d05' },
   jellyfin:    { icon: 'mdi-jellyfish',          name: 'Jellyfin', bg: '#00a4dc', fg: '#04222e' },
   youtube:     { icon: 'mdi-youtube',            name: 'YouTube',  bg: '#ff0000', fg: '#fff' },
-  dispatcharr: { icon: 'mdi-video-box',         name: 'VOD',      bg: '#00897b', fg: '#fff' },
+  dispatcharr: { icon: 'mdi-video-box',          name: 'VOD',      bg: '#00897b', fg: '#fff' },
   local:       { icon: 'mdi-harddisk',           name: 'Local',    bg: '#546e7a', fg: '#fff' },
   nfs:         { icon: 'mdi-server-network',     name: 'NFS',      bg: '#2e7d32', fg: '#fff' },
   cifs:        { icon: 'mdi-folder-network',     name: 'Samba',    bg: '#3949ab', fg: '#fff' },
@@ -18,10 +21,12 @@ const P = {
 }
 const props = defineProps({
   provider: { type: String, default: 'other' },
+  name: { type: String, default: '' },  // display name: tells plugin logos apart («RTVE Play»)
   text: Boolean, // full name (detail-page titles) instead of the icon
-  label: String, // corner chip with this text instead of the bare icon
+  label: String, // corner chip: this text rides as the tooltip
 })
 const p = computed(() => P[props.provider] || P.other)
+const logo = computed(() => sourceLogo(props.provider, props.name))
 </script>
 
 <template>
@@ -29,13 +34,16 @@ const p = computed(() => P[props.provider] || P.other)
   <span v-if="text && !P[provider]" />
   <span v-else-if="text" class="prov-text"
         :style="{ background: p.bg, color: p.fg }">
-    <v-icon size="12">{{ p.icon }}</v-icon>{{ p.name }}
+    <SourceIcon v-if="logo" :source="provider" :name="name" :size="12"
+                class="prov-text-logo" />
+    <v-icon v-else size="12">{{ p.icon }}</v-icon>{{ p.name }}
   </span>
-  <span v-else-if="label" class="prov prov-chip" :title="label"
-        :style="{ background: p.bg, color: p.fg }">{{ label }}</span>
-  <span v-else class="prov" :title="p.name"
-        :style="{ background: p.bg, color: p.fg }">
-    <v-icon size="13">{{ p.icon }}</v-icon>
+  <!-- corner badge: the logo itself (a wordmark widens the chip), or the
+       glyph on the brand color; the old text label survives as the tooltip -->
+  <span v-else class="prov" :class="{ 'prov-logo': logo }" :title="label || p.name"
+        :style="{ background: logo ? '#fff' : p.bg, color: p.fg }">
+    <SourceIcon v-if="logo" :source="provider" :name="name" :size="14" />
+    <v-icon v-else size="13">{{ p.icon }}</v-icon>
   </span>
 </template>
 
@@ -46,12 +54,9 @@ const p = computed(() => P[props.provider] || P.other)
   width: 20px; height: 20px; border-radius: 6px; line-height: 0;
   box-shadow: 0 1px 3px #00000070;
 }
-/* corner text chip (Discover rows): small enough to never eat the poster */
-.prov-chip {
-  width: auto; height: auto; padding: 2px 7px; line-height: 1.4;
-  font-size: 10px; font-weight: 700; letter-spacing: .3px;
-  max-width: calc(100% - 12px);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* a logo chip hugs the art: tall enough to read, never eating the poster */
+.prov-logo {
+  width: auto; height: auto; padding: 3px 6px;
 }
 /* in em: the badge scales with the title size (hero h1, detail-page h5) */
 .prov-text {
@@ -62,4 +67,6 @@ const p = computed(() => P[props.provider] || P.other)
   box-shadow: 0 1px 3px #00000070;
 }
 .prov-text :deep(.v-icon) { line-height: 0; }
+/* on the brand-color chip the logo rides white: readable on any color */
+.prov-text-logo { filter: brightness(0) invert(1); }
 </style>

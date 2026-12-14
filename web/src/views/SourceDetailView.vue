@@ -6,6 +6,7 @@ import { api } from '../lib/api'
 import { toolbarAction, toolbarMenu, toolbarCrumb, crumbs } from '../lib/toolbar'
 import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 
 const PH_DEFAULT = { enabled: false, mode: 'new', schedule: 'night',
                      start: '02:00', end: '07:00', lang: 'es', prio: 0 }
@@ -26,12 +27,6 @@ function toast(text, color = 'green') {
   snackbar.value = { show: true, text, color }
 }
 
-const ICONS = {
-  local: { icon: 'mdi-harddisk', color: '#42a5f5' },
-  nfs: { icon: 'mdi-nas', color: '#66bb6a' },
-  cifs: { icon: 'mdi-folder-network', color: '#ab47bc' },
-  dispatcharr: { icon: 'mdi-television-classic', color: '#ff7043' },
-}
 // name lives in the header (pencil); here only the connection fields
 const FORMS = {
   local: ['path'],
@@ -217,7 +212,7 @@ async function delSource() {
       <v-card variant="flat" color="#1e1e1e" class="pa-4 mb-4">
         <div class="d-flex align-center flex-wrap" style="gap: 16px">
           <v-avatar color="surface-variant" size="52">
-            <v-icon size="28" :color="ICONS[src.kind]?.color">{{ ICONS[src.kind]?.icon }}</v-icon>
+            <SourceIcon :source="src.kind" :name="src.name" :size="28" />
           </v-avatar>
           <div style="min-width: 0; flex: 1">
             <div class="d-flex align-center flex-wrap" style="gap: 10px">
