@@ -31,6 +31,11 @@ def list_watch(user: User = Depends(require_user),
 @api.get("/watch/resume")
 async def resume_row(lang: str = "es", user: User = Depends(require_user),
                      db: Session = Depends(get_session)):
+    """The resume row in the shape the SPA expects (see resume_items)."""
+    return {"items": await resume_items(db, user.id, lang)}
+
+
+async def resume_items(db: Session, user_id: int, lang: str) -> list[dict]:
     """Discover's «Continue watching» row: everything left half-way, newest
     first. Two sources: what VASS logs on its own (Web player and dumb
     devices) and what Plex has started watching OUTSIDE VASS — otherwise,
@@ -41,7 +46,7 @@ async def resume_row(lang: str = "es", user: User = Depends(require_user),
     whatever comes) come out with the stored title and no cover art — the
     row waits for nobody."""
     rows = db.exec(select(WatchState)
-                   .where(WatchState.user_id == user.id,
+                   .where(WatchState.user_id == user_id,
                           WatchState.completed == False,  # noqa: E712
                           WatchState.position_s >= 30)
                    .order_by(WatchState.updated_at.desc())).all()
@@ -50,14 +55,14 @@ async def resume_row(lang: str = "es", user: User = Depends(require_user),
     rows = [w for w in rows
             if not (w.duration_s and w.position_s >= w.duration_s - 120)]
     entries = list(await asyncio.gather(*(_resume_entry(db, w, lang) for w in rows)))
-    entries = await _merge_inprogress(db, user.id, entries, lang)
+    entries = await _merge_inprogress(db, user_id, entries, lang)
     # the ones manually «removed from the row» (POST /watch/hide) don't come
     # back until there's progress NEWER than the moment they were removed
-    hidden = _hidden_map(db, user.id)
+    hidden = _hidden_map(db, user_id)
     entries = [e for e in entries
                if _iso_ts(e["updated"]) > hidden.get(e["item_key"], -1)]
     entries.sort(key=lambda e: _iso_ts(e["updated"]), reverse=True)
-    return {"items": entries}
+    return entries
 
 
 def _iso_ts(iso: str) -> float:
