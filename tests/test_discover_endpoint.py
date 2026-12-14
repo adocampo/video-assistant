@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from sqlmodel import Session, col, delete
 
-from vass import discover, metadata, plex as plex_mod
+from vass import discover, fslib, metadata, plex as plex_mod
 from vass.db import KV, Library, Source, User, WatchState, engine, kv_put
 from vass.epg import Airing
 from vass.routers import discover as discover_router
@@ -109,6 +109,26 @@ async def test_cont_maps_resume_rows(db, track, monkeypatch):
     assert it["item_key"] == f"plex:{lib.id}:42"
     assert it["kind"] == "movie"
     assert it["duration"] == 3000
+    # the web opens the full-screen item page (the picker ignores this field)
+    assert it["detail"] == {"page": "movie", "lib": lib.id, "key": "42"}
+
+
+async def test_cont_file_rows_point_at_their_library_page(db, track):
+    # a file resume row has no rating key: the card hint encodes the relative
+    # path the way the file library does, so the full-screen page opens
+    u = track(User(username=f"dc-f-{next(_c)}"))
+    src = track(Source(kind="local", name=f"dc-local-{next(_c)}"))
+    lib = track(Library(source_id=src.id, source_key="p", title="Pelis",
+                        kind="movie", added=True))
+    track(WatchState(user_id=u.id, item_key=f"file:{src.id}:peli.mkv",
+                     kind="movie", title="Dune", position_s=600,
+                     duration_s=3000))
+    secs = await discover.sections(db, u.id, f"t{next(_c)}")
+    it = next(s for s in secs if s["id"] == "cont")["items"][0]
+    assert it["action"]["target"] == {"kind": "file", "src_id": src.id,
+                                      "path": "peli.mkv"}
+    assert it["detail"] == {"page": "movie", "lib": lib.id,
+                            "key": fslib.enc("f", "peli.mkv")}
 
 
 async def test_cont_absent_when_user_has_no_history(db, track):
@@ -154,6 +174,9 @@ async def test_nowon_dispatcharr_now(db, track, monkeypatch):
     assert n["action"] == {"type": "play",
                            "target": {"kind": "darr", "src_id": src.id,
                                       "channel_id": 5}}
+    # the web opens the airing's full-screen card (Play on lives inside it)
+    assert n["detail"] == {"page": "airing", "src": src.id, "channel": 5,
+                           "start": int(now - 600)}
     assert by_title["Sobremesa"]["poster_url"] == ""
 
 
@@ -303,6 +326,33 @@ async def test_recent_merges_and_maps_targets(db, track, monkeypatch):
                                             "src_id": fs_src.id,
                                             "path": "peli.mkv"}
     assert items[2]["poster_url"] == "https://image.tmdb.org/x.jpg"
+    # every recent item says which full-screen page the web should open
+    assert items[0]["detail"] == {"page": "movie", "lib": plex_lib.id,
+                                  "key": "10"}
+    assert items[1]["detail"] == {"page": "movie", "lib": darr_lib.id,
+                                  "key": "77"}
+    assert items[2]["detail"] == {"page": "movie", "lib": fs_lib.id,
+                                  "key": "f1"}
+
+
+async def test_recent_series_open_their_show_page(db, track, monkeypatch):
+    # a show opens the series page; an episode opens its show (the
+    # grandparent's key), never a bare episode card
+    src = track(Source(kind="plex", name=f"dc-plex-{next(_c)}"))
+    lib = track(Library(source_id=src.id, source_key="2", title="Shows",
+                        kind="show", added=True,
+                        config_json=json.dumps({"base": "http://p:32400",
+                                                "access_token": "t"})))
+    now = time.time()
+    _fake_plex_page(monkeypatch, [
+        {"ratingKey": "20", "title": "The Show", "type": "show",
+         "addedAt": now},
+        {"ratingKey": "21", "title": "One Episode", "type": "episode",
+         "grandparentRatingKey": "20", "addedAt": now - 1}])
+    items = await discover.recent_items(db, "es")
+    assert {i["title"]: i["detail"] for i in items} == {
+        "The Show": {"page": "series", "lib": lib.id, "key": "20"},
+        "One Episode": {"page": "series", "lib": lib.id, "key": "20"}}
 
 
 async def test_recent_caps_at_twenty(db, track, monkeypatch):

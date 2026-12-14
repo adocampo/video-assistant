@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { watchMap, markSeen } from '../lib/watch'
 import { players, playCtx, defaultPlayer, playOn } from '../lib/players'
+import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import FileDetailDialog from '../components/FileDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -13,11 +14,12 @@ import ProviderBadge from '../components/ProviderBadge.vue'
 // sections already in order — «Continue watching», what's on TV now, the
 // newest library additions and TMDB trends — and this view paints exactly
 // what arrives, row by row: a section that's absent (no TV source, no
-// libraries, TMDB down) simply isn't here. Each card carries its own action:
-// plex/file items open the usual detail (which asks resume or from-zero),
-// live channels and VOD go straight to the current screen, and trends open
-// the full TMDB card (the picker keeps searching them: same payload, extra
-// tmdb fields only the web reads).
+// libraries, TMDB down) simply isn't here. A click never plays and never
+// opens a small popup: it opens the item's full-screen card (the backend
+// says which page each item has in its `detail` field), and the player is
+// chosen inside that card (Play on). Only items with no card at all — live
+// plugin channels — still play straight. The picker keeps the plain play
+// actions: detail is an extra field the picker ignores.
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -101,7 +103,8 @@ function toast(msg) {
   window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
 
-// one tap, whatever the section: the item's own action decides the flow
+// one tap, whatever the section: always a full-screen card, never a straight
+// play and never a small popup — the player is chosen inside the card
 async function onAction(sec, it) {
   // trends and premieres open the full TMDB card: the search flow died on
   // the search tab, and the card shows everything TMDB knows (and says so
@@ -116,10 +119,28 @@ async function onAction(sec, it) {
     return
   }
   if (a.type !== 'play') return
+  // the backend says which page each item has: library items (Plex, Dispatcharr
+  // VOD and files all answer the library item endpoints) open their detail
+  // page, live airings open the airing card (Play on lives inside both)
+  const d = it.detail || {}
+  if (d.page === 'series') {
+    router.push(`/series/${d.lib}/${d.key}`)
+    return
+  }
+  if (d.page === 'airing') {
+    router.push(`/airing/${d.src}/${d.channel}/${d.start}`)
+    return
+  }
+  if (d.page === 'movie') {
+    // the same card the catalog uses; the global setting still decides
+    // full-screen page vs popup for movies (series and airings are pages)
+    if (gsettings.value.movieDetail !== 'popup')
+      router.push(`/movie/${d.lib}/${d.key}`)
+    else detail.value = { libId: d.lib, ratingKey: d.key }
+    return
+  }
   const tg = a.target || {}
-  // library items open the normal detail: it asks resume / from-zero and
-  // knows its posters, seasons and seen state (the cont row's resume start
-  // is the detail's business, same as always)
+  // no detail (a section built by an older server): the old detail popups
   if (tg.kind === 'plex') {
     detail.value = { libId: tg.lib_id, ratingKey: tg.rating_key }
     return
@@ -129,8 +150,8 @@ async function onAction(sec, it) {
                          name: tg.path.split('/').pop() }
     return
   }
-  // live channels, Dispatcharr VOD, plugins: straight to the screen that's
-  // current — the same gesture the channel lists make
+  // and with no card to open at all — live plugin channels: straight to the
+  // screen that's current, the same gesture the channel lists make
   try {
     const p = players.value.find((x) => x.id === playCtx.playerId) || defaultPlayer()
     if (!p) { toast(t('players.none')); return }

@@ -192,6 +192,12 @@ async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
                 "poster_url": _poster(e.get("thumb"), e.get("lib_id")),
                 "action": {"type": "play", "target": target,
                            "start": int(e.get("position") or 0)}}
+        # the web opens every click on a full-screen card (the picker ignores
+        # this extra field): the library item page, which plays Plex copies and
+        # files alike and asks resume/from-zero on its own
+        page = _resume_page(db, e)
+        if page:
+            item["detail"] = page
         dur = int(e.get("duration") or 0)
         if dur > 0:
             item["progress"] = round(min(1.0, int(e.get("position") or 0) / dur), 3)
@@ -214,6 +220,33 @@ def _cont_subtitle(e: dict) -> str:
             return f"{e['show']} · S{s}E{ep}"
         return e["show"]
     return e.get("year") or ""
+
+
+def _resume_page(db: Session, e: dict) -> dict | None:
+    """A resume entry → the full-screen card the web should open. Plex rows
+    carry the rating key to open (movie or show: the item page handles both,
+    exactly what the old popup did). File rows carry a source and a relative
+    path; the file library's rating key is just that path encoded, so the
+    same page takes them once we find the library that walks the source.
+    Without a page (path unknown to any library) the web keeps its fallback."""
+    if e["source"] == "plex" and e.get("rating_key"):
+        return {"page": "movie", "lib": e["lib_id"], "key": e["rating_key"]}
+    rel = e.get("path") or ""
+    if not rel:
+        return None
+    lib_id = e.get("lib_id")
+    if not lib_id:
+        for lib in _libraries(db):
+            try:
+                if fslib.is_fs(db, lib) and \
+                        fslib._source(db, lib).id == e.get("src_id"):
+                    lib_id = lib.id
+                    break
+            except Exception:      # noqa: BLE001 — source deleted: next library
+                continue
+    if not lib_id:
+        return None
+    return {"page": "movie", "lib": lib_id, "key": fslib.enc("f", rel)}
 
 
 # --- nowon: what every channel is airing right now ------------------------------
@@ -270,6 +303,10 @@ async def _darr_nowon(db: Session, s: Source) -> list[dict]:
         out.append({"title": a.title, "subtitle": sub,
                     "poster_url": (f"/api/darr/{s.id}/logo/{c['logo_id']}"
                                    if c.get("logo_id") else ""),
+                    # the web opens the airing's full-screen card (Play on
+                    # lives there); the picker taps straight to live as always
+                    "detail": {"page": "airing", "src": s.id,
+                               "channel": cid, "start": int(a.start)},
                     "action": {"type": "play",
                                "target": {"kind": "darr", "src_id": s.id,
                                           "channel_id": cid}}})
@@ -411,9 +448,21 @@ def _recent_item(lib: Library, it: dict) -> dict | None:
                   "rating_key": str(it["ratingKey"])}
     else:
         return None
-    return {"title": title, "subtitle": str(it.get("year") or "")[:4],
+    item = {"title": title, "subtitle": str(it.get("year") or "")[:4],
             "poster_url": _poster(it.get("thumb"), lib.id),
             "action": {"type": "play", "target": target, "start": 0}}
+    # the web opens every click on a full-screen card (the picker ignores
+    # this extra field): the item's own library page. An episode opens its
+    # show (the grandparent's key); a show opens the series page.
+    kind = str(it.get("type") or it.get("kind") or "")
+    if kind == "episode":
+        show_rk = str(it.get("grandparentRatingKey") or "")
+        if show_rk:
+            item["detail"] = {"page": "series", "lib": lib.id, "key": show_rk}
+    elif it.get("ratingKey"):
+        item["detail"] = {"page": "series" if kind == "show" else "movie",
+                          "lib": lib.id, "key": str(it["ratingKey"])}
+    return item
 
 
 def _added_ts(it: dict) -> float:
