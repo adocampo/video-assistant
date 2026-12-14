@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
@@ -39,8 +39,12 @@ async function load() {
   } finally {
     loading.value = false
   }
+  // the rows only know their overflow once they're in the DOM
+  nextTick(refreshAllArrows)
 }
 onMounted(load)
+onMounted(() => window.addEventListener('resize', refreshAllArrows))
+onUnmounted(() => window.removeEventListener('resize', refreshAllArrows))
 watch(locale, load)
 
 // the player keeps updating watchMap with its heartbeats: we refresh the rows
@@ -67,6 +71,31 @@ function fallbackIcon(sec) {
   if (sec.id === 'cont') return 'mdi-filmstrip'
   return 'mdi-image-outline'
 }
+
+// Netflix-style edge arrows: hovering a row reveals a chevron on each end
+// (only where there's more to see) so nobody has to hunt for the thin
+// scrollbar. Touch screens keep swiping and get no arrows.
+const rowEls = {}                      // sec.id → the scrolling element
+const canScroll = reactive({})         // sec.id → { l, r }
+
+function registerRow(secId, el) {
+  if (el) rowEls[secId] = el
+  else delete rowEls[secId]
+}
+function updateArrows(secId) {
+  const el = rowEls[secId]
+  if (!el) return
+  canScroll[secId] = {
+    l: el.scrollLeft > 8,
+    r: el.scrollLeft + el.clientWidth < el.scrollWidth - 8,
+  }
+}
+function scrollRow(secId, dir) {
+  const el = rowEls[secId]
+  if (el) el.scrollBy({ left: dir * Math.max(200, el.clientWidth * 0.85),
+                        behavior: 'smooth' })
+}
+const refreshAllArrows = () => Object.keys(rowEls).forEach(updateArrows)
 function toast(msg) {
   window.dispatchEvent(new CustomEvent('vass:toast', { detail: msg }))
 }
@@ -139,7 +168,13 @@ function dropFromCont(it) {
         <v-icon class="mr-2" color="primary" size="20">{{ ICONS[sec.id] || 'mdi-postage-stamp' }}</v-icon>
         <span class="text-subtitle-1">{{ t(`discover.${sec.title_key}`) }}</span>
       </div>
-      <div class="cw-row">
+      <div class="cw-wrap">
+        <button v-show="canScroll[sec.id]?.l" class="cw-arrow left"
+                :aria-label="t('discover.scrollLeft')" @click="scrollRow(sec.id, -1)">
+          <v-icon size="30">mdi-chevron-left</v-icon>
+        </button>
+        <div class="cw-row" :ref="el => registerRow(sec.id, el)"
+             @scroll="updateArrows(sec.id)">
         <div v-for="(it, i) in sec.items" :key="cardKey(sec, it, i)"
              class="cw-card" @click="onAction(sec, it)">
           <div class="cw-poster">
@@ -170,6 +205,11 @@ function dropFromCont(it) {
           <div class="cw-sub text-truncate">{{ it.subtitle }}</div>
           <div v-if="sec.id === 'cont'" class="cw-left">{{ remaining(it) }}</div>
         </div>
+        </div>
+        <button v-show="canScroll[sec.id]?.r" class="cw-arrow right"
+                :aria-label="t('discover.scrollRight')" @click="scrollRow(sec.id, 1)">
+          <v-icon size="30">mdi-chevron-right</v-icon>
+        </button>
       </div>
     </section>
 
@@ -189,12 +229,34 @@ function dropFromCont(it) {
 <style scoped>
 .disc-sec { margin-bottom: 10px; }
 .section-head { display: flex; align-items: center; margin-bottom: 12px; }
+.cw-wrap { position: relative; }
 .cw-row {
   display: flex; gap: 16px;
   overflow-x: auto;
   padding: 4px 2px 14px;
   scrollbar-width: thin;
 }
+/* edge arrows: hidden until the pointer is over the row, and only on the
+   side that still has cards off-screen (the JS tracks scrollLeft) */
+.cw-arrow {
+  position: absolute; top: 0; bottom: 0; z-index: 5;
+  width: 46px; display: flex; align-items: center;
+  border: 0; cursor: pointer; color: #fff; opacity: 0;
+  transition: opacity .15s;
+}
+.cw-arrow.left {
+  left: 0; justify-content: flex-start;
+  background: linear-gradient(90deg, #000000b3, transparent);
+  border-radius: 0 10px 10px 0;
+}
+.cw-arrow.right {
+  right: 0; justify-content: flex-end;
+  background: linear-gradient(270deg, #000000b3, transparent);
+  border-radius: 10px 0 0 10px;
+}
+.cw-arrow .v-icon { filter: drop-shadow(0 1px 3px #000); }
+.cw-wrap:hover .cw-arrow { opacity: 1; }
+@media (hover: none) { .cw-arrow { display: none; } }
 .cw-card { flex: 0 0 auto; width: 150px; cursor: pointer; min-width: 0; }
 .cw-poster {
   position: relative;

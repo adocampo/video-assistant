@@ -568,7 +568,9 @@
     "cont": "Continue watching",
     "tvnow": "On TV now",
     "recent": "Recently added",
-    "trending": "Trending & premieres"
+    "trending": "Trending & premieres",
+    "scrollLeft": "Scroll left",
+    "scrollRight": "Scroll right"
   },
   "transcode": {
     "title": "Transcoding",

@@ -568,7 +568,9 @@
     "cont": "Seguir viendo",
     "tvnow": "Ahora en televisión",
     "recent": "Últimos añadidos",
-    "trending": "Tendencias y estrenos"
+    "trending": "Tendencias y estrenos",
+    "scrollLeft": "Desplazar a la izquierda",
+    "scrollRight": "Desplazar a la derecha"
   },
   "transcode": {
     "title": "Transcodificación",
