@@ -705,7 +705,10 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
     streams = part.get("audio_streams") or []
     chosen = None
     if audio:
-        chosen = next((s for s in streams if s.get("languageTag") == audio), None)
+        # the card asks by language, the bar's popup by Plex stream id
+        chosen = next((s for s in streams
+                       if s.get("languageTag") == audio
+                       or str(s.get("id")) == audio), None)
     if chosen is None:
         chosen = next((s for s in streams if s.get("selected") or s.get("default")),
                       streams[0] if streams else None)

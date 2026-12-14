@@ -301,6 +301,12 @@ def pick_audio(streams, want):
     if not auds:
         raise ValueError("no audio tracks")
     if want:
+        if str(want).isdigit():
+            # the bar's popup asks for the exact track by Plex id (several
+            # tracks can share a language: the first isn't necessarily it)
+            hit = next((s for s in auds if s.get("id") == int(want)), None)
+            if hit:
+                return hit, True
         for s in auds:
             if lang_ok(s, want):
                 return s, True

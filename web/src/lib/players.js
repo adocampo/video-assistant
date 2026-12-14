@@ -258,10 +258,12 @@ export async function switchTo(playerId) {
       art: playCtx.art, ficha: playCtx.meta, watchKind: playCtx.watchKind }, start)
 }
 
-// --- hot track swap and «from the beginning» (plugin live) -----------------
-// The relay cuts its HLS by the token, so changing audio/subs mid-stream is
-// relaunching the SAME target with the new pick at the point we were: the
-// viewer keeps the position (pure live without DVR: back is 0 → edge).
+// --- hot track swap and «from the beginning» ---------------------------------
+// Changing audio/subs mid-stream is relaunching the SAME target with the new
+// pick at the point we were: for the viewer the change is hot. Live (plugin
+// HLS) counts seconds behind the edge — the relay cuts its DVR window there;
+// VOD (Plex, files, Dispatcharr VOD) counts from the item's start, and the
+// reload resumes at that same position (±1 s).
 
 function ctxMeta() {
   return { title: playCtx.title, subtitle: playCtx.subtitle, thumb: playCtx.thumb,
@@ -281,12 +283,33 @@ export function currentBack() {
   return playCtx.startBack || 0
 }
 
+// seconds from the item's start (VOD): the web player reads its own <video>
+// to the second; for a dumb device the bar's estimated clock is the best we
+// know (position + what it played since the last poll)
+export function currentPosition() {
+  const p = players.value.find((x) => x.id === playCtx.playerId)
+  if (p?.kind === 'browser' && webPlayer.active)
+    return Math.max(0, Math.round(webPlayer.currentTime || 0))
+  const n = nowPlaying.value.find((x) => x.id === playCtx.playerId)
+  if (n && n.position != null)
+    return Math.round(n.position +
+      (n.playing ? (Date.now() - (n._posTs || Date.now())) / 1000 : 0))
+  return 0
+}
+
 // the hot swap the owner asked for: stop, relaunch the same destination with
-// the new tracks and start = where we were
+// the new tracks and start = where we were, whatever the origin
 export async function switchTracks(audio, subs) {
   if (!playCtx.target) return
-  return playOn(playCtx.playerId, playCtx.target, audio, subs, ctxMeta(),
-                currentBack())
+  const live = playCtx.target.kind === 'plugin'
+  const meta = ctxMeta()
+  // Dispatcharr VOD subs ride as a sidecar VTT in the browser: the announced
+  // subtitle track carries that sidecar's url, and the player mounts it
+  const s = (playCtx.tracks?.subs || []).find(
+    (x) => String(x.index) === String(subs))
+  if (s?.vtt) meta.subsVtt = s.vtt
+  return playOn(playCtx.playerId, playCtx.target, audio, subs, meta,
+                live ? currentBack() : currentPosition())
 }
 
 // «watch from the beginning»: from the program start when the guide knows

@@ -90,6 +90,21 @@ def stream_base(player, request) -> str:
 
 # --- target resolution ---
 
+def _tracks(audio: list[dict], subs: list[dict]) -> dict | None:
+    """The hot-swap menu of a copy, in the shape the plugin relay already
+    uses: {audio: [...], subs: [...]}, each entry {index, lang, name,
+    default} where `index` is the value /api/play accepts for this kind
+    (Plex stream id, file audio index or subtitle id, VOD track index).
+    Audio is only announced when there's a real choice (more than one
+    track); subs always are — off vs on is a choice too. None when there is
+    nothing to switch to: the popup simply doesn't offer the change."""
+    a = list(audio or [])
+    s = list(subs or [])
+    if len(a) < 2 and not s:
+        return None
+    return {"audio": a if len(a) > 1 else [], "subs": s}
+
+
 async def _resolve_plex(db: Session, request, target: dict,
                         player: Player, audio: str, subs: str,
                         caps: dict | None = None,
@@ -123,6 +138,22 @@ async def _resolve_plex(db: Session, request, target: dict,
     want_proxy = force_proxy or bool(audio or subs) or not players.can_direct_play(player, medias[0])
     media = medias[0]
     part = (media.get("parts") or [{}])[0]
+    # what the copy carries: the bar's track popup paints from this (the same
+    # shape the plugin relay announces; the wire value is the Plex stream id)
+    tk = _tracks(
+        [{"index": str(s.get("id")),
+          "lang": s.get("languageTag") or s.get("languageCode") or "",
+          "name": s.get("title") or "",
+          "default": bool(s.get("selected") or s.get("default"))}
+         for s in part.get("audio_streams") or []],
+        [{"index": str(s.get("id")),
+          "lang": s.get("languageTag") or s.get("languageCode") or "",
+          "name": s.get("title") or "",
+          "codec": s.get("codec") or "",
+          "default": bool(s.get("default"))}
+         for s in part.get("subtitle_streams") or []],
+    )
+    tkw = {"tracks": tk} if tk else {}
     key = part.get("key") or f"/library/parts/{part.get('id')}/file.{part.get('container', 'mkv')}"
     src = f"{base}{key}?X-Plex-Token={tok}"
     title = d.get("title") or "??"
@@ -150,7 +181,10 @@ async def _resolve_plex(db: Session, request, target: dict,
         streams = part.get("audio_streams") or []
         chosen = None
         if audio:
-            chosen = next((s for s in streams if s.get("languageTag") == audio), None)
+            # the card asks by language, the bar's popup by stream id
+            chosen = next((s for s in streams
+                           if s.get("languageTag") == audio
+                           or str(s.get("id")) == audio), None)
         if chosen is None:
             chosen = next((s for s in streams if s.get("selected") or s.get("default")),
                           streams[0] if streams else None)
@@ -167,7 +201,7 @@ async def _resolve_plex(db: Session, request, target: dict,
             if chosen and chosen.get("id"):
                 url += f"&audioStreamID={chosen['id']}"
             return {"url": url, "title": title, "via": "direct", "duration": dur,
-                    "meta": meta}
+                    "meta": meta, **tkw}
         if vcodec in safe_v:
             # the video is fine but the browser doesn't digest the audio:
             # remux (video copied + AAC audio), cheap and without skips
@@ -175,7 +209,8 @@ async def _resolve_plex(db: Session, request, target: dict,
                    f"?audio={audio}")
             return {"url": url, "title": title, "via": "remux", "duration": dur,
                     "meta": meta,
-                    "cacheKey": remuxcache.key_for(f"plex:{lib.id}:{d.get('ratingKey')}:{audio}")}
+                    "cacheKey": remuxcache.key_for(f"plex:{lib.id}:{d.get('ratingKey')}:{audio}"),
+                    **tkw}
     if want_proxy:
         prof = players.profile_of(player)
         maxh = prof.get("maxh", 720)
@@ -209,11 +244,11 @@ async def _resolve_plex(db: Session, request, target: dict,
             if pick and not ready:
                 return {"url": url, "title": title, "via": via,
                         "duration": (d.get("duration") or 0) / 1000,
-                        "meta": meta, "subsPending": True}
+                        "meta": meta, "subsPending": True, **tkw}
     else:
         url, via = src, "direct"
     return {"url": url, "title": title, "via": via,
-            "duration": (d.get("duration") or 0) / 1000, "meta": meta}
+            "duration": (d.get("duration") or 0) / 1000, "meta": meta, **tkw}
 
 
 async def _resolve_file(db: Session, request, target: dict, player: Player,
@@ -240,6 +275,32 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
     except (ValueError, OSError):
         real, av = None, {}
     dur = av.get("duration", 0.0)
+    # what the file carries: the bar's track popup paints from this (audio
+    # travels as the relative audio index, subs as the synthetic id — the
+    # same values the card sends). One more ffprobe pass, cheap at home; a
+    # file we can't probe simply offers no switching.
+    tk = None
+    if real:
+        from .preheat import _probe_auds as _tk_auds, _probe_subs as _tk_subs
+        try:
+            _auds = [{"index": str(a["aindex"]),
+                      "lang": a.get("languageTag") or "",
+                      "name": a.get("title") or "",
+                      "default": bool(a.get("default"))}
+                     for a in _tk_auds(str(real))]
+        except Exception:          # noqa: BLE001 — no probe, nothing to offer
+            _auds = []
+        try:
+            _subs = [{"index": str(t["id"]),
+                      "lang": t.get("languageTag") or "",
+                      "name": t.get("title") or "",
+                      "codec": t.get("codec") or "",
+                      "forced": bool(t.get("forced"))}
+                     for t in _tk_subs(str(real))["subs"]]
+        except Exception:          # noqa: BLE001
+            _subs = []
+        tk = _tracks(_auds, _subs)
+    tkw = {"tracks": tk} if tk else {}
     # --- requested tracks (audio by index/tag, subtitle by id/tag) ---
     # Audio and subs require going through ffmpeg: audio is re-encoded to
     # AAC and the subtitle is burned (the filter composes: no stream copy).
@@ -294,7 +355,7 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             url += f"&sub={sub_id}"
         if player.kind != "browser":
             url += "&fmt=ts"         # the Show doesn't digest fragmented fMP4
-        r = {"url": url, "title": title, "via": "file", "duration": dur}
+        r = {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
         if sub_id and not any(os.path.getsize(x) > 0 for x in glob.glob(
                 os.path.join(config.CACHE_DIR, f"{sub_id}.*"))):
             r["subsPending"] = True  # not extracted yet: this time they'll go without
@@ -322,7 +383,7 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
                         for a in av.get("audio", []))
             wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
             if not force_norm and not (v_bad or deep or c_bad or a_bad or wide):
-                return {"url": url, "title": title, "via": "file", "duration": dur}
+                return {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
             # va = guaranteed base (h264+AAC+TS); aa suffices if the only
             # thing failing is audio (copied video is already safe for the device)
             mode = "aa" if (a_bad and not (v_bad or deep or c_bad or wide
@@ -332,7 +393,7 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             url += f"&h={prof.get('maxh') or 720}"
             if av.get("hdr"):
                 url += "&hdr=1"      # same: /files' oven tone-maps
-        return {"url": url, "title": title, "via": "file", "duration": dur}
+        return {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
     # for the browser: if some codec isn't digested (DTS, MP2, HEVC…) or the
     # container isn't among the native demuxers (AVI, FLV…), we ask the
     # endpoint for a normalized stream (video copied or re-encoded)
@@ -348,8 +409,9 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
         if mode:
             url += f"?stream={mode}"
             return {"url": url, "title": title, "via": "file", "duration": dur,
-                    "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}:-1")}
-    return {"url": url, "title": title, "via": "file", "duration": dur}
+                    "cacheKey": remuxcache.key_for(f"file:{src.id}:{path}:{mode}:-1"),
+                    **tkw}
+    return {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
 
 
 async def _resolve_darr(db: Session, request, target: dict,
@@ -493,8 +555,24 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
         url += "?" + "&".join(q)
     # the session stores this duration: without it the device's bar doesn't
     # paint the seek slider (and the resume's «remaining» comes out mute)
+    #
+    # what the VOD copy carries: the bar's popup paints from this. Audio
+    # travels as the probe's index, subs as their id (the card's own values);
+    # in the browser subs ride as a sidecar VTT (the relay extracts the
+    # track), so every subtitle entry carries that sidecar's url with it.
+    tk = _tracks(
+        [{"index": str(a.get("index")), "lang": a.get("languageTag") or "",
+          "name": a.get("title") or "", "default": bool(a.get("default"))}
+         for a in (pr or {}).get("audio") or []],
+        [{"index": str(x.get("id")), "lang": x.get("languageTag") or "",
+          "name": x.get("title") or "", "codec": x.get("codec") or "",
+          "default": bool(x.get("default")),
+          "vtt": f"/api/darrvod/{src.id}/subs/{ctype}/{target['uuid']}/{pos}/vtt"}
+         for pos, x in enumerate((pr or {}).get("subs") or [])],
+    )
     return {"url": url, "title": target.get("title") or "VOD",
-            "via": "darrvod", "duration": dur}
+            "via": "darrvod", "duration": dur,
+            **({"tracks": tk} if tk else {})}
 
 
 async def resolve(db: Session, request, target: dict, player: Player,
@@ -1031,7 +1109,10 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                                item_key=ikey, position_s=int(start or 0),
                                title=r["title"], via_proxy=r["via"] == "proxy",
                                stream_url=r["url"],
-                               duration_s=int(r.get("duration") or 0)))
+                               duration_s=int(r.get("duration") or 0),
+                               tracks_json=(json.dumps(r["tracks"])
+                                            if r.get("tracks") else ""),
+                               audio=audio or "", subs=subs or ""))
     db.commit()
     if ikey and start > 0:
         watch.touch(db, user_id, ikey, start, first.get("duration") or 0,
@@ -1106,6 +1187,12 @@ async def play(db: Session, request, user_id: int, player_id: int,
                            title=r["title"], via_proxy=r["via"] == "proxy",
                            stream_url=r["url"],
                            duration_s=int(r.get("duration") or 0))
+    # the announced tracks and the launched choice ride with the session:
+    # any bar (this browser or another) can offer the hot swap from /now
+    if r.get("tracks"):
+        sess.tracks_json = json.dumps(r["tracks"])
+    sess.audio = audio or ""
+    sess.subs = subs or ""
     if m := r.get("meta"):
         sess.watch_kind = m.get("watch_kind") or ""
         sess.show = m.get("show") or ""
@@ -1519,6 +1606,16 @@ async def now_playing(db: Session) -> list[dict]:
                 e["start_back"] = int(ent.get("start") or 0)
                 e["program_start"] = int(ent.get("program_start") or 0)
                 e["program_end"] = int(ent.get("program_end") or 0)
+            elif live.tracks_json:
+                # a VOD copy that announced tracks (Plex, files, Dispatcharr
+                # VOD): the bar paints its selectors from the session, with
+                # the choice this playback was launched with
+                try:
+                    e["tracks"] = json.loads(live.tracks_json)
+                except ValueError:
+                    pass
+                e["audio"] = live.audio
+                e["subs"] = live.subs
         entries[p.id] = e
         out.append(e)
     # groups have no sensor of their own: their state is their members'

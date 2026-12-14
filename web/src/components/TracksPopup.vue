@@ -1,8 +1,8 @@
 <script setup>
-// Popup de pistas de la barra: selectores de audio y subtítulos sobre lo que
-// suena (solo llega aquí si el stream anuncia pistas) y «ver desde el
-// inicio» cuando hay ventana DVR. Cambiar una pista relanza el MISMO stream
-// en el punto donde estábamos: para el espectador el cambio es en caliente.
+// The bar's tracks popup: audio and subtitle selectors over what's playing
+// (it only gets here when the stream announces tracks) and «from the
+// beginning» when there's a DVR window. Changing a track relaunches the SAME
+// stream at the point we were: for the viewer the change is hot.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { switchTracks, startFromBeginning } from '../lib/players'

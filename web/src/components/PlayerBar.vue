@@ -98,8 +98,10 @@ const shownSub = computed(() => isWeb.value ? '' : (extNow.value?.name || ''))
 const leftArt = computed(() => playCtx.art || playCtx.thumb)
 watch(active, (a) => { if (!a) expanded.value = false })
 
-// --- tracks of what's playing (plugin HLS announces them through the relay):
-// the popup paints its selectors only when there are tracks to pick
+// --- tracks of what's playing: plugin relays announce them live, VOD copies
+// (Plex, files, Dispatcharr VOD) announce them at play time and the session
+// echoes them through /play/now; the popup paints its selectors only when
+// there are tracks to pick
 const trackInfo = computed(() => {
   if (isWeb.value) {
     if (!playCtx.tracks) return null

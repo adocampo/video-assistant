@@ -52,6 +52,9 @@ def _migrate() -> None:
         "ALTER TABLE playback_sessions ADD COLUMN season INTEGER",
         "ALTER TABLE playback_sessions ADD COLUMN ep INTEGER",
         "ALTER TABLE playback_sessions ADD COLUMN thumb TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN tracks_json TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN audio TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN subs TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -236,6 +239,12 @@ class PlaybackSession(SQLModel, table=True):
     position_s: int = 0
     duration_s: int = 0   # item duration: now_playing returns it verbatim
                           # and the bar renders it without depending on the browser
+    # tracks the stream announced at play time (JSON {audio, subs}) and the
+    # choice it was launched with: /api/play/now echoes them, so any bar can
+    # offer the hot swap even when the playback started elsewhere
+    tracks_json: str = ""
+    audio: str = ""
+    subs: str = ""
 
 
 class WatchState(SQLModel, table=True):
