@@ -537,3 +537,37 @@ async def test_techo5_gets_mp4_remux_url(monkeypatch):
     monkeypatch.setattr(registry, "resolve", fake_mp3)
     r = await PB._resolve_plugin(None, tgt, SimpleNamespace(kind="techo5"))
     assert "/mp4" not in r["url"] and "fmt" not in r["url"]   # mp3: relay tal cual
+
+
+# ---- the plugin's own square icon (manifest `icon`) --------------------------
+
+def test_plugin_icon_served_from_the_package(tmp_path, monkeypatch):
+    # owner: plugin cards wear the plugin's own square icon, not the generic
+    # puzzle. The manifest names a file inside the package; the endpoint
+    # serves it, and a manifest that tries to escape the package gets a 404.
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from vass.auth import require_user
+    from vass.routers import plugins as PR
+
+    reg = P.Registry()
+    info = P.PluginInfo(id="pretty")
+    (tmp_path / "icon.png").write_bytes(b"\x89PNG fake art")
+    info.manifest = {"icon": "icon.png"}
+    info.dir = str(tmp_path)
+    reg.plugins["pretty"] = info
+    monkeypatch.setattr(PR, "registry", reg)
+
+    app = FastAPI()
+    app.include_router(PR.api)
+    app.dependency_overrides[require_user] = lambda: None
+    c = TestClient(app)
+
+    assert info.public()["icon"] == "/api/plugins/pretty/icon"
+    r = c.get("/api/plugins/pretty/icon")
+    assert r.status_code == 200 and r.content == b"\x89PNG fake art"
+    assert c.get("/api/plugins/nobody/icon").status_code == 404
+    info.manifest = {"icon": "../../etc/passwd"}      # path escape: refused
+    assert c.get("/api/plugins/pretty/icon").status_code == 404
+    info.manifest = {}                                 # no icon: no URL
+    assert info.public()["icon"] == ""

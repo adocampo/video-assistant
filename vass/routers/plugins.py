@@ -4,7 +4,10 @@ and marketplace (remote catalog + install/uninstall/update).
 Everything touched here goes through the Registry's guardrails first: a dead
 plugin shows up here, but it can't take any of these endpoints down.
 """
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import marketplace
@@ -85,6 +88,28 @@ async def resolve(plugin_id: str, provider: str, ref: str,
         return await registry.resolve(provider, ref)
     except LookupError as e:
         raise HTTPException(404, str(e))
+
+
+@api.get("/{plugin_id}/icon")
+def plugin_icon(plugin_id: str, user: User = Depends(require_user)):
+    """The plugin's own square icon: the manifest's `icon` names a file
+    shipped inside the package (the owner wants real brand art on the
+    plugin cards, not the generic puzzle on everything). 404 when the
+    plugin ships none — the card falls back to the puzzle."""
+    info = registry.plugins.get(plugin_id)
+    name = ((info.manifest.get("icon") if info else "") or "").strip()
+    if not info or not name:
+        raise HTTPException(404, "plugin has no icon")
+    # the manifest is the plugin author's word: resolve the asset inside
+    # the package dir and refuse anything that tries to escape it
+    try:
+        f = (Path(info.dir) / name).resolve()
+        f.relative_to(Path(info.dir).resolve())
+    except (ValueError, OSError):
+        raise HTTPException(404, "icon not available")
+    if not f.is_file():
+        raise HTTPException(404, "icon not available")
+    return FileResponse(f, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @api.post("/{plugin_id}/enable")

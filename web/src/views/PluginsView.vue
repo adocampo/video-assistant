@@ -109,7 +109,11 @@ async function saveCat() {
         <v-list-item v-for="p in plugins" :key="p.id">
           <template #prepend>
             <v-avatar color="grey-darken-2" rounded="lg" size="40">
-              <v-icon size="22">mdi-puzzle-outline</v-icon>
+              <!-- the plugin's own square icon when its manifest ships one
+                   (GET /api/plugins/{id}/icon); the puzzle is the fallback -->
+              <img v-if="p.icon" :src="p.icon" :alt="p.name" :title="p.name"
+                   @error="p.icon = ''" />
+              <v-icon v-else size="22">mdi-puzzle-outline</v-icon>
             </v-avatar>
           </template>
 
@@ -266,3 +270,10 @@ async function saveCat() {
     </v-dialog>
   </div>
 </template>
+
+<style scoped>
+/* a plugin's own icon fills the avatar square */
+.v-avatar img {
+  width: 100%; height: 100%; object-fit: cover; border-radius: inherit;
+}
+</style>

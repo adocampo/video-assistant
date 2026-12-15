@@ -106,6 +106,8 @@ class PluginInfo:
     last_fail_ts: float = 0.0
     half_open: bool = False    # True while probing after the cooldown
     manifest: dict = field(default_factory=dict)
+    dir: str = ""              # package dir: where manifest.json lives, so
+                               # the manifest's local assets (icon) resolve
     reg: _Reg = field(default_factory=_Reg)
 
     def public(self) -> dict:
@@ -118,6 +120,12 @@ class PluginInfo:
             "provides": self.manifest.get("provides", []),
             "stage": self.manifest.get("stage", "stable"),
             "documentation": self.manifest.get("documentation", ""),
+            # the plugin's own square icon (manifest `icon`: a file shipped
+            # inside the package). The SPA gets the serving URL, not the path:
+            # GET /api/plugins/{id}/icon answers it. Empty = no icon, the
+            # plugin card keeps the generic puzzle piece.
+            "icon": (f"/api/plugins/{self.id}/icon"
+                     if self.manifest.get("icon") else ""),
             # configuration schema the SPA renders as a generic form
             # ([{key, type, label, required, help}]); the plugin declares it
             # in its manifest and reads it via api.config()
@@ -225,6 +233,8 @@ class Registry:
             await _run(register, api, timeout=HOOK_TIMEOUT)
             info = self.plugins[pid]
             info.manifest = _read_manifest(module)
+            mod_file = getattr(module, "__file__", None)
+            info.dir = str(Path(mod_file).parent) if mod_file else ""
             info.version = (info.manifest.get("version") or version
                             or str(getattr(module, "__version__", "")))
             domain = info.manifest.get("domain")
