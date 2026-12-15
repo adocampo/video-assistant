@@ -271,6 +271,60 @@ async def test_nowon_sources_alternate_into_the_cap(db, track, monkeypatch):
     assert kinds.count("plugin") == 5             # every plugin channel fits
 
 
+async def test_nowon_samples_at_random_not_the_head(db, track, monkeypatch):
+    # owner: the row always handed out the head of each list — and both lists
+    # open with the same channels, so «La 1» rode twice. Each build shuffles
+    # its groups: two builds pick different samples, neither is the plain head
+    # of the list, and one answer is stable within itself (one built list).
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    for cid in range(1, 41):
+        track(Airing(source_id=src.id, channel_id=cid, start=now - 60,
+                     end=now + 600, title=f"Programa {cid}"))
+
+    async def fake_list(base, tok):
+        return [{"id": cid, "name": f"Canal {cid}", "number": cid,
+                 "logo_id": None} for cid in range(1, 41)]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [])
+    import random as _rnd
+    _rnd.seed(11)
+    a = [i["title"] for i in await discover.nowon_items(db, "es")]
+    _rnd.seed(22)
+    b = [i["title"] for i in await discover.nowon_items(db, "es")]
+    head = [f"Programa {c}" for c in range(1, 41)][:len(a)]
+    assert len(a) == discover._NOWON_CAP
+    assert a != head and b != head        # not always the first ones
+    assert a != b                         # re-mixed between builds
+
+
+async def test_nowon_same_program_on_two_sources_gets_one_slot(db, track,
+                                                               monkeypatch):
+    # «Telediario» on La 1 (Dispatcharr) and on La 1 (RTVE): one slot in the
+    # row, not the same title twice (the owner's «La 1, La 1» duplicate)
+    src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
+                       config_json='{"url": "http://d:80", "token": "t"}'))
+    now = time.time()
+    track(Airing(source_id=src.id, channel_id=5, start=now - 60,
+                 end=now + 600, title="Telediario"))
+
+    async def fake_list(base, tok):
+        return [{"id": 5, "name": "La 1", "number": 1, "logo_id": None}]
+    monkeypatch.setattr(discover.dispatcharr, "list_channels", fake_list)
+    monkeypatch.setattr(discover.registry, "browsable", lambda: [
+        {"id": "tve_live", "media": "tv"}])
+    async def fake_browse(pid, q, limit, offset=0):
+        return [{"ref": "live:la-1", "channel": "La 1", "live": True,
+                 "epg": {"now": {"titulo": "Telediario",
+                                 "fin": "2026-12-14T22:00:00+01:00"}}}]
+    monkeypatch.setattr(discover.registry, "browse", fake_browse)
+    monkeypatch.setattr(discover.teleonline, "now_next",
+                        lambda db, name, ts=None: None)
+    items = await discover.nowon_items(db, "es")
+    assert [i["title"] for i in items] == ["Telediario"]
+
+
 async def test_nowon_slow_source_paints_with_the_rest(db, track, monkeypatch,
                                                       caplog):
     # a crawling portal costs the row its own channels, never the section:

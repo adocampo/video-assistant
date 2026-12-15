@@ -47,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -290,8 +291,9 @@ async def nowon_items(db: Session, lang: str) -> list[dict]:
     known) plus the live channels plugins provide (teleonline first, the
     plugin's own EPG as fallback). Tap plays the channel live, the same
     target the channel list uses today. Absent when no source brings any
-    channel. Sources alternate into the cap so a big IPTV grid doesn't erase
-    the plugin channels from the row.
+    channel. Each source is sampled at random and the samples alternate into
+    the cap, so a big IPTV grid neither erases the plugin channels nor always
+    shows the same head of the list.
 
     Every source runs concurrently on its own clock (_BUDGET_TV_SOURCE): a
     slow one is dropped from this build and the row paints with the rest —
@@ -308,14 +310,32 @@ async def nowon_items(db: Session, lang: str) -> list[dict]:
     for g in await asyncio.gather(*jobs):
         if g:
             groups.append(g)
+    # random sample per source (owner): always taking each list's head made
+    # the row repeat itself every refresh, and both lists open with the same
+    # channels — «La 1» twice in the first row because Dispatcharr and RTVE
+    # happen to order them the same. Shuffle each group once per build: the
+    # answer is stable within itself, and the next section refresh re-mixes
+    # it (the build lives on the section's cache). A channel already in the
+    # row doesn't ride again from a second source: same title, one slot.
+    # TODO(favorites): channels the user favorited will ride first, ahead of
+    # the sample — the favorite concept doesn't reach live channels yet.
+    for g in groups:
+        random.shuffle(g)
     out: list[dict] = []
+    seen: set[str] = set()
     i = 0
     while len(out) < _NOWON_CAP and any(len(g) > i for g in groups):
         for g in groups:
-            if i < len(g):
-                out.append(g[i])
-                if len(out) == _NOWON_CAP:
-                    break
+            if i >= len(g):
+                continue
+            item = g[i]
+            key = (item.get("title") or "").strip().lower()
+            if key and key in seen:
+                continue            # same program on two sources: one slot
+            seen.add(key)
+            out.append(item)
+            if len(out) == _NOWON_CAP:
+                break
         i += 1
     return out
 
