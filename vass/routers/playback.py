@@ -939,16 +939,35 @@ async def _darrvod_ffmpeg(db: Session, s: Source, url: str, start: int,
     it's the safe oven for codecs the device doesn't decode (HEVC etc.)."""
     cfg = json.loads(s.config_json or "{}")
     tok = cfg.get("token", "")
-    try:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
-            r = await c.get(url, headers={"Authorization": f"Bearer {tok}",
-                                          "Range": "bytes=0-0"})
-        if r.status_code == 401:
+
+    # The preflight is the gate, not a hint: when Dispatcharr's VOD proxy is
+    # down (the provider answers 403 and the proxy turns that into a 500)
+    # ffmpeg dies at the first open and the player used to get a silent 200
+    # with zero bytes — «no VOD plays» with nothing to show or log. A dead
+    # upstream must fail loudly, like the direct branch already does.
+    async def _upstream_code(token: str):
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
+                r = await c.get(url, headers={"Authorization": f"Bearer {token}",
+                                              "Range": "bytes=0-0"})
+                return r.status_code
+        except httpx.HTTPError:
+            return "unreachable"
+
+    code = await _upstream_code(tok)
+    if code == 401:
+        # JWT expired mid-life: refresh once and ask again with the new one
+        try:
             tok, cfg = await dispatcharr.refresh_token(cfg)
             s.config_json = json.dumps(cfg)
             db.commit()
-    except httpx.HTTPError:
-        pass
+        except httpx.HTTPError:
+            raise HTTPException(502, "couldn't refresh the Dispatcharr token")
+        code = await _upstream_code(tok)
+    if code not in (200, 206):
+        log.warning("darrvod oven: upstream %s answered %s for %s",
+                    url, code, s.name)
+        raise HTTPException(502, f"Dispatcharr VOD didn't answer ({code})")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
            # the MKV's index is at the end: generous probe or it doesn't see it
            "-probesize", "30M", "-analyzeduration", "30M",
