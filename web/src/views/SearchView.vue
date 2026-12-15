@@ -1,19 +1,24 @@
 <script setup>
-import { ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { tmdbDate } from '../lib/dates'
 import { gsettings } from '../lib/settings'
 import { playPluginItem } from '../lib/players'
+import { splitLocal } from '../lib/palette'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t, locale } = useI18n()
+const route = useRoute()
 const router = useRouter()
-const q = ref('')
+// the palette commits its query here (?q=): the page keeps existing as the
+// full results screen, now grouped — Biblioteca / TV / Plugins / No lo tienes
+const q = ref(String(route.query.q || ''))
 const items = ref([])
+const tmdb = ref([])
 const searched = ref(false)
 const loading = ref(false)
 const detail = ref(null)
@@ -27,27 +32,40 @@ const pdetail = ref(null)   // {item, provider, pluginId} open plugin detail dia
 const k = (r) => r.kind === 'airing'
   ? `a-${r.src_id}-${r.channel_id}-${r.start}`
   : `${r.library_id}-${r.ratingKey}`
+// the guide rows live apart from the library rows: each gets its own header
+const split = computed(() => splitLocal(items.value))
+const library = computed(() => split.value.library)
+const tv = computed(() => split.value.tv)
 
 let deb = null
 watch(q, () => {
   clearTimeout(deb)
   deb = setTimeout(run, 400)
 })
+// the palette can commit a new query while this page is already open
+watch(() => route.query.q, (v) => {
+  const s = String(v || '')
+  if (s !== q.value) { q.value = s; run() }
+})
+onMounted(() => { if (q.value.trim()) run() })
 
 async function run() {
   const s = q.value.trim()
   if (!s) {
     items.value = []
+    tmdb.value = []
     pluginGroups.value = []
     searched.value = false
     return
   }
   loading.value = true
   try {
-    const d = await api.get(`/api/search?q=${encodeURIComponent(s)}`)
+    const d = await api.get('/api/search', { q: s, lang: locale.value })
     items.value = d.items
+    tmdb.value = d.tmdb || []
   } catch {
     items.value = []
+    tmdb.value = []
   } finally {
     loading.value = false
     searched.value = true
@@ -130,15 +148,16 @@ function open(r) {
 
     <v-progress-linear v-if="loading" indeterminate color="primary" class="mt-2" />
 
-    <div v-if="items.length" class="rows mt-2">
-      <div v-for="r in items" :key="k(r)" class="row" @click="open(r)">
+    <!-- grouped by what you're looking at: the library, the guide, the
+         plugins, and what you DON'T have yet (TMDB, one card per hit) -->
+    <div v-if="library.length" class="section-head mt-3">
+      <v-icon size="15" class="mr-1" color="primary">mdi-database-outline</v-icon>
+      <span>{{ t('search.groupLibrary') }}</span>
+    </div>
+    <div class="rows">
+      <div v-for="r in library" :key="k(r)" class="row" @click="open(r)">
         <div class="row-thumb">
-          <img v-if="r.kind === 'airing' && r.logo_id && !broken.has(k(r))"
-               class="tv" :src="`/api/darr/${r.src_id}/logo/${r.logo_id}`"
-               loading="lazy" :alt="r.channel" @error="broken.add(k(r))" />
-          <v-icon v-else-if="r.kind === 'airing'" size="26"
-                  color="#6d6d6d">mdi-television-classic</v-icon>
-          <img v-else-if="r.thumb && !broken.has(k(r))" :src="imgUrl(r.library_id, r.thumb)"
+          <img v-if="r.thumb && !broken.has(k(r))" :src="imgUrl(r.library_id, r.thumb)"
                loading="lazy" :alt="r.title" @error="broken.add(k(r))" />
         </div>
         <div class="row-text">
@@ -148,10 +167,32 @@ function open(r) {
       </div>
     </div>
 
+    <div v-if="tv.length" class="section-head mt-3">
+      <v-icon size="15" class="mr-1" color="primary">mdi-television-classic</v-icon>
+      <span>{{ t('search.tv') }}</span>
+    </div>
+    <div class="rows">
+      <div v-for="r in tv" :key="k(r)" class="row" @click="open(r)">
+        <div class="row-thumb">
+          <img v-if="r.logo_id && !broken.has(k(r))"
+               class="tv" :src="`/api/darr/${r.src_id}/logo/${r.logo_id}`"
+               loading="lazy" :alt="r.channel" @error="broken.add(k(r))" />
+          <v-icon v-else size="26" color="#6d6d6d">mdi-television-classic</v-icon>
+        </div>
+        <div class="row-text">
+          <div class="row-title">{{ r.title }}</div>
+          <div class="row-sub">{{ subFor(r) }}</div>
+        </div>
+      </div>
+    </div>
+
     <!-- plugins: one group per provider, same row style as native results -->
+    <div v-if="pluginGroups.length" class="section-head mt-3">
+      <v-icon size="15" class="mr-1" color="primary">mdi-puzzle-outline</v-icon>
+      <span>{{ t('search.groupPlugins') }}</span>
+    </div>
     <template v-for="g in pluginGroups" :key="g.provider">
-      <div class="section-head mt-3">
-        <v-icon size="15" class="mr-1" color="primary">mdi-puzzle-outline</v-icon>
+      <div class="section-sub mt-2">
         <span>{{ g.title }}</span>
       </div>
       <div class="rows">
@@ -177,7 +218,33 @@ function open(r) {
       {{ t('search.pluginsLoading') }}
     </div>
 
-    <div v-else-if="searched && !loading && !items.length && !pluginGroups.length"
+    <!-- what no library has: TMDB cards, already deduped against the local
+         hits server-side. Each one opens the full-screen card, where the
+         request goes to Seerr -->
+    <div v-if="tmdb.length" class="section-head mt-3">
+      <v-icon size="15" class="mr-1" color="primary">mdi-cloud-plus-outline</v-icon>
+      <span>{{ t('search.groupTmdb') }}</span>
+    </div>
+    <div class="rows">
+      <div v-for="r in tmdb" :key="`tmdb-${r.kind}-${r.tmdb_id}`" class="row"
+           @click="router.push(`/tmdb/${r.kind}/${r.tmdb_id}`)">
+        <div class="row-thumb">
+          <img v-if="r.poster && !broken.has(`tmdb-${r.tmdb_id}`)" :src="r.poster"
+               loading="lazy" :alt="r.title"
+               @error="broken.add(`tmdb-${r.tmdb_id}`)" />
+        </div>
+        <div class="row-text">
+          <div class="row-title">{{ r.title }}</div>
+          <div class="row-sub">
+            {{ [tmdbDate(r.release_date || r.first_air_date, locale.value) || r.year,
+                t(r.kind === 'tv' ? 'nav.shows' : 'nav.movies')
+            ].filter(Boolean).join(' • ') }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="searched && !loading && !items.length && !pluginGroups.length && !tmdb.length"
          class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ t('browse.noResults') }}
     </div>
@@ -195,6 +262,11 @@ function open(r) {
 
 <style scoped>
 .section-head { display: flex; align-items: center; }
+.section-sub {
+  font-size: 13px;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  padding: 0 8px;
+}
 .rows { display: flex; flex-direction: column; }
 .row {
   display: flex;

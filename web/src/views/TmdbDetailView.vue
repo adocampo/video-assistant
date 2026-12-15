@@ -323,6 +323,24 @@ function openInLibrary() {
   router.push(base)
 }
 
+// the request itself: POST /api/seerr/request (a series without seasons is
+// the whole series). Errors surface verbatim in the toast — Seerr's own
+// words are the most useful ones. Without config the button doesn't hide:
+// it says where to configure it (the owner's rule: no silent failures)
+const requesting = ref(false)
+async function requestMedia() {
+  requesting.value = true
+  try {
+    await api.post('/api/seerr/request', { kind: kind.value, tmdb_id: tmdbId.value })
+    seerr.value = { ...seerr.value, requested: true }
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t('tmdbd.requestedNow') }))
+  } catch (err) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t('tmdbd.requestFailed', { error: err.message || err }) }))
+  } finally { requesting.value = false }
+}
+
 // it's in Plex but in a section VASS hasn't registered: one click adds it
 // and the detail repositions itself (play button right away)
 const inLibHere = computed(() => !!(inLib.value && inLib.value.library_id != null))
@@ -425,7 +443,29 @@ function goGenre(g) {
                   {{ t('tmdbd.addSection') }}
                 </v-btn>
               </template>
-              <span v-else class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
+              <template v-else>
+                <span class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
+                <v-chip v-if="seerr.requested" size="small" variant="tonal"
+                        color="success" :title="t('tmdbd.alreadyRequested')">
+                  <v-icon size="14" class="me-1">mdi-check-circle</v-icon>
+                  {{ t('tmdbd.requestedNow') }}
+                </v-chip>
+                <v-btn v-else-if="seerr.configured" color="primary" variant="flat"
+                       prepend-icon="mdi-bell-plus-outline" :loading="requesting"
+                       @click="requestMedia">
+                  {{ t('tmdbd.request') }}
+                </v-btn>
+                <!-- no Seerr configured: say where, don't fail in silence -->
+                <template v-else>
+                  <v-btn size="small" variant="tonal" color="primary"
+                         prepend-icon="mdi-cog-outline"
+                         :title="t('tmdbd.seerrNotConfigured')"
+                         @click="router.push('/settings/system/external')">
+                    {{ t('tmdbd.configureSeerr') }}
+                  </v-btn>
+                  <span class="hero-note">{{ t('tmdbd.seerrNotConfigured') }}</span>
+                </template>
+              </template>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
