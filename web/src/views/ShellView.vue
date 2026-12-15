@@ -17,6 +17,7 @@ import { loadSettings } from '../lib/settings'
 import { loadUserPrefs } from '../lib/prefs'
 import { loadLibraries, libraryOf } from '../lib/libraries'
 import PlayerBar from '../components/PlayerBar.vue'
+import CommandPalette from '../components/CommandPalette.vue'
 import VassLogo from '../components/VassLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -40,6 +41,25 @@ function onVaToast(e) {
   toastText.value = e.detail
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { toastText.value = '' }, 3500)
+}
+
+// --- the command palette (Ctrl/Cmd+K, or '/' outside a field) --------------
+// Global: any view, any focus. The sidebar's «Search Ctrl K» button and the
+// mobile search tab open the same window; the palette itself is the component
+// (its keyboard model lives in lib/palette.js, tested without a DOM).
+const palette = ref(false)
+function isTyping(el) {
+  return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
+                || el.tagName === 'SELECT' || el.isContentEditable)
+}
+function onHotkey(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    palette.value = !palette.value
+  } else if (e.key === '/' && !isTyping(e.target) && !palette.value) {
+    e.preventDefault()
+    palette.value = true
+  }
 }
 
 // MA uses lucide in the sidebar; these are the exact common icons
@@ -76,8 +96,12 @@ onMounted(async () => {
     if (e.detail?.on) startTask('refresh', t('shell.refreshing'))
     else endTask('refresh')
   })
+  window.addEventListener('keydown', onHotkey)
 })
-onUnmounted(() => window.removeEventListener('vass:me', refreshMe))
+onUnmounted(() => {
+  window.removeEventListener('vass:me', refreshMe)
+  window.removeEventListener('keydown', onHotkey)
+})
 
 async function logout() {
   await api.post('/api/auth/logout').catch(() => {})
@@ -88,12 +112,26 @@ function isActive(to) {
   return to === '/' ? route.path === '/' : route.path.startsWith(to)
 }
 
+// sidebar click: the search entry opens the palette (it IS the search now);
+// the rest navigate as always
+function onNav(item, navigate) {
+  if (editMode.value) return
+  if (item.palette) {
+    palette.value = true
+    drawer.value = false
+    return
+  }
+  navigate()
+  drawer.value = false
+}
+
 const sections = [
   {
     label: 'nav.explore',
     items: [
       { to: '/', icon: 'compass', title: 'nav.discover' },
-      { to: '/search', icon: 'search', title: 'nav.search', badge: 'Ctrl K' },
+      { to: '/search', icon: 'search', title: 'nav.search', badge: 'Ctrl K',
+        palette: true },
       { to: '/browse', icon: 'folder', title: 'nav.browse' },
     ],
   },
@@ -157,7 +195,7 @@ const toolbarIcon = computed(() =>
 // mobile bottom bar: the main destinations (like MA on mobile)
 const mobileNav = computed(() => [
   { to: '/', icon: 'compass', title: t('nav.discover') },
-  { to: '/search', icon: 'search', title: t('nav.search') },
+  { to: '/search', icon: 'search', title: t('nav.search'), palette: true },
   { to: '/browse', icon: 'folder', title: t('nav.browse') },
   { to: '/movies', icon: 'clapperboard', title: t('nav.movies') },
 ])
@@ -286,7 +324,7 @@ function applyRename() {
                   <div v-bind="tip" class="menu-btn"
                        :class="{ active: isActive(item.to) && !editMode,
                                  'edit-hidden': editMode && itemCfg(item.to).hidden }"
-                       @click="editMode || (navigate(), drawer = false)">
+                       @click="onNav(item, navigate)">
                     <component :is="icons[item.icon]" :size="16" />
                     <span v-if="!rail || smAndDown" class="menu-label">{{ itemLabel(item) }}</span>
                     <span v-if="item.badge && (!rail || smAndDown) && !editMode" class="menu-shortcut">
@@ -449,11 +487,18 @@ function applyRename() {
       <!-- mobile bottom navigation; the playback bar sits above it
            (see PlayerBar) -->
       <nav v-if="smAndDown" class="vass-bottomnav">
-        <router-link v-for="it in mobileNav" :key="it.to" :to="it.to"
-                     class="bn-item" :class="{ active: isActive(it.to) }">
-          <component :is="icons[it.icon]" :size="20" />
-          <span>{{ it.title }}</span>
-        </router-link>
+        <template v-for="it in mobileNav" :key="it.to">
+          <!-- the search tab opens the palette, same as the sidebar entry -->
+          <div v-if="it.palette" class="bn-item" @click="palette = true">
+            <component :is="icons[it.icon]" :size="20" />
+            <span>{{ it.title }}</span>
+          </div>
+          <router-link v-else :to="it.to"
+                       class="bn-item" :class="{ active: isActive(it.to) }">
+            <component :is="icons[it.icon]" :size="20" />
+            <span>{{ it.title }}</span>
+          </router-link>
+        </template>
         <div class="bn-item" :class="{ active: isActive('/settings') }"
              @click="drawer = true">
           <EllipsisVertical :size="20" />
@@ -482,6 +527,9 @@ function applyRename() {
       </v-card>
     </v-dialog>
   </v-layout>
+
+  <!-- the command palette: above everything, keyboard-first -->
+  <CommandPalette v-model:open="palette" />
 
   <!-- MA-style global toast (notifies about playback when dialogs close) -->
   <div v-if="toastText" class="vass-toast">{{ toastText }}</div>

@@ -81,7 +81,33 @@
     "hint": "Type to search your libraries and the TV guide.",
     "tv": "TV",
     "live": "Live",
-    "pluginsLoading": "Searching plugins…"
+    "pluginsLoading": "Searching plugins…",
+    "groupLibrary": "Library",
+    "groupPlugins": "Plugins",
+    "groupTmdb": "You don't have it"
+  },
+  "palette": {
+    "placeholder": "Search movies, shows, broadcasts…",
+    "chipAll": "All",
+    "chipMovies": "Movies",
+    "chipShows": "Shows",
+    "chipTv": "TV",
+    "chipPlugins": "Plugins",
+    "recent": "Recent searches",
+    "pages": "Pages",
+    "remove": "Remove",
+    "viewAll": "View all results",
+    "searchFor": "Search “{q}”",
+    "navigate": "Navigate",
+    "open": "Open",
+    "close": "Close",
+    "searching": "Searching…",
+    "groupLibrary": "Library",
+    "groupTv": "TV",
+    "groupPlugins": "Plugins",
+    "groupTmdb": "You don't have it",
+    "pageBrowse": "Explore",
+    "pageTv": "Live TV"
   },
   "tv": {
     "now": "Now",
@@ -862,6 +888,8 @@
     "retry": "Try again",
     "back": "Back",
     "openInSeerr": "Open in Seerr",
+    "configureSeerr": "Configure Seerr",
+    "seerrNotConfigured": "Add Seerr's URL and API key in Settings → System → External services",
     "related": "More like this",
     "cast": "Cast"
   },

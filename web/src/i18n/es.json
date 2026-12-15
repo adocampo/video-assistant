@@ -81,7 +81,33 @@
     "hint": "Escribe para buscar en tus librerías y en la guía de programación.",
     "tv": "TV",
     "live": "En directo",
-    "pluginsLoading": "Buscando en los plugins…"
+    "pluginsLoading": "Buscando en los plugins…",
+    "groupLibrary": "Biblioteca",
+    "groupPlugins": "Plugins",
+    "groupTmdb": "No lo tienes"
+  },
+  "palette": {
+    "placeholder": "Busca películas, series, emisiones…",
+    "chipAll": "Todo",
+    "chipMovies": "Películas",
+    "chipShows": "Series",
+    "chipTv": "TV",
+    "chipPlugins": "Plugins",
+    "recent": "Búsquedas recientes",
+    "pages": "Páginas",
+    "remove": "Quitar",
+    "viewAll": "Ver todos los resultados",
+    "searchFor": "Buscar «{q}»",
+    "navigate": "Navegar",
+    "open": "Abrir",
+    "close": "Cerrar",
+    "searching": "Buscando…",
+    "groupLibrary": "Biblioteca",
+    "groupTv": "TV",
+    "groupPlugins": "Plugins",
+    "groupTmdb": "No lo tienes",
+    "pageBrowse": "Explorar",
+    "pageTv": "TV en vivo"
   },
   "tv": {
     "now": "Ahora",
@@ -862,6 +888,8 @@
     "retry": "Reintentar",
     "back": "Atrás",
     "openInSeerr": "Abrir en Seerr",
+    "configureSeerr": "Configurar Seerr",
+    "seerrNotConfigured": "Añade la URL y la API key de Seerr en Ajustes → Sistema → Servicios externos",
     "related": "Títulos similares",
     "cast": "Reparto"
   },
