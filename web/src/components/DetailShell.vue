@@ -95,7 +95,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
       <template v-if="page">
         <template v-if="cast.length">
           <div class="section-head">{{ t('detail.cast') }}</div>
-          <CastRow :cast="cast" />
+          <CastRow :cast="cast" :hint="title" />
         </template>
         <template v-if="hasMedia && $slots.media">
           <div class="section-head">{{ t('detail.mediaDetails') }}</div>
@@ -190,7 +190,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
             <template v-if="cast.length">
               <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
-              <CastRow :cast="cast" class="mt-1" />
+              <CastRow :cast="cast" :hint="title" class="mt-1" />
             </template>
             <slot name="extra" />
             <div v-if="hasActions" class="play-bar mt-4"><slot name="actions" :page="false" /></div>

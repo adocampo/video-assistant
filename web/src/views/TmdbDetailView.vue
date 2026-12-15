@@ -486,7 +486,7 @@ function goGenre(g) {
       <!-- cast (TMDB credits), like on the own-movie details -->
       <template v-if="d.cast?.length">
         <div class="section-head">{{ t('tmdbd.cast') }}</div>
-        <CastRow :cast="d.cast" />
+        <CastRow :cast="d.cast" :hint="d.title" />
       </template>
 
       <!-- TMDB seasons (expandable with their episodes) -->

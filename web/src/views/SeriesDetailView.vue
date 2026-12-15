@@ -599,7 +599,7 @@ function openRelated(r) {
            look just like the TMDB ones) -->
       <template v-if="tmdb?.cast?.length">
         <div class="section-head">{{ t('tmdbd.cast') }}</div>
-        <CastRow :cast="tmdb.cast" />
+        <CastRow :cast="tmdb.cast" :hint="tmdb.title" />
       </template>
 
       <!-- seasons (the series' "albums"): clicking the row expands them right

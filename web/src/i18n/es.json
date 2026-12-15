@@ -893,6 +893,20 @@
     "related": "Títulos similares",
     "cast": "Reparto"
   },
+  "person": {
+    "title": "Intérprete",
+    "openFicha": "Ver ficha de {name}",
+    "born": "Nacimiento: {date}",
+    "bornPlace": "Nacimiento: {date}, {place}",
+    "died": "Fallecimiento: {date}",
+    "filmography": "Filmografía",
+    "state": {
+      "have": "En tu biblioteca",
+      "partial": "Descarga parcial",
+      "waiting": "Esperando próxima temporada",
+      "canceled": "Cancelada"
+    }
+  },
   "interface": {
     "appearance": "Apariencia",
     "languageDesc": "Idioma de toda la interfaz",

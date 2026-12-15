@@ -893,6 +893,20 @@
     "related": "More like this",
     "cast": "Cast"
   },
+  "person": {
+    "title": "Actor",
+    "openFicha": "Open {name}'s card",
+    "born": "Born {date}",
+    "bornPlace": "Born {date} in {place}",
+    "died": "Died {date}",
+    "filmography": "Filmography",
+    "state": {
+      "have": "In your library",
+      "partial": "Partially downloaded",
+      "waiting": "Waiting for next season",
+      "canceled": "Canceled"
+    }
+  },
   "interface": {
     "appearance": "Appearance",
     "languageDesc": "Language of the whole interface",

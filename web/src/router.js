@@ -12,6 +12,7 @@ import SourceDetailView from './views/SourceDetailView.vue'
 import MediaListView from './views/MediaListView.vue'
 import MovieDetailView from './views/MovieDetailView.vue'
 import TmdbDetailView from './views/TmdbDetailView.vue'
+import PersonDetailView from './views/PersonDetailView.vue'
 import SeriesDetailView from './views/SeriesDetailView.vue'
 import SeasonView from './views/SeasonView.vue'
 import BrowseView from './views/BrowseView.vue'
@@ -91,6 +92,9 @@ const routes = [
       // TMDB detail for content you don't own yet (relations → request via Seerr)
       { path: 'tmdb/:kind/:tmdbId', component: TmdbDetailView,
         meta: { icon: 'mdi-information-outline', lucide: 'info', titleKey: 'nav.discover' } },
+      // The card a cast face opens: person + filmography marked against the libraries
+      { path: 'person/:tmdbId', component: PersonDetailView,
+        meta: { icon: 'mdi-account-circle-outline', lucide: 'user', titleKey: 'person.title' } },
       // Detail for a guide airing (channel + when + TMDB if known)
       { path: 'airing/:srcId/:channelId/:start', component: AiringDetailView,
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
