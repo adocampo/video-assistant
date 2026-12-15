@@ -41,6 +41,13 @@ Caching: fresh entries answer from memory; a stale entry answers at once
 while a background task refreshes it (stale-while-revalidate), so a slow
 source is paid for once, never on the home. A cold failure is remembered as
 empty for half a minute instead of being retried on every request.
+
+A caller that must not see yesterday's truth — the web home on a hard load —
+asks `?fresh=cont,nowon,...`: those sections are rebuilt SYNCHRONOUSLY,
+skipping the stale answer, on a generous budget. A source that doesn't
+answer in time is not the page's problem: the answer carries whatever the
+cache had and the background refresh finishes healing. The minute poll and
+the picker never ask for fresh: they ride the cached path as always.
 """
 from __future__ import annotations
 
@@ -90,6 +97,12 @@ _BUDGET_TRENDING = 15.0
 # never eats the whole section again. Must stay under _BUDGET_SECTION.
 _BUDGET_TV_SOURCE = 8.0
 _BUDGET_RECENT_LIB = 8.0
+# fresh budget (s): what a synchronous rebuild (`?fresh=`) waits per section.
+# Generous against what the sources really cost (Plex onDeck is ~300 ms) and
+# bounded so a dead source can never turn a hard page load into a long wait:
+# past it the answer carries the cache and the background finishes healing
+# on the section's own, larger budget.
+_FRESH_BUDGET = 5.0
 
 _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
 _RECENT_CAP = 20         # the contract's «top ~20»
@@ -105,7 +118,8 @@ _darr_locks: dict[int, asyncio.Lock] = {}         # one JWT refresh per source
 
 # --- cache -------------------------------------------------------------------
 
-async def _cached(key: str, ttl: float, budget: float, build, db: Session):
+async def _cached(key: str, ttl: float, budget: float, build, db: Session,
+                  fresh: bool = False):
     """Items from the cache, building them the first time.
 
     `build(db)` is what hits the world outside (Plex, Dispatcharr, TMDB).
@@ -113,9 +127,26 @@ async def _cached(key: str, ttl: float, budget: float, build, db: Session):
     stale answer goes out at once and the refresh happens in the background,
     so the home never pays for a slow source twice. A cold failure (or a
     timeout) is remembered as empty for _NEG_TTL: the section is absent for
-    half a minute instead of every request queueing behind a dead host."""
+    half a minute instead of every request queueing behind a dead host.
+
+    `fresh=True` (a hard page load) skips all of that: the entry is rebuilt
+    inline — the stale snapshot is not an answer when the caller asked for
+    the truth — on _FRESH_BUDGET. If the build doesn't land in time the
+    answer carries whatever the cache had (nothing on a cold miss) and the
+    background refresh finishes healing with the section's full budget."""
     hit = _mem.get(key)
     now = time.time()
+    if fresh:
+        try:
+            items = await asyncio.wait_for(build(db), _FRESH_BUDGET)
+        except Exception as e:    # noqa: BLE001 — the page waits for no source
+            log.warning("discover %s fresh rebuild: %s", key, _why(e))
+            if key not in _refreshing:
+                _refreshing.add(key)
+                asyncio.create_task(_refresh(key, ttl, budget, build, hit))
+            return hit[1] if hit else []
+        _mem[key] = (now + (ttl if items else _NEG_TTL), items)
+        return items
     if hit and now < hit[0]:
         return hit[1]
     if hit is not None:
@@ -132,16 +163,18 @@ async def _cached(key: str, ttl: float, budget: float, build, db: Session):
     return items
 
 
-async def _refresh(key: str, ttl: float, budget: float, build, hit):
+async def _refresh(key: str, ttl: float, budget: float, build,
+                   hit: tuple | None):
     """Background rebuild of a stale entry; the stale answer keeps serving
-    when the world is still down."""
+    when the world is still down (and nothing at all when the entry was
+    cold — a fresh rebuild that timed out has no snapshot to fall back on)."""
     try:
         with Session(engine) as db:
             items = await asyncio.wait_for(build(db), budget)
         _mem[key] = (time.time() + (ttl if items else _NEG_TTL), items)
     except Exception as e:        # noqa: BLE001
         log.warning("discover %s refresh: %s", key, _why(e))
-        _mem[key] = (time.time() + _NEG_TTL, hit[1])
+        _mem[key] = (time.time() + _NEG_TTL, hit[1] if hit else [])
     finally:
         _refreshing.discard(key)
 
@@ -693,11 +726,13 @@ def _enrich_tv_seasons(items: list[dict], lang: str) -> None:
             it["subtitle"] = label
 
 
-async def trending_items(db: Session, lang: str) -> list[dict]:
+async def trending_items(db: Session, lang: str, fresh: bool = False) -> list[dict]:
     """TMDB trends and premieres, cached on disk (KV) for twelve hours per
     language: the list is the same for every device and TMDB doesn't deserve
     more. Without a TMDB key the section doesn't exist; with TMDB down the
-    stale cache keeps serving — and with neither, nothing."""
+    stale cache keeps serving — and with neither, nothing. With `fresh` the
+    disk cache is treated as stale: the row is rebuilt now, same budget and
+    the same stale fallback if TMDB doesn't answer."""
     if not metadata.tmdb_configured():
         return []
     ck = f"{_TRENDING_KEY}:{metadata._lang_chain(lang)}"
@@ -707,7 +742,7 @@ async def trending_items(db: Session, lang: str) -> list[dict]:
         try:
             blob = json.loads(r.value)
             stale = blob.get("data") or []
-            if blob.get("fresh", 0) > time.time() - _TRENDING_TTL:
+            if not fresh and blob.get("fresh", 0) > time.time() - _TRENDING_TTL:
                 return stale
         except ValueError:
             pass
@@ -723,19 +758,38 @@ async def trending_items(db: Session, lang: str) -> list[dict]:
 
 # --- the assembled home -------------------------------------------------------------
 
-async def sections(db: Session, user_id: int, lang: str) -> list[dict]:
+_SECTION_IDS = ("cont", "nowon", "recent", "trending")
+
+
+def parse_fresh(spec: str) -> set[str]:
+    """Which sections the caller wants rebuilt now (`?fresh=cont,nowon`).
+    `all` takes every section; unknown names are ignored — a typo must never
+    turn a hard refresh into a cold build of the whole home."""
+    want = {s.strip().lower() for s in spec.split(",") if s.strip()}
+    if "all" in want:
+        return set(_SECTION_IDS)
+    return want & set(_SECTION_IDS)
+
+
+async def sections(db: Session, user_id: int, lang: str,
+                   fresh: frozenset[str] | set[str] = frozenset()) -> list[dict]:
     """The picker home: cont (if not empty) → nowon (if there's TV) → recent
     (if there are libraries) → trending (if TMDB answered), in that order.
     Built concurrently; a section that fails or has nothing is absent, so a
-    broken source never blocks the home."""
+    broken source never blocks the home. The sections named in `fresh` are
+    rebuilt synchronously instead of answering from the cache (a hard page
+    load); the rest ride the cached path."""
     cont, nowon, recent, trending = await asyncio.gather(
         _safe(_cached(f"cont:{user_id}:{lang}", _CONT_TTL, _BUDGET_CONT,
-                      lambda d: cont_items(d, user_id, lang), db)),
+                      lambda d: cont_items(d, user_id, lang), db,
+                      fresh="cont" in fresh)),
         _safe(_cached(f"nowon:{lang}", _NOWON_TTL, _BUDGET_SECTION,
-                      lambda d: nowon_items(d, lang), db)),
+                      lambda d: nowon_items(d, lang), db,
+                      fresh="nowon" in fresh)),
         _safe(_cached(f"recent:{lang}", _RECENT_TTL, _BUDGET_SECTION,
-                      lambda d: recent_items(d, lang), db)),
-        _safe(trending_items(db, lang)))
+                      lambda d: recent_items(d, lang), db,
+                      fresh="recent" in fresh)),
+        _safe(trending_items(db, lang, fresh="trending" in fresh)))
     out = []
     for sid, tkey, items in (("cont", "cont", cont),
                              ("nowon", "tvnow", nowon),

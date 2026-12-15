@@ -844,7 +844,7 @@ def _patch_builders(monkeypatch, cont=None, nowon=None, recent=None,
     async def r(d, l):
         return recent if recent is not None else []
 
-    async def t(d, l):
+    async def t(d, l, fresh=False):
         return trending if trending is not None else []
     monkeypatch.setattr(discover, "cont_items", c)
     monkeypatch.setattr(discover, "nowon_items", n)
@@ -862,7 +862,7 @@ async def test_order_and_failed_section_never_blocks(db, monkeypatch):
     async def dead(d, l):
         raise RuntimeError("dead library world")
 
-    async def t(d, l):
+    async def t(d, l, fresh=False):
         return [{"title": "d"}]
     monkeypatch.setattr(discover, "cont_items", c)
     monkeypatch.setattr(discover, "nowon_items", n)
@@ -904,6 +904,93 @@ async def test_stale_served_while_refreshing(db, monkeypatch):
     assert secs[0]["items"][0]["title"] == "stale"
     await asyncio.sleep(0.15)     # let the background refresh land
     assert discover._mem[f"cont:9:{lang}"][1][0]["title"] == "fresh"
+
+
+async def test_fresh_rebuilds_inline_instead_of_serving_stale(db, monkeypatch):
+    """`fresh=` is the hard page load: the stale snapshot is NOT an answer,
+    the section is rebuilt synchronously (the owner: Plex's onDeck updates
+    the moment a client stops playing, so the first load after a move must
+    show the new position — no second request)."""
+    lang = f"t{next(_c)}"
+    discover._mem[f"cont:9:{lang}"] = (time.time() - 1, [{"title": "stale"}])
+    discover._mem[f"nowon:{lang}"] = (time.time() - 1, [{"title": "stale-nowon"}])
+    n = {"cont": 0}
+
+    async def c(d, u, l):
+        n["cont"] += 1
+        return [{"title": "fresh"}]
+    _patch_builders(monkeypatch)
+    monkeypatch.setattr(discover, "cont_items", c)
+    secs = await discover.sections(db, 9, lang, fresh={"cont"})
+    by = {s["id"]: s["items"][0]["title"] for s in secs}
+    assert by["cont"] == "fresh", "the fresh path must never serve the stale snapshot"
+    assert n["cont"] == 1, "the rebuild is inline: the answer waits for it"
+    assert discover._mem[f"cont:9:{lang}"][1][0]["title"] == "fresh"
+    # and only the named section pays: nowon rides the cached path as always
+    assert by["nowon"] == "stale-nowon"
+
+
+async def test_fresh_timeout_answers_with_stale_and_heals_behind(db, monkeypatch):
+    """A source that doesn't answer inside the fresh budget is not the page's
+    problem: the answer carries what the cache had and the background
+    finishes healing on the section's own budget."""
+    lang = f"t{next(_c)}"
+    discover._mem[f"cont:9:{lang}"] = (time.time() - 1, [{"title": "stale"}])
+    monkeypatch.setattr(discover, "_FRESH_BUDGET", 0.05)
+
+    async def slow(d, u, l):
+        await asyncio.sleep(0.2)
+        return [{"title": "fresh"}]
+    _patch_builders(monkeypatch)
+    monkeypatch.setattr(discover, "cont_items", slow)
+    secs = await discover.sections(db, 9, lang, fresh={"cont"})
+    assert secs[0]["items"][0]["title"] == "stale"
+    await asyncio.sleep(0.3)      # the background rebuild lands
+    assert discover._mem[f"cont:9:{lang}"][1][0]["title"] == "fresh"
+
+
+async def test_fresh_cold_failure_is_absent_and_heals_behind(db, monkeypatch):
+    """Cold (no snapshot at all) and the source fails: the section is simply
+    absent for this load — nothing honest to show — and the background heals
+    so the next request finds it."""
+    lang = f"t{next(_c)}"
+    n = {"c": 0}
+
+    async def flaky(d, u, l):
+        n["c"] += 1
+        if n["c"] == 1:
+            raise OSError("Plex unreachable")
+        return [{"title": "back"}]
+    _patch_builders(monkeypatch)
+    monkeypatch.setattr(discover, "cont_items", flaky)
+    secs = await discover.sections(db, 42, lang, fresh={"cont"})
+    assert [s["id"] for s in secs] == []
+    await asyncio.sleep(0.1)      # the background rebuild lands
+    assert discover._mem[f"cont:42:{lang}"][1][0]["title"] == "back"
+
+
+def test_parse_fresh():
+    assert discover.parse_fresh("") == set()
+    assert discover.parse_fresh("cont") == {"cont"}
+    assert discover.parse_fresh(" cont , nowon ") == {"cont", "nowon"}
+    assert discover.parse_fresh("cont,cont") == {"cont"}
+    assert discover.parse_fresh("all") == {"cont", "nowon", "recent", "trending"}
+    # a typo must never turn a hard refresh into a cold build of everything
+    assert discover.parse_fresh("cont,bogus") == {"cont"}
+
+
+async def test_endpoint_fresh_param_rebuilds_inline(db, monkeypatch):
+    lang = "es"
+    discover._mem[f"cont:3:{lang}"] = (time.time() - 1, [{"title": "stale"}])
+    _patch_builders(monkeypatch, cont=[{"title": "a"}])
+    out = await discover_router.discover(lang=lang, fresh="cont",
+                                         user=SimpleNamespace(id=3), db=db)
+    assert out["sections"][0]["items"][0]["title"] == "a"
+    # without the parameter the same stale snapshot still serves (SWR intact)
+    discover._mem[f"cont:3:{lang}"] = (time.time() - 1, [{"title": "stale"}])
+    out = await discover_router.discover(lang=lang,
+                                         user=SimpleNamespace(id=3), db=db)
+    assert out["sections"][0]["items"][0]["title"] == "stale"
 
 
 async def test_endpoint_shape(db, monkeypatch):

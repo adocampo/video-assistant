@@ -17,8 +17,14 @@ router = APIRouter(prefix="/api", tags=["discover"])
 
 @router.get("/discover")
 async def discover(lang: str = "es",
+                   fresh: str = "",
                    user: User = Depends(require_user),
                    db: Session = Depends(get_session)):
     """The home's sections: cont / nowon / recent / trending, empties and
-    failures absent. See vass/discover.py for the shape of every row."""
-    return {"sections": await discover_mod.sections(db, user.id, lang)}
+    failures absent. See vass/discover.py for the shape of every row.
+    `fresh` (comma-separated section ids, or `all`) rebuilds those sections
+    synchronously instead of answering from the cache: the web home asks for
+    it on a hard load so the first paint is the truth; the minute poll and
+    the picker ride the cached path."""
+    return {"sections": await discover_mod.sections(
+        db, user.id, lang, fresh=discover_mod.parse_fresh(fresh))}

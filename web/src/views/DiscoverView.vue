@@ -33,10 +33,19 @@ const fileDetail = ref(null)   // file: { srcId, path, name } → FileDetailDial
 const ICONS = { cont: 'mdi-play-circle-outline', tvnow: 'mdi-television-classic',
                 recent: 'mdi-plus-box-outline', trending: 'mdi-fire' }
 
-async function load({ silent = false } = {}) {
+// a hard load asks the server to rebuild these rows synchronously instead of
+// answering from its stale-while-revalidate cache (owner: Plex's onDeck is
+// exact the moment a client stops playing, so the first paint after a move
+// must show it — no second request). trending is left out on purpose: it's a
+// 12 h TMDB cache that doesn't move by the minute, and making the home wait
+// on TMDB on every reload is a worse home. The minute poll and the focus
+// reload ride the cached path — the server's own clocks keep them honest.
+const FRESH_ON_MOUNT = 'cont,nowon,recent'
+
+async function load({ silent = false, fresh = '' } = {}) {
   if (!silent) loading.value = true
   try {
-    const d = await api.get('/api/discover', { lang: locale.value })
+    const d = await api.get('/api/discover', { lang: locale.value, fresh })
     sections.value = Array.isArray(d?.sections) ? d.sections : []
   } catch {
     if (!silent) sections.value = []      // a background hiccup keeps the rows
@@ -46,7 +55,7 @@ async function load({ silent = false } = {}) {
   // the rows only know their overflow once they're in the DOM
   nextTick(refreshAllArrows)
 }
-onMounted(load)
+onMounted(() => load({ fresh: FRESH_ON_MOUNT }))
 onMounted(() => window.addEventListener('resize', refreshAllArrows))
 onUnmounted(() => window.removeEventListener('resize', refreshAllArrows))
 watch(locale, load)
