@@ -367,7 +367,8 @@ onUnmounted(() => {
                  (owner: every card wearing its source's badge is redundant) -->
             <span v-if="!active && srcs.length === 1" class="ch-badge" :class="s.kind">
               <img v-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
-                   :title="s.title" class="ch-badge-logo" />
+                   :title="s.title" class="ch-badge-logo"
+                   :class="{ square: chLogo(s).square }" />
               <template v-else>{{ s.title }}</template>
             </span>
           </div>
@@ -521,8 +522,10 @@ onUnmounted(() => {
   background: #00897bdd; color: #fff;
 }
 .ch-badge.plugin { background: #7e57c2dd; }
-/* the brand logo rides white on the badge: readable on any badge color */
+/* the brand logo rides white on the badge: readable on any badge color —
+   except the square app-icon art, which keeps its own colors */
 .ch-badge-logo { height: 9px; filter: brightness(0) invert(1); }
+.ch-badge-logo.square { height: 11px; border-radius: 2px; filter: none; }
 .ch-main { flex: 1; min-width: 0; }
 .ch-name { font-size: 14px; font-weight: 500; }
 .ch-num {

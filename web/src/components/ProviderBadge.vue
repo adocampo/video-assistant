@@ -34,15 +34,22 @@ const logo = computed(() => sourceLogo(props.provider, props.name))
   <span v-if="text && !P[provider]" />
   <span v-else-if="text" class="prov-text"
         :style="{ background: p.bg, color: p.fg }">
+    <!-- a square app-icon art rides its own colors (white silhouette only
+         suits the monochrome marks) -->
     <SourceIcon v-if="logo" :source="provider" :name="name" :size="12"
-                class="prov-text-logo" />
+                :class="logo.square ? '' : 'prov-text-logo'" />
     <v-icon v-else size="12">{{ p.icon }}</v-icon>{{ p.name }}
   </span>
   <!-- corner badge: the logo itself (a wordmark widens the chip), or the
-       glyph on the brand color; the old text label survives as the tooltip -->
-  <span v-else class="prov" :class="{ 'prov-logo': logo }" :title="label || p.name"
-        :style="{ background: logo ? '#fff' : p.bg, color: p.fg }">
-    <SourceIcon v-if="logo" :source="provider" :name="name" :size="14" />
+       glyph on the brand color; the old text label survives as the tooltip.
+       A square app-icon art IS the chip: no white plate around it. -->
+  <span v-else class="prov"
+        :class="{ 'prov-logo': logo && !logo.square, 'prov-square': logo?.square }"
+        :title="label || p.name"
+        :style="{ background: logo?.square ? 'transparent' : (logo ? '#fff' : p.bg),
+                  color: p.fg }">
+    <SourceIcon v-if="logo" :source="provider" :name="name"
+                :size="logo.square ? 20 : 14" />
     <v-icon v-else size="13">{{ p.icon }}</v-icon>
   </span>
 </template>
@@ -58,6 +65,8 @@ const logo = computed(() => sourceLogo(props.provider, props.name))
 .prov-logo {
   width: auto; height: auto; padding: 3px 6px;
 }
+/* the square app-icon art is the chip itself: flush, its own rounding */
+.prov-square { overflow: hidden; }
 /* in em: the badge scales with the title size (hero h1, detail-page h5) */
 .prov-text {
   display: inline-flex; align-items: center; gap: .35em;
