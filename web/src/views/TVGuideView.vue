@@ -1,8 +1,9 @@
 <script setup>
 // Library → TV: the house TV in one place. Mixes Dispatcharr channels (with
 // their EPG from the DB) with the live channels plugins provide (any provider
-// with media='tv' whose items carry live+epg): logos with a source badge and
-// "now / next" by section or filter.
+// with media='tv' whose items carry live+epg): every channel wears ITS art
+// (channel logo, program thumbnail, and only as last resort the source's
+// own logo), with "now / next" by section or filter.
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
@@ -22,7 +23,7 @@ const srcs = ref([])          // [{key, title, kind, srcId?, provider?, channels
 const loading = ref(false)
 const active = ref(null)      // source key; null = all
 const q = ref('')
-// the source legend under a channel logo: the brand logo when it has one
+// the source's own face: last-resort channel art (and its badge legend)
 const chLogo = (s) => sourceLogo(s.kind, s.title)
 const broken = ref(new Set())
 const detail = ref(null)      // {srcId, channel} Dispatcharr detail dialog
@@ -355,6 +356,10 @@ onUnmounted(() => {
           <div class="ch-logo" @click.stop="openChannel(c)">
             <img v-if="c.logo && !broken.has(`${s.key}-${i}`)" :src="c.logo"
                  loading="lazy" :alt="c.name" @error="broken.add(`${s.key}-${i}`)" />
+            <!-- no channel logo and no program thumbnail: the source's own
+                 face, as last resort (owner: every channel wears ITS art) -->
+            <img v-else-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
+                 :title="s.title" class="ch-src" />
             <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
             <span class="ch-badge" :class="s.kind">
               <img v-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
@@ -416,6 +421,8 @@ onUnmounted(() => {
             <div class="g-chan" @click="openGuideChan(c)">
               <img v-if="c.logo && !broken.has(`g-${i}`)" :src="c.logo"
                    loading="lazy" :alt="c.name" @error="broken.add(`g-${i}`)" />
+              <img v-else-if="chLogo(c.src)" :src="chLogo(c.src).img"
+                   :alt="c.src.title" :title="c.src.title" class="g-chan-src" />
               <span class="g-chan-name">
                 <span v-if="c.number != null" class="ch-num">{{ c.number }}</span>
                 {{ c.name }}
@@ -500,6 +507,8 @@ onUnmounted(() => {
   display: flex; align-items: center; justify-content: center;
 }
 .ch-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* last-resort art inside the box: the source's own logo, centered */
+.ch-logo img.ch-src { width: 62%; height: 62%; border-radius: 6px; }
 .ch-badge {
   position: absolute; left: 0; bottom: 0; right: 0;
   font-size: 8.5px; font-weight: 700; letter-spacing: 0.04em;
@@ -554,6 +563,9 @@ onUnmounted(() => {
 .g-chan img {
   width: 44px; height: 30px; flex: none; object-fit: contain;
   background: rgb(var(--v-theme-surface)); border-radius: 4px;
+}
+.g-chan img.g-chan-src {
+  width: 30px; height: 30px; border-radius: 6px; background: none;
 }
 .g-chan-name {
   font-size: 12px; line-height: 1.25;
