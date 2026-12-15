@@ -361,7 +361,11 @@ onUnmounted(() => {
             <img v-else-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
                  :title="s.title" class="ch-src" />
             <v-icon v-else size="24" color="#6d6d6d">mdi-television-classic</v-icon>
-            <span class="ch-badge" :class="s.kind">
+            <!-- the badge only where nothing else names the source: with a
+                 source filter active, or grouped under a section head in
+                 «all sources», it just repeats what the view already says
+                 (owner: every card wearing its source's badge is redundant) -->
+            <span v-if="!active && srcs.length === 1" class="ch-badge" :class="s.kind">
               <img v-if="chLogo(s)" :src="chLogo(s).img" :alt="s.title"
                    :title="s.title" class="ch-badge-logo" />
               <template v-else>{{ s.title }}</template>
