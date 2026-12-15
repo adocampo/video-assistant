@@ -4,6 +4,7 @@ Plex account = Source(kind="plex") with its account token (pin flow).
 Library added to VASS = Library(source_id=account) with config_json
 {machine_id, base, access_token}.
 """
+import asyncio
 import json
 import secrets
 
@@ -21,6 +22,9 @@ from ..db import Library, Source, User, get_session
 router = APIRouter(prefix="/api", tags=["plex"])
 
 CLIENT_ID_FILE = config.DATA_DIR / "plex_client_id"
+
+# how long the search waits for TMDB before answering with local results only
+_TMDB_SEARCH_BUDGET = 8.0
 
 
 def client_id() -> str:
@@ -460,14 +464,19 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
 
 
 @router.get("/search")
-async def global_search(q: str, user: User = Depends(require_user),
+async def global_search(q: str, lang: str = "es",
+                        user: User = Depends(require_user),
                         db: Session = Depends(get_session)):
     """Title search across all added libraries. Careful: Plex's
     /library/search cheerfully ignores sectionID and types, so each library
     gives us back the WHOLE server (movies in the series section, loose
     episodes…). We filter by each library's kind and deduplicate by
     (source, ratingKey): otherwise each item comes out as many times as
-    libraries from the same server have been added."""
+    libraries from the same server have been added.
+
+    The answer carries two groups: `items` (libraries + guide, everything
+    you HAVE) and `tmdb` (what you don't: TMDB movies+series deduped
+    against the local hits, each one a card the SPA opens at /tmdb/…)."""
     out = []
     seen = set()
     cands: list[tuple[int, int, dict]] = []   # (rank, order, item)
@@ -524,7 +533,22 @@ async def global_search(q: str, user: User = Depends(require_user),
         out.extend(await epg.search(db, q, limit=25))
     except Exception:  # noqa: BLE001
         pass
-    return {"query": q, "items": out}
+    # TMDB fan-out: what you DON'T have anywhere (the «No lo tienes» group).
+    # Deduped against the local hits BEFORE it leaves the server, so the
+    # screen never shows the same movie twice. A slow or dead TMDB is not
+    # the search's problem either: the local results answer without it.
+    tmdb_items: list[dict] = []
+    if q.strip():
+        from .. import metadata as meta
+        if meta.tmdb_configured():
+            try:
+                found = await asyncio.wait_for(
+                    run_in_threadpool(meta.search_group, q.strip(), lang),
+                    _TMDB_SEARCH_BUDGET)
+                tmdb_items = meta.dedupe_tmdb(found, out)
+            except Exception:  # noqa: BLE001
+                tmdb_items = []
+    return {"query": q, "items": out, "tmdb": tmdb_items}
 
 
 # --- image proxy (the token never leaves to the browser) ---

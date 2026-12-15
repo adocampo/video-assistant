@@ -216,6 +216,83 @@ def _img(p: str, size: str) -> str:
     return f"{TMDB_IMG}/{size}{p}" if p else ""
 
 
+def search_group(q: str, lang: str = "es", limit: int = 8) -> list[dict]:
+    """TMDB title search for the «you don't have it» group of the global
+    search: movies + series in the compact shape the SPA routes straight to
+    /tmdb/:kind/:id (poster, year, tmdb_id) without a second call. One
+    /search/multi call carries both kinds — the search waits for it and two
+    sequential calls would double the wait for nothing. The localized title
+    comes in the user's language AND the original travels with it: the
+    dedupe against the libraries needs it — a Plex titled «Sonic 3: La
+    película» is «Sonic the Hedgehog 3» at TMDB, and painted titles never
+    match painted titles."""
+    res = (_tmdb("/search/multi", {"query": q}, lang) or {}).get("results") or []
+    movies, shows = [], []
+    seen_m, seen_t = 0, 0
+    for m in res:
+        mt = m.get("media_type")
+        if mt == "movie" and seen_m < limit:
+            seen_m += 1
+            movies.append({"group": "tmdb", "kind": "movie",
+                           "tmdb_id": m.get("id"),
+                           "title": m.get("title") or m.get("original_title") or "",
+                           "original_title": m.get("original_title") or "",
+                           "year": (m.get("release_date") or "")[:4] or None,
+                           "poster": _img(m.get("poster_path"), "w185")})
+        elif mt == "tv" and seen_t < limit:
+            seen_t += 1
+            shows.append({"group": "tmdb", "kind": "tv",
+                          "tmdb_id": m.get("id"),
+                          "title": m.get("name") or m.get("original_name") or "",
+                          "original_title": m.get("original_name") or "",
+                          "year": (m.get("first_air_date") or "")[:4] or None,
+                          "poster": _img(m.get("poster_path"), "w185")})
+    return movies + shows
+
+
+def _title_keys(item: dict) -> set[str]:
+    """The normalized titles that identify a card: its own, its original
+    (Plex says originalTitle, TMDB says original_title) and its show when
+    it's an episode. Bracketed junk comes off first: «Sonic the Hedgehog 3
+    [MULTI-SUB]» is just «Sonic the Hedgehog 3»."""
+    out = set()
+    for raw in (item.get("title"), item.get("originalTitle"),
+                item.get("original_title"), item.get("grandparentTitle")):
+        s = str(raw or "").strip()
+        if s:
+            out.add(_norm(_BRACKET.sub(" ", s)))
+    return {k for k in out if k}
+
+
+def dedupe_tmdb(tmdb_items: list[dict], local_items: list[dict]) -> list[dict]:
+    """Drop from the TMDB group what the libraries already have, before it
+    reaches the screen. The rule is deliberately conservative: same kind
+    (movie↔movie, tv↔show/episode), the year exactly equal, and one of the
+    normalized titles equal — original against original, translated against
+    translated, since «Sonic 3: La película» never matches «Sonic the
+    Hedgehog 3» painted but their originals do. When in doubt (no year, no
+    match) the card stays: a duplicate hurts less than hiding something you
+    don't have and would want to request."""
+    mine: dict[str, dict[str, set]] = {}   # kind → year → titles
+    for it in local_items:
+        k = it.get("kind")
+        cls = "movie" if k == "movie" else "tv" if k in ("show", "episode") else None
+        if not cls:
+            continue
+        year = str(it.get("year") or "").strip()[:4]
+        if not year:
+            continue
+        mine.setdefault(cls, {}).setdefault(year, set()).update(_title_keys(it))
+    out = []
+    for t in tmdb_items:
+        year = str(t.get("year") or "").strip()[:4]
+        titles = _title_keys(t)
+        same_year = mine.get(t.get("kind") or "", {}).get(year, set()) if year else set()
+        if not (titles & same_year):
+            out.append(t)
+    return out
+
+
 def _cast(d: dict) -> list:
     """Cast (the 12 with the most screen time) from a detail with credits
     added via append_to_response; with its photo to display in the card."""
