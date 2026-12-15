@@ -152,7 +152,9 @@ async def tick(states: dict) -> None:
             if s.position_s > 30:
                 r["url"] = playback._with_start(r["url"], s.position_s)
             try:
-                await playback._launch_on_ha(p, r["url"], s.title)
+                await playback._launch_on_ha(p, r["url"], s.title,
+                                             thumb=s.thumb or "",
+                                             duration=s.duration_s or 0)
             except Exception as e:       # noqa: BLE001
                 log.warning("autoheal «%s»: relaunch failed (%s)",
                             s.title, e)

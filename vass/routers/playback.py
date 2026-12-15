@@ -1438,7 +1438,8 @@ def _stream_ctype(url: str) -> str:
 
 
 @router.api_route("/play/plugin/{token}", methods=["GET", "HEAD"])
-async def serve_plugin(token: str, request: Request, oven: str = ""):
+async def serve_plugin(token: str, request: Request, oven: str = "",
+                       start: int = 0):
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "plugin session expired: hit play again")
@@ -1455,6 +1456,11 @@ async def serve_plugin(token: str, request: Request, oven: str = ""):
         # forced) instead of the trimmed-to-the-pick one the devices see
         return await _plugin_m3u8(url, ent["headers"], token, ent,
                                   full=bool(oven))
+    # start= on the relay URL (resume, hot swap, the seek's relaunch): the
+    # plugin's own relay cuts there — va-yt's media.mp4 honors it (ffmpeg
+    # -ss before -i, verified 2026-12-15), so dumb devices keep their position
+    if start > 0:
+        url = playback._with_start(url, start)
     return await _plugin_pipe(url, ent["headers"], request)
 
 

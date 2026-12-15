@@ -229,7 +229,7 @@ async def test_play_device_relaunches_cut_at_the_position(db, track, monkeypatch
     # the remux make the jump), so the new track sounds from where we were
     launched = []
 
-    async def capture(player, url, title):
+    async def capture(player, url, title, thumb="", duration=0):
         launched.append(url)
 
     async def fake_resolve(db, request, target, player, audio="", subs="",

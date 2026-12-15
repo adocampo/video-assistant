@@ -799,6 +799,57 @@ def trim_media_playlist(text: str, url: str, start: int, anchors: dict) -> str:
     return _with_start_tag("\n".join(out) + "\n", n)
 
 
+def _announced_tracks(r: dict) -> dict | None:
+    """The tracks a plugin's resolve() announces — `audio`/`subs` lists of
+    {name, lang|language, default?, vtt?}, the same shape the popup already
+    speaks — normalized to the relay's own form: each kind keeps its index in
+    the announced order, and that index is what the web sends back as
+    `audio`/`subs`. Nothing announced → None: a stream with nothing to change
+    offers no inventions. A `vtt` on a subtitle is a sidecar url: the browser
+    mounts it as a text track (the Dispatcharr VOD recipe)."""
+    out: dict = {}
+    for kind in ("audio", "subs"):
+        lst = []
+        for x in (r.get(kind) or []):
+            if not isinstance(x, dict):
+                continue
+            e = {"name": str(x.get("name") or ""),
+                 "lang": str(x.get("lang") or x.get("language") or ""),
+                 "default": bool(x.get("default")), "index": len(lst)}
+            if x.get("vtt"):
+                e["vtt"] = str(x["vtt"])
+            lst.append(e)
+        out[kind] = lst
+    if not out["audio"] and not out["subs"]:
+        return None
+    return out
+
+
+def _announced_meta(r: dict, target: dict, ref: str) -> tuple[str, str, int]:
+    """(title, thumb, duration) for what a plugin resolves to: the resolve's
+    own announcement wins over what the search row carried — the plugin knows
+    the item best, and dumb devices (Echo, Panel) show exactly this on their
+    card. Fallbacks all the way down to the ref, never empty."""
+    title = str(r.get("title") or "").strip() \
+        or str(target.get("title") or "").strip() or ref
+    thumb = str(r.get("thumbnail") or r.get("thumb") or r.get("poster")
+                or target.get("poster") or "")
+    dur = 0
+    for v in (r.get("duration"), target.get("duration")):
+        try:
+            dur = int(float(v))
+        except (TypeError, ValueError):
+            dur = 0
+        if dur > 0:
+            break
+    if dur <= 0:
+        try:
+            dur = int(float(r.get("duration_ms") or 0)) // 1000
+        except (TypeError, ValueError):
+            dur = 0
+    return title, thumb, max(0, dur)
+
+
 async def probe_master(url: str, headers: dict) -> dict:
     """Fetch the master at resolve time to learn what the stream announces:
     its tracks and its rewind window (first variant: segments × durations).
@@ -857,19 +908,35 @@ async def _resolve_plugin(request, target: dict, player: Player,
     base = stream_base(player, request)
     is_hls = urlparse(url).path.lower().endswith(".m3u8")
     extra: dict = {}
+    title, thumb, dur = _announced_meta(r, target, ref)
+    announced = _announced_tracks(r)
     if is_hls:
         # what the stream really announces: its tracks (the web paints its
         # selectors with them) and its rewind window (what «from the
         # beginning» can go back to). The relay trims with it too.
         info = await probe_master(url, r.get("headers") or {})
-        ent["tracks"] = info["tracks"]
         ent["dvr"] = info["dvr"]
-        if info["tracks"] and (info["tracks"]["audio"] or info["tracks"]["subs"]):
-            extra["tracks"] = info["tracks"]
+        # the master's own announcement wins per kind (that's what the relay
+        # can actually switch); what the resolve announced fills the gaps —
+        # e.g. sidecar subs the playlist itself doesn't carry
+        tracks = info["tracks"]
+        if announced:
+            tracks = {"audio": (tracks or {}).get("audio") or announced["audio"],
+                      "subs": (tracks or {}).get("subs") or announced["subs"]}
+        ent["tracks"] = tracks
+        if tracks and (tracks["audio"] or tracks["subs"]):
+            extra["tracks"] = tracks
         if info["dvr"]:
             extra["dvr_seconds"] = info["dvr"]
+    elif announced:
+        # a VOD file (the plugin's own relay): the resolve's announcement is
+        # all we have, and it's enough for the popup — sidecar subs mount in
+        # the browser, and a relaunch with the new pick rides back to the
+        # plugin's resolve with the choice in the token
+        ent["tracks"] = announced
+        extra["tracks"] = announced
     start = int(start or 0)
-    if start > 0:
+    if start > 0 and is_hls:
         # «watch from the beginning»: we can't go back further than the DVR
         # window; without DVR the playback simply lands on the live edge
         start = min(start, ent.get("dvr") or 0)
@@ -878,6 +945,11 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # the relay cuts the playlists: the stream already starts at the
         # requested point, so players start at zero (no seek on top)
         extra["startTrimmed"] = True
+    elif start > 0:
+        # a VOD file keeps its start: the web player seeks its <video> there
+        # (the echo back is what tells it to); a dumb device starts from zero
+        # until the plugin's relay learns to cut (va-yt's lane)
+        extra["start"] = start
     ps = str(target.get("program_start") or "")
     if ps.isdigit():
         # epoch seconds of the airing on air (the guide card knows it): the
@@ -903,9 +975,10 @@ async def _resolve_plugin(request, target: dict, player: Player,
     else:
         stream = f"{base}/play/plugin/{tok}{'?fmt=m3u8' if is_hls else ''}"
     return {"url": stream,
-            "title": target.get("title") or ref,
+            "title": title,
             "via": "plugin",
-            "duration": int(target.get("duration") or 0), **extra}
+            "thumb": thumb,
+            "duration": dur, **extra}
 
 
 # --- launch / stop / status ---
@@ -953,16 +1026,26 @@ async def _alive_check(label: str, *entities: str) -> None:
                             "power the device on before playing.")
 
 
-async def _play_media_on(entity: str, url: str, title: str) -> None:
+async def _play_media_on(entity: str, url: str, title: str,
+                         thumb: str = "", duration: int = 0) -> None:
     """Android/DLNA path: media_player.play_media, the door of old. Also
     serves as fallback when the device's firmware lost the video component
     (the Panel had it for a while and discovery promoted it to techo5; the
     promotion doesn't undo itself)."""
     await _alive_check(entity, entity)
+    # the card of the content rides with it: media_title and the art the
+    # renderer paints on its own UI (image_url for DLNA-ish players, the
+    # images list for Chromecast-style ones), duration for their progress
+    meta: dict = {"title": title}
+    if thumb:
+        meta["image_url"] = thumb
+        meta["images"] = [{"url": thumb}]
+    if duration:
+        meta["duration"] = duration
     body = {"entity_id": entity,
             "media_content_id": url,
             "media_content_type": "video/mp4",
-            "metadata": {"title": title}}
+            "metadata": meta}
     try:
         await ha.call_service(ha.ha_url(), ha.ha_token(),
                               "media_player", "play_media", body)
@@ -977,15 +1060,18 @@ async def _play_media_on(entity: str, url: str, title: str) -> None:
                               "media_player", "play_media", body)
 
 
-async def _launch_on_ha(m: Player, url: str, title: str) -> None:
+async def _launch_on_ha(m: Player, url: str, title: str,
+                        thumb: str = "", duration: int = 0) -> None:
     """Launch playback on an external player via HA.
 
     Two flavors depending on how it was discovered/created: ESPHome action
-    (TECHO5 Shows, they receive url+title) or media_player.play_media
-    (generic)."""
+    (TECHO5 Shows, they receive url+title — the firmware's play_video takes
+    nothing else, so the art and duration stay on our side of the wire) or
+    media_player.play_media (generic, which carries the whole card)."""
     cfg = players.config_of(m)
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
-        await _play_media_on(cfg["media_player_entity"], url, title)
+        await _play_media_on(cfg["media_player_entity"], url, title,
+                             thumb, duration)
         return
     await _alive_check(m.name, cfg.get("state_sensor") or "")
     domain, service = _split_service(cfg.get("play_service", ""))
@@ -1001,7 +1087,8 @@ async def _launch_on_ha(m: Player, url: str, title: str) -> None:
                 # promoted it to techo5): fall to the Android layer
                 log.info("%s: %s.%s doesn't exist, falling back to media_player",
                          m.name, domain, service)
-                await _play_media_on(cfg["media_player_entity"], url, title)
+                await _play_media_on(cfg["media_player_entity"], url, title,
+                                     thumb, duration)
                 return
             raise HTTPException(400, f"HA doesn't know «{domain}.{service}»: "
                 f"{m.name}'s firmware doesn't bring the video component "
@@ -1051,10 +1138,14 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
             # plugin HLS carries its start inside the token (the relay cuts
             # the DVR window): nothing to relaunch here
             r = await _started(db, request, target, m, r, start, audio, subs, caps)
+        elif start > 0 and m.kind != "browser" and r.get("start"):
+            # plugin VOD file: the plugin's relay cuts the relaunch there
+            r = dict(r, url=_with_start(r["url"], int(r["start"])))
         resolved.append((m, r))
 
     async def launch(m: Player, r: dict):
-        await _launch_on_ha(m, r["url"], r["title"])
+        await _launch_on_ha(m, r["url"], r["title"], thumb=r.get("thumb") or "",
+                            duration=int(r.get("duration") or 0))
 
     externals = [(m, r) for m, r in resolved if m.kind != "browser"]
     if externals and not (ha.ha_url() and ha.ha_token()):
@@ -1110,6 +1201,8 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                                title=r["title"], via_proxy=r["via"] == "proxy",
                                stream_url=r["url"],
                                duration_s=int(r.get("duration") or 0),
+                               thumb=(r.get("meta") or {}).get("thumb")
+                               or r.get("thumb") or "",
                                tracks_json=(json.dumps(r["tracks"])
                                             if r.get("tracks") else ""),
                                audio=audio or "", subs=subs or ""))
@@ -1123,6 +1216,8 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
            "duration": first.get("duration", 0)}
     if start > 0 and first.get("via") != "plugin":
         out["start"] = int(start)
+    elif first.get("start"):
+        out["start"] = int(first["start"])
     for k in ("tracks", "dvr_seconds", "startTrimmed"):
         if first.get(k):
             out[k] = first[k]
@@ -1168,8 +1263,15 @@ async def play(db: Session, request, user_id: int, player_id: int,
             # the DVR window): the device just plays what we hand it
             r = await _started(db, request, target, player, r, start,
                                audio, subs, caps)
+        elif start > 0 and r.get("start"):
+            # plugin VOD file: the relaunch carries start= and the plugin's
+            # relay cuts there — resume and the hot swap keep their position
+            # on dumb devices too (serve_plugin forwards it upstream)
+            r = dict(r, url=_with_start(r["url"], int(r["start"])))
         try:
-            await _launch_on_ha(player, r["url"], r["title"])
+            await _launch_on_ha(player, r["url"], r["title"],
+                                thumb=r.get("thumb") or "",
+                                duration=int(r.get("duration") or 0))
         except ha.HAError as e:
             raise HTTPException(502, f"HA couldn't launch playback: {e}")
         if start > 0:
@@ -1199,6 +1301,10 @@ async def play(db: Session, request, user_id: int, player_id: int,
         sess.season = m.get("season")
         sess.ep = m.get("ep")
         sess.thumb = m.get("thumb") or ""
+    if not sess.thumb and r.get("thumb"):
+        # a plugin resolve announced its own art: the bar (and any other
+        # browser's /now) paints the content's card, not a blank poster
+        sess.thumb = r["thumb"]
     if start > 0:
         sess.position_s = int(start)
     db.add(sess)
@@ -1213,6 +1319,9 @@ async def play(db: Session, request, user_id: int, player_id: int,
            "item_key": ikey}
     if start > 0 and r.get("via") != "plugin":
         out["start"] = int(start)
+    elif r.get("start"):
+        # a plugin VOD file carries its start back: the web seeks there
+        out["start"] = int(r["start"])
     for k in ("tracks", "dvr_seconds", "startTrimmed"):
         if r.get(k):
             out[k] = r[k]
@@ -1468,6 +1577,18 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
         if "fmt=" not in url:
             url += "&fmt=ts"
         new_url = _with_start(url, position)
+    elif "/play/plugin/" in url:
+        # plugin stream: live HLS rewinds with the DVR trim (the popup's
+        # «from the beginning»), not with a seek; a VOD file is cut by the
+        # plugin's own relay — the relaunch carries start= and serve_plugin
+        # forwards it upstream (va-yt's media.mp4 honors it, 0.3.0). The
+        # Panel could also seek natively (Range reopen), but the relaunch is
+        # what every dumb device digests, Echo included: one recipe, no
+        # per-entity feature roulette.
+        ent = plugin_relay(relay_token_of(url))
+        if ent is None or ent.get("dvr"):
+            raise HTTPException(400, "this source doesn't support seek on this device")
+        new_url = _with_start(url, position)
     else:
         # it was going direct: the device doesn't know how to jump in the
         # raw file, so the first seek re-resolves forcing proxy (quality
@@ -1598,24 +1719,35 @@ async def now_playing(db: Session) -> list[dict]:
                 e["rating_key"] = rk
             # a plugin relay session carries what the stream announced: the
             # web paints its track selectors and «from the beginning» with it
-            if (ent := plugin_relay(relay_token_of(live.stream_url))):
-                e["tracks"] = ent.get("tracks")
+            ent = plugin_relay(relay_token_of(live.stream_url))
+            if ent:
                 e["dvr_seconds"] = int(ent.get("dvr") or 0)
-                e["audio"] = "" if ent.get("audio") is None else str(ent["audio"])
-                e["subs"] = "" if ent.get("subs") is None else str(ent["subs"])
+                # the launched choice: the token's when it recorded one, else
+                # the session's (both are written by play(); either answers)
+                e["audio"] = (str(ent["audio"]) if ent.get("audio") is not None
+                              else live.audio or "")
+                e["subs"] = (str(ent["subs"]) if ent.get("subs") is not None
+                             else live.subs or "")
                 e["start_back"] = int(ent.get("start") or 0)
                 e["program_start"] = int(ent.get("program_start") or 0)
                 e["program_end"] = int(ent.get("program_end") or 0)
-            elif live.tracks_json:
-                # a VOD copy that announced tracks (Plex, files, Dispatcharr
-                # VOD): the bar paints its selectors from the session, with
-                # the choice this playback was launched with
+            # what the stream announced: the relay's live entry when there is
+            # one (the HLS probe or the resolve's own announcement), else the
+            # session's copy — a VOD (Plex, files, Dispatcharr VOD, or a
+            # plugin VOD whose resolve announced tracks): the bar paints its
+            # selectors from it, with the choice this playback was launched
+            # with
+            tracks = (ent or {}).get("tracks")
+            if not tracks and live.tracks_json:
                 try:
-                    e["tracks"] = json.loads(live.tracks_json)
+                    tracks = json.loads(live.tracks_json)
                 except ValueError:
-                    pass
-                e["audio"] = live.audio
-                e["subs"] = live.subs
+                    tracks = None
+            if tracks:
+                e["tracks"] = tracks
+                if not ent:
+                    e["audio"] = live.audio
+                    e["subs"] = live.subs
         entries[p.id] = e
         out.append(e)
     # groups have no sensor of their own: their state is their members'

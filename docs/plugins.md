@@ -43,7 +43,22 @@ class Provider:
 * `ref` es **opaco para el core**: lo produce el plugin en `search` y solo el
   plugin lo interpreta en `resolve`.
 * `resolve` devuelve `{"url": str, "headers": {...}?}` — lo que un reproductor
-  necesita para tragar.
+  necesita para tragar. Y puede anunciar la **ficha del contenido**, que el
+  core reenvía hasta el aparato y la barra (así el Echo/Panel muestra el
+  título y la carátula reales, no un genérico):
+
+  | Clave | Qué es |
+  |---|---|
+  | `title` | título del vídeo concreto (manda sobre el que traía el item) |
+  | `thumbnail` | url de la carátula (también se aceptan `thumb`/`poster`) |
+  | `duration` | duración en **segundos** (o `duration_ms`) |
+  | `audio` / `subs` | pistas que el stream anuncia: listas de `{name, lang, default?, vtt?}` — el índice en la lista es lo que la web manda de vuelta como `audio`/`subs`; un `vtt` en un subtítulo es la url de un sidecar que el navegador monta como pista de texto |
+
+  Lo que el plugin no anuncie no se inventa: sin pistas anunciadas (y sin que
+  el master HLS las muestre) el popup de pistas no ofrece selectores. En HLS
+  lo que anuncia el propio master manda por encima del `resolve` (es lo que
+  el relay puede cambiar de verdad); el anuncio del `resolve` rellena los
+  huecos — p. ej. subtítulos sidecar que la playlist no lleva.
 
 ### Ejemplo mínimo (drop-in)
 
