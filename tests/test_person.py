@@ -72,6 +72,11 @@ def tmdb(monkeypatch):
                 {"id": 888, "media_type": "tv", "name": "Zero Pop",
                  "first_air_date": "2020-01-01", "poster_path": "/zp.jpg",
                  "character": "", "popularity": 0.0},
+                # the most popular credit of them all — but TMDB has no date
+                # for it: popularity is data now, the calendar orders
+                {"id": 999, "media_type": "movie", "title": "No Date",
+                 "poster_path": "/nd.jpg", "character": "Extra",
+                 "popularity": 99.0},
             ]}
         if path == "/search/person":
             q = (params.get("query") or "").strip().lower()
@@ -145,17 +150,23 @@ async def test_person_card_shape_and_order(tmdb, db, monkeypatch):
     assert out["birthday"] == "1988-11-21"
     assert out["birthplace"] == "Austin, Texas, USA"
     assert out["profile"].endswith("w500/gp.jpg")
-    # filmography: popularity desc, one entry per title (the repeated Top
-    # Gun credit didn't duplicate it), role «A / B / C» trimmed to two
+    # filmography: chronological — year desc, the undated ones last (the
+    # most popular credit of all rides at the end precisely because popularity
+    # is data now, not the order), one entry per title (the repeated Top Gun
+    # credit didn't duplicate it), role «A / B / C» trimmed to two
     films = out["filmography"]
     assert [f["tmdb_id"] for f in films] == \
-        [361740, 47663, 111, 222, 333, 444, 555, 666, 777, 888]
-    assert films[0] == {"kind": "movie", "tmdb_id": 361740, "title": "Top Gun",
-                        "year": "2022", "role": "Lt. Bradley Bradshaw",
-                        "poster": metadata.TMDB_IMG + "/w342/tg.jpg",
-                        "popularity": 40.0,
-                        "in_library": False, "source": None,
-                        "library_id": None, "rating_key": None, "state": None}
+        [666, 777, 47663, 361740, 444, 888, 111, 333, 222, 555, 999]
+    assert films[-1]["tmdb_id"] == 999 and films[-1]["year"] is None
+    # inside 2024 the more popular rides first (the tie-break is popularity)
+    assert [f["popularity"] for f in films[:2]] == [5.0, 4.0]
+    top = next(f for f in films if f["tmdb_id"] == 361740)
+    assert top == {"kind": "movie", "tmdb_id": 361740, "title": "Top Gun",
+                   "year": "2022", "role": "Lt. Bradley Bradshaw",
+                   "poster": metadata.TMDB_IMG + "/w342/tg.jpg",
+                   "popularity": 40.0,
+                   "in_library": False, "source": None,
+                   "library_id": None, "rating_key": None, "state": None}
     assert next(f for f in films if f["tmdb_id"] == 555)["role"] == "A / B"
     # nothing owned: no marks invented
     assert all(not f["in_library"] and f["state"] is None for f in films)

@@ -64,7 +64,7 @@ def put_settings(payload: SettingsIn, user: User = Depends(require_user),
 # global setting: whoever shares the server paints their own subtitles.
 
 PREF_DEFAULTS = {"subStyle": "default", "subColor": "white",
-                 "searchHistory": []}
+                 "searchHistory": [], "personView": "list"}
 
 
 class PrefsIn(BaseModel):
@@ -73,6 +73,9 @@ class PrefsIn(BaseModel):
     # the palette's «recent searches»: plain strings, newest first; the
     # server trims blanks and caps the list so a browser can't grow it forever
     searchHistory: list[str] | None = None
+    # the person card's filmography look (the toggle in its header):
+    # rows or big-poster grid, remembered per user like everything else here
+    personView: Literal["list", "grid"] | None = None
 
 
 def _prefs_of(db: Session, user: User) -> dict:

@@ -900,6 +900,8 @@
     "bornPlace": "Born {date} in {place}",
     "died": "Died {date}",
     "filmography": "Filmography",
+    "viewList": "List view",
+    "viewGrid": "Grid view",
     "state": {
       "have": "In your library",
       "partial": "Partially downloaded",

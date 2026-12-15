@@ -946,16 +946,19 @@ _PERSON_SEARCH_TTL = 7 * 86400   # one search per actor per week, not per card
 
 def person_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     """TMDB person card: photo, biography (in the user's language) and the
-    filmography from combined_credits — the cast credits only, ordered by
-    popularity then year (both descending), one entry per title even when
-    the person has several credits in it. Cached 3 days per language.
-    Marking each title against the libraries is the caller's job: this
-    module doesn't know them. A TMDB 404 (no such person) raises HTTPError,
-    like every other TMDB call."""
+    filmography from combined_credits — the cast credits only, one entry per
+    title even when the person has several credits in it, ordered
+    chronologically: newest year first, the undated ones last, popularity as
+    the tie-break inside a year (and still travelling as data). Cached 3 days
+    per language. Marking each title against the libraries is the caller's
+    job: this module doesn't know them. A TMDB 404 (no such person) raises
+    HTTPError, like every other TMDB call."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
-    ck = f"tmdb:person:{tmdb_id}:{lang}"
+    # person2: the filmography now travels chronological (year desc, undated
+    # last) instead of by popularity — the old order isn't worth keeping warm
+    ck = f"tmdb:person2:{tmdb_id}:{lang}"
     hit = _cache_get(db, ck)
     if hit is not None and hit.get("fresh", 0) > _time.time() - _PERSON_TTL:
         return hit["data"]
@@ -999,7 +1002,9 @@ def person_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
         "imdb_id": d.get("imdb_id") or "",
         "filmography": sorted(
             films.values(),
-            key=lambda f: (-(f["popularity"] or 0.0), -(int(f["year"] or 0)))),
+            key=lambda f: (f["year"] is None,      # undated ride at the end
+                           -(int(f["year"] or 0)),  # newest year first
+                           -(f["popularity"] or 0.0))),  # inside a year: pop
     }
     kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
     return out

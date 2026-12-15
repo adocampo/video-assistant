@@ -6,7 +6,7 @@ import { api } from './api'
 // integrated web player. (The names carry "user" on purpose: lib/watch's
 // loadPrefs/savePrefs are the per-ITEM audio/subs choices, a different thing.)
 export const prefs = ref({ subStyle: 'default', subColor: 'white',
-                           searchHistory: [] })
+                           searchHistory: [], personView: 'list' })
 
 export async function loadUserPrefs() {
   try { prefs.value = { ...prefs.value, ...(await api.get('/api/prefs')) } }
@@ -24,7 +24,7 @@ export async function saveUserPrefs(patch) {
 }
 
 const PREF_DEFAULTS = { subStyle: 'default', subColor: 'white',
-                        searchHistory: [] }
+                        searchHistory: [], personView: 'list' }
 const COLORS = { white: '#ffffff', yellow: '#ffe100' }
 
 // The browser paints WebVTT cues itself — RTVE's VTT carries no STYLE block,
