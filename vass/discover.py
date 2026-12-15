@@ -285,15 +285,38 @@ def _resume_page(db: Session, e: dict) -> dict | None:
 
 # --- nowon: what every channel is airing right now ------------------------------
 
+def _nowon_quotas(sizes: list[int], cap: int) -> list[int]:
+    """Each source's share of the row: proportional to its channel count with
+    a minimum of 1 (the owner: 90+10 channels with a cap of 30 is 27/3 — the
+    small source neither takes half the row nor vanishes from it). Rounding
+    and the minimums are reconciled after: overshoot comes off the biggest
+    quotas (the big sources pay for the small ones' seat), undershoot goes to
+    the sources that still have channels to spare."""
+    total = sum(sizes)
+    quotas = [max(1, cap * n // total) for n in sizes]
+    while sum(quotas) > cap:
+        j = max(range(len(quotas)), key=lambda j: quotas[j])
+        if quotas[j] <= 1:
+            break                   # everyone at the minimum: nothing to trim
+        quotas[j] -= 1
+    while sum(quotas) < cap:
+        spare = [j for j in range(len(quotas)) if quotas[j] < sizes[j]]
+        if not spare:
+            break                   # nobody has more channels to give
+        quotas[max(spare, key=lambda j: sizes[j])] += 1
+    return quotas
+
+
 async def nowon_items(db: Session, lang: str) -> list[dict]:
     """One «now» per channel: Dispatcharr's stored guide (a DB read, so the
     section survives Dispatcharr being down as long as the channel names are
     known) plus the live channels plugins provide (teleonline first, the
     plugin's own EPG as fallback). Tap plays the channel live, the same
     target the channel list uses today. Absent when no source brings any
-    channel. Each source is sampled at random and the samples alternate into
-    the cap, so a big IPTV grid neither erases the plugin channels nor always
-    shows the same head of the list.
+    channel. Each source is sampled at random inside a quota proportional to
+    its channel count (minimum 1), so a big IPTV grid neither erases the
+    plugin channels nor shares the row with them in halves, and no source
+    always shows the same head of the list.
 
     Every source runs concurrently on its own clock (_BUDGET_TV_SOURCE): a
     slow one is dropped from this build and the row paints with the rest —
@@ -310,34 +333,42 @@ async def nowon_items(db: Session, lang: str) -> list[dict]:
     for g in await asyncio.gather(*jobs):
         if g:
             groups.append(g)
-    # random sample per source (owner): always taking each list's head made
-    # the row repeat itself every refresh, and both lists open with the same
-    # channels — «La 1» twice in the first row because Dispatcharr and RTVE
-    # happen to order them the same. Shuffle each group once per build: the
-    # answer is stable within itself, and the next section refresh re-mixes
-    # it (the build lives on the section's cache). A channel already in the
-    # row doesn't ride again from a second source: same title, one slot.
+    # proportional quotas (owner): a 90-channel IPTV grid and a 10-channel
+    # plugin must not split the row in halves — each source gets its share
+    # of the cap by channel count (90+10 with a cap of 30 → 27/3), with a
+    # minimum of 1 so every source is represented. The random rides INSIDE
+    # each quota: shuffle the group and take its head — sampling without
+    # replacement, stable within one answer (one built list, served from the
+    # section's cache) and re-mixed on every section refresh. A channel
+    # already in the row doesn't ride again from a second source (same title,
+    # one slot) and the skipped slot refills from the same source, so the
+    # proportions survive the dedup.
     # TODO(favorites): channels the user favorited will ride first, ahead of
     # the sample — the favorite concept doesn't reach live channels yet.
-    for g in groups:
-        random.shuffle(g)
-    out: list[dict] = []
+    quotas = _nowon_quotas([len(g) for g in groups], _NOWON_CAP)
     seen: set[str] = set()
-    i = 0
-    while len(out) < _NOWON_CAP and any(len(g) > i for g in groups):
-        for g in groups:
-            if i >= len(g):
-                continue
-            item = g[i]
+    picks: list[list[dict]] = []
+    for g, q in zip(groups, quotas):
+        random.shuffle(g)
+        take: list[dict] = []
+        for item in g:
+            if len(take) == q:
+                break
             key = (item.get("title") or "").strip().lower()
             if key and key in seen:
                 continue            # same program on two sources: one slot
             seen.add(key)
-            out.append(item)
-            if len(out) == _NOWON_CAP:
-                break
-        i += 1
-    return out
+            take.append(item)
+        picks.append(take)
+    # spread the picks through the row instead of clumping them by source:
+    # pick k of a q-pick source rides at relative position k/q (ties broken
+    # at random), so the small source sprinkles across the row and the faces
+    # still alternate at a glance.
+    tagged = [(k / len(take), random.random(), item)
+              for take in picks if take
+              for k, item in enumerate(take)]
+    tagged.sort(key=lambda t: (t[0], t[1]))
+    return [item for _, _, item in tagged][:_NOWON_CAP]
 
 
 async def _darr_nowon(db: Session, s: Source) -> list[dict]:

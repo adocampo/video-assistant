@@ -241,8 +241,10 @@ async def test_nowon_absent_without_tv(db, monkeypatch):
     assert "nowon" not in [s["id"] for s in secs]
 
 
-async def test_nowon_sources_alternate_into_the_cap(db, track, monkeypatch):
-    # a big IPTV grid must not erase the plugin channels from the row
+async def test_nowon_sources_split_the_cap_proportionally(db, track, monkeypatch):
+    # a big IPTV grid must not erase the plugin channels from the row, and
+    # the split must be proportional (owner): 40+5 channels with a cap of
+    # 30 is 27/3 — the small source is represented, not handed half the row
     src = track(Source(kind="dispatcharr", name=f"dc-darr-{next(_c)}",
                        config_json='{"url": "http://d:80", "token": "t"}'))
     now = time.time()
@@ -267,8 +269,27 @@ async def test_nowon_sources_alternate_into_the_cap(db, track, monkeypatch):
     items = await discover.nowon_items(db, "es")
     assert len(items) == discover._NOWON_CAP
     kinds = [i["action"]["target"]["kind"] for i in items]
-    assert kinds[:2] == ["darr", "plugin"]        # they alternate
-    assert kinds.count("plugin") == 5             # every plugin channel fits
+    assert kinds.count("plugin") == 3             # 30 · 5/45 → 3 (+1 rounding)
+    assert kinds.count("darr") == discover._NOWON_CAP - 3
+    # and the plugin's three cards sprinkle across the row (relative
+    # positions 0, ⅓, ⅔), they don't clump at its head
+    pos = [i for i, k in enumerate(kinds) if k == "plugin"]
+    assert pos[0] < 5 and pos[-1] > 15
+
+
+def test_nowon_quotas_are_proportional():
+    # the owner's example: 90+10 channels with a cap of 30 is 27/3 — the
+    # small source neither takes half the row nor vanishes from it
+    assert discover._nowon_quotas([90, 10], 30) == [27, 3]
+    # minimum 1 per source: the tiny one is represented, the big one pays
+    assert discover._nowon_quotas([90, 1], 30) == [29, 1]
+    assert discover._nowon_quotas([1, 1], 30) == [15, 15]
+    # rounding: the seat floor leaves loose goes to the biggest source with
+    # channels to spare (40+5 → 26/3 + 1 → 27/3)
+    assert discover._nowon_quotas([40, 5], 30) == [27, 3]
+    # more sources than slots: everyone keeps the minimum (the cap slices
+    # the row later; nobody is silently erased here)
+    assert discover._nowon_quotas([1] * 40, 30) == [1] * 40
 
 
 async def test_nowon_samples_at_random_not_the_head(db, track, monkeypatch):
