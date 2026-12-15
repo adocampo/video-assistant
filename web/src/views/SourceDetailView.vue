@@ -212,7 +212,8 @@ async function delSource() {
       <v-card variant="flat" color="#1e1e1e" class="pa-4 mb-4">
         <div class="d-flex align-center flex-wrap" style="gap: 16px">
           <v-avatar color="surface-variant" size="52">
-            <SourceIcon :source="src.kind" :name="src.name" :size="28" />
+            <SourceIcon :source="src.kind" :name="src.name"
+                        :plugin-id="src.plugin_id" :size="28" />
           </v-avatar>
           <div style="min-width: 0; flex: 1">
             <div class="d-flex align-center flex-wrap" style="gap: 10px">

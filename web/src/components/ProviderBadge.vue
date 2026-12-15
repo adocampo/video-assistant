@@ -1,11 +1,13 @@
 <script setup>
-// Content origin badge: the source's brand logo where we ship one (corner
-// chips and detail-page titles alike — no more text-only chips), its mdi
-// glyph on the brand color for the rest. In icon mode the parent must have
-// position: relative (posters already have it).
+// Content origin badge: the source's face where we have one — a plugin
+// source wears the icon the plugin itself ships (resolved through the plugin
+// registry, never a brand hardcoded here), the core's own integrations their
+// logo, the rest their mdi glyph on the brand color. In icon mode the parent
+// must have position: relative (posters already have it).
 import { computed } from 'vue'
 import SourceIcon from './SourceIcon.vue'
 import { sourceLogo } from '../lib/sources'
+import { pluginIcon } from '../lib/plugins'
 
 const P = {
   plex:        { icon: 'mdi-plex',               name: 'Plex',     bg: '#e5a00d', fg: '#241d05' },
@@ -21,12 +23,19 @@ const P = {
 }
 const props = defineProps({
   provider: { type: String, default: 'other' },
-  name: { type: String, default: '' },  // display name: tells plugin logos apart («RTVE Play»)
+  name: { type: String, default: '' },  // display name: tells plugin icons apart
+  pluginId: { type: String, default: '' },  // plugin/provider id when the view has it
   text: Boolean, // full name (detail-page titles) instead of the icon
   label: String, // corner chip: this text rides as the tooltip
 })
 const p = computed(() => P[props.provider] || P.other)
-const logo = computed(() => sourceLogo(props.provider, props.name))
+const logo = computed(() => {
+  if (props.provider === 'plugin') {
+    const url = pluginIcon(props.pluginId, props.name)
+    return url ? { img: url, alt: props.name, square: true } : null
+  }
+  return sourceLogo(props.provider)
+})
 </script>
 
 <template>
@@ -36,8 +45,8 @@ const logo = computed(() => sourceLogo(props.provider, props.name))
         :style="{ background: p.bg, color: p.fg }">
     <!-- a square app-icon art rides its own colors (white silhouette only
          suits the monochrome marks) -->
-    <SourceIcon v-if="logo" :source="provider" :name="name" :size="12"
-                :class="logo.square ? '' : 'prov-text-logo'" />
+    <SourceIcon v-if="logo" :source="provider" :name="name" :plugin-id="pluginId"
+                :size="12" :class="logo.square ? '' : 'prov-text-logo'" />
     <v-icon v-else size="12">{{ p.icon }}</v-icon>{{ p.name }}
   </span>
   <!-- corner badge: the logo itself (a wordmark widens the chip), or the
@@ -48,7 +57,7 @@ const logo = computed(() => sourceLogo(props.provider, props.name))
         :title="label || p.name"
         :style="{ background: logo?.square ? 'transparent' : (logo ? '#fff' : p.bg),
                   color: p.fg }">
-    <SourceIcon v-if="logo" :source="provider" :name="name"
+    <SourceIcon v-if="logo" :source="provider" :name="name" :plugin-id="pluginId"
                 :size="logo.square ? 20 : 14" />
     <v-icon v-else size="13">{{ p.icon }}</v-icon>
   </span>

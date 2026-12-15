@@ -386,7 +386,7 @@ async function delSource() {
       <template v-for="p in shownPlugins" :key="`plug-${p.id}`">
         <div class="src-row" @click="toggleExpand(p)">
           <v-avatar color="surface-variant" size="40" :style="{ background: 'transparent' }">
-            <v-icon size="26" color="#7e57c2">mdi-puzzle-outline</v-icon>
+            <SourceIcon source="plugin" :name="p.name" :plugin-id="p.id" :size="26" />
           </v-avatar>
           <div class="row-text">
             <div class="row-title">{{ p.name }}</div>
@@ -408,7 +408,8 @@ async function delSource() {
         </div>
         <div v-if="expanded === p.id" class="plug-body">
           <div v-for="pr in p.providers_detail" :key="pr.id" class="plug-prov">
-            <SourceIcon source="plugin" :name="p.name" :size="16" class="mr-2"
+            <SourceIcon source="plugin" :name="p.name" :plugin-id="p.id" :size="16"
+                        class="mr-2"
                         :style="{ opacity: pr.enabled && enabled(p) ? 1 : 0.38 }" />
             <span class="plug-prov-name">{{ pr.title }}</span>
             <v-spacer />
@@ -500,7 +501,7 @@ async function delSource() {
              variant="flat" @click="expandFromGrid(p)">
         <div class="d-flex align-center" style="gap: 14px">
           <v-avatar color="surface-variant" size="44">
-            <SourceIcon source="plugin" :name="p.name" :size="22" />
+            <SourceIcon source="plugin" :name="p.name" :plugin-id="p.id" :size="22" />
           </v-avatar>
           <div style="min-width: 0">
             <div class="src-title">{{ p.name }}</div>
@@ -542,7 +543,7 @@ async function delSource() {
           <v-list variant="flat" color="transparent" density="compact" class="py-0">
             <v-list-item v-for="p in plugins" :key="p.id">
               <template #prepend>
-                <SourceIcon source="plugin" :name="p.name" :size="20" />
+                <SourceIcon source="plugin" :name="p.name" :plugin-id="p.id" :size="20" />
               </template>
               <v-list-item-title>{{ p.name }}</v-list-item-title>
               <v-list-item-subtitle>

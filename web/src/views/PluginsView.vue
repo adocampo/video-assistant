@@ -54,6 +54,12 @@ const savingCat = ref(false)
 
 const stageColor = { alpha: 'deep-purple', beta: 'teal',
                      experimental: 'orange', stable: 'success' }
+// the row's face: the icon the catalog entry declares (the plugin's own
+// square art, an absolute URL), else the installed plugin's endpoint icon;
+// the puzzle stays for catalogs that ship none — never a brand the core knows
+const catBroken = ref({})
+const catIcon = (p) => p.icon
+  || (plugins.value.find((x) => x.id === p.domain) || {}).icon || ''
 const catStages = computed(() =>
   [...new Set((cat.value?.plugins || []).map((p) => p.stage).filter(Boolean))])
 const catFiltered = computed(() => {
@@ -199,7 +205,10 @@ async function saveCat() {
           <v-list-item v-for="p in catFiltered" :key="p.domain">
             <template #prepend>
               <v-avatar color="grey-darken-2" rounded="lg" size="40">
-                <v-icon size="22">
+                <img v-if="catIcon(p) && !catBroken[p.domain]" :src="catIcon(p)"
+                     :alt="p.name" :title="p.name"
+                     @error="catBroken[p.domain] = true" />
+                <v-icon v-else size="22">
                   {{ p.installed ? 'mdi-puzzle' : 'mdi-puzzle-outline' }}
                 </v-icon>
               </v-avatar>

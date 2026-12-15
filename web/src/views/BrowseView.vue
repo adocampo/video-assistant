@@ -83,9 +83,11 @@ async function load(reset = true) {
         const ic = SRC_ICONS[r.icon] || SRC_ICONS.harddisk
         return {
           folder: true, title: r.title, icon: ic.icon, color: ic.color,
-          // branded sources wear their logo in the list (SourceIcon decides)
+          // branded sources wear their logo in the list (SourceIcon decides);
+          // a plugin row carries its plugin id so the icon comes from the plugin
           sourceKind: ['dispatcharr', 'plugin'].includes(r.kind) ? r.kind : '',
           sourceName: r.title,
+          sourcePluginId: r.plugin_id || r.id,
           sub: r.kind === 'library'
             ? `${r.sub} · ${r.lib_kind === 'movie' ? t('nav.movies') : t('nav.shows')}`
             : r.sub,
@@ -215,7 +217,7 @@ onUnmounted(() => {
         <div v-if="r.folder" class="row" @click="openRow(r)">
           <div class="row-icon">
             <SourceIcon v-if="r.sourceKind" :source="r.sourceKind"
-                        :name="r.sourceName" :size="30" />
+                        :name="r.sourceName" :plugin-id="r.sourcePluginId" :size="30" />
             <v-icon v-else size="36" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
           </div>
           <div class="row-text">
@@ -247,7 +249,7 @@ onUnmounted(() => {
         <div v-if="r.folder" class="tile" @click="openRow(r)">
           <div class="tile-img tile-folder">
             <SourceIcon v-if="r.sourceKind" :source="r.sourceKind"
-                        :name="r.sourceName" :size="40" />
+                        :name="r.sourceName" :plugin-id="r.sourcePluginId" :size="40" />
             <v-icon v-else size="64" :color="r.color || '#e6b545'">{{ r.icon }}</v-icon>
           </div>
           <div class="tile-title text-truncate">{{ r.title }}</div>

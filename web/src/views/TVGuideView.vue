@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
-import { loadPluginSources, parseRtveDate } from '../lib/plugins'
+import { loadPluginSources, parseRtveDate, pluginIcon } from '../lib/plugins'
 import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 import GuideProgramDetail from '../components/GuideProgramDetail.vue'
@@ -23,8 +23,16 @@ const srcs = ref([])          // [{key, title, kind, srcId?, provider?, channels
 const loading = ref(false)
 const active = ref(null)      // source key; null = all
 const q = ref('')
-// the source's own face: last-resort channel art (and its badge legend)
-const chLogo = (s) => sourceLogo(s.kind, s.title)
+// the source's own face: last-resort channel art (and its badge legend).
+// A plugin's face is the icon the plugin itself ships (found by provider id);
+// the core knows no plugin brand of its own.
+const chLogo = (s) => {
+  if (s.kind === 'plugin') {
+    const url = pluginIcon(s.provider)
+    return url ? { img: url, alt: s.title, square: true } : null
+  }
+  return sourceLogo(s.kind)
+}
 const broken = ref(new Set())
 const detail = ref(null)      // {srcId, channel} Dispatcharr detail dialog
 const snackbar = ref({ show: false, text: '' })
@@ -330,7 +338,8 @@ onUnmounted(() => {
       <v-chip v-for="s in srcs" :key="s.key" size="small" color="primary"
               :variant="active === s.key ? 'flat' : 'outlined'"
               @click="active = s.key">
-        <SourceIcon :source="s.kind" :name="s.title" :size="14" class="mr-1" />
+        <SourceIcon :source="s.kind" :name="s.title" :plugin-id="s.provider"
+                    :size="14" class="mr-1" />
         {{ s.title }}
       </v-chip>
     </div>
@@ -346,7 +355,8 @@ onUnmounted(() => {
     <template v-for="s in srcs.filter((x) => !active || x.key === active)"
               :key="s.key">
       <div v-if="!active && srcs.length > 1" class="section-head">
-        <SourceIcon :source="s.kind" :name="s.title" :size="15" class="mr-1" />
+        <SourceIcon :source="s.kind" :name="s.title" :plugin-id="s.provider"
+                    :size="15" class="mr-1" />
         <span>{{ s.title }}</span>
       </div>
       <div class="rows">
