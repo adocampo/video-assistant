@@ -63,12 +63,16 @@ def put_settings(payload: SettingsIn, user: User = Depends(require_user),
 # from our side with ::cue. The style is per user (KV prefs:{user.id}), not a
 # global setting: whoever shares the server paints their own subtitles.
 
-PREF_DEFAULTS = {"subStyle": "default", "subColor": "white"}
+PREF_DEFAULTS = {"subStyle": "default", "subColor": "white",
+                 "searchHistory": []}
 
 
 class PrefsIn(BaseModel):
     subStyle: Literal["default", "box", "outline"] | None = None
     subColor: Literal["white", "yellow"] | None = None
+    # the palette's «recent searches»: plain strings, newest first; the
+    # server trims blanks and caps the list so a browser can't grow it forever
+    searchHistory: list[str] | None = None
 
 
 def _prefs_of(db: Session, user: User) -> dict:
@@ -92,9 +96,23 @@ def get_prefs(user: User = Depends(require_user),
 def put_prefs(payload: PrefsIn, user: User = Depends(require_user),
               db: Session = Depends(get_session)):
     d = _prefs_of(db, user)
-    d.update(payload.model_dump(exclude_none=True))
+    patch = payload.model_dump(exclude_none=True)
+    if "searchHistory" in patch:
+        patch["searchHistory"] = _clean_history(patch["searchHistory"])
+    d.update(patch)
     kv_put(db, f"prefs:{user.id}", json.dumps(d))
     return d
+
+
+def _clean_history(lst: list[str]) -> list[str]:
+    """Trim, drop blanks and repeats (first wins), cap: the palette shows
+    half a dozen, the server keeps a little slack for whoever asks."""
+    out: list[str] = []
+    for s in lst:
+        s = str(s).strip()[:80]
+        if s and s not in out:
+            out.append(s)
+    return out[:10]
 
 
 @router.post("/settings/clear_match_cache")

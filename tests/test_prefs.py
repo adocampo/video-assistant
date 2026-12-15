@@ -38,17 +38,36 @@ def _clean(db, u):
 def test_prefs_answer_the_defaults(db):
     u = _user(db, "def")
     assert settings_router.get_prefs(u, db) == {"subStyle": "default",
-                                                "subColor": "white"}
+                                                "subColor": "white",
+                                                "searchHistory": []}
+    _clean(db, u)
+
+
+def test_search_history_roundtrips_and_caps(db):
+    # the palette's «recent searches» ride the same per-user prefs: they
+    # follow the user across browsers, and the server keeps them sane
+    u = _user(db, "hist")
+    r = settings_router.put_prefs(
+        settings_router.PrefsIn(searchHistory=["sonic", "", "  la casa ", "sonic"]),
+        u, db)
+    assert r["searchHistory"] == ["sonic", "la casa"]   # blanks and repeats out
+    assert settings_router.get_prefs(u, db)["searchHistory"] == ["sonic", "la casa"]
+    # a flood is capped (the palette shows half a dozen; nobody stores a novel)
+    r = settings_router.put_prefs(
+        settings_router.PrefsIn(searchHistory=[f"q{i}" for i in range(50)]), u, db)
+    assert len(r["searchHistory"]) == 10
+    # and it doesn't disturb the subtitle style sitting next to it
+    assert r["subStyle"] == "default"
     _clean(db, u)
 
 
 def test_prefs_put_merges_and_persists(db):
     u = _user(db, "put")
     r = settings_router.put_prefs(settings_router.PrefsIn(subStyle="box"), u, db)
-    assert r == {"subStyle": "box", "subColor": "white"}
+    assert r == {"subStyle": "box", "subColor": "white", "searchHistory": []}
     # the second call only touches the color: the style stays
     r = settings_router.put_prefs(settings_router.PrefsIn(subColor="yellow"), u, db)
-    assert r == {"subStyle": "box", "subColor": "yellow"}
+    assert r == {"subStyle": "box", "subColor": "yellow", "searchHistory": []}
     assert settings_router.get_prefs(u, db) == r
     _clean(db, u)
 

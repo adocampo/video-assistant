@@ -5,7 +5,8 @@ import { api } from './api'
 // follow the user to any browser. Today: the subtitle style of the
 // integrated web player. (The names carry "user" on purpose: lib/watch's
 // loadPrefs/savePrefs are the per-ITEM audio/subs choices, a different thing.)
-export const prefs = ref({ subStyle: 'default', subColor: 'white' })
+export const prefs = ref({ subStyle: 'default', subColor: 'white',
+                           searchHistory: [] })
 
 export async function loadUserPrefs() {
   try { prefs.value = { ...prefs.value, ...(await api.get('/api/prefs')) } }
@@ -22,7 +23,8 @@ export async function saveUserPrefs(patch) {
   return prefs.value
 }
 
-const PREF_DEFAULTS = { subStyle: 'default', subColor: 'white' }
+const PREF_DEFAULTS = { subStyle: 'default', subColor: 'white',
+                        searchHistory: [] }
 const COLORS = { white: '#ffffff', yellow: '#ffe100' }
 
 // The browser paints WebVTT cues itself — RTVE's VTT carries no STYLE block,
