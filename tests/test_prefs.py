@@ -39,8 +39,7 @@ def test_prefs_answer_the_defaults(db):
     u = _user(db, "def")
     assert settings_router.get_prefs(u, db) == {"subStyle": "default",
                                                 "subColor": "white",
-                                                "searchHistory": [],
-                                                "personView": "list"}
+                                                "searchHistory": []}
     _clean(db, u)
 
 
@@ -65,12 +64,10 @@ def test_search_history_roundtrips_and_caps(db):
 def test_prefs_put_merges_and_persists(db):
     u = _user(db, "put")
     r = settings_router.put_prefs(settings_router.PrefsIn(subStyle="box"), u, db)
-    assert r == {"subStyle": "box", "subColor": "white", "searchHistory": [],
-                 "personView": "list"}
+    assert r == {"subStyle": "box", "subColor": "white", "searchHistory": []}
     # the second call only touches the color: the style stays
     r = settings_router.put_prefs(settings_router.PrefsIn(subColor="yellow"), u, db)
-    assert r == {"subStyle": "box", "subColor": "yellow", "searchHistory": [],
-                 "personView": "list"}
+    assert r == {"subStyle": "box", "subColor": "yellow", "searchHistory": []}
     assert settings_router.get_prefs(u, db) == r
     _clean(db, u)
 
@@ -84,24 +81,9 @@ def test_prefs_are_per_user(db):
     _clean(db, b)
 
 
-def test_person_view_roundtrips(db):
-    # the filmography toggle of the person card: rows or grid, remembered
-    # per user like everything else here
-    u = _user(db, "pview")
-    r = settings_router.put_prefs(settings_router.PrefsIn(personView="grid"), u, db)
-    assert r["personView"] == "grid"
-    assert settings_router.get_prefs(u, db)["personView"] == "grid"
-    # and it doesn't disturb its neighbours
-    assert r["subStyle"] == "default"
-    _clean(db, u)
-
-
 def test_prefs_reject_unknown_styles():
     # the style is painted through ::cue: only the three known ones exist
     with pytest.raises(ValidationError):
         settings_router.PrefsIn(subStyle="vhs-burn-in")
     with pytest.raises(ValidationError):
         settings_router.PrefsIn(subColor="chartreuse")
-    # the person card knows exactly two looks
-    with pytest.raises(ValidationError):
-        settings_router.PrefsIn(personView="mosaic")

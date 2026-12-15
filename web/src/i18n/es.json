@@ -900,8 +900,10 @@
     "bornPlace": "Nacimiento: {date}, {place}",
     "died": "Fallecimiento: {date}",
     "filmography": "Filmografía",
-    "viewList": "Vista de lista",
-    "viewGrid": "Vista de cuadrícula",
+    "filterInLibrary": "En las bibliotecas",
+    "filterSeries": "Series",
+    "filterMovies": "Películas",
+    "filterEmpty": "Nada aquí coincide con los filtros",
     "state": {
       "have": "En tu biblioteca",
       "partial": "Descarga parcial",

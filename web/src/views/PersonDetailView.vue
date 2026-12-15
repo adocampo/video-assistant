@@ -1,20 +1,20 @@
 <script setup>
 // Full-screen card of a person (route /person/:tmdbId): the door every cast
 // face opens. TMDB's photo, name, birth and biography in the user's
-// language, and the filmography — ordered by year, newest first — in one of
-// two looks the user picks from the header and carries across visits: rows
-// (poster, title, year, role) or a grid of big posters. Either way each
-// title is marked against the libraries: green in your library (with its
-// source badge), purple half-downloaded, orange waiting for the next season,
-// red canceled; what can't be computed wears nothing. A title you have jumps
-// to its local card; the rest open the TMDB one, with its Seerr button.
+// language, and the filmography as a grid of big posters — ordered by the
+// calendar (newest first, the endpoint's doing), each poster marked against
+// the libraries: green in your library (with its source badge), purple
+// half-downloaded, orange waiting for the next season, red canceled; what
+// can't be computed wears nothing. Two chips next to the heading filter the
+// grid in memory: «in your libraries» and the kind (series / movies). A
+// title you have jumps to its local card; the rest open the TMDB one, with
+// its Seerr button.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarTitle, toolbarIcon } from '../lib/toolbar'
-import { prefs, saveUserPrefs } from '../lib/prefs'
-import { normalizeView, STATE, SOURCE } from '../lib/personview'
+import { filterFilmography, SOURCE, STATE } from '../lib/personview'
 import SourceIcon from '../components/SourceIcon.vue'
 
 const { t, locale } = useI18n()
@@ -26,15 +26,16 @@ const d = ref(null)
 const loading = ref(true)
 const failed = ref(false)
 
-// the filmography's look, remembered per user (KV prefs): rows or a grid of
-// big posters. The shell's loadUserPrefs may still be in flight when this
-// card mounts, so a late answer rides the pref into the view.
-const view = ref(normalizeView(prefs.value.personView))
-watch(() => prefs.value.personView, (v) => { view.value = normalizeView(v) })
-function setView(v) {
-  if (v && v !== 'list' && v !== 'grid') return
-  if (v) saveUserPrefs({ personView: v })
-}
+// the two chips, in the view's memory only (the owner: no persistence):
+// marked titles only, and one kind alone. Both ride the pure filter.
+const onlyLib = ref(false)
+const kind = ref('all')
+const shown = computed(() =>
+  filterFilmography(d.value?.filmography, { inLibrary: onlyLib.value, kind: kind.value }))
+// a new person is a new question: the chips answer the old one no more
+watch(tmdbId, () => { onlyLib.value = false; kind.value = 'all' })
+// the kind chips are mutually exclusive and each one untoggles itself
+function setKind(k) { kind.value = kind.value === k ? 'all' : k }
 
 // a TMDB date at the precision it has (birthdays are full dates or nothing,
 // but TMDB has been seen leaving the day at 00)
@@ -59,7 +60,7 @@ const born = computed(() => {
 const died = computed(() => (d.value?.deathday
   ? t('person.died', { date: fmtDate(d.value.deathday) }) : ''))
 
-// what a row's click opens: the local card when the libraries have it,
+// what a poster's click opens: the local card when the libraries have it,
 // the TMDB card (with its Seerr button) when they don't
 function go(f) {
   if (f.in_library && f.library_id != null && f.rating_key)
@@ -81,15 +82,15 @@ async function load() {
   try {
     const det = await api.get(`/api/person/${tmdbId.value}`, { lang: locale.value })
     if (!det) throw new Error('empty detail')
-    if (disposed) return
-    d.value = det
-    myTitle = toolbarTitle.value = det.name || t('person.title')
-    myIcon = toolbarIcon.value = 'mdi-account-circle-outline'
+    if (!disposed) d.value = det
   } catch {
     if (!disposed) failed.value = true
   } finally {
     if (!disposed) loading.value = false
   }
+  if (disposed || !d.value) return
+  myTitle = toolbarTitle.value = d.value.name || t('person.title')
+  myIcon = toolbarIcon.value = 'mdi-account-circle-outline'
 }
 onMounted(load)
 watch(tmdbId, load)
@@ -109,16 +110,6 @@ onUnmounted(() => {
         <div class="back-btn" :title="t('tmdbd.back')" @click="router.back()">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
-        <div class="view-toggle">
-          <v-btn-toggle v-model="view" mandatory divided density="compact"
-                        color="primary"
-                        @update:model-value="setView">
-            <v-btn size="small" icon="mdi-view-list" value="list"
-                   :title="t('person.viewList')" />
-            <v-btn size="small" icon="mdi-view-grid-outline" value="grid"
-                   :title="t('person.viewGrid')" />
-          </v-btn-toggle>
-        </div>
         <div class="hero-body">
           <div class="hero-photo">
             <img v-if="d.profile" :src="d.profile" :alt="d.name" />
@@ -136,43 +127,31 @@ onUnmounted(() => {
       </div>
 
       <template v-if="d.filmography?.length">
-        <div class="section-head">{{ t('person.filmography') }}</div>
-
-        <!-- the rows: poster, title, year, role, and the marks at the end -->
-        <template v-if="view === 'list'">
-          <div v-for="f in d.filmography" :key="f.kind + ':' + f.tmdb_id"
-               class="film-row" @click="go(f)">
-            <div class="film-poster">
-              <img v-if="f.poster" :src="f.poster" loading="lazy" :alt="f.title" />
-              <div v-else class="poster-fallback">
-                <v-icon size="22">{{ f.kind === 'movie' ? 'mdi-filmstrip' : 'mdi-television-classic' }}</v-icon>
-              </div>
-            </div>
-            <div class="film-main">
-              <div class="film-title">
-                <v-icon size="14" class="film-kind">
-                  {{ f.kind === 'movie' ? 'mdi-cinema' : 'mdi-television-classic' }}
-                </v-icon>
-                {{ f.title }}
-                <span v-if="f.year" class="film-year">{{ f.year }}</span>
-              </div>
-              <div v-if="f.role" class="film-role text-truncate">{{ f.role }}</div>
-            </div>
-            <div v-if="f.in_library" class="film-marks" :title="f.state ? t('person.state.' + f.state) : ''">
-              <SourceIcon v-if="SOURCE[f.source]" :source="SOURCE[f.source]" :size="15" />
-              <v-icon v-if="STATE[f.state]" :color="STATE[f.state].color" size="18">
-                {{ STATE[f.state].icon }}
-              </v-icon>
-            </div>
-            <v-icon v-else size="16" class="film-open">mdi-open-in-new</v-icon>
+        <div class="section-head">
+          <span>{{ t('person.filmography') }}</span>
+          <!-- the two filters, on the heading's own line: marked titles,
+               and one kind alone (each chip untoggles itself) -->
+          <div class="film-filters">
+            <button type="button" class="f-chip"
+                    :class="{ on: onlyLib }"
+                    @click="onlyLib = !onlyLib">
+              {{ t('person.filterInLibrary') }}
+            </button>
+            <button type="button" class="f-chip"
+                    :class="{ on: kind === 'tv' }"
+                    @click="setKind('tv')">
+              {{ t('person.filterSeries') }}
+            </button>
+            <button type="button" class="f-chip"
+                    :class="{ on: kind === 'movie' }"
+                    @click="setKind('movie')">
+              {{ t('person.filterMovies') }}
+            </button>
           </div>
-        </template>
+        </div>
 
-        <!-- the grid: big posters like the Discover rows, the state riding
-             as a frame and a corner badge, the source badge when it applies,
-             title and year underneath -->
-        <div v-else class="film-grid">
-          <div v-for="f in d.filmography" :key="f.kind + ':' + f.tmdb_id"
+        <div v-if="shown.length" class="film-grid">
+          <div v-for="f in shown" :key="f.kind + ':' + f.tmdb_id"
                class="grid-card" @click="go(f)">
             <div class="grid-poster"
                  :style="STATE[f.state] ? { boxShadow: `0 0 0 2px ${STATE[f.state].color}` } : null">
@@ -192,6 +171,9 @@ onUnmounted(() => {
             <div class="grid-title text-truncate" :title="f.title">{{ f.title }}</div>
             <div class="grid-year">{{ f.year || '' }}</div>
           </div>
+        </div>
+        <div v-else class="filter-empty text-medium-emphasis">
+          {{ t('person.filterEmpty') }}
         </div>
       </template>
     </template>
@@ -243,26 +225,28 @@ onUnmounted(() => {
   transition: background 0.15s;
 }
 .back-btn:hover { background: rgba(0, 0, 0, 0.8); }
-.view-toggle { position: absolute; top: 14px; right: 14px; z-index: 3; }
 
-.section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 10px; }
-.film-row {
-  display: flex; align-items: center; gap: 14px;
-  padding: 8px; border-radius: 8px; cursor: pointer;
+.section-head {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 1.1rem; font-weight: 600; margin: 28px 0 14px;
 }
-.film-row:hover { background: rgba(var(--v-theme-on-surface), 0.07); }
-.film-poster {
-  width: 56px; height: 84px; flex: none; border-radius: 6px;
-  overflow: hidden; background: rgb(var(--v-theme-surface));
+.film-filters { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+/* the palette's chip idiom: a pill that lights up when it speaks */
+.f-chip {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  background: transparent;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
 }
-.film-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.film-main { flex: 1; min-width: 0; }
-.film-title { font-size: 14.5px; }
-.film-kind { color: #8f8f8f; margin-right: 4px; }
-.film-year { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 12.5px; margin-left: 6px; }
-.film-role { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); margin-top: 2px; }
-.film-marks { display: flex; align-items: center; gap: 8px; flex: none; }
-.film-open { color: rgba(var(--v-theme-on-surface), 0.35); flex: none; }
+.f-chip.on {
+  background: rgba(3, 169, 244, 0.16);
+  border-color: #03a9f4;
+  color: #fff;
+}
 
 .film-grid {
   display: grid;
@@ -294,9 +278,11 @@ onUnmounted(() => {
 }
 .grid-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
 .grid-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
+.filter-empty { padding: 26px 0; text-align: center; font-size: 13.5px; }
 
 @media (max-width: 700px) {
   .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
   .hero-photo { width: 120px; }
+  .section-head { flex-wrap: wrap; }
 }
 </style>
