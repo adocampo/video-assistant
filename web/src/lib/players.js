@@ -6,6 +6,7 @@ import { browserCaps } from './caps'
 import { i18n } from '../i18n'
 import { reportWatch, resumeAt } from './watch'
 import { startTask, endTask } from './tasks'
+import { isLiveTarget } from './pluginficha'
 
 export const players = ref([])
 export const nowPlaying = ref([])
@@ -234,6 +235,10 @@ export async function playPluginItem(provider, item, opts = {}) {
   const target = { kind: 'plugin', provider, ref: item.ref,
                    title: item.title, duration: item.duration
                    || Math.round((item.duration_ms || 0) / 1000) }
+  // the item's own live flag rides with the target: the hot swap needs it to
+  // know whether position counts back from the edge (live) or from the
+  // start (the plugin's VOD file)
+  if (item.live || opts.programStart) target.live = 1
   if (opts.programStart) target.program_start = Math.round(opts.programStart)
   if (opts.programEnd) target.program_end = Math.round(opts.programEnd)
   const meta = { title: item.title,
@@ -301,7 +306,7 @@ export function currentPosition() {
 // the new tracks and start = where we were, whatever the origin
 export async function switchTracks(audio, subs) {
   if (!playCtx.target) return
-  const live = playCtx.target.kind === 'plugin'
+  const live = isLiveTarget(playCtx.target, playCtx.dvrSeconds)
   const meta = ctxMeta()
   // Dispatcharr VOD subs ride as a sidecar VTT in the browser: the announced
   // subtitle track carries that sidecar's url, and the player mounts it

@@ -16,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { imgUrl } from '../lib/plex'
-import { playPluginItem } from '../lib/players'
+import { fichaQuery } from '../lib/pluginficha'
 import { prefs, saveUserPrefs } from '../lib/prefs'
 import {
   buildRows, FILTERS, moveSel, pushHistory, removeHistory, splitLocal,
@@ -183,7 +183,7 @@ function commit(s) {
   router.push({ path: '/search', query: { q: s } })
 }
 
-async function actResult(r) {
+function actResult(r) {
   const it = r.item
   if (r.group === 'tmdb') {
     close(); router.push(`/tmdb/${it.kind}/${it.tmdb_id}`)   // full-screen card → Seerr
@@ -204,25 +204,14 @@ async function actResult(r) {
       : `/movie/${it.library_id}/${it.ratingKey}`)
     return
   }
-  // plugin: a provider with a card opens the card page; without one (live)
-  // it plays straight on the current player, like everywhere else
+  // plugin: every item opens the card page (the palette is a launcher: it
+  // always lands on the full page, like its library rows). The card carries
+  // Play-on with the screen chooser; without a provider detail() the row's
+  // own fields build it
   const g = r.meta
-  if (g.detail) {
-    close()
-    router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
-                  query: { ref: it.ref } })
-    return
-  }
   close()
-  try {
-    await playPluginItem(g.provider, it)
-  } catch (e) {
-    toast(t('play.sendFailed', { error: e.message || String(e) }))
-  }
-}
-
-function toast(text) {
-  window.dispatchEvent(new CustomEvent('vass:toast', { detail: text }))
+  router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
+                query: fichaQuery(it) })
 }
 
 async function delRecent(text) {

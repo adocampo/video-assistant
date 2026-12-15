@@ -100,18 +100,19 @@ watch(active, (a) => { if (!a) expanded.value = false })
 
 // --- tracks of what's playing: plugin relays announce them live, VOD copies
 // (Plex, files, Dispatcharr VOD) announce them at play time and the session
-// echoes them through /play/now; the popup paints its selectors only when
-// there are tracks to pick
+// echoes them through /play/now. The button is there whenever something
+// plays: where the content announces nothing to change the popup shows no
+// selectors (and no inventions), but the mechanism doesn't disappear
 const trackInfo = computed(() => {
   if (isWeb.value) {
-    if (!playCtx.tracks) return null
-    return { tracks: playCtx.tracks, audio: playCtx.audio, subs: playCtx.subs,
-             dvr: playCtx.dvrSeconds,
+    if (!playCtx.target) return null
+    return { tracks: playCtx.tracks || null, audio: playCtx.audio,
+             subs: playCtx.subs, dvr: playCtx.dvrSeconds,
              programStart: playCtx.target?.program_start || 0 }
   }
   const n = extNow.value
-  if (!n?.tracks) return null
-  return { tracks: n.tracks, audio: n.audio || '', subs: n.subs || '',
+  if (!n) return null
+  return { tracks: n.tracks || null, audio: n.audio || '', subs: n.subs || '',
            dvr: n.dvr_seconds || 0, programStart: n.program_start || 0 }
 })
 

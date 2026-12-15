@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
-import { playPluginItem } from '../lib/players'
+import { fichaQuery } from '../lib/pluginficha'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t } = useI18n()
@@ -77,21 +77,14 @@ async function loadMore() {
 let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 
-async function play(it) {
-  // provider with a detail card: open it (respects the global movieDetail
-  // setting, like Plex movies); without one, play directly (live)
-  if (me.value.detail) {
-    if (gsettings.value.movieDetail !== 'popup')
-      return router.push({ path: `/plugin-ficha/${me.value.pluginId}/${provider.value}`,
-                           query: { ref: it.ref } })
-    pdetail.value = { item: it, provider: provider.value, pluginId: me.value.pluginId }
-    return
-  }
-  try {
-    await playPluginItem(provider.value, it)
-  } catch (e) {
-    toast(e.message || String(e))
-  }
+function play(it) {
+  // every item gets the card (Play-on with the screen chooser): page or
+  // popup follows the global movieDetail setting, like Plex movies; a
+  // provider without detail() gets the card built from the row itself
+  if (gsettings.value.movieDetail !== 'popup')
+    return router.push({ path: `/plugin-ficha/${me.value.pluginId}/${provider.value}`,
+                         query: fichaQuery(it) })
+  pdetail.value = { item: it, provider: provider.value, pluginId: me.value.pluginId }
 }
 
 let myMenu = null

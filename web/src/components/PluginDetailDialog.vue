@@ -61,6 +61,9 @@ const genres = computed(() => (d.value.genres || []).filter(Boolean))
 const metaLine = computed(() => [
   d.value.year,
   d.value.duration_ms ? fmtDuration(d.value.duration_ms) : '',
+  // the channel (or program) names the card for items without a year or a
+  // synopsis — a YouTube live or an RTVE channel row says where it airs
+  d.value.channel || d.value.program,
   d.value.program_type,
   d.value.seasons > 1 ? t('pluginFicha.seasons', { n: d.value.seasons }) : '',
 ].filter(Boolean).join(' · '))

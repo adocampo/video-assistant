@@ -6,8 +6,8 @@ import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { tmdbDate } from '../lib/dates'
 import { gsettings } from '../lib/settings'
-import { playPluginItem } from '../lib/players'
 import { splitLocal } from '../lib/palette'
+import { fichaQuery } from '../lib/pluginficha'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
@@ -89,24 +89,17 @@ function pluginSub(it) {
   return [it.program, it.program_type].filter(Boolean).join(' • ')
 }
 
-async function playP(g, it) {
-  // provider with a detail page: opens it; without one, plays directly (live).
-  // The detail page respects the global movieDetail setting: page or popup,
-  // same as Plex movies.
-  if (g.detail) {
-    if (gsettings.value.movieDetail !== 'popup')
-      return router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
-                           query: { ref: it.ref } })
-    pdetail.value = { item: it, provider: g.provider, pluginId: g.plugin_id }
-    return
-  }
-  try {
-    await playPluginItem(g.provider, it)
-  } catch (e) {
-    window.dispatchEvent(new CustomEvent('vass:toast', {
-      detail: t('play.sendFailed', { error: e.message || String(e) }),
-    }))
-  }
+function playP(g, it) {
+  // every plugin item gets the card (the owner: no blind play from the web):
+  // it carries Play-on with the screen chooser, like Plex/Dispatcharr. Page
+  // or popup follows the global movieDetail setting, same as Plex movies;
+  // without a provider detail() the card is built from the row itself
+  // (title, thumbnail, duration, channel). Only the device's own channel
+  // buttons still play straight.
+  if (gsettings.value.movieDetail !== 'popup')
+    return router.push({ path: `/plugin-ficha/${g.plugin_id}/${g.provider}`,
+                         query: fichaQuery(it) })
+  pdetail.value = { item: it, provider: g.provider, pluginId: g.plugin_id }
 }
 
 function fmtWhen(iso) {

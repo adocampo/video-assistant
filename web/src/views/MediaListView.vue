@@ -9,7 +9,7 @@ import { useSeriesState } from '../lib/libstate'
 import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources } from '../lib/plugins'
-import { playPluginItem } from '../lib/players'
+import { fichaQuery } from '../lib/pluginficha'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -424,21 +424,17 @@ function onCard(it) {
     return
   }
   if (it._plugin) {
-    // provider with detail: it opens (with track selector); without one, straight.
-    // The detail respects the global movieDetail setting, like Plex movies.
+    // every plugin item gets the card (Play-on with the screen chooser):
+    // page or popup follows the global movieDetail setting, like Plex
+    // movies; a provider without detail() gets the card built from the row
     const src = pluginSources.value.find((p) => p.id === it._plugin)
-    if (src?.detail) {
-      if (gsettings.value.movieDetail !== 'popup') {
-        router.push({ path: `/plugin-ficha/${src.pluginId}/${it._plugin}`,
-                      query: { ref: it.ref } })
-        return
-      }
-      pdetail.value = { item: it, provider: it._plugin, pluginId: src.pluginId }
+    if (!src) return
+    if (gsettings.value.movieDetail !== 'popup') {
+      router.push({ path: `/plugin-ficha/${src.pluginId}/${it._plugin}`,
+                    query: fichaQuery(it) })
       return
     }
-    playPluginItem(it._plugin, it).catch((e) =>
-      window.dispatchEvent(new CustomEvent('vass:toast',
-        { detail: e.message || String(e) })))
+    pdetail.value = { item: it, provider: it._plugin, pluginId: src.pluginId }
     return
   }
   if (isShow.value) router.push(`/series/${it.library_id}/${it.ratingKey}`)
