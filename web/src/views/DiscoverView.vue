@@ -3,6 +3,7 @@ import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
+import { attachAutoRefresh } from '../lib/refresh'
 import { watchMap, markSeen } from '../lib/watch'
 import { players, playCtx, defaultPlayer, playOn } from '../lib/players'
 import { gsettings } from '../lib/settings'
@@ -32,15 +33,15 @@ const fileDetail = ref(null)   // file: { srcId, path, name } → FileDetailDial
 const ICONS = { cont: 'mdi-play-circle-outline', tvnow: 'mdi-television-classic',
                 recent: 'mdi-plus-box-outline', trending: 'mdi-fire' }
 
-async function load() {
-  loading.value = true
+async function load({ silent = false } = {}) {
+  if (!silent) loading.value = true
   try {
     const d = await api.get('/api/discover', { lang: locale.value })
     sections.value = Array.isArray(d?.sections) ? d.sections : []
   } catch {
-    sections.value = []
+    if (!silent) sections.value = []      // a background hiccup keeps the rows
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
   // the rows only know their overflow once they're in the DOM
   nextTick(refreshAllArrows)
@@ -50,11 +51,22 @@ onMounted(() => window.addEventListener('resize', refreshAllArrows))
 onUnmounted(() => window.removeEventListener('resize', refreshAllArrows))
 watch(locale, load)
 
-// the player keeps updating watchMap with its heartbeats: we refresh the rows
-// with a debounce so we don't hammer the server on every beat (the sections
-// are cached server-side, so a warm reload is cheap)
+// the home must not go stale while it's on screen (owner: Plex progress never
+// reached «Continue watching» without a hard refresh): reload when the tab
+// comes back to the user and gently every minute while it's visible. Silent
+// — the rows stay painted while the answer is in flight.
+let detachAutoRefresh = null
+onMounted(() => { detachAutoRefresh = attachAutoRefresh(() => load({ silent: true })) })
+onUnmounted(() => detachAutoRefresh?.())
+
+// the player keeps updating watchMap with its heartbeats — and it reports
+// the position on pause/stop too, so this is also the «refresh the row when
+// the web player stops or switches»: we debounce so we don't hammer the
+// server on every beat (the sections are cached server-side, so a warm
+// reload is cheap)
 let deb = null
-watch(watchMap, () => { clearTimeout(deb); deb = setTimeout(load, 3000) }, { deep: true })
+watch(watchMap, () => { clearTimeout(deb); deb = setTimeout(() => load({ silent: true }), 3000) },
+      { deep: true })
 onUnmounted(() => clearTimeout(deb))
 
 function cardKey(sec, it, i) {
