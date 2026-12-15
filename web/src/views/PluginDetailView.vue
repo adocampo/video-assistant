@@ -19,11 +19,18 @@ const target = computed(() => ({
   provider: String(route.params.provider || ''),
   item: fichaItem(route.query),
 }))
+function goBack() {
+  // the usual arrow: back when there's a way back; a link opened from
+  // scratch (pasted, or a tab that landed here directly) has none and
+  // router.back() would strand the tab on about:blank — home it is
+  if (window.history.state?.back) router.back()
+  else router.push('/')
+}
 </script>
 
 <template>
   <PluginDetailDialog :open="true" page :ref-str="target.item.ref"
                       :item="target.item"
                       :provider="target.provider" :plugin-id="target.pluginId"
-                      @update:open="router.back()" />
+                      @update:open="goBack()" />
 </template>

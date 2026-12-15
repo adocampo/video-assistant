@@ -94,6 +94,12 @@ async function load() {
 }
 onMounted(load)
 watch(tmdbId, load)
+function goBack() {
+  // the usual arrow: back when there's a way back; a link opened from
+  // scratch has none and router.back() would strand the tab on about:blank
+  if (window.history.state?.back) router.back()
+  else router.push('/')
+}
 onUnmounted(() => {
   disposed = true
   if (toolbarTitle.value === myTitle) toolbarTitle.value = ''
@@ -107,7 +113,7 @@ onUnmounted(() => {
 
     <template v-if="d">
       <div class="hero">
-        <div class="back-btn" :title="t('tmdbd.back')" @click="router.back()">
+        <div class="back-btn" :title="t('tmdbd.back')" @click="goBack()">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
         <div class="hero-body">

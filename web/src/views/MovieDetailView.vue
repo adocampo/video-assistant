@@ -13,9 +13,15 @@ const target = computed(() => ({
   libId: Number(route.params.libId),
   ratingKey: String(route.params.ratingKey),
 }))
+function goBack() {
+  // back when there's a way back; a link opened from scratch has none and
+  // router.back() would strand the tab on about:blank — the movies list it is
+  if (window.history.state?.back) router.back()
+  else router.push('/movies')
+}
 </script>
 
 <template>
   <ItemDetailDialog :open="true" page :target="target"
-                    @update:open="router.back()" />
+                    @update:open="goBack()" />
 </template>
