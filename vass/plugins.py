@@ -29,6 +29,7 @@ import importlib.util
 import inspect
 import json
 import logging
+import struct
 import sys
 import time
 from dataclasses import dataclass, field
@@ -52,6 +53,7 @@ FAIL_THRESHOLD = 5         # consecutive failures before disabling
 COOLDOWN = 60.0            # s until the next half-open attempt
 CONFIG_PREFIX = "plugin."  # KV key of each plugin's config
 PROVIDERS_OFF_KEY = "plugin.providers_off"  # KV: manually turned-off providers
+ICON_SIZES = (240, 512)    # square PNGs the installer accepts for manifest `icon`
 
 
 class State(str, Enum):
@@ -108,6 +110,7 @@ class PluginInfo:
     manifest: dict = field(default_factory=dict)
     dir: str = ""              # package dir: where manifest.json lives, so
                                # the manifest's local assets (icon) resolve
+    icon_error: str = ""       # why the manifest's `icon` was rejected ('' = ok)
     reg: _Reg = field(default_factory=_Reg)
 
     def public(self) -> dict:
@@ -122,10 +125,12 @@ class PluginInfo:
             "documentation": self.manifest.get("documentation", ""),
             # the plugin's own square icon (manifest `icon`: a file shipped
             # inside the package). The SPA gets the serving URL, not the path:
-            # GET /api/plugins/{id}/icon answers it. Empty = no icon, the
-            # plugin card keeps the generic puzzle piece.
+            # GET /api/plugins/{id}/icon answers it. Empty = no icon (none
+            # declared, or one rejected by the policy), the plugin card keeps
+            # the generic puzzle piece; `icon_error` says why when rejected.
             "icon": (f"/api/plugins/{self.id}/icon"
-                     if self.manifest.get("icon") else ""),
+                     if self.manifest.get("icon") and not self.icon_error else ""),
+            "icon_error": self.icon_error,
             # configuration schema the SPA renders as a generic form
             # ([{key, type, label, required, help}]); the plugin declares it
             # in its manifest and reads it via api.config()
@@ -207,6 +212,36 @@ def _read_manifest(module) -> dict:
         return {}
 
 
+def icon_problem(icon_dir: str, name: str) -> str:
+    """'' when the manifest's `icon` is a square PNG at an allowed size; a
+    clear reason otherwise (the plugin then rides the neutral glyph).
+
+    The icon policy lives here, in the installer, not in the SPA: a plugin
+    ships ONE master square (240×240 or 512×512) and the core scales it to
+    every size it uses (corner badge, source row, card, TV legend). The core
+    never invents a brand — and it doesn't serve art it can't trust either:
+    a non-square, wrong-size or non-PNG icon is rejected at load with a
+    message the marketplace surfaces, and the plugin keeps working."""
+    try:
+        f = (Path(icon_dir) / name).resolve()
+        f.relative_to(Path(icon_dir).resolve())  # the manifest can't escape
+    except (ValueError, OSError):
+        return "the icon escapes the plugin package"
+    if not f.is_file():
+        return "the icon file isn't inside the package"
+    with open(f, "rb") as fh:
+        head = fh.read(24)
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return "the icon is not a PNG"
+    w, h = struct.unpack(">II", head[16:24])
+    if w != h:
+        return f"the icon must be square (got {w}×{h})"
+    if w not in ICON_SIZES:
+        want = " or ".join(f"{s}×{s}" for s in ICON_SIZES)
+        return f"the icon must be {want} (got {w}×{w})"
+    return ""
+
+
 class Registry:
     """Live plugin registry + dispatcher with all the guardrails."""
 
@@ -235,6 +270,11 @@ class Registry:
             info.manifest = _read_manifest(module)
             mod_file = getattr(module, "__file__", None)
             info.dir = str(Path(mod_file).parent) if mod_file else ""
+            icon_name = (info.manifest.get("icon") or "").strip()
+            if icon_name:  # the installer owns the icon policy (see icon_problem)
+                info.icon_error = icon_problem(info.dir, icon_name)
+                if info.icon_error:
+                    log.warning("plugin %s: icon rejected: %s", pid, info.icon_error)
             info.version = (info.manifest.get("version") or version
                             or str(getattr(module, "__version__", "")))
             domain = info.manifest.get("domain")

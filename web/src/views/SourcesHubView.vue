@@ -8,6 +8,7 @@ import { useHubView } from '../lib/hubview'
 import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 import SourceIcon from '../components/SourceIcon.vue'
+import { primePluginIcons } from '../lib/plugins'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -62,7 +63,10 @@ const expanded = ref(null)  // expanded plugin
 const cfg = ref(null)       // {fields, busy, error} of the config form
 const login = ref(null)     // {state, busy, error} of the service session
 async function loadPlugins() {
-  try { plugins.value = await api.get('/api/plugins') } catch { plugins.value = [] }
+  try {
+    plugins.value = await api.get('/api/plugins')
+    primePluginIcons(plugins.value)   // the rows and their icons ride one answer
+  } catch { plugins.value = [] }
 }
 async function togglePlugin(pid, enabled) {
   try {

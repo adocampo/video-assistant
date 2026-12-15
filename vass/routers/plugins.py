@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from .. import marketplace
 from ..auth import require_admin, require_user
 from ..db import User
-from ..plugins import registry
+from ..plugins import icon_problem, registry
 
 api = APIRouter(prefix="/api/plugins", tags=["plugins"])
 
@@ -95,20 +95,17 @@ def plugin_icon(plugin_id: str, user: User = Depends(require_user)):
     """The plugin's own square icon: the manifest's `icon` names a file
     shipped inside the package (the owner wants real brand art on the
     plugin cards, not the generic puzzle on everything). 404 when the
-    plugin ships none — the card falls back to the puzzle."""
+    plugin ships none — the card falls back to the puzzle. The icon policy
+    (square PNG at an allowed size) is re-checked here so a manifest can
+    never serve art the installer would have rejected."""
     info = registry.plugins.get(plugin_id)
     name = ((info.manifest.get("icon") if info else "") or "").strip()
     if not info or not name:
         raise HTTPException(404, "plugin has no icon")
-    # the manifest is the plugin author's word: resolve the asset inside
-    # the package dir and refuse anything that tries to escape it
-    try:
-        f = (Path(info.dir) / name).resolve()
-        f.relative_to(Path(info.dir).resolve())
-    except (ValueError, OSError):
-        raise HTTPException(404, "icon not available")
-    if not f.is_file():
-        raise HTTPException(404, "icon not available")
+    problem = icon_problem(info.dir, name)
+    if problem:
+        raise HTTPException(404, problem)
+    f = (Path(info.dir) / name).resolve()
     return FileResponse(f, headers={"Cache-Control": "public, max-age=86400"})
 
 

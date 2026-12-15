@@ -4,27 +4,31 @@
 // it, we fall back to heuristics on id/title until it does.
 import { ref } from 'vue'
 import { api } from './api'
-import { indexPluginIcons, lookupIcon } from './pluginIcons'
+import { createIconStore, lookupIcon } from './pluginIcons'
 
 // Plugin icons: the brand lives in the plugin package (the core ships none),
-// so one lazy fetch of /api/plugins feeds every badge, list and card in the
-// app. The answer is cached for the page's lifetime — a plugin updated from
-// the marketplace wears its icon on the next reload. pluginIcon() answers by
-// plugin id, provider id or display name ('' = the source rides the glyph).
-const iconIndex = ref(indexPluginIcons([]))
-let iconsPromise = null
+// so one /api/plugins answer feeds every badge, list and card in the app.
+// That answer goes stale the moment a plugin is installed or updated while
+// the page is open — so the store refetches when it ages past the TTL, and
+// the views that already list plugins (the sources hub, the plugins page)
+// prime it with their own fresh answer: a row and its icon can never
+// disagree. pluginIcon() answers by plugin id, provider id or display name
+// ('' = the source rides the glyph).
+const store = createIconStore({ fetchList: () => api.get('/api/plugins') })
+const iconIndex = ref(store.index())
+store.onChange((idx) => { iconIndex.value = idx })
 
 export function ensurePluginIcons() {
-  if (!iconsPromise) {
-    iconsPromise = api.get('/api/plugins')
-      .then((list) => { iconIndex.value = indexPluginIcons(list) })
-      .catch(() => { iconsPromise = null })   // a dead api retries next time
-  }
-  return iconsPromise
+  return store.ensure()
+}
+
+/** Feed the store with a /api/plugins answer a view already has in hand. */
+export function primePluginIcons(list) {
+  store.prime(list)
 }
 
 export function pluginIcon(id = '', name = '') {
-  ensurePluginIcons()
+  store.ensure()
   return lookupIcon(iconIndex.value, id, name)
 }
 

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
+import { primePluginIcons } from '../lib/plugins'
 
 // Installed plugins (pip packages from the `vass.plugins` entry-points group).
 // The backend already isolates broken ones: here we just render their state and
@@ -24,6 +25,7 @@ function toast(msg) {
 
 async function refresh() {
   plugins.value = await api.get('/api/plugins').catch(() => [])
+  primePluginIcons(plugins.value)   // the cards and their icons ride one answer
 }
 onMounted(async () => {
   await refresh()
@@ -80,9 +82,11 @@ async function refreshCat(force = false) {
 async function catAction(action, p) {
   catBusy.value = p.domain
   try {
-    await api.post(`/api/plugins/marketplace/${action}`, { domain: p.domain })
+    const r = await api.post(`/api/plugins/marketplace/${action}`, { domain: p.domain })
     await Promise.all([refreshCat(true), refresh()])
-    toast(t(`plugins.catalog.did.${action}`))
+    // a rejected icon doesn't stop the install: the plugin lives with the
+    // neutral glyph and the reason is told, not hidden
+    toast(r?.plugin?.icon_error || t(`plugins.catalog.did.${action}`))
   } catch (e) {
     toast(e.message || String(e))
   } finally { catBusy.value = '' }

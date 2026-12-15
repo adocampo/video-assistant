@@ -90,6 +90,32 @@ async def test_install_success_rescans(monkeypatch):
     assert seen == [("install", "git+x")]
 
 
+async def test_install_surfaces_rejected_icon(monkeypatch):
+    # a plugin whose icon breaks the policy still installs (neutral glyph) but
+    # the reason rides in the response so the UI can tell it, not hide it.
+    from vass.plugins import PluginInfo, State
+    _cfg(monkeypatch)
+
+    async def fake_fetch(url):
+        return CAT
+    async def ok_pip(*a):
+        return True, "ok"
+    async def fake_rescan():
+        info = PluginInfo(id="vass_hello", state=State.OK)
+        info.manifest = {"icon": "icon.png"}
+        info.icon_error = "the icon must be square (got 300×100)"
+        mkt.registry.plugins["vass_hello"] = info
+        return ["vass_hello"]
+    monkeypatch.setattr(mkt, "_fetch", fake_fetch)
+    monkeypatch.setattr(mkt, "_pip", ok_pip)
+    monkeypatch.setattr(mkt.registry, "rescan", fake_rescan)
+    monkeypatch.setattr(mkt, "_record_install", lambda pid, e: None)
+    r = await mkt.install("vass_hello")
+    assert r["plugin"]["icon"] == ""
+    assert "square" in r["plugin"]["icon_error"]
+    mkt.registry.plugins.pop("vass_hello", None)
+
+
 async def test_install_domain_desconocido(monkeypatch):
     _cfg(monkeypatch)
 

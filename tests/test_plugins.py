@@ -541,33 +541,96 @@ async def test_techo5_gets_mp4_remux_url(monkeypatch):
 
 # ---- the plugin's own square icon (manifest `icon`) --------------------------
 
-def test_plugin_icon_served_from_the_package(tmp_path, monkeypatch):
-    # owner: plugin cards wear the plugin's own square icon, not the generic
-    # puzzle. The manifest names a file inside the package; the endpoint
-    # serves it, and a manifest that tries to escape the package gets a 404.
+def _png(w: int, h: int) -> bytes:
+    """A real (tiny) PNG of the given size: the icon policy reads the header,
+    so the fixtures can't be fake bytes anymore."""
+    import struct, zlib
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x00\x00\x00" * w for _ in range(h))
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _icon_client(reg):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from vass.auth import require_user
     from vass.routers import plugins as PR
 
-    reg = P.Registry()
-    info = P.PluginInfo(id="pretty")
-    (tmp_path / "icon.png").write_bytes(b"\x89PNG fake art")
-    info.manifest = {"icon": "icon.png"}
-    info.dir = str(tmp_path)
-    reg.plugins["pretty"] = info
-    monkeypatch.setattr(PR, "registry", reg)
-
     app = FastAPI()
     app.include_router(PR.api)
     app.dependency_overrides[require_user] = lambda: None
-    c = TestClient(app)
+    return TestClient(app)
 
+
+def test_plugin_icon_served_from_the_package(tmp_path, monkeypatch):
+    # owner: plugin cards wear the plugin's own square icon, not the generic
+    # puzzle. The manifest names a file inside the package; the endpoint
+    # serves it, and a manifest that tries to escape the package gets a 404.
+    from vass.routers import plugins as PR
+
+    reg = P.Registry()
+    info = P.PluginInfo(id="pretty")
+    art = _png(240, 240)
+    (tmp_path / "icon.png").write_bytes(art)
+    info.manifest = {"icon": "icon.png"}
+    info.dir = str(tmp_path)
+    info.icon_error = P.icon_problem(info.dir, "icon.png")   # as _load_one does
+    reg.plugins["pretty"] = info
+    monkeypatch.setattr(PR, "registry", reg)
+
+    c = _icon_client(reg)
     assert info.public()["icon"] == "/api/plugins/pretty/icon"
     r = c.get("/api/plugins/pretty/icon")
-    assert r.status_code == 200 and r.content == b"\x89PNG fake art"
+    assert r.status_code == 200 and r.content == art
     assert c.get("/api/plugins/nobody/icon").status_code == 404
     info.manifest = {"icon": "../../etc/passwd"}      # path escape: refused
+    info.icon_error = P.icon_problem(info.dir, "../../etc/passwd")
+    assert info.public()["icon"] == ""
     assert c.get("/api/plugins/pretty/icon").status_code == 404
     info.manifest = {}                                 # no icon: no URL
     assert info.public()["icon"] == ""
+
+
+def test_icon_policy_square_png_only(tmp_path):
+    # the installer owns the icon policy: ONE square PNG at an allowed size
+    # (the core scales it to every size it uses); anything else is rejected
+    # with a clear reason and the plugin rides the neutral glyph.
+    good = tmp_path / "good.png"; good.write_bytes(_png(240, 240))
+    big = tmp_path / "big.png"; big.write_bytes(_png(512, 512))
+    wide = tmp_path / "wide.png"; wide.write_bytes(_png(300, 100))
+    small = tmp_path / "small.png"; small.write_bytes(_png(128, 128))
+    jpeg = tmp_path / "jpeg.png"; jpeg.write_bytes(b"\xff\xd8\xff" + b"j" * 40)
+    d = str(tmp_path)
+    assert P.icon_problem(d, "good.png") == ""
+    assert P.icon_problem(d, "big.png") == ""
+    assert "square" in P.icon_problem(d, "wide.png")
+    assert "240" in P.icon_problem(d, "small.png")
+    assert "PNG" in P.icon_problem(d, "jpeg.png")
+    assert "package" in P.icon_problem(d, "nope.png")
+    assert "escape" in P.icon_problem(d, "../out.png")
+
+
+def test_rejected_icon_leaves_the_plugin_alive(tmp_path, monkeypatch):
+    # a bad icon is the icon's problem, not the plugin's: public() reports no
+    # icon (neutral glyph) plus the reason, and the endpoint answers 404.
+    from vass.routers import plugins as PR
+
+    reg = P.Registry()
+    info = P.PluginInfo(id="boxy")
+    (tmp_path / "icon.png").write_bytes(_png(300, 100))
+    info.manifest = {"icon": "icon.png"}
+    info.dir = str(tmp_path)
+    info.icon_error = P.icon_problem(info.dir, "icon.png")
+    reg.plugins["boxy"] = info
+    monkeypatch.setattr(PR, "registry", reg)
+
+    c = _icon_client(reg)
+    pub = info.public()
+    assert pub["icon"] == "" and "square" in pub["icon_error"]
+    assert c.get("/api/plugins/boxy/icon").status_code == 404

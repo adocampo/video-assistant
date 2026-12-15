@@ -30,3 +30,38 @@ export function lookupIcon(idx, id = '', name = '') {
   const key = norm(id)
   return idx.byId[key] || idx.byProvider[key] || idx.byName[norm(name)] || ''
 }
+
+/** A freshness store over the /api/plugins answer. The index is only as
+ *  fresh as the answer it was built from, and a plugin installed while the
+ *  page is open must not stay a puzzle until the next reload: `ensure`
+ *  refetches when the answer ages past `ttl`, and a view that already lists
+ *  plugins (the sources hub, the plugins page) `prime`s the store with its
+ *  own fresh answer — a row and its icon can then never disagree. A failed
+ *  fetch keeps the old index and the next `ensure` retries. Pure: the
+ *  fetcher and the clock are injected, so the node tests drive it all. */
+export function createIconStore({ fetchList, now = () => Date.now(),
+                                  ttl = 60_000 }) {
+  let idx = indexPluginIcons([])
+  let at = -Infinity       // when the current index was built (-∞ = never)
+  let inflight = null
+  const subs = new Set()
+  const set = (list) => {
+    idx = indexPluginIcons(list)
+    at = now()
+    for (const fn of subs) fn(idx)
+  }
+  return {
+    index: () => idx,
+    onChange: (fn) => { subs.add(fn); return () => subs.delete(fn) },
+    prime: (list) => { if (Array.isArray(list)) set(list) },
+    ensure() {
+      if (inflight || now() - at < ttl) return inflight
+      inflight = Promise.resolve()
+        .then(fetchList)
+        .then((list) => { if (Array.isArray(list)) set(list) })
+        .catch(() => {})     // keep the old index: the next call retries
+        .finally(() => { inflight = null })
+      return inflight
+    },
+  }
+}
