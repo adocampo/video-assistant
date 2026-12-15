@@ -295,9 +295,12 @@ def dedupe_tmdb(tmdb_items: list[dict], local_items: list[dict]) -> list[dict]:
 
 def _cast(d: dict) -> list:
     """Cast (the 12 with the most screen time) from a detail with credits
-    added via append_to_response; with its photo to display in the card."""
+    added via append_to_response; with its photo to display in the card and
+    the TMDB person id, so a face can open the actor's own card without a
+    name search (the id travels cached with the match)."""
     return [{"name": c.get("name"), "role": c.get("character") or "",
-             "thumb": _img(c.get("profile_path"), "w185")}
+             "thumb": _img(c.get("profile_path"), "w185"),
+             "tmdb_person_id": c.get("id")}
             for c in ((d.get("credits") or {}).get("cast") or [])[:12]]
 
 
@@ -555,8 +558,9 @@ def tv_details(db, tmdb_id: int, lang: str = "en",
         return None
     lang = _lang_chain(lang)
     # tv3: the card gained status, imdb_id and next/previous episodes; v3
-    # adds the cast (so the airing card looks the same as the own-series one)
-    ck = f"tmdb:tv3:{tmdb_id}:{lang}"
+    # adds the cast (so the airing card looks the same as the own-series one);
+    # v4: the cast now carries the TMDB person id (clickable faces)
+    ck = f"tmdb:tv4:{tmdb_id}:{lang}"
     hit = None if force else _cache_get(db, ck)
     if hit is not None:
         return hit
@@ -674,7 +678,8 @@ def movie_details(db, tmdb_id: int, lang: str = "en",
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
-    ck = f"tmdb:mov:{tmdb_id}:{lang}"
+    # mov2: the cast now carries the TMDB person id (clickable faces)
+    ck = f"tmdb:mov2:{tmdb_id}:{lang}"
     hit = None if force else _cache_get(db, ck)
     if hit is not None:
         return hit
@@ -931,6 +936,129 @@ def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
     ][:16]
     _cache_put(db, ck, out)
     return out
+
+
+# ── people (the cast faces open a card of their own) ────────────────────────
+
+_PERSON_TTL = 3 * 86400          # a filmography doesn't change by the minute
+_PERSON_SEARCH_TTL = 7 * 86400   # one search per actor per week, not per card
+
+
+def person_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
+    """TMDB person card: photo, biography (in the user's language) and the
+    filmography from combined_credits — the cast credits only, ordered by
+    popularity then year (both descending), one entry per title even when
+    the person has several credits in it. Cached 3 days per language.
+    Marking each title against the libraries is the caller's job: this
+    module doesn't know them. A TMDB 404 (no such person) raises HTTPError,
+    like every other TMDB call."""
+    if not tmdb_configured():
+        return None
+    lang = _lang_chain(lang)
+    ck = f"tmdb:person:{tmdb_id}:{lang}"
+    hit = _cache_get(db, ck)
+    if hit is not None and hit.get("fresh", 0) > _time.time() - _PERSON_TTL:
+        return hit["data"]
+    d = _tmdb(f"/person/{tmdb_id}", {}, lang)
+    cr = _tmdb(f"/person/{tmdb_id}/combined_credits", {}, lang)
+    films: dict[tuple, dict] = {}
+    for c in cr.get("cast") or []:
+        kind = {"movie": "movie", "tv": "tv"}.get(c.get("media_type") or "")
+        tid = c.get("id")
+        if not kind or not tid:
+            continue
+        title = c.get("title") or c.get("name") or ""
+        year = (c.get("release_date") or c.get("first_air_date") or "")[:4] or None
+        # TMDB glues several characters of one credit with « / »: keep the
+        # first two («Hal Jordan / Hal» says it all, a dozen names don't)
+        chars = [x.strip() for x in (c.get("character") or "").split("/") if x.strip()]
+        f = films.get((kind, tid))
+        if f is None:
+            films[(kind, tid)] = {
+                "kind": kind, "tmdb_id": tid, "title": title, "year": year,
+                "role": " / ".join(chars[:2]),
+                "poster": _img(c.get("poster_path"), "w342"),
+                "popularity": c.get("popularity") or 0.0,
+            }
+        else:   # same title twice: never lose a poster or a role to a thinner credit
+            f["poster"] = f["poster"] or _img(c.get("poster_path"), "w342")
+            f["role"] = f["role"] or " / ".join(chars[:2])
+    out = {
+        "tmdb_id": tmdb_id,
+        "name": d.get("name") or "",
+        "also_known_as": d.get("also_known_as") or [],
+        "birthday": d.get("birthday") or "",
+        "birthplace": d.get("birthplace") or "",
+        "deathday": d.get("deathday") or "",
+        "bio": d.get("biography") or "",
+        "profile": _img(d.get("profile_path"), "w500"),
+        "imdb_id": d.get("imdb_id") or "",
+        "filmography": sorted(
+            films.values(),
+            key=lambda f: (-(f["popularity"] or 0.0), -(int(f["year"] or 0)))),
+    }
+    kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
+    return out
+
+
+def person_search(db, name: str) -> list:
+    """TMDB /search/person trimmed and cached by normalized name: the cast
+    fallback asks once per actor, not once per card. Names are language-
+    neutral, so the search always rides English (known_for comes back in
+    its original shape and the hint comparison is normalized too)."""
+    q = _norm(name)
+    if not q or not tmdb_configured():
+        return []
+    ck = f"tmdb:personsearch:{q}"
+    hit = _cache_get(db, ck)
+    if hit is not None and hit.get("fresh", 0) > _time.time() - _PERSON_SEARCH_TTL:
+        return hit["data"]
+    try:
+        res = (_tmdb("/search/person", {"query": name.strip()}, "en")
+               or {}).get("results") or []
+    except Exception:
+        return []               # TMDB down: no answer, and no door closed either
+    out = [{"id": p.get("id"), "name": p.get("name") or "",
+            "original_name": p.get("original_name") or "",
+            "popularity": p.get("popularity") or 0.0,
+            "known_for_department": p.get("known_for_department") or "",
+            "known_for": [(k.get("title") or k.get("name") or "")
+                          for k in (p.get("known_for") or [])]}
+           for p in res[:20]]
+    kv_put(db, ck, json.dumps({"fresh": _time.time(), "data": out}))
+    return out
+
+
+def person_resolve(db, name: str, hint: str = "") -> dict | None:
+    """Who this cast name is, when TMDB says it without a shadow of a doubt.
+    Only exact names count (normalized, original included). The hint — the
+    title whose cast we're resolving — picks the candidate known for that
+    title; without it a lone candidate wins alone and several need the top
+    one to out-poll the runner-up five to one. Doubt answers None: a face
+    that isn't clickable beats a face that opens the wrong actor."""
+    q = _norm(name)
+    if not q:
+        return None
+    exact = [c for c in person_search(db, name)
+             if _norm(c["name"]) == q or _norm(c.get("original_name") or "") == q]
+    if not exact:
+        return None
+    hn = _norm(hint) if hint else ""
+    if hn:
+        hits = [c for c in exact
+                if any(_norm(t) == hn for t in c.get("known_for") or [])]
+        if len({c["id"] for c in hits}) == 1:
+            return hits[0]      # the one who was in this very title
+        if hits:
+            exact = hits        # several of them were: popularity decides below
+    exact.sort(key=lambda c: -(c.get("popularity") or 0.0))
+    if len(exact) == 1:
+        return exact[0]
+    top, second = exact[0], exact[1]
+    if (top.get("popularity") or 0.0) >= 1.0 and \
+            (top.get("popularity") or 0.0) >= 5 * max(second.get("popularity") or 0.0, 0.1):
+        return top
+    return None                 # homonyms too close to call: no link, no wrong door
 
 
 def lookup(db, path: str, key: str = "", lang: str = "en",

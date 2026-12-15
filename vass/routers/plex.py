@@ -358,7 +358,39 @@ async def library_item(lib_id: int, rating_key: str, lang: str = "es",
     except ValueError as e:
         raise HTTPException(404, str(e))
     d["library_id"] = lib_id
+    await run_in_threadpool(_attach_person_ids, db, d, lang)
     return d
+
+
+def _attach_person_ids(db, d: dict, lang: str) -> None:
+    """A Plex movie or show with a TMDB match knows its cast's TMDB person
+    ids: the cached card's credits carry them, so the faces open the
+    actor's own card without a name search. A cached read when the card is
+    known (the detail asks for it right after anyway); silent otherwise."""
+    cast = d.get("cast")
+    if not cast:
+        return
+    tid = next((g[7:] for g in (d.get("guids") or [])
+                if str(g).startswith("tmdb://")), "")
+    if not tid.isdigit():
+        return
+    from .. import metadata
+    kind = d.get("kind")
+    if kind not in ("movie", "show"):
+        return
+    try:
+        det = (metadata.movie_details(db, int(tid), lang) if kind == "movie"
+               else metadata.tv_details(db, int(tid), lang))
+    except Exception:  # noqa: BLE001 — no ids today: the faces ride the name fallback
+        return
+    if not det:
+        return
+    by_name = {metadata._norm(c.get("name") or ""): c.get("tmdb_person_id")
+               for c in det.get("cast") or [] if c.get("tmdb_person_id")}
+    for c in cast:
+        pid = by_name.get(metadata._norm(c.get("name") or ""))
+        if pid:
+            c["tmdb_person_id"] = pid
 
 
 @router.get("/tmdb/search")

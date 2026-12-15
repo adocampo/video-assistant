@@ -468,3 +468,140 @@ def tmdb_ratings_season(tmdb_id: int, season: int, lang: str = "en",
         return metadata.rt_season(db, tmdb_id, rt["url"], season)
     except Exception as e:
         raise HTTPException(502, f"TMDB didn't respond: {e}")
+
+
+# --- person: the cast faces open a card of their own ---
+
+def _source_of(db: Session, library_id) -> str:
+    """The badge a library copy wears: plex | vod | local."""
+    from .. import darrvod, fslib
+    lib = db.get(Library, library_id) if library_id else None
+    if lib is None:
+        return "plex"
+    if darrvod.is_darr(db, lib):
+        return "vod"
+    if fslib.is_fs(db, lib):
+        return "local"
+    return "plex"
+
+
+def _own_state(db: Session, tmdb_id: int, have) -> str:
+    """How a series you own sits on the shelves, in one word: canceled (red:
+    what's missing may never come out), partial (purple: seasons you're
+    missing), waiting (orange: whole today, waiting for the next season) or
+    have (green: finished and complete). What can't be computed isn't
+    invented: no TMDB card or no local season count leaves the honest green
+    of "it's in your library"."""
+    try:
+        d = metadata.tv_details(db, tmdb_id, "en")
+    except Exception:  # noqa: BLE001 — a TMDB hiccup doesn't take the card down
+        return "have"
+    if not d:
+        return "have"
+    status = str(d.get("status") or "").lower()
+    if status in ("canceled", "cancelled"):
+        return "canceled"
+    total = int(d.get("n_seasons") or 0)
+    if total and have is not None:
+        if int(have) < total:
+            return "partial"
+        return "have" if status == "ended" else "waiting"
+    return "have"
+
+
+def _mark_filmography(db: Session, film: list, vod: dict) -> None:
+    """Marks each filmography title against the libraries: in_library, the
+    source badge and the state word. Everything reads local indexes (the
+    «do I have it?» one and the VOD catalog's), never Plex live; the TMDB
+    cards the states need ride the KV cache, resolved in parallel when cold."""
+    want = {"movie": set(), "tv": set()}
+    for f in film:
+        want[f["kind"]].add(str(f["tmdb_id"]))
+    own = _inlibrary_added(db, want, False) if any(want.values()) else {}
+    todo = []
+    for f in film:
+        hit = own.get(f"{f['kind']}:{f['tmdb_id']}")
+        src, have = None, None
+        if hit:
+            src = _source_of(db, hit.get("library_id"))
+            have = hit.get("seasons")
+        else:
+            v = vod.get(str(f["tmdb_id"]))
+            if v:
+                hit, src = v, "vod"
+        if not hit:
+            f.update({"in_library": False, "source": None, "library_id": None,
+                      "rating_key": None, "state": None})
+            continue
+        f.update({"in_library": True, "source": src,
+                  "library_id": hit.get("library_id"),
+                  "rating_key": str(hit.get("rating_key")
+                                    or hit.get("ratingKey") or "")})
+        if f["kind"] != "tv":
+            f["state"] = "have"
+        else:
+            todo.append((f, have))
+    if not todo:
+        return
+
+    def one(arg):
+        f, have = arg
+        with Session(engine) as s:
+            f["state"] = _own_state(s, f["tmdb_id"], have)
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(one, todo))
+
+
+@router.get("/person/{tmdb_id}")
+async def person_card(tmdb_id: int, lang: str = "en",
+                      user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
+    """Full-screen card of an actor: TMDB's person + combined_credits, with
+    every title of the filmography marked against the libraries — green in
+    the library (with its source badge), purple half-downloaded, orange
+    waiting for the next season, red canceled; what can't be computed isn't
+    painted. Titles you have jump to the local card; the rest open the TMDB
+    one, with its Seerr button."""
+    _require_tmdb()
+    from urllib.error import HTTPError
+    try:
+        data = await run_in_threadpool(metadata.person_details, db, tmdb_id, lang)
+    except HTTPError as e:
+        if e.code == 404:
+            raise HTTPException(404, "TMDB doesn't know this person")
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
+    except Exception as e:
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
+    if data is None:
+        raise HTTPException(404, "TMDB doesn't know this person")
+    from .. import darrvod
+    vod = await run_in_threadpool(darrvod.inlib_index, db)
+    if vod is None:
+        darrvod.kick_inlib_build()    # async context: the rebuild heals the next visit
+        vod = {}
+    await run_in_threadpool(_mark_filmography, db, data["filmography"], vod)
+    return data
+
+
+class PersonResolveIn(BaseModel):
+    names: list[str]
+    hint: str = ""
+
+
+@router.post("/person/resolve")
+async def person_resolve_ep(body: PersonResolveIn,
+                            user: User = Depends(require_user),
+                            db: Session = Depends(get_session)):
+    """Who these cast names are, for cards without a TMDB match: each name
+    answers with a TMDB person id, or null when TMDB doesn't recognize it
+    or the homonyms are too close to call — a doubtful name stays a plain
+    face, never a door to the wrong actor."""
+    names = list(dict.fromkeys(
+        n.strip() for n in body.names[:20] if n and n.strip()))
+
+    def work():
+        return {n: (metadata.person_resolve(db, n, body.hint) or {}).get("id")
+                for n in names}
+
+    return await run_in_threadpool(work)

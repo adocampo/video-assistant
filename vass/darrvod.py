@@ -13,6 +13,7 @@ import asyncio
 import json
 import re
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -20,7 +21,7 @@ import httpx
 from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
-from .db import KV, Library, Source, engine
+from .db import KV, Library, Source, engine, kv_put
 from . import config, dispatcharr, metadata
 
 MOVIE_KEY = "vod:movie"
@@ -191,9 +192,10 @@ def merge_meta(d: dict, m: dict | None) -> None:
         d["Roles"] = [{"tag": c["name"], "role": c.get("role") or ""}
                       for c in m["cast"]]
         # and in the Plex shape (cast with thumb) so the card shows the cast
-        # just like Plex movies
+        # just like Plex movies (the TMDB person id rides along: clickable faces)
         d["cast"] = [{"name": c["name"], "role": c.get("role") or "",
-                      "thumb": c.get("thumb") or ""} for c in m["cast"]]
+                      "thumb": c.get("thumb") or "",
+                      "tmdb_person_id": c.get("tmdb_person_id")} for c in m["cast"]]
 
 
 async def ep_tmdb_map(db: Session, show_meta: dict | None, eps: list[dict],
@@ -224,6 +226,84 @@ def merge_ep(out: list[dict], emap: dict) -> None:
             it["summary"] = e["overview"]
         if e.get("still"):
             it["thumb"] = e["still"]
+
+
+# ── «do I have it?» index of the VOD catalog ────────────────────────────────
+# The person card marks its filmography against the libraries, and the VOD
+# catalog is one of them. The TMDB cards live by uuid (darr:meta:v2), but the
+# ficha needs the catalog id and the virtual library — so the index walks the
+# catalog (id + uuid + the cached TMDB match) and lives in KV, rebuilt in the
+# background once a day: reading it is a local read, never a trip to Plex.
+
+INLIB = "darr:inlib:v1"
+INLIB_TTL = 24 * 3600
+_inlib = {"running": False}
+
+
+def inlib_index(db: Session) -> dict | None:
+    """{tmdb_id: {library_id, rating_key, title, year}} of the VOD copies
+    whose TMDB match is known — None when cold or stale (the caller answers
+    without the VOD marks and kick_inlib_build() heals the next visit);
+    {} is a fresh answer that simply matched nothing."""
+    r = db.get(KV, INLIB)
+    if r:
+        try:
+            v = json.loads(r.value)
+            if v.get("fresh", 0) > time.time() - INLIB_TTL:
+                return v["data"]
+        except ValueError:
+            pass
+    return None
+
+
+def kick_inlib_build() -> None:
+    """Rebuild the index in the background when it's missing or stale. Only
+    from an async context (the catalog walk speaks httpx); a sync caller
+    just leaves the marks off this round — the next async visit tries."""
+    if _inlib["running"]:
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _inlib["running"] = True
+    asyncio.create_task(_build_inlib())
+
+
+async def _build_inlib() -> None:
+    try:
+        out: dict = {}
+        with Session(engine) as db:
+            libs = [lib for lib in db.exec(select(Library)).all()
+                    if is_darr(db, lib)]
+            for lib in libs:
+                src = _src_of(db, lib)
+                movie = lib.source_key == MOVIE_KEY
+                path = "/api/vod/movies/" if movie else "/api/vod/series/"
+                page = 1
+                while True:
+                    try:
+                        data = await _vod_get(db, src, path,
+                                              {"page": page, "page_size": 200})
+                    except Exception:      # noqa: BLE001 — half an index beats none
+                        break
+                    rows = data.get("results") or []
+                    for r in rows:
+                        m = meta_get(db, r.get("uuid") or "")
+                        tid = (m or {}).get("tmdb_id")
+                        if not tid:
+                            continue
+                        name, year = _split_name(r.get("name") or r.get("title") or "")
+                        out[str(tid)] = {
+                            "library_id": lib.id, "rating_key": str(r.get("id")),
+                            "title": name, "year": year or m.get("year") or "",
+                        }
+                    if not rows or page * 200 >= (data.get("count") or 0):
+                        break
+                    page += 1
+            kv_put(db, INLIB, json.dumps({"fresh": time.time(), "data": out}))
+    finally:
+        _inlib["running"] = False
 
 
 _preheat = {"running": False}
@@ -276,6 +356,9 @@ async def _preheat_bg() -> None:
             db.add(KV(key="darr:preheat:done",
                       value=datetime.now().isoformat()))
             db.commit()
+        # the catalog walk just filled the TMDB cards: the «do I have it?»
+        # index of the VOD is now a cheap join over what the pass resolved
+        await _build_inlib()
     finally:
         _preheat["running"] = False
 
