@@ -959,8 +959,12 @@ def person_details(db, tmdb_id: int, lang: str = "en") -> dict | None:
     hit = _cache_get(db, ck)
     if hit is not None and hit.get("fresh", 0) > _time.time() - _PERSON_TTL:
         return hit["data"]
-    d = _tmdb(f"/person/{tmdb_id}", {}, lang)
-    cr = _tmdb(f"/person/{tmdb_id}/combined_credits", {}, lang)
+    # the biography rides the user's language with English behind it: TMDB
+    # answers the language it's asked and nothing else, and a minor actor
+    # usually only has the English bio — the chain is the fallback
+    q = f"{lang},en" if lang != "en" else "en"
+    d = _tmdb(f"/person/{tmdb_id}", {}, q)
+    cr = _tmdb(f"/person/{tmdb_id}/combined_credits", {}, q)
     films: dict[tuple, dict] = {}
     for c in cr.get("cast") or []:
         kind = {"movie": "movie", "tv": "tv"}.get(c.get("media_type") or "")

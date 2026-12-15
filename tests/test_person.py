@@ -32,7 +32,7 @@ def tmdb(monkeypatch):
         if path == "/person/6161":
             return {"name": "Glen Powell", "birthday": "1988-11-21",
                     "birthplace": "Austin, Texas, USA", "deathday": None,
-                    "biography": ("" if lang != "es" else
+                    "biography": ("" if not lang.startswith("es") else
                                   "Nacido en Austin, actor texano."),
                     "profile_path": "/gp.jpg", "imdb_id": "nm1570529",
                     "also_known_as": ["Glenn Thomas Powell Jr."]}
@@ -166,7 +166,8 @@ async def test_person_card_bio_in_the_users_language(tmdb, db, monkeypatch):
     monkeypatch.setattr(darrvod, "inlib_index", lambda db: {})
     out = await series.person_card(6161, lang="es", user=None, db=db)
     assert out["bio"] == "Nacido en Austin, actor texano."
-    assert ("es" in [c[2] for c in tmdb])
+    # the ask rides the chain (Spanish with English behind it)
+    assert any(str(c[2]).startswith("es") for c in tmdb)
     # and it's cached per language: the English visit is a different card
     out = await series.person_card(6161, lang="en", user=None, db=db)
     assert out["bio"] == ""
