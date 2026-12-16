@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import marketplace
+from .. import marketplace, playback
 from ..auth import require_admin, require_user
 from ..db import User
 from ..plugins import icon_problem, registry
@@ -73,11 +73,18 @@ def disable_provider(plugin_id: str, provider: str,
 async def detail(plugin_id: str, provider: str, ref: str,
                  user: User = Depends(require_user)):
     """Card of a plugin item (metadata + audio/subtitle tracks).
-    `ref` is opaque: the plugin produces it in search/browse and opens it itself."""
+    `ref` is opaque: the plugin produces it in search/browse and opens it
+    itself. A provider without detail() still gets a card: what its resolve
+    announces (description, duration, tracks) — real metadata either way."""
     if registry.owner_of(provider) != plugin_id:
         raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
+    if registry.has_detail(provider):
+        try:
+            return await registry.detail(provider, ref)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
     try:
-        return await registry.detail(provider, ref)
+        return await playback.announced_card(provider, ref)
     except LookupError as e:
         raise HTTPException(404, str(e))
 

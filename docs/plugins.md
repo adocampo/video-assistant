@@ -52,6 +52,7 @@ class Provider:
   | `title` | título del vídeo concreto (manda sobre el que traía el item) |
   | `thumbnail` | url de la carátula (también se aceptan `thumb`/`poster`) |
   | `duration` | duración en **segundos** (o `duration_ms`) |
+  | `description` | descripción del vídeo: la ficha la pinta como sinopsis |
   | `audio` / `subs` | pistas que el stream anuncia: listas de `{name, lang, default?, vtt?}` — el índice en la lista es lo que la web manda de vuelta como `audio`/`subs`; un `vtt` en un subtítulo es la url de un sidecar que el navegador monta como pista de texto |
 
   Lo que el plugin no anuncie no se inventa: sin pistas anunciadas (y sin que
@@ -59,6 +60,13 @@ class Provider:
   lo que anuncia el propio master manda por encima del `resolve` (es lo que
   el relay puede cambiar de verdad); el anuncio del `resolve` rellena los
   huecos — p. ej. subtítulos sidecar que la playlist no lleva.
+
+* **Ficha sin `detail()`**: un proveedor sin método `detail` no se queda sin
+  ficha — `GET /api/plugins/{id}/detail` responde con lo que su `resolve`
+  anuncia (título, duración, carátula, `description` como sinopsis y las
+  pistas con su sidecar `vtt`), en la misma forma que una `detail()` normal.
+  El core guarda el anuncio diez minutos por `ref` para no pedir una
+  extracción al plugin en cada visita.
 
 ### Refs externos (`ref_prefixes`)
 

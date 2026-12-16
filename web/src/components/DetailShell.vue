@@ -19,6 +19,9 @@ const props = defineProps({
   heroBg: String,                   // fanart/backdrop already resolved ('' = none)
   poster: String,                   // poster already resolved ('' = fallback)
   posterIcon: { type: String, default: 'mdi-filmstrip' },
+  // plugin items ride 16:9 thumbnails (a YouTube square isn't a 2:3 poster);
+  // the shell widens the frame for them — Plex/TMDB keep theirs
+  posterWide: { type: Boolean, default: false },
   title: String,
   provider: String,                 // ProviderBadge badge ('' = none)
   titleChips: { type: Array, default: () => [] },  // [{icon, color, label}]
@@ -61,7 +64,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
         <div class="hero-body">
-          <div class="hero-poster">
+          <div class="hero-poster" :class="{ wide: posterWide }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
                  @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
@@ -160,7 +163,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           </v-btn>
         </div>
         <div class="detail-body">
-          <div class="detail-poster">
+          <div class="detail-poster" :class="{ wide: posterWide }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
                  @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
@@ -262,6 +265,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;
   border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.hero-poster.wide { width: 300px; aspect-ratio: 16 / 9; }
 .hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hero-info { min-width: 0; padding-bottom: 4px; }
 .hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
@@ -280,6 +284,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 @media (max-width: 700px) {
   .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
   .hero-poster { width: 130px; }
+  .hero-poster.wide { width: 232px; }
 }
 
 .detail-head { display: flex; align-items: center; padding: 8px 12px 0; }
@@ -292,6 +297,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
   overflow: hidden;
   background: rgb(var(--v-theme-background));
 }
+.detail-poster.wide { width: 300px; aspect-ratio: 16 / 9; }
 .detail-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster-fallback {
   width: 100%; height: 100%;

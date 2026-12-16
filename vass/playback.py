@@ -836,6 +836,51 @@ def _announced_tracks(r: dict) -> dict | None:
     return out
 
 
+# --- the ficha of a provider without detail(): the resolve's announcement ---
+# The plugin lane's contract: a resolve may announce title/thumbnail/duration/
+# description/audio/subs (the subs with a `vtt` sidecar). A provider with no
+# detail() still deserves a ficha with real metadata, so the core asks the
+# resolve and keeps the answer for a while: an extraction per visit would
+# bother the origin for something that barely changes.
+
+_card_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+_CARD_TTL = 600.0
+
+
+async def announced_card(provider: str, ref: str) -> dict:
+    """Card built from what the plugin's resolve announces. Same shape the
+    detail() answers (title/poster/duration_ms/synopsis/audio/subtitles) so
+    the ficha can't tell them apart; `language` rides beside `lang` because
+    that's the key the ficha's selectors read."""
+    import time as _t
+    from .plugins import registry
+    key = (provider, ref)
+    hit = _card_cache.get(key)
+    if hit and _t.monotonic() - hit[0] < _CARD_TTL:
+        return hit[1]
+    r = await registry.resolve(provider, ref)     # LookupError: dead or off
+    title, thumb, dur = _announced_meta(r, {}, ref)
+    card: dict = {"title": title}
+    if thumb:
+        card["poster"] = thumb
+        card["backdrop"] = thumb
+    if dur:
+        card["duration_ms"] = dur * 1000
+    desc = str(r.get("description") or "").strip()
+    if desc:
+        card["synopsis"] = desc
+    tk = _announced_tracks(r)
+    if tk:
+        for kind, key2 in (("audio", "audio"), ("subs", "subtitles")):
+            lst = [dict(x, language=x.get("lang") or "") for x in tk[kind]]
+            if lst:
+                card[key2] = lst
+    if len(_card_cache) > 256:
+        _card_cache.clear()
+    _card_cache[key] = (_t.monotonic(), card)
+    return card
+
+
 def _announced_meta(r: dict, target: dict, ref: str) -> tuple[str, str, int]:
     """(title, thumb, duration) for what a plugin resolves to: the resolve's
     own announcement wins over what the search row carried — the plugin knows

@@ -216,9 +216,10 @@ async function playEpisode(row) {
   <DetailShell v-if="item || full"
                :page="page" :open="open" :loading="loading"
                :hero-bg="d.backdrop || d.poster || ''" :poster="d.poster || ''"
-               poster-icon="mdi-puzzle-outline"
+               poster-icon="mdi-puzzle-outline" poster-wide
                :title="d.title" :meta-line="metaLine" :title-chips="titleChips"
-               :genres="genres" :genre-action="false" :summary="d.synopsis"
+               :genres="genres" :genre-action="false"
+               :summary="d.synopsis || d.description"
                :cast="cast" :has-actions="true" :has-media="true"
                :episodes="episodes" :ep-shown="epShown"
                @close="emit('update:open', false)"

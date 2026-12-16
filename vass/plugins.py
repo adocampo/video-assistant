@@ -627,6 +627,15 @@ class Registry:
     # section), and the SPA opens the usual ficha on click. Providers that
     # don't declare them simply don't get a card: graceful by construction.
 
+    def has_detail(self, provider_id: str) -> bool:
+        """Does the provider paint its own card? Without one the core still
+        gives the item a ficha: what the resolve announces (see
+        playback.announced_card)."""
+        entry = next((i.reg.providers.get(provider_id)
+                      for i in self.plugins.values()
+                      if provider_id in i.reg.providers), None)
+        return bool(entry) and callable(getattr(entry[0], "detail", None))
+
     def has_sections(self, provider_id: str) -> bool:
         entry = next((i.reg.providers.get(provider_id)
                       for i in self.plugins.values()
