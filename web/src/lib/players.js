@@ -229,6 +229,8 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
 // Used by search and plugin sources in Browse — same gesture as native.
 // opts.audio / opts.subs: track chosen on the detail page (master index or
 // language); they travel as aindex/sindex travel for devices.
+// opts.q: resolution chosen on the detail page (a height the resolve
+// announced): the core rides it back to the plugin as ?q= on the master URL.
 // opts.start: seconds back from the live edge to launch at (the relay cuts
 // the DVR window there); opts.programStart / opts.programEnd: epoch seconds
 // of the airing on air — the target carries them so the bar can offer «from
@@ -240,6 +242,7 @@ export async function playPluginItem(provider, item, opts = {}) {
   const target = { kind: 'plugin', provider, ref: item.ref,
                    title: item.title, duration: item.duration
                    || Math.round((item.duration_ms || 0) / 1000) }
+  if (opts.q) target.q = String(opts.q)
   // the item's own live flag rides with the target: the hot swap needs it to
   // know whether position counts back from the edge (live) or from the
   // start (the plugin's VOD file)

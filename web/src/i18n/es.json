@@ -363,6 +363,7 @@
     "noSubs": "Sin subtítulos",
     "audioN": "Pista {n}",
     "subTrack": "Subtítulos",
+    "quality": "Resolución",
     "default": "Defecto",
     "subOff": "Sin",
     "subForced": "(forzado)",

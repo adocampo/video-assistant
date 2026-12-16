@@ -80,9 +80,18 @@ async def detail(plugin_id: str, provider: str, ref: str,
         raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     if registry.has_detail(provider):
         try:
-            return await registry.detail(provider, ref)
+            card = await registry.detail(provider, ref)
         except LookupError as e:
             raise HTTPException(404, str(e))
+        # the resolution ladder lives in the resolve's announcement (the
+        # contract): a provider that paints its own card gets it grafted —
+        # cached per ref, so the card never pays an extraction per visit,
+        # and silent when the resolve doesn't offer one.
+        if isinstance(card, dict) and not card.get("qualities"):
+            quals = await playback.announced_qualities_for(provider, ref)
+            if quals:
+                card["qualities"] = quals
+        return card
     try:
         return await playback.announced_card(provider, ref)
     except LookupError as e:

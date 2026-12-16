@@ -54,6 +54,7 @@ class Provider:
   | `duration` | duración en **segundos** (o `duration_ms`) |
   | `description` | descripción del vídeo: la ficha la pinta como sinopsis |
   | `audio` / `subs` | pistas que el stream anuncia: listas de `{name, lang, default?, vtt?}` — el índice en la lista es lo que la web manda de vuelta como `audio`/`subs`; un `vtt` en un subtítulo es la url de un sidecar que el navegador monta como pista de texto |
+  | `qualities` | escalera de resolución que el stream ofrece de verdad: lista de `{q: altura, label?}` (p. ej. `[{q: 240, label: "240p"}, …]`). La ficha cuelga de aquí su selector de resolución y la reproducción devuelve la elección como `?q=<altura>` en la url del master (el contrato del plugin para subir el peldaño de entrada de la escalera). Sin anuncio no hay selector: el suelo del plugin manda |
 
   Lo que el plugin no anuncie no se inventa: sin pistas anunciadas (y sin que
   el master HLS las muestre) el popup de pistas no ofrece selectores. En HLS
@@ -66,7 +67,9 @@ class Provider:
   anuncia (título, duración, carátula, `description` como sinopsis y las
   pistas con su sidecar `vtt`), en la misma forma que una `detail()` normal.
   El core guarda el anuncio diez minutos por `ref` para no pedir una
-  extracción al plugin en cada visita.
+  extracción al plugin en cada visita. La escalera `qualities` viaja igual
+  en las fichas que el plugin pinta con su `detail()`: el core la injerta
+  desde el resolve (misma caché, y en silencio si el resolve no la ofrece).
 
 ### Refs externos (`ref_prefixes`)
 

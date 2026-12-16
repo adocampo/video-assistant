@@ -910,10 +910,64 @@ async def announced_card(provider: str, ref: str) -> dict:
             lst = [dict(x, language=x.get("lang") or "") for x in tk[kind]]
             if lst:
                 card[key2] = lst
+    quals = announced_qualities(r)
+    if quals:
+        card["qualities"] = quals
     if len(_card_cache) > 256:
         _card_cache.clear()
     _card_cache[key] = (_t.monotonic(), card)
     return card
+
+
+def announced_qualities(r: dict) -> list[dict]:
+    """The resolution ladder a resolve announces (`qualities: [{q, label?}]`,
+    docs/plugins.md): sanitized to distinct positive heights ascending — junk
+    entries ride off and an honest absence is the empty list. The ficha hangs
+    its resolution selector on this and the play rides the choice back to the
+    plugin as `?q=<height>` on the master URL."""
+    out, seen = [], set()
+    for x in (r.get("qualities") or []):
+        if not isinstance(x, dict):
+            continue
+        try:
+            h = int(x.get("q"))
+        except (TypeError, ValueError):
+            continue
+        if h <= 0 or h in seen:
+            continue
+        seen.add(h)
+        out.append({"q": h, "label": str(x.get("label") or f"{h}p")})
+    out.sort(key=lambda d: d["q"])
+    return out
+
+
+_qual_cache: dict[tuple[str, str], tuple[float, list]] = {}
+
+
+async def announced_qualities_for(provider: str, ref: str) -> list[dict]:
+    """The ladder a provider's resolve announces, for a card that paints
+    itself (detail()): the announcement lives in the resolve, so the core
+    asks once per ref and keeps the answer — a card visit never waits on an
+    extraction the card didn't ask for. A resolve that fails, is guarded or
+    announces nothing answers empty: no selector beats a lying one, and the
+    card stands either way."""
+    import time as _t
+    from .plugins import registry
+    key = (provider, ref)
+    hit = _qual_cache.get(key)
+    if hit and _t.monotonic() - hit[0] < _CARD_TTL:
+        return hit[1]
+    try:
+        # the card already paid its detail(): the ladder is a bonus and never
+        # gets to hold the card hostage — a short budget, and silence on timeout
+        r = await asyncio.wait_for(registry.resolve(provider, ref), 8.0)
+    except Exception:  # noqa: BLE001 — dead, off, guarded or slow: no selector
+        return []
+    quals = announced_qualities(r)
+    if len(_qual_cache) > 256:
+        _qual_cache.clear()
+    _qual_cache[key] = (_t.monotonic(), quals)
+    return quals
 
 
 def _announced_meta(r: dict, target: dict, ref: str) -> tuple[str, str, int]:
@@ -986,6 +1040,15 @@ async def _resolve_plugin(request, target: dict, player: Player,
     url = str(r.get("url") or "")
     if not url.startswith(("http://", "https://")):
         raise HTTPException(502, "the plugin didn't return a playable URL")
+
+    # the resolution chosen on the card: it rides back to the plugin as
+    # ?q=<height> on the master URL (the plugin's contract for lifting the
+    # ladder's entry point — see docs/plugins.md). Only when the resolve
+    # actually announced qualities: a choice the plugin never offered is
+    # never sent to it.
+    q = str(target.get("q") or "").strip()
+    if q.isdigit() and int(q) > 0 and announced_qualities(r):
+        url += ("&" if urlparse(url).query else "?") + f"q={int(q)}"
 
     # tracks chosen on the card: index in the master's list («0», «1»…)
     # or language code; the relay translates it to DEFAULT= when rewriting

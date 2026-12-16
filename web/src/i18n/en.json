@@ -363,6 +363,7 @@
     "noSubs": "No subtitles",
     "audioN": "Track {n}",
     "subTrack": "Subtitles",
+    "quality": "Quality",
     "default": "Default",
     "subOff": "Off",
     "subForced": "(forced)",

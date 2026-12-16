@@ -86,9 +86,9 @@ export async function bulkWatch(libId, keys, watched) {
   await loadWatch()   // badges up to date
 }
 
-// Tracks chosen per item (audio language / subtitle id): saved on playback
-// and the detail page preloads them next time. The server stores them in its
-// key-value table, so they travel with the user session.
+// Tracks chosen per item (audio language / subtitle id / resolution): saved
+// on playback and the detail page preloads them next time. The server stores
+// them in its key-value table, so they travel with the user session.
 export const playPrefs = ref({})
 let prefsReady_ = false
 export function prefsReady() { return prefsReady_ }
@@ -101,9 +101,11 @@ export async function loadPrefs() {
   } catch { /* no session yet */ }
 }
 
-export function savePrefs(itemKey, audio, sub) {
-  playPrefs.value = { ...playPrefs.value, [itemKey]: { audio: audio || '', sub: sub || '' } }
-  api.put('/api/watch/prefs', { item_key: itemKey, audio: audio || '', sub: sub || '' })
+export function savePrefs(itemKey, audio, sub, q) {
+  playPrefs.value = { ...playPrefs.value,
+                      [itemKey]: { audio: audio || '', sub: sub || '', q: q || '' } }
+  api.put('/api/watch/prefs', { item_key: itemKey, audio: audio || '',
+                                sub: sub || '', q: q || '' })
     .catch(() => {})
 }
 

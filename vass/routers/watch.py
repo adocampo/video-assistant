@@ -427,6 +427,7 @@ class PrefIn(BaseModel):
     item_key: str
     audio: str = ""     # language tag of the chosen audio track
     sub: str = ""       # subtitle track id ('' = no subs)
+    q: str = ""         # resolution height chosen on the card ('' = plugin's floor)
 
 
 @api.get("/watch/prefs")
@@ -449,7 +450,9 @@ def put_prefs(payload: PrefIn, user: User = Depends(require_user),
     if not payload.item_key:
         raise HTTPException(400, "item_key is empty")
     key = f"playpref:{user.id}:{payload.item_key}"
-    v = json.dumps({"audio": payload.audio or "", "sub": payload.sub or ""})
+    q = str(payload.q or "").strip()
+    v = json.dumps({"audio": payload.audio or "", "sub": payload.sub or "",
+                    "q": q if q.isdigit() else ""})
     r = db.get(KV, key)
     if r:
         r.value = v

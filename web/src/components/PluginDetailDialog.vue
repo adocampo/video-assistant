@@ -12,7 +12,9 @@ import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
-import { seenFor, markSeen, markUnseen, loadWatch } from '../lib/watch'
+import { qualityChoices, savedQuality } from '../lib/quality'
+import { seenFor, markSeen, markUnseen, loadWatch,
+         playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
 import DetailShell from './DetailShell.vue'
 import PlayButton from './PlayButton.vue'
 import BrandIcon from './BrandIcon.vue'
@@ -36,6 +38,7 @@ const favorites = ref([])
 const loading = ref(false)
 const audio = ref('')         // audio track index ("", "0", "1"…
 const subs = ref('')          // subtitle index ('' = none)
+const quality = ref('')       // resolution height ('' = the plugin's floor)
 const busy = ref(false)
 const epBusy = ref('')        // ref of the episode being sent to play
 const epShown = ref(60)       // episode list pagination
@@ -88,6 +91,9 @@ const subItems = computed(() => [
     title: s.name || langName(s.language), value: String(i),
   })),
 ])
+// the resolution ladder the resolve announced (grafted onto the detail by
+// the core): no announcement, no selector — the plugin's own floor stands
+const qualityItems = computed(() => qualityChoices(full.value?.qualities))
 const episodes = computed(() => (full.value?.episodes || []).map((e) => ({
   key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
   synopsis: e.synopsis, audio_only: !!e.audio_only, busy: epBusy.value === e.ref,
@@ -161,6 +167,7 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   full.value = null
   audio.value = ''
   subs.value = ''
+  quality.value = ''
   epShown.value = 60
   if (!props.pluginId) return
   loading.value = true
@@ -175,6 +182,10 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
     const s = full.value.subtitles || []
     const sdef = s.findIndex((x) => x.default)
     subs.value = sdef >= 0 ? String(sdef) : ''
+    // the resolution chosen last time for this item (per user, like the
+    // tracks): it preselects only when this ladder actually offers it
+    if (!prefsReady()) await loadPrefs()
+    quality.value = savedQuality(playPrefs.value[itemKey.value], qualityItems.value)
   } catch { /* detail with what the item brought: no tracks or episodes */ }
   finally { loading.value = false }
 }, { immediate: true })
@@ -187,8 +198,11 @@ async function play(player) {
     // masters ship turned on and the player would enable by itself)
     const sub = subs.value
       || ((full.value?.subtitles || []).length ? 'none' : '')
+    if (itemKey.value)
+      savePrefs(itemKey.value, audio.value, subs.value, quality.value)
     await playPluginItem(props.provider, { ...d.value },
-                         { audio: audio.value, subs: sub, player })
+                         { audio: audio.value, subs: sub, player,
+                           q: quality.value })
     emit('update:open', false)
   } catch (e) {
     window.dispatchEvent(new CustomEvent('vass:toast',
@@ -245,6 +259,10 @@ async function playEpisode(row) {
                 :items="subItems" item-title="title" item-value="value"
                 density="compact" variant="outlined" hide-details class="play-select"
                 :label="t('play.subTrack')" />
+      <v-select v-if="qualityItems.length" v-model="quality"
+                :items="qualityItems" item-title="title" item-value="value"
+                density="compact" variant="outlined" hide-details class="play-select"
+                :label="t('play.quality')" />
       <PlayButton :playing="busy" @play="play($event)" />
       <v-btn icon variant="text" :color="isFav ? 'error' : undefined"
              :title="t('series.favoritesOnly')" @click="toggleFav">
