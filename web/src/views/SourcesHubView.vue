@@ -9,6 +9,7 @@ import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import { primePluginIcons } from '../lib/plugins'
+import { configFields, navigablePlugins } from '../lib/plugincfg'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -92,10 +93,7 @@ async function toggleExpand(p) {
   if (schema.length) {
     try {
       const cur = await api.get(`/api/plugins/${p.id}/config`)
-      cfg.value = {
-        fields: Object.fromEntries(schema.map((f) => [f.key, cur[f.key] ?? ''])),
-        busy: false, error: '',
-      }
+      cfg.value = { fields: configFields(schema, cur), busy: false, error: '' }
     } catch {
       cfg.value = { fields: {}, busy: false, error: t('sourcesHub.cfgNoAccess') }
     }
@@ -140,7 +138,7 @@ const enabled = (p) => p.state !== 'disabled'
 // no business in the «add source» popup. The declaration rules, never a
 // hardcoded name; the sources list itself (kind=plugin in /api/browse) is
 // already filtered server-side by the same rule.
-const pickerPlugins = computed(() => plugins.value.filter((p) => p.navigable !== false))
+const pickerPlugins = computed(() => navigablePlugins(plugins.value))
 function expandFromGrid(p) {
   view.value = 'list'
   localStorage.setItem('vass-sources-view', 'list')

@@ -49,6 +49,14 @@
       "failed": "Fallido",
       "disabled": "Apagado"
     },
+    "openConfig": "Configuración",
+    "config": {
+      "missing": "El plugin ya no está instalado.",
+      "docs": "Documentación del plugin",
+      "form": "Ajustes del plugin",
+      "noSchema": "Este plugin no declara ajustes editables.",
+      "browsable": "fuente navegable"
+    },
     "catalog": {
       "title": "Catálogo de plugins",
       "search": "Buscar en el catálogo",
@@ -527,7 +535,7 @@
     "plexDesc": "Servidores y librerías de tu cuenta Plex conectada",
     "addForm": "Añadir — {kind}",
     "pluginsSection": "Plugins instalados",
-    "pluginsHint": "Los plugins con contenido aparecen solos como fuentes; el interruptor vive en la página de Plugins.",
+    "pluginsHint": "Los plugins con contenido aparecen solos como fuentes; el interruptor vive en Ajustes → Plugins.",
     "pluginProviders": "{n} proveedor | {n} proveedores",
     "pluginToggle": "Activar esta fuente",
     "cfgSaved": "Ajustes del plugin guardados",

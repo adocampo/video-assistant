@@ -49,6 +49,14 @@
       "failed": "Failed",
       "disabled": "Disabled"
     },
+    "openConfig": "Configuration",
+    "config": {
+      "missing": "The plugin isn't installed anymore.",
+      "docs": "Plugin documentation",
+      "form": "Plugin settings",
+      "noSchema": "This plugin declares no editable settings.",
+      "browsable": "navigable source"
+    },
     "catalog": {
       "title": "Plugin catalog",
       "search": "Search the catalog",
@@ -526,7 +534,7 @@
     "removeConfirm": "Remove {name} from Video Assistant?",
     "plexDesc": "Servers and libraries of your connected Plex account",
     "pluginsSection": "Installed plugins",
-    "pluginsHint": "Plugins with content show up as sources on their own; the switch lives on the Plugins page.",
+    "pluginsHint": "Plugins with content show up as sources on their own; the switch lives in Settings → Plugins.",
     "pluginProviders": "{n} provider | {n} providers",
     "pluginToggle": "Enable this source",
     "cfgSaved": "Plugin settings saved",

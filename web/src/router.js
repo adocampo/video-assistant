@@ -34,6 +34,8 @@ import SettingsTvView from './views/SettingsTvView.vue'
 import SettingsExternalView from './views/SettingsExternalView.vue'
 import SettingsMatchingView from './views/SettingsMatchingView.vue'
 import SettingsUsersView from './views/SettingsUsersView.vue'
+import SettingsPluginsView from './views/SettingsPluginsView.vue'
+import PluginConfigView from './views/PluginConfigView.vue'
 import SettingsAboutView from './views/SettingsAboutView.vue'
 import TranscodeView from './views/TranscodeView.vue'
 import HaStatusView from './views/HaStatusView.vue'
@@ -122,6 +124,13 @@ const routes = [
         meta: { icon: 'mdi-palette', lucide: 'palette', titleKey: 'settings.interface.title' } },
       { path: 'settings/users', component: SettingsUsersView,
         meta: { icon: 'mdi-account-group', lucide: 'users', titleKey: 'settings.users.title' } },
+      // Ajustes → Plugins: the management that left the Plugins tab (the tab
+      // is a hub of what plugins offer now); each plugin gets its own
+      // configuration page (schema form, session, providers, switch)
+      { path: 'settings/plugins', component: SettingsPluginsView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'settings.plugins.title' } },
+      { path: 'settings/plugins/:pluginId', component: PluginConfigView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'settings.plugins.title' } },
       { path: 'settings/system', component: SettingsSystemView,
         meta: { icon: 'mdi-server', lucide: 'server', titleKey: 'settings.system.title' } },
       { path: 'settings/system/playback', component: SettingsPlaybackView,
