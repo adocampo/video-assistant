@@ -963,13 +963,16 @@ async def _resolve_plugin(request, target: dict, player: Player,
     # the relay URL carries a format track: the SPA chooses hls.js or <video>
     # without having to look inside the relay
     # the official Portal (discovery's portal flag) is an Android: it eats
-    # native HLS and doesn't digest the remux's fMP4; the Show with techo5
-    # firmware, the other way around — its add-on doesn't swallow the
-    # relay's HLS
+    # native HLS and doesn't digest the remux's TS; the Show with techo5
+    # firmware, the other way around — its ffmpeg parses the relay's HLS
+    # master and stops there, and an fMP4 freezes it on the first frame
+    # (A/B verified 16-12: same source, fMP4 frozen 40 s with an identical
+    # md5, TS moving scenes). MPEG-TS is the container it digests — the same
+    # one the darrvod oven serves
     portal = bool(json.loads(getattr(player, "config_json", None) or "{}").get("portal"))
     if is_hls and player.kind == "techo5" and not portal:
         # the techo5 add-on doesn't digest the relay's HLS (it parses the
-        # master and stops there); with progressive MP4 instead it goes
+        # master and stops there); with a progressive TS instead it goes
         # perfectly: we serve it the copy-remuxed stream (see serve_plugin_mp4)
         stream = f"{base}/play/plugin/{tok}/mp4"
     else:

@@ -1485,72 +1485,49 @@ async def serve_plugin_seg(token: str, request: Request, ext: str = "", u: str =
     return await _plugin_pipe(target, ent["headers"], request)
 
 
-async def _plugin_is_ts(ent: dict) -> bool:
-    """Is the plugin's HLS in TS (live) or fMP4 (VOD's CMAF)? ffmpeg looks
-    at it when opening, but we need it before starting: MP4 demands AAC in
-    ASC and TS brings it in ADTS — without the aac_adtstoasc filter the
-    muxer aborts with «Malformed AAC bitstream». CMAF already brings ASC,
-    and applying the filter to it would ruin it: we must know, not guess."""
-    try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
-            r = await c.get(ent["url"], headers=ent["headers"])
-            var = next((ln.strip() for ln in r.text.splitlines()
-                        if ln.strip() and not ln.startswith("#")), "")
-            if not var:
-                return False
-            if ".m3u8" not in var.lower():
-                return var.split("?")[0].lower().endswith(".ts")
-            r2 = await c.get(urljoin(str(r.url), var), headers=ent["headers"])
-            seg = next((ln.strip() for ln in r2.text.splitlines()
-                        if ln.strip() and not ln.startswith("#")), "")
-            return seg.split("?")[0].lower().endswith(".ts")
-    except httpx.HTTPError:
-        return False
-
-
 @router.api_route("/play/plugin/{token}/mp4", methods=["GET", "HEAD"])
 async def serve_plugin_mp4(token: str, request: Request):
-    """Progressive MP4 for dumb devices (Echo Show/techo5): their ffmpeg
+    """Progressive stream for dumb devices (Echo Show/techo5): their ffmpeg
     parses the relay's master, asks for the variants and doesn't ask for a
-    segment — it doesn't digest HLS; progressive MP4 on the other hand is
-    plenty for it. Here ffmpeg reads our own rewritten master (the chosen
-    audio track already comes marked DEFAULT, so the card's selection
-    travels on its own) and copies the streams into an fMP4: RTVE's CMAF is
-    fMP4 (init+moof+mdat), there's nothing to re-encode. Subtitles are
-    dropped (-sn): the device doesn't paint them and wvtt→mp4 only brings
-    noise. A start cut (resume / «from the beginning») needs no -ss here:
-    ffmpeg opens our relay's variant playlists, and those already come
-    trimmed to the token's start."""
+    segment — it doesn't digest HLS. And fMP4 freezes it on the first frame:
+    A/B verified 16-12 with the daemon's own play_video over a static httpd
+    — the same source as fMP4 with the old oven flags (empty_moov+
+    default_base_moof) sat on frame 1 for 40 s with an identical md5 dump,
+    the same source as MPEG-TS moved between scenes. TS is what the Show
+    digests, the same container the darrvod oven has been serving for years.
+    Here ffmpeg reads our own rewritten master (the chosen audio track
+    already comes marked DEFAULT, so the card's selection travels on its
+    own) and COPIES the streams into TS: no bitstream filter needed — TS
+    carries AAC in ADTS natively (aac_adtstoasc was for the mp4 muxer;
+    mpegtsenc writes the ADTS header itself, and from a TS source it's a
+    pure pass-through). Subtitles are dropped (-sn): the device doesn't
+    paint them. A start cut (resume / «from the beginning») needs no -ss
+    here: ffmpeg opens our relay's variant playlists, and those already
+    come trimmed to the token's start. The route keeps the /mp4 name: the
+    device probes the content, not the URL, and live sessions already
+    launched carry this path."""
     ent = playback.plugin_relay(token)
     if not ent:
         raise HTTPException(404, "plugin session expired: hit play again")
     if request.method == "HEAD":
-        return Response(status_code=200, media_type="video/mp4")
+        return Response(status_code=200, media_type="video/mp2t")
     # oven=1: the full rendition list (this oven maps by master index); the
     # start cut still reaches ffmpeg through the trimmed variant playlists
     master = f"{str(request.base_url).rstrip('/')}/play/plugin/{token}?fmt=m3u8&oven=1"
-    # a single video (the master's first variant: the one RTVE recommends,
-    # and more than enough for the device's screen) and the audio chosen on
-    # the card — the token's index is the master's order, which is the order
-    # of the streams ffmpeg sees. Copying every rendition would download all
-    # of them and gift the device an av1 it doesn't know how to decode.
+    # a single video (the master's first variant — va-yt 0.4.4 orders the
+    # master ascending so that's the low 240p the Show's CPU can actually
+    # decode, and RTVE recommends first) and the audio chosen on the card —
+    # the token's index is the master's order, which is the order of the
+    # streams ffmpeg sees. Copying every rendition would download all of
+    # them and gift the device an av1 it doesn't know how to decode.
     a = ent.get("audio")
     aidx = a if isinstance(a, int) else 0
-    bsf = ["-bsf:a", "aac_adtstoasc"] if await _plugin_is_ts(ent) else []
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
            "-rw_timeout", "15000000", "-i", master,
            "-map", "0:v:0?", "-map", f"0:a:{aidx}?", "-sn",
-           *bsf,
            "-c", "copy", "-max_interleave_delta", "0",
-           # 1 s fragments: with frag_keyframe they measure as much as the
-           # source's GOP (5 s ≈ 750 KB in the movie) and the add-on's player
-           # chokes; cutting by duration (the cuts land on non-keyframes,
-           # legal in fMP4 for sequential playback) imitates the natural
-           # rhythm of the streams it digests well (~150 KB/s)
-           "-frag_duration", "1000000",
-           "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-           "-f", "mp4", "pipe:1"]
+           "-f", "mpegts", "pipe:1"]
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -1576,7 +1553,7 @@ async def serve_plugin_mp4(token: str, request: Request):
             await proc.wait()
             await task
             if proc.returncode:
-                log.warning("relay mp4 remux (rc=%s): %s", proc.returncode,
+                log.warning("relay ts remux (rc=%s): %s", proc.returncode,
                             err.decode(errors="replace")[-400:])
 
-    return StreamingResponse(pipe(), media_type="video/mp4")
+    return StreamingResponse(pipe(), media_type="video/mp2t")

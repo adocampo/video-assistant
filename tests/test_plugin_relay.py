@@ -375,3 +375,48 @@ async def test_relay_anchors_video_and_subs_to_the_same_segment(monkeypatch):
     # a segment ahead of it
     assert "#EXT-X-MEDIA-SEQUENCE:107" in var
     assert "#EXT-X-MEDIA-SEQUENCE:107" in subs
+
+
+def test_plugin_oven_hands_the_show_mpegts(monkeypatch):
+    # el ffmpeg del Show se hiela en el frame 1 con fMP4 (A/B 16-12: mismo
+    # origen, fMP4 congelado 40 s con md5 idéntico; TS avanzando escenas):
+    # el horno de plugins saca MPEG-TS como el de darrvod — sin banderitas
+    # de mp4 y sin el bsf aac (TS lleva ADTS nativo, mpegtsenc lo escribe)
+    from fastapi.testclient import TestClient
+    from vass.server import app
+    cmds = []
+
+    class FakeProc:
+        def __init__(self, cmd):
+            cmds.append(cmd)
+            self.returncode = None
+            self.stdout = self.stderr = self
+
+        async def read(self, n):
+            return b""
+
+        def kill(self):
+            pass
+
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*cmd, **kw):
+        return FakeProc(cmd)
+    monkeypatch.setattr(RP.asyncio, "create_subprocess_exec", fake_exec)
+    tok = PB._plugin_token("http://o/live/master.m3u8", {})
+    c = TestClient(app)
+    r = c.get(f"/play/plugin/{tok}/mp4")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("video/mp2t")
+    cmd = cmds[0]
+    assert cmd[cmd.index("-f") + 1] == "mpegts"
+    joined = " ".join(cmd)
+    assert "movflags" not in joined and "frag_duration" not in joined
+    assert "aac_adtstoasc" not in joined
+    # the oven still maps one video + the card's audio pick, subs dropped
+    assert "0:v:0?" in cmd and "-sn" in cmd
+    # HEAD (the add-on's probe) answers with the TS mime too
+    rh = c.head(f"/play/plugin/{tok}/mp4")
+    assert rh.status_code == 200
+    assert rh.headers["content-type"].startswith("video/mp2t")
