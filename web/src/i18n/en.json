@@ -27,7 +27,6 @@
     "shows": "TV Shows",
     "libraries": "Libraries",
     "plugins": "Plugins",
-    "pluginsHub": "Content",
     "transcode": "Transcoding",
     "homeassistant": "Home Assistant",
     "system": "System",
@@ -79,7 +78,6 @@
     }
   },
   "pluginsHub": {
-    "title": "Content",
     "empty": "No installed plugin offers its own sections yet. Management (install, enable, configure) lives in Settings → Plugins.",
     "failed": "Couldn't read the plugin list.",
     "cta": "Go to Settings → Plugins",

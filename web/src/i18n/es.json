@@ -27,7 +27,6 @@
     "shows": "Series",
     "libraries": "Librerías",
     "plugins": "Plugins",
-    "pluginsHub": "Contenido",
     "transcode": "Transcodificación",
     "homeassistant": "Home Assistant",
     "system": "Sistema",
@@ -79,7 +78,6 @@
     }
   },
   "pluginsHub": {
-    "title": "Contenido",
     "empty": "Ningún plugin instalado ofrece todavía secciones propias. La gestión (instalar, activar, configurar) vive en Ajustes → Plugins.",
     "failed": "No se pudo leer la lista de plugins.",
     "cta": "Ir a Ajustes → Plugins",

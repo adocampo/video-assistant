@@ -15,7 +15,9 @@ import { hubCards } from '../lib/pluginhub'
 
 const { t } = useI18n()
 const router = useRouter()
-crumbs.value = [{ title: t('nav.plugins') }, { title: t('pluginsHub.title') }]
+// the tab is the Plugins tab itself: no grouping label, the entries are the
+// plugins (YouTube today, Twitch tomorrow) and the crumb says just «Plugins»
+crumbs.value = [{ title: t('nav.plugins') }]
 
 const plugins = ref([])
 const loading = ref(true)

@@ -103,12 +103,13 @@ const routes = [
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
-      // The Plugins tab is a hub of what the plugins offer (cards by
-      // declaration, docs/plugins.md); management lives in /settings/plugins
+      // The Plugins tab is a flat list of the plugins that bring content
+      // (entries by declaration, docs/plugins.md); management lives in
+      // /settings/plugins
       { path: 'plugins', component: PluginHubView,
-        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.pluginsHub' } },
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.plugins' } },
       { path: 'plugins/:pluginId/:provider', component: PluginSectionView,
-        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.pluginsHub' } },
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.plugins' } },
       { path: 'plugins/transcode', component: TranscodeView,
         meta: { icon: 'mdi-memory', lucide: 'cpu', titleKey: 'settings.transcoding.title' } },
       { path: 'plugins/homeassistant', component: HaStatusView,

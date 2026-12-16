@@ -17,7 +17,7 @@ export const PAGES = [
   { to: '/series', icon: 'tv-minimal', label: 'nav.shows' },
   { to: '/tv', icon: 'tv', label: 'palette.pageTv' },
   { to: '/library/libraries', icon: 'database', label: 'nav.libraries' },
-  { to: '/plugins', icon: 'puzzle', label: 'nav.pluginsHub' },
+  { to: '/plugins', icon: 'puzzle', label: 'nav.plugins' },
   { to: '/settings', icon: 'settings', label: 'nav.settings' },
 ]
 

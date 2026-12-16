@@ -147,7 +147,7 @@ const sections = [
   {
     label: 'nav.plugins',
     items: [
-      { to: '/plugins', icon: 'puzzle', title: 'nav.pluginsHub' },
+      { to: '/plugins', icon: 'puzzle', title: 'nav.plugins' },
       { to: '/plugins/transcode', icon: 'cpu', title: 'nav.transcode' },
       { to: '/plugins/homeassistant', icon: 'house', title: 'nav.homeassistant' },
     ],
