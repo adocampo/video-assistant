@@ -136,6 +136,27 @@ para la UI; si es inválido se ignora con un aviso, nunca tumba al plugin:
 `version` del manifest manda sobre `__version__`. Todo ello sale por
 `GET /api/plugins` (name, description, provides, stage, documentation).
 
+### Capacidades declaradas (`capabilities`)
+
+El manifest puede declarar qué papeles juega el plugin, y el core se calla
+lo que el plugin no declara — regla por declaración, nunca por nombre:
+
+```json
+{ "capabilities": { "browse": false } }
+```
+
+* **`browse` (por defecto `true`)**: si vale `false`, el plugin **no es una
+  fuente navegable** aunque sus proveedores implementen `browse()`. No sale
+  en la lista de Navegar, ni en el popup «Añadir fuente» de Ajustes→Fuentes,
+  ni como filtro de proveedor en Películas/Series; `GET
+  /api/plugins/browse/{provider}` responde 404 para él. La búsqueda, la
+  reproducción y los muestreos internos (p. ej. la fila «Ahora» de Discover
+  sondeando los canales live del plugin) siguen intactas: la declaración
+  silencia los listados, no el dispatcher. Es el caso YouTube: se busca y se
+  reproduce, no se navega. El core publica la respuesta resuelta como
+  `navigable` en `GET /api/plugins` y la deja reflejada en
+  `providers_detail[].browsable`.
+
 ## Instalar un plugin de terceros
 
 Dos caminos, ambos con reinicio cero para el core:

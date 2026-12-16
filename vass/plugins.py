@@ -131,6 +131,12 @@ class PluginInfo:
             "icon": (f"/api/plugins/{self.id}/icon"
                      if self.manifest.get("icon") and not self.icon_error else ""),
             "icon_error": self.icon_error,
+            # capability declarations from the manifest as-is (e.g.
+            # {"browse": false}: not a navigable source) and the resolved
+            # answer: the SPA hides the plugin from the «add source» popup
+            # by the declaration, never by a hardcoded brand name
+            "capabilities": self.manifest.get("capabilities") or {},
+            "navigable": declares_navigable(self),
             # configuration schema the SPA renders as a generic form
             # ([{key, type, label, required, help}]); the plugin declares it
             # in its manifest and reads it via api.config()
@@ -240,6 +246,23 @@ def icon_problem(icon_dir: str, name: str) -> str:
         want = " or ".join(f"{s}×{s}" for s in ICON_SIZES)
         return f"the icon must be {want} (got {w}×{w})"
     return ""
+
+
+def declares_navigable(info: PluginInfo) -> bool:
+    """Does the manifest allow this plugin as a navigable source?
+
+    The manifest's `capabilities: {"browse": false}` opts the whole plugin
+    out of the Browse listings and the «add source» popup — the owner's
+    YouTube case: a provider you search and play, not a catalog you browse.
+    Only an explicit false opts out; a missing key or garbage value rides
+    the default (navigable if its providers implement browse()). The
+    declaration silences the listings, never the dispatcher: the provider's
+    own browse() keeps answering whoever already holds the reference (the
+    Discover row samples live channels through it)."""
+    caps = info.manifest.get("capabilities")
+    if not isinstance(caps, dict):
+        return True
+    return caps.get("browse", True) is not False
 
 
 class Registry:
@@ -534,8 +557,23 @@ class Registry:
                         "plugin_id": info.id,
                         "media": str(getattr(prov, "media", "") or ""),
                         "detail": callable(getattr(prov, "detail", None)),
+                        # the manifest can opt the plugin out of the source
+                        # listings (capabilities.browse: false): the Browse
+                        # root skips those, the live samplers don't care
+                        "navigable": declares_navigable(info),
                     })
         return out
+
+    def navigable(self, provider_id: str) -> bool:
+        """Does the provider's plugin allow it as a navigable source? The
+        guard for the browse endpoint: a plugin that declared
+        `capabilities.browse: false` answers 404 here, so a stale link or a
+        hand-typed URL degrades with a clear message instead of painting a
+        grid the owner asked to hide. Unknown provider: False."""
+        for info in self.plugins.values():
+            if provider_id in info.reg.providers:
+                return declares_navigable(info)
+        return False
 
     def browse_pages(self, provider_id: str) -> bool:
         """Does the provider accept offset in browse()? The SPA only offers
@@ -584,7 +622,11 @@ class Registry:
             d["providers_detail"] = [{
                 "id": p.id, "title": getattr(p, "title", p.id),
                 "media": str(getattr(p, "media", "") or ""),
-                "browsable": callable(getattr(p, "browse", None)),
+                # effective browsability: the method AND the manifest letting
+                # it be a source (capabilities.browse: false hides it from
+                # every listing, the open-folder buttons included)
+                "browsable": (callable(getattr(p, "browse", None))
+                              and declares_navigable(i)),
                 "detail": callable(getattr(p, "detail", None)),
                 "enabled": p.id not in off,
             } for p, _ in i.reg.providers.values()]

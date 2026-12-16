@@ -883,6 +883,8 @@ def browse_root(user: User = Depends(require_user),
                     "icon": {"local": "harddisk", "nfs": "nas",
                              "cifs": "samba", "dispatcharr": "tv"}[j["kind"]]})
     for b in registry.browsable():
+        if not b.get("navigable", True):
+            continue   # the plugin declared capabilities.browse: false
         out.append({"kind": "plugin", "id": b["id"], "title": b["title"],
                     "sub": b["plugin"], "icon": "puzzle", "media": b["media"],
                     "plugin_id": b["plugin_id"], "detail": b["detail"]})

@@ -135,6 +135,12 @@ async function doLogin(p) {
   }
 }
 const enabled = (p) => p.state !== 'disabled'
+// Plugins that declared they aren't a navigable source (manifest
+// capabilities.browse: false — YouTube is searched, not browsed): they have
+// no business in the «add source» popup. The declaration rules, never a
+// hardcoded name; the sources list itself (kind=plugin in /api/browse) is
+// already filtered server-side by the same rule.
+const pickerPlugins = computed(() => plugins.value.filter((p) => p.navigable !== false))
 function expandFromGrid(p) {
   view.value = 'list'
   localStorage.setItem('vass-sources-view', 'list')
@@ -538,14 +544,15 @@ async function delSource() {
           </template>
         </v-list>
         <!-- installed plugins: they aren't "added", they're switched on. The switch
-             is the same enable/disable as on the Plugins page -->
-        <template v-if="plugins.length">
+             is the same enable/disable as on the Plugins page. Plugins that
+             declared they aren't navigable sources don't ride here. -->
+        <template v-if="pickerPlugins.length">
           <v-divider class="my-1" />
           <div class="text-caption text-medium-emphasis px-4 pt-1 pb-1">
             {{ t('sourcesHub.pluginsSection') }}
           </div>
           <v-list variant="flat" color="transparent" density="compact" class="py-0">
-            <v-list-item v-for="p in plugins" :key="p.id">
+            <v-list-item v-for="p in pickerPlugins" :key="p.id">
               <template #prepend>
                 <SourceIcon source="plugin" :name="p.name" :plugin-id="p.id" :size="20" />
               </template>
