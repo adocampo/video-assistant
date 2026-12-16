@@ -12,6 +12,8 @@ import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
+import { channelMeta, compactCount, uploadLabel } from '../lib/channel'
+import { fichaQuery } from '../lib/pluginficha'
 import { qualityChoices, savedQuality } from '../lib/quality'
 import { seenFor, markSeen, markUnseen, loadWatch,
          playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
@@ -42,6 +44,10 @@ const quality = ref('')       // resolution height ('' = the plugin's floor)
 const busy = ref(false)
 const epBusy = ref('')        // ref of the episode being sent to play
 const epShown = ref(60)       // episode list pagination
+const extraEps = ref([])      // pages 2+ of a paging card, accumulated
+const epPages = ref(0)        // pages of the card already accumulated
+const epLoading = ref(false)  // a page is on its way
+const serverMore = ref(false) // the card announced episodes_more
 
 const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
                 en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
@@ -49,6 +55,10 @@ const langName = (l) => LANGS[(l || '').toLowerCase()] || (l || '').toUpperCase(
 
 const d = computed(() => ({ ...(props.item || {}), ...(full.value || {}) }))
 const refStr = computed(() => props.refStr || props.item?.ref || '')
+// the channel declaration (channel_meta in the detail): it decorates the
+// hero and turns the episode list into the YouTube-style grid. Absent, the
+// card is a plain one — the core never guesses a channel from the data
+const cmeta = computed(() => channelMeta(full.value))
 const cast = computed(() => {
   // with a TMDB match, TMDB's cast: it brings photos for the CastRow
   if (enrich.value?.cast?.length) return enrich.value.cast.slice(0, 12)
@@ -61,15 +71,26 @@ const cast = computed(() => {
     .filter((x) => x.name).slice(0, 12)
 })
 const genres = computed(() => (d.value.genres || []).filter(Boolean))
-const metaLine = computed(() => [
-  d.value.year,
-  d.value.duration_ms ? fmtDuration(d.value.duration_ms) : '',
-  // the channel (or program) names the card for items without a year or a
-  // synopsis — a YouTube live or an RTVE channel row says where it airs
-  d.value.channel || d.value.program,
-  d.value.program_type,
-  d.value.seasons > 1 ? t('pluginFicha.seasons', { n: d.value.seasons }) : '',
-].filter(Boolean).join(' · '))
+const metaLine = computed(() => {
+  // a channel names itself with its handle and its counts
+  if (cmeta.value) {
+    const m = cmeta.value
+    return [
+      m.handle,
+      m.subscribers ? t('channel.subsN', { n: compactCount(m.subscribers, locale.value) }) : '',
+      m.videos ? t('channel.videosN', { n: compactCount(m.videos, locale.value) }) : '',
+    ].filter(Boolean).join(' · ')
+  }
+  return [
+    d.value.year,
+    d.value.duration_ms ? fmtDuration(d.value.duration_ms) : '',
+    // the channel (or program) names the card for items without a year or a
+    // synopsis — a YouTube live or an RTVE channel row says where it airs
+    d.value.channel || d.value.program,
+    d.value.program_type,
+    d.value.seasons > 1 ? t('pluginFicha.seasons', { n: d.value.seasons }) : '',
+  ].filter(Boolean).join(' · ')
+})
 const titleChips = computed(() => {
   const out = []
   if (seenNow.value)
@@ -94,11 +115,17 @@ const subItems = computed(() => [
 // the resolution ladder the resolve announced (grafted onto the detail by
 // the core): no announcement, no selector — the plugin's own floor stands
 const qualityItems = computed(() => qualityChoices(full.value?.qualities))
-const episodes = computed(() => (full.value?.episodes || []).map((e) => ({
-  key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
-  synopsis: e.synopsis, audio_only: !!e.audio_only, busy: epBusy.value === e.ref,
-  raw: e,
-})))
+// the card's episodes plus every page the «load more» has accumulated;
+// upload_date (YYYYMMDD, the plugin's own shape) paints as «hace 5 días»
+const episodes = computed(() => [...(full.value?.episodes || []), ...extraEps.value]
+  .map((e) => ({
+    key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
+    synopsis: e.synopsis, audio_only: !!e.audio_only, busy: epBusy.value === e.ref,
+    date: uploadLabel(e.upload_date, locale.value),
+    raw: e,
+  })))
+// the server page button stands by only when the client list is exhausted
+const epMore = computed(() => serverMore.value && epShown.value >= episodes.value.length)
 
 // --- what TMDB finishes via IMDb: ratings, cast with photos, recs ---
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
@@ -169,11 +196,15 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   subs.value = ''
   quality.value = ''
   epShown.value = 60
+  extraEps.value = []
+  epPages.value = 0
+  serverMore.value = false
   if (!props.pluginId) return
   loading.value = true
   try {
     full.value = await api.get(`/api/plugins/${props.pluginId}/detail`,
       { provider: props.provider, ref: refStr.value })
+    serverMore.value = !!full.value.episodes_more
     // the selector is born with something chosen, like on Plex: the track
     // marked default in the provider's detail() (if none, the first)
     const a = full.value.audio || []
@@ -224,21 +255,56 @@ async function playEpisode(row) {
     epBusy.value = ''
   }
 }
+
+// the channel rule (owner): a video inside a channel opens its own ficha —
+// never plays on its own; programs (va-tve's progs) keep playing episodes
+function onEpisode(row) {
+  if (cmeta.value) {
+    router.push({ path: `/plugin-ficha/${props.pluginId}/${props.provider}`,
+                  query: fichaQuery(row.raw) })
+    return
+  }
+  playEpisode(row)
+}
+
+// «load more» over a paging card: the next page accumulates on the list;
+// a page that fails keeps the button standing for the next click
+async function loadPage() {
+  if (!props.pluginId || epLoading.value) return
+  epLoading.value = true
+  try {
+    const more = await api.get(`/api/plugins/${props.pluginId}/detail`,
+      { provider: props.provider, ref: refStr.value, page: epPages.value + 1 })
+    const got = (more?.episodes) || []
+    extraEps.value = [...extraEps.value, ...got]
+    epPages.value += 1
+    // the click asked to see more: the new page shows, it doesn't hide
+    // behind the client-side pagination
+    epShown.value += got.length
+    if (!more?.episodes_more) serverMore.value = false
+  } catch { /* the button stays: the next click tries again */ }
+  finally { epLoading.value = false }
+}
 </script>
 
 <template>
   <DetailShell v-if="item || full"
                :page="page" :open="open" :loading="loading"
-               :hero-bg="d.backdrop || d.poster || ''" :poster="d.poster || ''"
+               :hero-bg="d.backdrop || d.poster || ''"
+               :poster="cmeta?.avatar || d.poster || ''"
                poster-icon="mdi-puzzle-outline" poster-wide
+               :poster-round="!!cmeta"
                :title="d.title" :meta-line="metaLine" :title-chips="titleChips"
                :genres="genres" :genre-action="false"
-               :summary="d.synopsis || d.description"
+               :summary="cmeta?.description || d.synopsis || d.description"
                :cast="cast" :has-actions="true" :has-media="true"
                :episodes="episodes" :ep-shown="epShown"
+               :episodes-label="cmeta ? t('channel.videos') : ''"
+               :ep-grid="!!cmeta" :ep-more="epMore" :ep-loading="epLoading"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"
-               @episode="playEpisode" @show-more="epShown += 60">
+               @episode="onEpisode" @show-more="epShown += 60"
+               @load-page="loadPage">
     <template #ratings>
       <div v-if="ratingChips.length" class="hero-ratings">
         <a v-for="r in ratingChips" :key="r.label" class="rating-chip"

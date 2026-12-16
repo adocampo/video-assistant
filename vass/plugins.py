@@ -171,6 +171,23 @@ def _accepts_offset(fn) -> bool:
                for p in params[2:])
 
 
+def _accepts_page(fn) -> bool:
+    """Does the provider's detail() accept a second argument (page)? Old
+    plugins —detail(ref)— keep working: their card is one page and the SPA
+    never sees episodes_more from them. The new contract is
+    detail(ref, page=0): second positional, with or without default."""
+    if not callable(fn):
+        return False
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind == p.VAR_POSITIONAL for p in params):
+        return True
+    return any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+               for p in params[1:])
+
+
 def _providers_off() -> set[str]:
     """Providers turned off by hand from the sources screen. The read is
     proof against everything: with no DB available (cold tests) it acts as if
@@ -516,8 +533,11 @@ class Registry:
             return r
         raise LookupError(f"unknown provider: {provider_id}")
 
-    async def detail(self, provider_id: str, ref: str) -> dict:
-        """Card of an item (metadata + tracks), if the provider has one."""
+    async def detail(self, provider_id: str, ref: str, page: int = 0) -> dict:
+        """Card of an item (metadata + tracks), if the provider has one.
+        `page` is the second page of a paging card (contract:
+        detail(ref, page=0), detected by signature like browse's offset):
+        a provider that doesn't take it simply keeps answering its one card."""
         if provider_id in _providers_off():
             raise LookupError(f"provider {provider_id} is turned off")
         for info in self.plugins.values():
@@ -528,8 +548,11 @@ class Registry:
             fn = getattr(prov, "detail", None)
             if not callable(fn):
                 raise LookupError(f"provider {provider_id} has no card")
+            paged = page > 0 and _accepts_page(fn)
 
             async def go():
+                if paged:
+                    return await fn(ref, page)
                 return await fn(ref)
 
             # detail may paginate whole catalogs: its own headroom

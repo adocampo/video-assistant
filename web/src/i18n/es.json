@@ -143,6 +143,11 @@
     "guideNext": "Siguientes",
     "nextAirings": "Próximas emisiones"
   },
+  "channel": {
+    "videos": "Vídeos",
+    "subsN": "{n} suscriptores",
+    "videosN": "{n} vídeos"
+  },
   "pluginFicha": {
     "geo": "restrito por zona",
     "director": "Dirección",
@@ -283,6 +288,7 @@
     "episodes": "Episodios",
     "episodesCount": "{n} episodios",
     "showMoreEps": "Mostrar {n} más · quedan {left}",
+    "loadMoreEps": "Cargar más",
     "audio": "Pistas de audio",
     "subtitles": "Pistas de subtítulos",
     "season": "Temporada",

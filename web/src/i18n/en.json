@@ -143,6 +143,11 @@
     "guideNext": "Later",
     "nextAirings": "Next airings"
   },
+  "channel": {
+    "videos": "Videos",
+    "subsN": "{n} subscribers",
+    "videosN": "{n} videos"
+  },
   "pluginFicha": {
     "geo": "geo-restricted",
     "director": "Directed by",
@@ -283,6 +288,7 @@
     "episodes": "Episodes",
     "episodesCount": "{n} episodes",
     "showMoreEps": "Show {n} more · {left} left",
+    "loadMoreEps": "Load more",
     "audio": "Audio streams",
     "subtitles": "Subtitle streams",
     "season": "Season",

@@ -22,6 +22,8 @@ const props = defineProps({
   // plugin items ride 16:9 thumbnails (a YouTube square isn't a 2:3 poster);
   // the shell widens the frame for them — Plex/TMDB keep theirs
   posterWide: { type: Boolean, default: false },
+  // channel cards: the poster is the channel's avatar and rides round
+  posterRound: { type: Boolean, default: false },
   title: String,
   provider: String,                 // ProviderBadge badge ('' = none)
   titleChips: { type: Array, default: () => [] },  // [{icon, color, label}]
@@ -34,8 +36,12 @@ const props = defineProps({
   hasMedia: Boolean,                // technical details slot
   episodes: { type: Array, default: () => [] },   // normalized rows
   epShown: { type: Number, default: 0 },          // pagination; 0 = all
+  episodesLabel: { type: String, default: '' },   // «Vídeos» on channels
+  epGrid: { type: Boolean, default: false },      // channel cards: tile grid
+  epMore: { type: Boolean, default: false },      // the plugin has more pages
+  epLoading: { type: Boolean, default: false },   // a page is on its way
 })
-const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore'])
+const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'loadPage'])
 const { t } = useI18n()
 
 const EP_PAGE = 60
@@ -64,7 +70,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
         <div class="hero-body">
-          <div class="hero-poster" :class="{ wide: posterWide }">
+          <div class="hero-poster" :class="{ wide: posterWide, round: posterRound }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
                  @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
@@ -110,38 +116,65 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           <slot name="body" />
           <div v-if="episodes.length" class="eps">
             <div class="text-subtitle-2 mb-1">
-              {{ t('detail.episodes') }}
+              {{ episodesLabel || t('detail.episodes') }}
               <span class="text-caption text-medium-emphasis">
                 · {{ t('detail.episodesCount', { n: episodes.length }) }}
               </span>
             </div>
-            <div v-for="ep in shownEps" :key="ep.key" class="ep"
-                 @click="emit('episode', ep)">
-              <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
-              <div v-else class="ep-thumb ep-noimg">
-                <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
-              </div>
-              <div class="ep-body">
-                <div class="d-flex align-center" style="gap: 8px">
-                  <div class="ep-title text-truncate">{{ ep.title }}</div>
-                  <span v-if="ep.duration_ms"
-                        class="text-caption text-medium-emphasis ep-dur">
+            <!-- channel cards ride the YouTube-style grid: big 16:9 thumb
+                 with the duration in the corner, title below, upload date -->
+            <div v-if="epGrid" class="ep-grid">
+              <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
+                   @click="emit('episode', ep)">
+                <div class="ep-t169">
+                  <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-timg" />
+                  <div v-else class="ep-timg ep-noimg">
+                    <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
+                  </div>
+                  <span v-if="ep.duration_ms" class="ep-badge">
                     {{ fmtDuration(ep.duration_ms) }}</span>
                 </div>
-                <div v-if="ep.synopsis" class="ep-syn text-caption text-medium-emphasis">
-                  {{ ep.synopsis }}</div>
+                <div class="ep-t-title">{{ ep.title }}</div>
+                <div v-if="ep.date" class="ep-t-date text-caption
+                     text-medium-emphasis">{{ ep.date }}</div>
               </div>
-              <v-icon :size="18" class="ep-play" flex-none
-                      :color="ep.busy ? 'primary' : 'medium-emphasis'"
-                      :icon="ep.busy ? 'mdi-loading mdi-spin'
-                              : ep.audio_only ? 'mdi-music-box-outline'
-                                              : 'mdi-play-circle-outline'" />
             </div>
+            <template v-else>
+              <div v-for="ep in shownEps" :key="ep.key" class="ep"
+                   @click="emit('episode', ep)">
+                <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
+                <div v-else class="ep-thumb ep-noimg">
+                  <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
+                </div>
+                <div class="ep-body">
+                  <div class="d-flex align-center" style="gap: 8px">
+                    <div class="ep-title text-truncate">{{ ep.title }}</div>
+                    <span v-if="ep.duration_ms"
+                          class="text-caption text-medium-emphasis ep-dur">
+                      {{ fmtDuration(ep.duration_ms) }}</span>
+                  </div>
+                  <div v-if="ep.synopsis"
+                       class="ep-syn text-caption text-medium-emphasis">
+                    {{ ep.synopsis }}</div>
+                </div>
+                <v-icon :size="18" class="ep-play" flex-none
+                        :color="ep.busy ? 'primary' : 'medium-emphasis'"
+                        :icon="ep.busy ? 'mdi-loading mdi-spin'
+                                : ep.audio_only ? 'mdi-music-box-outline'
+                                                : 'mdi-play-circle-outline'" />
+              </div>
+            </template>
             <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
               <v-btn variant="text" color="primary" @click="emit('showMore')">
                 {{ t('detail.showMoreEps',
                      { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
                        left: episodes.length - shownEps.length }) }}
+              </v-btn>
+            </div>
+            <div v-else-if="epMore" class="text-center mt-2">
+              <v-btn variant="text" color="primary" :loading="epLoading"
+                     @click="emit('loadPage')">
+                {{ t('detail.loadMoreEps') }}
               </v-btn>
             </div>
           </div>
@@ -163,7 +196,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           </v-btn>
         </div>
         <div class="detail-body">
-          <div class="detail-poster" :class="{ wide: posterWide }">
+          <div class="detail-poster" :class="{ wide: posterWide, round: posterRound }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
                  @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
@@ -202,38 +235,63 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             <slot name="body" />
             <div v-if="episodes.length" class="eps">
               <div class="text-subtitle-2 mb-1">
-                {{ t('detail.episodes') }}
+                {{ episodesLabel || t('detail.episodes') }}
                 <span class="text-caption text-medium-emphasis">
                   · {{ t('detail.episodesCount', { n: episodes.length }) }}
                 </span>
               </div>
-              <div v-for="ep in shownEps" :key="ep.key" class="ep"
-                   @click="emit('episode', ep)">
-                <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
-                <div v-else class="ep-thumb ep-noimg">
-                  <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
-                </div>
-                <div class="ep-body">
-                  <div class="d-flex align-center" style="gap: 8px">
-                    <div class="ep-title text-truncate">{{ ep.title }}</div>
-                    <span v-if="ep.duration_ms"
-                          class="text-caption text-medium-emphasis ep-dur">
+              <div v-if="epGrid" class="ep-grid">
+                <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
+                     @click="emit('episode', ep)">
+                  <div class="ep-t169">
+                    <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-timg" />
+                    <div v-else class="ep-timg ep-noimg">
+                      <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
+                    </div>
+                    <span v-if="ep.duration_ms" class="ep-badge">
                       {{ fmtDuration(ep.duration_ms) }}</span>
                   </div>
-                  <div v-if="ep.synopsis" class="ep-syn text-caption text-medium-emphasis">
-                    {{ ep.synopsis }}</div>
+                  <div class="ep-t-title">{{ ep.title }}</div>
+                  <div v-if="ep.date" class="ep-t-date text-caption
+                       text-medium-emphasis">{{ ep.date }}</div>
                 </div>
-                <v-icon :size="18" class="ep-play" flex-none
-                        :color="ep.busy ? 'primary' : 'medium-emphasis'"
-                        :icon="ep.busy ? 'mdi-loading mdi-spin'
-                                : ep.audio_only ? 'mdi-music-box-outline'
-                                                : 'mdi-play-circle-outline'" />
               </div>
+              <template v-else>
+                <div v-for="ep in shownEps" :key="ep.key" class="ep"
+                     @click="emit('episode', ep)">
+                  <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
+                  <div v-else class="ep-thumb ep-noimg">
+                    <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
+                  </div>
+                  <div class="ep-body">
+                    <div class="d-flex align-center" style="gap: 8px">
+                      <div class="ep-title text-truncate">{{ ep.title }}</div>
+                      <span v-if="ep.duration_ms"
+                            class="text-caption text-medium-emphasis ep-dur">
+                        {{ fmtDuration(ep.duration_ms) }}</span>
+                    </div>
+                    <div v-if="ep.synopsis"
+                         class="ep-syn text-caption text-medium-emphasis">
+                      {{ ep.synopsis }}</div>
+                  </div>
+                  <v-icon :size="18" class="ep-play" flex-none
+                          :color="ep.busy ? 'primary' : 'medium-emphasis'"
+                          :icon="ep.busy ? 'mdi-loading mdi-spin'
+                                  : ep.audio_only ? 'mdi-music-box-outline'
+                                                  : 'mdi-play-circle-outline'" />
+                </div>
+              </template>
               <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
                 <v-btn variant="text" color="primary" @click="emit('showMore')">
                   {{ t('detail.showMoreEps',
                        { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
                          left: episodes.length - shownEps.length }) }}
+                </v-btn>
+              </div>
+              <div v-else-if="epMore" class="text-center mt-2">
+                <v-btn variant="text" color="primary" :loading="epLoading"
+                       @click="emit('loadPage')">
+                  {{ t('detail.loadMoreEps') }}
                 </v-btn>
               </div>
             </div>
@@ -266,6 +324,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
   border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .hero-poster.wide { width: 300px; aspect-ratio: 16 / 9; }
+.hero-poster.round { width: 150px; aspect-ratio: 1 / 1; border-radius: 50%; }
 .hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hero-info { min-width: 0; padding-bottom: 4px; }
 .hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
@@ -298,6 +357,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
   background: rgb(var(--v-theme-background));
 }
 .detail-poster.wide { width: 300px; aspect-ratio: 16 / 9; }
+.detail-poster.round { width: 140px; aspect-ratio: 1 / 1; border-radius: 50%; }
 .detail-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster-fallback {
   width: 100%; height: 100%;
@@ -329,4 +389,21 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .ep-syn { display: -webkit-box; -webkit-line-clamp: 2;
           -webkit-box-orient: vertical; overflow: hidden; }
 .ep-play { flex: none; }
+
+/* channel listing, YouTube-style: big 16:9 tiles, duration in the corner,
+   title below (two lines max) and the upload date under it */
+.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+           gap: 20px 16px; margin-top: 10px; }
+.ep-tile { cursor: pointer; min-width: 0; }
+.ep-t169 { position: relative; aspect-ratio: 16 / 9; border-radius: 8px;
+           overflow: hidden; background: rgb(var(--v-theme-surface-variant)); }
+.ep-timg { width: 100%; height: 100%; }
+.ep-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.82);
+            color: #fff; font-size: 11.5px; line-height: 1; padding: 3px 5px;
+            border-radius: 4px; font-variant-numeric: tabular-nums; }
+.ep-tile:hover .ep-t-title { color: #03a9f4; }
+.ep-t-title { margin-top: 8px; font-size: 14px; line-height: 1.3;
+              display: -webkit-box; -webkit-line-clamp: 2;
+              -webkit-box-orient: vertical; overflow: hidden; }
+.ep-t-date { margin-top: 2px; }
 </style>

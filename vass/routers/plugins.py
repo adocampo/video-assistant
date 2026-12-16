@@ -70,17 +70,19 @@ def disable_provider(plugin_id: str, provider: str,
 
 
 @api.get("/{plugin_id}/detail")
-async def detail(plugin_id: str, provider: str, ref: str,
+async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
                  user: User = Depends(require_user)):
     """Card of a plugin item (metadata + audio/subtitle tracks).
     `ref` is opaque: the plugin produces it in search/browse and opens it
     itself. A provider without detail() still gets a card: what its resolve
-    announces (description, duration, tracks) — real metadata either way."""
+    announces (description, duration, tracks) — real metadata either way.
+    `page` asks for the second, third… page of a card that paginates its
+    episode list (the provider must take the argument; see docs/plugins.md)."""
     if registry.owner_of(provider) != plugin_id:
         raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
     if registry.has_detail(provider):
         try:
-            card = await registry.detail(provider, ref)
+            card = await registry.detail(provider, ref, max(0, page))
         except LookupError as e:
             raise HTTPException(404, str(e))
         # the resolution ladder lives in the resolve's announcement (the

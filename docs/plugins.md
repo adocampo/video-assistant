@@ -118,6 +118,43 @@ class Provider:
   declara las secciones, apagado o muerto: 404 con motivo claro — la SPA
   avisa y no pinta medias tintas.
 
+### La ficha de canal (`detail` con `channel_meta`)
+
+Un proveedor puede convertir su `detail()` en una ficha de canal: avatar,
+nombre, `@handle`, nº de suscriptores y de vídeos, descripción propia y un
+listado estilo YouTube (rejilla de miniaturas 16:9). La declaración es
+`channel_meta` en la respuesta de `detail` — sin ella la ficha es corriente
+y corriente se pinta; el core no adivina canales:
+
+```python
+async def detail(self, ref, page=0):
+    return {"title": "Canal tal",
+            "channel_meta": {"avatar": "https://…", "handle": "@canal",
+                             "subscribers": 1930000, "videos": 4200,
+                             "description": "Canal oficial de…"},
+            "episodes": [{"ref": "yt:…", "title": "…", "poster": "…",
+                          "duration_ms": 123000, "upload_date": "20261210"}],
+            "episodes_more": page == 0}
+```
+
+* `channel_meta` decora el héroe (avatar redondo, `@handle · 1,9 M
+  suscriptores · 4,2 K vídeos` como línea de metadatos, su `description`
+  como sinopsis) y convierte la lista de episodios en rejilla: miniatura
+  16:9 con la duración en la esquina, título debajo y fecha de subida.
+  `subscribers` y `videos` son enteros (el core los formatea por idioma);
+  todo campo que falte no se pinta — la ficha degrada con lo que haya.
+* Cada episodio puede traer `upload_date` (`YYYYMMDD`, la forma de yt-dlp):
+  la rejilla la pinta relativa («hace 5 días», «hace 3 semanas») y pasa a
+  fecha normal pasada una año.
+* **Paginación**: si el `detail` acepta segundo argumento (`detail(ref,
+  page=0)`, detectado por firma como el `offset` de `browse`), el core pasa
+  la página de `GET /api/plugins/{id}/detail?provider=&ref=&page=`. El
+  proveedor anuncia `episodes_more: true` mientras le queden páginas y la
+  vista ofrece «Cargar más» que las acumula. Quien no pagina nunca ve `page`.
+* Un vídeo de canal se abre **en su ficha** (pantalla completa, con su
+  descripción), nunca reproduce a pelo: la regla global de la ficha manda
+  también dentro del canal.
+
 ### Ejemplo mínimo (drop-in)
 
 `examples/vass_hola.py`, copiable tal cual a `<VASS_DATA_DIR>/plugins/`:
