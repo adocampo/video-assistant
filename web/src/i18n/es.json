@@ -27,7 +27,7 @@
     "shows": "Series",
     "libraries": "Librerías",
     "plugins": "Plugins",
-    "pluginsList": "Instalados",
+    "pluginsHub": "Contenido",
     "transcode": "Transcodificación",
     "homeassistant": "Home Assistant",
     "system": "Sistema",
@@ -77,6 +77,14 @@
         "uninstall": "Plugin desinstalado"
       }
     }
+  },
+  "pluginsHub": {
+    "title": "Contenido",
+    "empty": "Ningún plugin instalado ofrece todavía secciones propias. La gestión (instalar, activar, configurar) vive en Ajustes → Plugins.",
+    "failed": "No se pudo leer la lista de plugins.",
+    "cta": "Ir a Ajustes → Plugins",
+    "noSections": "Este plugin aún no declara apartados: actualízalo o revisa su documentación.",
+    "back": "Volver a Plugins"
   },
   "placeholders": {
     "players": {

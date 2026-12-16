@@ -60,6 +60,37 @@ class Provider:
   el relay puede cambiar de verdad); el anuncio del `resolve` rellena los
   huecos — p. ej. subtítulos sidecar que la playlist no lleva.
 
+### Secciones de hub (la pestaña Plugins)
+
+La pestaña **Plugins** es un hub: cada proveedor que declare rincones propios
+obtiene una tarjeta que abre su vista, y cada apartado una rejilla de items
+que abren la ficha de siempre (`/plugin-ficha`). El contrato son dos métodos
+opcionales del proveedor, con guarda de dispatcher igual que el resto:
+
+```python
+class Provider:
+    async def sections(self) -> list[dict]:
+        # [{"id": "canales", "title": "Canales", "icon": "mdi-youtube"?}]
+        ...
+    async def section(self, section_id: str, limit: int,
+                      offset: int = 0) -> list[dict]:
+        # items con la forma de siempre: {"ref", "title", "poster"?…}
+        ...
+```
+
+* La tarjeta solo sale si el proveedor declara **ambos** métodos (una
+  sección que no se puede rellenar no es una sección); el core lo publica
+  como `providers_detail[].sections` en `GET /api/plugins`. Quien no los
+  declara no aparece en la pestaña — degradación por construcción, sin
+  código por plugin.
+* `section` responde items en la forma habitual (el `ref` es opaco y lo abre
+  el propio proveedor); el offset es opcional, detectado como en `browse`, y
+  el endpoint dice `more` solo con página llena y proveedor que pagina.
+* Endpoints: `GET /api/plugins/{id}/sections?provider=` y `GET
+  /api/plugins/{id}/section?provider=&id=&limit=&offset=`. Proveedor que no
+  declara las secciones, apagado o muerto: 404 con motivo claro — la SPA
+  avisa y no pinta medias tintas.
+
 ### Ejemplo mínimo (drop-in)
 
 `examples/vass_hola.py`, copiable tal cual a `<VASS_DATA_DIR>/plugins/`:
@@ -187,6 +218,8 @@ Reinicio de VASS y `GET /api/plugins` lo lista con su estado. Para quitarlo,
 | GET | `/api/plugins` | usuario: estado de todos los plugins |
 | GET | `/api/plugins/search?q=` | usuario: fan-out de búsqueda |
 | GET | `/api/plugins/{id}/resolve?provider=&ref=` | usuario: resolver un `ref` |
+| GET | `/api/plugins/{id}/sections?provider=` | usuario: apartados del hub del plugin |
+| GET | `/api/plugins/{id}/section?provider=&id=&limit=&offset=` | usuario: items de un apartado |
 | POST | `/api/plugins/{id}/enable` / `disable` | admin: interruptor manual |
 | GET/PUT | `/api/plugins/{id}/config` | admin: config persistente del plugin |
 

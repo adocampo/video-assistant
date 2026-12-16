@@ -77,6 +77,10 @@ class Provider(Protocol):
       * `detail(ref) -> dict`: full card of an item (synopsis, cast,
         audio/subtitle tracks…). The SPA opens a card instead of playing
         blind when the provider has one.
+      * `sections() -> list[{id, title, icon?}]` + `section(id, limit,
+        offset=0) -> list[item]`: the provider's own corners in the Plugins
+        hub (YouTube's «Canales / Tus vídeos / …»). Both are needed for the
+        card; items ride the usual shape and open the usual ficha.
     And it may declare `media` ('movie' | 'show' | 'tv') so the SPA knows in
     which filter to offer it without guessing."""
 
@@ -612,6 +616,84 @@ class Registry:
             return r or []
         raise LookupError(f"unknown provider: {provider_id}")
 
+    # ---- hub sections (the Plugins tab as a hub of what plugins offer) ------
+    # A provider may declare its own corners of the app: sections() lists them
+    # ([{id, title, icon?}]) and section(id, limit, offset) fills one with
+    # items in the usual shape (ref/title/poster…). The Plugins tab shows a
+    # card per provider that declares BOTH (a section you can't fill is no
+    # section), and the SPA opens the usual ficha on click. Providers that
+    # don't declare them simply don't get a card: graceful by construction.
+
+    def has_sections(self, provider_id: str) -> bool:
+        entry = next((i.reg.providers.get(provider_id)
+                      for i in self.plugins.values()
+                      if provider_id in i.reg.providers), None)
+        if not entry:
+            return False
+        prov, _ = entry
+        return (callable(getattr(prov, "sections", None))
+                and callable(getattr(prov, "section", None)))
+
+    def section_pages(self, provider_id: str) -> bool:
+        """Does the provider's section() accept an offset? Same contract as
+        browse(): without it the first page is all there is and the SPA
+        doesn't offer «load more»."""
+        entry = next((i.reg.providers.get(provider_id)
+                      for i in self.plugins.values()
+                      if provider_id in i.reg.providers), None)
+        return _accepts_offset(getattr(entry[0], "section", None)) if entry else False
+
+    async def sections(self, provider_id: str) -> list[dict]:
+        if provider_id in _providers_off():
+            raise LookupError(f"provider {provider_id} is turned off")
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "sections", None)
+            # the card needs both halves of the contract (see has_sections):
+            # a provider that lists sections it can't fill isn't a hub provider
+            if not callable(fn) or not callable(getattr(prov, "section", None)):
+                raise LookupError(f"provider {provider_id} has no hub sections")
+
+            async def go():
+                return await fn()
+
+            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            if r is None:
+                raise LookupError(f"provider {provider_id} unavailable")
+            # shape-guarded: an entry without id is nothing to open
+            return [s for s in (r or [])
+                    if isinstance(s, dict) and s.get("id")]
+        raise LookupError(f"unknown provider: {provider_id}")
+
+    async def section(self, provider_id: str, section_id: str,
+                      limit: int, offset: int = 0) -> list[dict]:
+        if provider_id in _providers_off():
+            raise LookupError(f"provider {provider_id} is turned off")
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "section", None)
+            if not callable(fn):
+                raise LookupError(f"provider {provider_id} has no hub sections")
+            paged = _accepts_offset(fn)
+            if offset > 0 and not paged:
+                return []   # past the first page there's nothing to give
+
+            async def go():
+                return (await fn(section_id, limit, offset) if paged
+                        else await fn(section_id, limit))
+
+            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            if r is None:
+                raise LookupError(f"provider {provider_id} unavailable")
+            return r or []
+        raise LookupError(f"unknown provider: {provider_id}")
+
     # ---- status / manual control ----------------------------------------
 
     def status(self) -> list[dict]:
@@ -628,6 +710,8 @@ class Registry:
                 "browsable": (callable(getattr(p, "browse", None))
                               and declares_navigable(i)),
                 "detail": callable(getattr(p, "detail", None)),
+                # hub card in the Plugins tab: needs sections() AND section()
+                "sections": self.has_sections(p.id),
                 "enabled": p.id not in off,
             } for p, _ in i.reg.providers.values()]
             out.append(d)

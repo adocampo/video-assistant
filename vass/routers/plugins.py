@@ -82,6 +82,38 @@ async def detail(plugin_id: str, provider: str, ref: str,
         raise HTTPException(404, str(e))
 
 
+@api.get("/{plugin_id}/sections")
+async def hub_sections(plugin_id: str, provider: str,
+                       user: User = Depends(require_user)):
+    """The subsections a provider offers in the Plugins hub (contract:
+    `sections()`). A provider that doesn't declare them answers 404: the SPA
+    degrades with a message, it never paints a half-section."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
+    try:
+        return {"provider": provider, "sections": await registry.sections(provider)}
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@api.get("/{plugin_id}/section")
+async def hub_section(plugin_id: str, provider: str, id: str,
+                      limit: int = 60, offset: int = 0,
+                      user: User = Depends(require_user)):
+    """Items of one hub subsection (contract: `section(id, limit, offset=0)`).
+    Same paging answer as browse: `more` only when the page came back full and
+    the provider accepts the offset."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
+    lim, off = max(1, min(limit, 100)), max(0, offset)
+    try:
+        items = await registry.section(provider, id, lim, off)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return {"items": items, "offset": off, "limit": lim,
+            "more": len(items) == lim and registry.section_pages(provider)}
+
+
 @api.get("/{plugin_id}/resolve")
 async def resolve(plugin_id: str, provider: str, ref: str,
                   user: User = Depends(require_user)):

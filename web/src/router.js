@@ -39,7 +39,8 @@ import PluginConfigView from './views/PluginConfigView.vue'
 import SettingsAboutView from './views/SettingsAboutView.vue'
 import TranscodeView from './views/TranscodeView.vue'
 import HaStatusView from './views/HaStatusView.vue'
-import PluginsView from './views/PluginsView.vue'
+import PluginHubView from './views/PluginHubView.vue'
+import PluginSectionView from './views/PluginSectionView.vue'
 
 const routes = [
   { path: '/login', component: LoginView, meta: { public: true } },
@@ -102,8 +103,12 @@ const routes = [
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
-      { path: 'plugins', component: PluginsView,
-        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.pluginsList' } },
+      // The Plugins tab is a hub of what the plugins offer (cards by
+      // declaration, docs/plugins.md); management lives in /settings/plugins
+      { path: 'plugins', component: PluginHubView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.pluginsHub' } },
+      { path: 'plugins/:pluginId/:provider', component: PluginSectionView,
+        meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.pluginsHub' } },
       { path: 'plugins/transcode', component: TranscodeView,
         meta: { icon: 'mdi-memory', lucide: 'cpu', titleKey: 'settings.transcoding.title' } },
       { path: 'plugins/homeassistant', component: HaStatusView,

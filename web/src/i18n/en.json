@@ -27,7 +27,7 @@
     "shows": "TV Shows",
     "libraries": "Libraries",
     "plugins": "Plugins",
-    "pluginsList": "Installed",
+    "pluginsHub": "Content",
     "transcode": "Transcoding",
     "homeassistant": "Home Assistant",
     "system": "System",
@@ -77,6 +77,14 @@
         "uninstall": "Plugin uninstalled"
       }
     }
+  },
+  "pluginsHub": {
+    "title": "Content",
+    "empty": "No installed plugin offers its own sections yet. Management (install, enable, configure) lives in Settings → Plugins.",
+    "failed": "Couldn't read the plugin list.",
+    "cta": "Go to Settings → Plugins",
+    "noSections": "This plugin doesn't declare sections yet: update it or check its documentation.",
+    "back": "Back to Plugins"
   },
   "placeholders": {
     "players": {
