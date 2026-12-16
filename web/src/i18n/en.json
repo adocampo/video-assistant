@@ -889,6 +889,7 @@
       "producing": "In production"
     },
     "runtimeMin": "{n} min",
+    "trailer": "Trailer",
     "votesN": "{n} votes",
     "openInLibrary": "Open in your library",
     "play": "Play",

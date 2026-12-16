@@ -60,6 +60,22 @@ class Provider:
   el relay puede cambiar de verdad); el anuncio del `resolve` rellena los
   huecos — p. ej. subtítulos sidecar que la playlist no lleva.
 
+### Refs externos (`ref_prefixes`)
+
+Un proveedor puede declarar qué prefijos de `ref` acepta su `resolve`:
+
+```python
+class YoutubeProvider:
+    id = "youtube"
+    ref_prefixes = ["yt:"]
+```
+
+El core usa la declaración para entregarle refs externos sin conocer ninguna
+marca: la ficha TMDB ofrece el botón **Trailer** (el `yt:<id>` que publica
+TMDB) solo cuando hay algún proveedor instalado y activo que declare `yt:`,
+y lo reproduce como un item de plugin corriente (`GET /api/tmdb/{kind}/{id}/trailer`
+da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
+
 ### Secciones de hub (la pestaña Plugins)
 
 La pestaña **Plugins** es un hub: cada proveedor que declare rincones propios

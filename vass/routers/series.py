@@ -405,6 +405,22 @@ def tmdb_movie_recs(tmdb_id: int, lang: str = "en",
         raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
+@router.get("/tmdb/{kind}/{tmdb_id}/trailer")
+def tmdb_trailer_ep(kind: str, tmdb_id: int,
+                    user: User = Depends(require_user),
+                    db: Session = Depends(get_session)):
+    """The title's trailer on YouTube ({yt, name} or {}): the SPA offers the
+    Trailer button only when a plugin declares it resolves `yt:` refs, so the
+    answer here is content, not capability — who plays it is the plugin's."""
+    _require_tmdb()
+    if kind not in ("movie", "tv"):
+        raise HTTPException(400, "invalid kind")
+    try:
+        return metadata.tmdb_trailer(db, kind, tmdb_id)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
+
+
 @router.get("/tmdb/enrich")
 def tmdb_enrich(imdb: str = "", tmdb: int = 0, kind: str = "", lang: str = "en",
                 user: User = Depends(require_user),

@@ -152,6 +152,18 @@ def test_sections_endpoints(monkeypatch):
                  params={"provider": "tube"}).status_code == 404
 
 
+def test_ref_prefixes_travel_in_status():
+    # the declaration that lets the TMDB card hand its `yt:<id>` to whoever
+    # resolves it: providers_detail carries it, absence means nothing
+    class YtProvider(HubProvider):
+        id = "yter"
+        ref_prefixes = ["yt:"]
+
+    reg, _ = make_reg(YtProvider(), HubProvider())
+    flags = {x["id"]: x["ref_prefixes"] for x in reg.status()[0]["providers_detail"]}
+    assert flags == {"yter": ["yt:"], "tube": []}
+
+
 def test_sections_endpoints_respect_the_provider_switch(monkeypatch):
     # un proveedor apagado a mano tampoco enseña sus apartados
     reg, _ = make_reg(HubProvider())

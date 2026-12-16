@@ -13,6 +13,8 @@ import { api } from '../lib/api'
 import { gsettings } from '../lib/settings'
 import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
 import { useSeriesState } from '../lib/libstate'
+import { ytRefProvider } from '../lib/trailer'
+import { playPluginItem } from '../lib/players'
 import BrandIcon from '../components/BrandIcon.vue'
 import ChannelPlayButton from '../components/ChannelPlayButton.vue'
 import CastRow from '../components/CastRow.vue'
@@ -61,6 +63,28 @@ function frameClass(id) {
 }
 const recs = ref([])           // related titles (TMDB)
 const recsIn = ref({})         // tmdb_id → copy in library
+
+// Trailer: TMDB publishes the YouTube id; the button exists only when some
+// installed provider DECLARES it resolves `yt:` refs (ref_prefixes — the
+// core never knows the brand). Without that declaration there is no button,
+// and without a trailer TMDB says nothing either.
+const ytProv = ref(null)       // {provider, pluginId} | null
+const trailer = ref(null)      // {yt, name} | null
+const trailerBusy = ref(false)
+async function playTrailer() {
+  if (!trailer.value?.yt || !ytProv.value) return
+  trailerBusy.value = true
+  try {
+    await playPluginItem(ytProv.value.provider, {
+      ref: `yt:${trailer.value.yt}`,
+      title: trailer.value.name || `${d.value?.title || ''} — ${t('tmdbd.trailer')}`,
+      poster: d.value?.backdrop || d.value?.poster || '',
+    })
+  } catch (err) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: err.message || String(err) }))
+  } finally { trailerBusy.value = false }
+}
 
 const isTv = computed(() => kind.value === 'tv')
 // title and icon from the first frame: the meta of the /tmdb/… route says
@@ -249,11 +273,13 @@ async function load() {
   libSeasons.value = null
   recs.value = []
   recsIn.value = {}
+  ytProv.value = null
+  trailer.value = null
   const lang = locale.value
   try {
     const path = isTv.value ? `/api/tmdb/tv/${tmdbId.value}`
                             : `/api/tmdb/movie/${tmdbId.value}`
-    const [det, rat, libs, se, rec] = await Promise.all([
+    const [det, rat, libs, se, rec, plugs] = await Promise.all([
       api.get(path, { lang }),
       api.get(`/api/tmdb/ratings/${kind.value}/${tmdbId.value}`,
               { lang }).catch(() => ({})),
@@ -264,6 +290,7 @@ async function load() {
               { kind: kind.value, tmdb_id: tmdbId.value }).catch(() => ({})),
       api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/recommendations`,
               { lang }).catch(() => []),
+      api.get('/api/plugins').catch(() => []),
     ])
     if (!det) throw new Error('empty detail')   // 200 with an empty body: it's
     d.value = det                              // not a "does not exist", it's a failure
@@ -271,6 +298,13 @@ async function load() {
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
     recs.value = rec || []
+    // the Trailer joins when it arrives, and only if somebody can play it:
+    // no `yt:` declarer (va-yt not installed) → no question to TMDB, no button
+    ytProv.value = ytRefProvider(plugs)
+    if (ytProv.value)
+      api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/trailer`)
+        .then((tr) => { if (!disposed) trailer.value = tr?.yt ? tr : null })
+        .catch(() => {})
     loadLibSeasons()
     if (isTv.value) libState.check([[tmdbId.value, inLib.value?.seasons]])
     if (recs.value.length)   // which of the related ones you already have (green band)
@@ -466,6 +500,14 @@ function goGenre(g) {
                   <span class="hero-note">{{ t('tmdbd.seerrNotConfigured') }}</span>
                 </template>
               </template>
+              <!-- trailer: rides whenever TMDB has one and a plugin declared
+                   it resolves yt: — ownership doesn't matter, a teaser is
+                   always watchable and it's not a library item -->
+              <v-btn v-if="trailer?.yt" variant="tonal" color="primary"
+                     prepend-icon="mdi-filmstrip" :loading="trailerBusy"
+                     :title="trailer.name" @click="playTrailer">
+                {{ t('tmdbd.trailer') }}
+              </v-btn>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"

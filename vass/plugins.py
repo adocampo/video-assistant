@@ -82,7 +82,10 @@ class Provider(Protocol):
         hub (YouTube's «Canales / Tus vídeos / …»). Both are needed for the
         card; items ride the usual shape and open the usual ficha.
     And it may declare `media` ('movie' | 'show' | 'tv') so the SPA knows in
-    which filter to offer it without guessing."""
+    which filter to offer it without guessing, and `ref_prefixes`
+    (e.g. `["yt:"]`): the ref prefixes its `resolve` accepts, so the core can
+    hand it external refs (a TMDB trailer is `yt:<id>`) by declaration —
+    never by a hardcoded brand name."""
 
     id: str
     title: str
@@ -712,6 +715,11 @@ class Registry:
                 "detail": callable(getattr(p, "detail", None)),
                 # hub card in the Plugins tab: needs sections() AND section()
                 "sections": self.has_sections(p.id),
+                # ref prefixes this provider resolves (e.g. ["yt:"]): the SPA
+                # uses the declaration to hand external refs (a TMDB trailer)
+                # to whoever can play them, without knowing any brand
+                "ref_prefixes": [str(x)
+                                 for x in (getattr(p, "ref_prefixes", None) or [])],
                 "enabled": p.id not in off,
             } for p, _ in i.reg.providers.values()]
             out.append(d)

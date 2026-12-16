@@ -938,6 +938,45 @@ def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
     return out
 
 
+# ── trailers (the TMDB card can put a teaser on a screen via a plugin) ──────
+
+_TRAILER_TTL = 86400   # a trailer gets published after the announcement; a day is plenty
+
+
+def pick_trailer(videos: list) -> dict:
+    """The one video of a TMDB list worth playing: YouTube only, and the
+    preference is the house's — official Trailer, any Trailer, official
+    Teaser, any Teaser, and only then whatever YouTube brought. '' when
+    there's nothing YouTube to play. Pure: the endpoint and the tests share it."""
+    yt = [v for v in (videos or [])
+          if isinstance(v, dict) and v.get("site") == "YouTube" and v.get("key")]
+    for ok in (lambda v: v.get("type") == "Trailer" and v.get("official"),
+               lambda v: v.get("type") == "Trailer",
+               lambda v: v.get("type") == "Teaser" and v.get("official"),
+               lambda v: v.get("type") == "Teaser"):
+        for v in yt:
+            if ok(v):
+                return {"yt": v["key"], "name": v.get("name") or ""}
+    if yt:
+        return {"yt": yt[0]["key"], "name": yt[0].get("name") or ""}
+    return {}
+
+
+def tmdb_trailer(db, kind: str, tmdb_id: int) -> dict:
+    """The title's trailer on YouTube ({yt, name}, or {} when TMDB has none).
+    Cached a day: the answer barely changes and the card asks on every visit."""
+    if kind not in ("movie", "tv") or not tmdb_configured():
+        return {}
+    ck = f"tmdb:trailer:{kind}:{tmdb_id}"
+    hit = _cache_get(db, ck)
+    if hit is not None and _time.time() - (hit.get("ts") or 0) < _TRAILER_TTL:
+        return {k: v for k, v in hit.items() if k != "ts"}
+    d = _tmdb(f"/{kind}/{tmdb_id}/videos", {}, "en")   # video names aren't localized
+    out = pick_trailer(d.get("results") or [])
+    _cache_put(db, ck, {**out, "ts": _time.time()} if out else {"ts": _time.time()})
+    return out
+
+
 # ── people (the cast faces open a card of their own) ────────────────────────
 
 _PERSON_TTL = 3 * 86400          # a filmography doesn't change by the minute
