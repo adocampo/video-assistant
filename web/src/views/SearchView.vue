@@ -8,6 +8,7 @@ import { tmdbDate } from '../lib/dates'
 import { gsettings } from '../lib/settings'
 import { splitLocal } from '../lib/palette'
 import { fichaQuery } from '../lib/pluginficha'
+import { searchCache } from '../lib/searchcache'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
@@ -49,6 +50,18 @@ watch(() => route.query.q, (v) => {
 })
 onMounted(() => { if (q.value.trim()) run() })
 
+// The answer of a query is cached (lib/searchcache): coming back from a ficha
+// paints the rows at once — the search already ran and its result is right
+// here. Only when the entry is old the network is asked again, in the
+// background and without the loading bar: the rows swap under the user when
+// the fresh answer arrives. A query never seen (or a different language)
+// takes the normal path with the bar.
+function paint(d) {
+  items.value = d.items || []
+  tmdb.value = d.tmdb || []
+  pluginGroups.value = d.pluginGroups || []
+}
+
 async function run() {
   const s = q.value.trim()
   if (!s) {
@@ -58,28 +71,50 @@ async function run() {
     searched.value = false
     return
   }
-  loading.value = true
+  const hit = searchCache.get(s, locale.value)
+  if (hit) {
+    paint(hit.data)
+    searched.value = true
+    if (!searchCache.isStale(hit)) return   // fresh: the cache IS the answer
+    fetchAll(s, true)                        // old: refresh silently
+    return
+  }
+  fetchAll(s, false)
+}
+
+async function fetchAll(s, background) {
+  if (!background) loading.value = true
   try {
     const d = await api.get('/api/search', { q: s, lang: locale.value })
-    items.value = d.items
-    tmdb.value = d.tmdb || []
+    if (q.value.trim() !== s) return   // meanwhile a different query was typed
+    const prev = searchCache.get(s, locale.value)
+    searchCache.put(s, locale.value, {
+      items: d.items || [], tmdb: d.tmdb || [],
+      pluginGroups: prev?.data?.pluginGroups || [],
+    })
+    paint(searchCache.get(s, locale.value).data)
   } catch {
-    items.value = []
-    tmdb.value = []
+    if (!background) {   // a background failure keeps what's already painted
+      items.value = []
+      tmdb.value = []
+    }
   } finally {
     loading.value = false
     searched.value = true
   }
-  runPlugins(s)   // doesn't block native results: plugin groups appear when ready
+  runPlugins(s, background)   // doesn't block native results: groups join later
 }
 
-async function runPlugins(s) {
-  pluginGroups.value = []
+async function runPlugins(s, background = false) {
+  if (!background) pluginGroups.value = []
   pluginsLoading.value = true
   try {
     const gs = await api.get(`/api/plugins/search?q=${encodeURIComponent(s)}&limit=8`)
     if (q.value.trim() !== s) return   // meanwhile a different query was typed
-    pluginGroups.value = (gs || []).filter((g) => (g.items || []).length)
+    const groups = (gs || []).filter((g) => (g.items || []).length)
+    pluginGroups.value = groups
+    const e = searchCache.get(s, locale.value)
+    if (e) e.data.pluginGroups = groups   // the cache carries the full answer
   } catch { /* no plugins installed or all dead: nothing to add */ }
   finally { if (q.value.trim() === s) pluginsLoading.value = false }
 }
