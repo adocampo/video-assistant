@@ -692,6 +692,17 @@ def playlist_window_seconds(text: str) -> int:
     return round(tot)
 
 
+def playlist_is_vod(text: str) -> bool:
+    """True when a media playlist announces a finished program: ENDLIST (the
+    playlist has an end) or PLAYLIST-TYPE:VOD. Decided on the ORIGIN's own
+    text at probe time, never on what our relay serves later: a trimmed DVR
+    snapshot is finite too, and judging by the served playlist would hand
+    every live direct the VOD treatment. Rolling live windows answer
+    without either tag (RTVE's DVR and YouTube's live, verified 16-12)."""
+    return ("#EXT-X-ENDLIST" in text
+            or "#EXT-X-PLAYLIST-TYPE:VOD" in text)
+
+
 def with_start_hint(text: str, n: int) -> str:
     """#EXT-X-START:TIME-OFFSET=-n after the MEDIA-SEQUENCE (or the header).
     The spec attribute is TIME-OFFSET — hls.js (1.2+), ExoPlayer and friends
@@ -852,9 +863,12 @@ def _announced_meta(r: dict, target: dict, ref: str) -> tuple[str, str, int]:
 
 async def probe_master(url: str, headers: dict) -> dict:
     """Fetch the master at resolve time to learn what the stream announces:
-    its tracks and its rewind window (first variant: segments × durations).
-    Best effort — a master that doesn't answer announces nothing."""
-    empty = {"tracks": None, "dvr": 0}
+    its tracks, its rewind window (first variant: segments × durations) and
+    whether it's a finished VOD (ENDLIST / PLAYLIST-TYPE:VOD on the origin's
+    first variant: the whole program is in the playlist, so the relay can
+    cut it wherever the user seeks). Best effort — a master that doesn't
+    answer announces nothing."""
+    empty = {"tracks": None, "dvr": 0, "vod": False}
     try:
         async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as c:
             r = await c.get(url, headers=headers or {})
@@ -862,15 +876,17 @@ async def probe_master(url: str, headers: dict) -> dict:
                 return empty
             text = r.text
             if "#EXTINF" in text:       # a media playlist, not a master
-                return {"tracks": None, "dvr": playlist_window_seconds(text)}
+                return {"tracks": None, "dvr": playlist_window_seconds(text),
+                        "vod": playlist_is_vod(text)}
             var = next((ln.strip() for ln in text.splitlines()
                         if ln.strip() and not ln.startswith("#")), "")
-            dvr = 0
+            dvr, vod = 0, False
             if var:
                 r2 = await c.get(urljoin(str(r.url), var), headers=headers or {})
                 if r2.status_code == 200:
                     dvr = playlist_window_seconds(r2.text)
-            return {"tracks": parse_master_tracks(text), "dvr": dvr}
+                    vod = playlist_is_vod(r2.text)
+            return {"tracks": parse_master_tracks(text), "dvr": dvr, "vod": vod}
     except httpx.HTTPError:
         return empty
 
@@ -916,6 +932,11 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # beginning» can go back to). The relay trims with it too.
         info = await probe_master(url, r.get("headers") or {})
         ent["dvr"] = info["dvr"]
+        # a finished program (ENDLIST / PLAYLIST-TYPE:VOD on the origin): the
+        # seek can cut it like «from the beginning», just forward. A rolling
+        # live window keeps its «no seek on this device»: its rewind is the
+        # DVR trim the popup already drives.
+        ent["vod"] = bool(info.get("vod"))
         # the master's own announcement wins per kind (that's what the relay
         # can actually switch); what the resolve announced fills the gaps —
         # e.g. sidecar subs the playlist itself doesn't carry
@@ -1581,17 +1602,33 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
             url += "&fmt=ts"
         new_url = _with_start(url, position)
     elif "/play/plugin/" in url:
-        # plugin stream: live HLS rewinds with the DVR trim (the popup's
-        # «from the beginning»), not with a seek; a VOD file is cut by the
-        # plugin's own relay — the relaunch carries start= and serve_plugin
-        # forwards it upstream (va-yt's media.mp4 honors it, 0.3.0). The
-        # Panel could also seek natively (Range reopen), but the relaunch is
-        # what every dumb device digests, Echo included: one recipe, no
-        # per-entity feature roulette.
+        # plugin stream. A VOD HLS (the probe saw ENDLIST/PLAYLIST-TYPE:VOD
+        # on the origin: the whole program is in the playlist) is seekable
+        # through the relay's own trim — the same cut «from the beginning»
+        # uses, pointed forward. The trim speaks in seconds before the end
+        # (that's what the web's hot swap already sends for these), so the
+        # token carries duration − position; clearing its anchors lets the
+        # new cut anchor fresh, and the relaunch re-reads the playlists
+        # already cut: the cut lives in the token, not the URL (serve_plugin
+        # answers the m3u8 branch before any start= could be forwarded).
+        # A live rolling window has no position to jump to: it keeps its
+        # honest refusal (the popup's «from the beginning» is its rewind).
+        # A VOD file (no HLS) is cut by the plugin's own relay — the relaunch
+        # carries start= and serve_plugin forwards it upstream (va-yt's
+        # media.mp4 honors it, 0.3.0). The Panel could also seek natively
+        # (Range reopen), but the relaunch is what every dumb device
+        # digests, Echo included: one recipe, no per-entity feature roulette.
         ent = plugin_relay(relay_token_of(url))
-        if ent is None or ent.get("dvr"):
+        if ent is None:
             raise HTTPException(400, "this source doesn't support seek on this device")
-        new_url = _with_start(url, position)
+        if ent.get("vod"):
+            ent["start"] = max(0, int(ent.get("dvr") or 0) - position)
+            ent["trim"] = {}
+            new_url = url
+        elif ent.get("dvr"):
+            raise HTTPException(400, "this source doesn't support seek on this device")
+        else:
+            new_url = _with_start(url, position)
     else:
         # it was going direct: the device doesn't know how to jump in the
         # raw file, so the first seek re-resolves forcing proxy (quality

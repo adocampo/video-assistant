@@ -30,6 +30,16 @@ def media_playlist(seq: int, n: int, dur: float = 5.0) -> str:
     return "\n".join(out) + "\n"
 
 
+def vod_playlist(seq: int, n: int, dur: float = 5.0) -> str:
+    """The same playlist finished: PLAYLIST-TYPE:VOD + ENDLIST (what a VOD
+    HLS from YouTube or RTVE answers — the whole program, not a window)."""
+    out = ["#EXTM3U", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-TARGETDURATION:5",
+           f"#EXT-X-MEDIA-SEQUENCE:{seq}"]
+    for i in range(n):
+        out += [f"#EXTINF:{dur},", f"seg{seq + i}.ts"]
+    return "\n".join(out + ["#EXT-X-ENDLIST", ""])
+
+
 # --- parseo de pistas --------------------------------------------------------
 
 def test_parse_master_tracks_names_langs_and_indices():
@@ -420,3 +430,57 @@ def test_plugin_oven_hands_the_show_mpegts(monkeypatch):
     rh = c.head(f"/play/plugin/{tok}/mp4")
     assert rh.status_code == 200
     assert rh.headers["content-type"].startswith("video/mp2t")
+
+
+# --- the same trim serves a VOD seek (va-yt 0.4.4, HLS-first) -----------------
+# The seek stores duration − position in the token (the trim's edge currency,
+# what the web's hot swap already sends for these streams); the variant the
+# device then reads must start at the position: the segments before it gone,
+# the hint landing the player on the cut. «From the beginning» untouched.
+
+def test_playlist_is_vod_reads_the_finished_program_tags():
+    assert PB.playlist_is_vod(vod_playlist(0, 4))
+    assert PB.playlist_is_vod("#EXTM3U\n#EXT-X-ENDLIST\n")
+    assert not PB.playlist_is_vod(media_playlist(100, 10))    # rolling live
+
+
+class _FakeVodStream:
+    """httpx.AsyncClient answering a VOD stream: master + variant with
+    PLAYLIST-TYPE:VOD and ENDLIST (50 s, sequences from 0)."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, headers=None):
+        if url.endswith("master.m3u8"):
+            text = MASTER
+        elif url.endswith("v720.m3u8"):
+            text = vod_playlist(0, 10)
+        else:
+            return SimpleNamespace(status_code=404, text="", url=url)
+        return SimpleNamespace(status_code=200, text=text, url=url)
+
+
+async def test_relay_cuts_a_vod_hls_at_the_seek_position(monkeypatch):
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakeVodStream)
+    tok = PB._plugin_token("http://o/live/master.m3u8", {}, None, None)
+    ent = PB.plugin_relay(tok)
+    ent["dvr"] = 50                        # the whole program (ENDLIST)
+    ent["vod"] = True
+    ent["start"] = 50 - 20                 # seek to 20 s of the 50 s program
+    var = (await RP._plugin_m3u8("http://o/live/v720.m3u8", {}, tok,
+                                 ent)).body.decode()
+    # drop 20 s from the head: seg0..seg3 gone, seg4 on (the rewrite rides
+    # the segments through the seg-relay, so they appear b64'd); the hint
+    # counts back from the end (30 s) and lands on the same cut
+    assert "#EXT-X-MEDIA-SEQUENCE:4" in var
+    assert RP._plugin_b64u("http://o/live/seg3.ts") not in var
+    assert RP._plugin_b64u("http://o/live/seg4.ts") in var
+    assert "#EXT-X-START:TIME-OFFSET=-30" in var
+    assert "#EXT-X-ENDLIST" in var         # still a finished program

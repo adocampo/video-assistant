@@ -9,6 +9,7 @@ del resolve rellena huecos (sidecar VTT); en un fichero VOD el anuncio es
 toda la oferta. Sin anuncio no hay inventos. Todo con registry y sonda
 falsos, sin red."""
 import json
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import Session, col, delete, select
@@ -318,9 +319,45 @@ async def test_seek_plugin_vod_relaunches_with_start(db, track, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_seek_plugin_vod_hls_cuts_the_token(db, track, monkeypatch):
+    # va-yt 0.4.4 serves VOD HLS-first: the probe saw ENDLIST → the seek
+    # rides the relay's trim (the «from the beginning» cut, pointed
+    # forward). The trim counts seconds before the end (the currency the
+    # web's hot swap already speaks for these streams), so the token
+    # carries duration − position and the relaunched URL is the same one:
+    # the playlists come back already cut (serve_plugin answers the m3u8
+    # branch before any start= could be forwarded).
+    calls = []
+
+    async def capture_call(url, token, domain, service, body):
+        calls.append((service, body))
+    monkeypatch.setattr(pb.ha, "call_service", capture_call)
+    monkeypatch.setattr(pb.ha, "ha_url", lambda: "http://ha:8123")
+    monkeypatch.setattr(pb.ha, "ha_token", lambda: "tok")
+    tok = pb._plugin_token("http://o/v.m3u8", {})
+    ent = pb.plugin_relay(tok)
+    ent["dvr"] = 600                       # the whole program (ENDLIST)
+    ent["vod"] = True
+    ent["trim"] = {"stale": 1}             # an old «from the beginning» cut
+    dev = _plugin_player(track, name="seek-vodhls")
+    track(PlaybackSession(user_id=1, player_id=dev.id,
+                          item_ref="plugin:{'kind': 'plugin'}", title="t",
+                          state="playing",
+                          stream_url=f"http://v/play/plugin/{tok}?fmt=m3u8"))
+    await pb._seek_one(db, None, dev, 200)
+    assert ent["start"] == 400             # 600 − 200: before the end
+    assert ent["trim"] == {}               # the new cut anchors fresh
+    assert calls[-1][0] == "x_play_video"
+    assert calls[-1][1]["url"].endswith(f"/play/plugin/{tok}?fmt=m3u8")
+    sess = db.exec(select(PlaybackSession).where(
+        PlaybackSession.player_id == dev.id)).first()
+    assert sess.position_s == 200
+
+
+@pytest.mark.asyncio
 async def test_seek_plugin_live_is_refused(db, track):
-    # live HLS rewinds with the DVR trim (the popup's «from the beginning»),
-    # a seek has no meaning on it
+    # live HLS (no ENDLIST on the origin → no vod flag) rewinds with the DVR
+    # trim (the popup's «from the beginning»); a seek has no meaning on it
     tok = pb._plugin_token("http://o/live.m3u8", {})
     pb._plugin_tokens[tok]["dvr"] = 7200
     dev = _plugin_player(track, name="seek-live")
@@ -331,6 +368,48 @@ async def test_seek_plugin_live_is_refused(db, track):
     with pytest.raises(pb.HTTPException) as e:
         await pb._seek_one(db, None, dev, 300)
     assert e.value.status_code == 400
+
+
+class _FakeProbeOrigin:
+    """httpx.AsyncClient answering two fixture streams: a VOD whose variant
+    carries PLAYLIST-TYPE:VOD + ENDLIST (YouTube-style) and a rolling live
+    without either (RTVE-style)."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, headers=None):
+        if url.endswith("master.m3u8"):
+            text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n"
+        elif url.endswith("vod/v.m3u8"):
+            text = ("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:5\n"
+                    "#EXT-X-MEDIA-SEQUENCE:0\n"
+                    + "".join("#EXTINF:5.0,\ns.ts\n" for _ in range(10))
+                    + "#EXT-X-ENDLIST\n")
+        elif url.endswith("live/v.m3u8"):
+            text = ("#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:100\n"
+                    + "".join("#EXTINF:5.0,\ns.ts\n" for _ in range(10)))
+        else:
+            return SimpleNamespace(status_code=404, text="", url=url)
+        return SimpleNamespace(status_code=200, text=text, url=url)
+
+
+@pytest.mark.asyncio
+async def test_probe_master_flags_vod_on_the_origin(monkeypatch):
+    # ENDLIST / PLAYLIST-TYPE:VOD on the origin's first variant: the whole
+    # program is in the playlist → the seek may cut it. A rolling live
+    # window doesn't get the flag and keeps its honest refusal.
+    monkeypatch.setattr(pb.httpx, "AsyncClient", _FakeProbeOrigin)
+    info = await pb.probe_master("http://o/vod/master.m3u8", {})
+    assert info["vod"] and info["dvr"] == 50
+    info = await pb.probe_master("http://o/live/master.m3u8", {})
+    assert not info["vod"] and info["dvr"] == 50
 
 
 @pytest.mark.asyncio
