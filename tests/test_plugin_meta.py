@@ -162,6 +162,48 @@ async def test_resolve_plugin_hls_probe_wins_per_kind(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_resolve_plugin_vod_announces_duration_not_dvr(monkeypatch):
+    # a finished program: the window is the whole thing, not a rewind window.
+    # The bar gets a real duration (the owner's frozen 20:24/20:24 was the
+    # dvr clock posing as one) and the popup no longer offers «from the
+    # beginning» over a VOD. The plugin's own duration still wins.
+    async def fake_probe(url, headers):
+        return {"tracks": None, "dvr": 1224, "vod": True}
+    monkeypatch.setattr(pb, "probe_master", fake_probe)
+    br = Player(name="b", kind="browser", config_json="{}")
+    _fake_reg(monkeypatch, {"url": "http://o/vod.m3u8"})
+    r = await pb._resolve_plugin(None, {"provider": "p", "ref": "r"}, br)
+    assert r["duration"] == 1224 and "dvr_seconds" not in r
+    _fake_reg(monkeypatch, {"url": "http://o/vod.m3u8", "duration": 1200})
+    r = await pb._resolve_plugin(None, {"provider": "p", "ref": "r"}, br)
+    assert r["duration"] == 1200 and "dvr_seconds" not in r
+
+
+@pytest.mark.asyncio
+async def test_resolve_plugin_sidecar_vtt_rides_the_relay(monkeypatch):
+    # the plugin's sidecar VTT goes through the relay: same origin as the
+    # stream, the plugin's headers applied — CORS never eats the subtitles.
+    # A core-relative url (the Dispatcharr recipe) rides untouched.
+    br = Player(name="b", kind="browser", config_json="{}")
+    _fake_reg(monkeypatch, {
+        "url": "http://o/v.mp4",
+        "subs": [{"name": "ES", "lang": "spa", "vtt": "http://o/subs/es.vtt"}],
+    })
+    r = await pb._resolve_plugin(None, {"provider": "p", "ref": "r"}, br)
+    vtt = r["tracks"]["subs"][0]["vtt"]
+    tok = pb.relay_token_of(r["url"])
+    assert vtt.startswith(f"/play/plugin/{tok}/seg.vtt?u=")
+    assert pb._plugin_unb64u(vtt.split("u=")[1]) == "http://o/subs/es.vtt"
+    # and the token's copy (what /now echoes) carries the routed url too
+    assert pb.plugin_relay(tok)["tracks"]["subs"][0]["vtt"] == vtt
+    _fake_reg(monkeypatch, {
+        "url": "http://o/v.mp4", "subs": [{"vtt": "/api/darrvod/x.vtt"}],
+    })
+    r = await pb._resolve_plugin(None, {"provider": "p", "ref": "r"}, br)
+    assert r["tracks"]["subs"][0]["vtt"] == "/api/darrvod/x.vtt"
+
+
+@pytest.mark.asyncio
 async def test_resolve_plugin_start_semantics(monkeypatch):
     # HLS: start counts back from the edge, capped to the DVR window, and the
     # relay cuts (startTrimmed). VOD file: the start rides back for the
@@ -244,6 +286,30 @@ async def test_now_echoes_announced_tracks_for_a_relay_session(db, track, monkey
     e = next(x for x in entries if x["id"] == dev.id)
     assert e["tracks"] == {"audio": [], "subs": [{"index": 0}]}
     assert e["subs"] == "0"
+
+
+@pytest.mark.asyncio
+async def test_now_hides_the_dvr_window_of_a_vod(db, track, monkeypatch):
+    # a VOD's window is the whole program: echoing it as dvr_seconds hands
+    # the bar a frozen dvr/dvr clock over the real position (the owner's
+    # 20:24/20:24 on the Panel). The token knows it's VOD; /now says nothing
+    # about DVR and the bar paints the session's duration and position.
+    monkeypatch.setattr(pb.ha, "ha_url", lambda: "http://ha:8123")
+    monkeypatch.setattr(pb.ha, "ha_token", lambda: "tok")
+    async def states(*a, **k):
+        return [{"entity_id": "sensor.x_video_state", "state": "playing"}]
+    monkeypatch.setattr(pb.ha, "get_states", states)
+    tok = pb._plugin_token("http://o/vod.m3u8", {})
+    pb._plugin_tokens[tok].update({"dvr": 1224, "vod": True})
+    dev = _device(track, name="now-vod")
+    track(PlaybackSession(user_id=1, player_id=dev.id, item_ref="plugin:x",
+                          title="t", state="playing",
+                          stream_url=f"http://v/play/plugin/{tok}",
+                          duration_s=1224))
+    entries = await pb.now_playing(db)
+    e = next(x for x in entries if x["id"] == dev.id)
+    assert e["dvr_seconds"] == 0
+    assert e["duration"] == 1224
 
 
 @pytest.mark.asyncio

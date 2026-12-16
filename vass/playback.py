@@ -6,6 +6,7 @@ can direct-play (raw Plex/file/Dispatcharr URL) or whether a proxy is needed
 with {url, title} → a PlaybackSession is left behind.
 """
 import asyncio
+import base64
 import glob
 import json
 import logging
@@ -642,6 +643,40 @@ def relay_token_of(url: str) -> str:
     return m.group(1) if m else ""
 
 
+def _plugin_b64u(s: str) -> str:
+    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
+
+
+def _plugin_unb64u(s: str) -> str:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
+
+
+def _plugin_seg_url(token: str, abs_url: str) -> str:
+    # ffmpeg (and the techo5 add-on behind) looks at the path's extension
+    # and rejects segments without one («not in allowed_segment
+    # extensions»): we give it the original resource's extension in the
+    # relay's path. hls.js and mpv don't care.
+    ext = urlparse(abs_url).path.lower().rsplit(".", 1)[-1]
+    ext = ext if re.fullmatch(r"[a-z0-9]{1,5}", ext) else "bin"
+    return f"/play/plugin/{token}/seg.{ext}?u={_plugin_b64u(abs_url)}"
+
+
+def sidecar_via_relay(token: str, url: str) -> str:
+    """An absolute sidecar url the browser must fetch (a plugin's VTT): ride
+    it through the relay — same origin as the stream, the plugin's headers
+    applied — so a sidecar works whatever CORS its own server does. Core-
+    relative urls (the Dispatcharr recipe) ride untouched. The plugin
+    announced this url itself at resolve time, so the relay notes it: the
+    seg route lets announced urls through even when they sit on another
+    domain than the stream (YouTube's timedtext isn't googlevideo)."""
+    if not url.startswith(("http://", "https://")):
+        return url
+    ent = plugin_relay(token)
+    if ent is not None:
+        ent.setdefault("sidecars", set()).add(url)
+    return _plugin_seg_url(token, url)
+
+
 # --- master parsing: announced tracks and DVR window (generic HLS) ----------
 # Everything here is pure text work over the playlist, so it can be tested
 # with fixture masters; the relay applies it to whatever plugin streams.
@@ -993,7 +1028,17 @@ async def _resolve_plugin(request, target: dict, player: Player,
         if tracks and (tracks["audio"] or tracks["subs"]):
             extra["tracks"] = tracks
         if info["dvr"]:
-            extra["dvr_seconds"] = info["dvr"]
+            if ent["vod"]:
+                # a finished program: the window is the whole thing, not a
+                # rewind window. Announcing it as dvr_seconds hands the bar a
+                # frozen dvr/dvr clock where a real position belongs (the
+                # owner's 20:24/20:24) and the popup a useless «from the
+                # beginning». It IS the duration: announce it when the
+                # plugin didn't, and say nothing about DVR.
+                if not dur:
+                    dur = info["dvr"]
+            else:
+                extra["dvr_seconds"] = info["dvr"]
     elif announced:
         # a VOD file (the plugin's own relay): the resolve's announcement is
         # all we have, and it's enough for the popup — sidecar subs mount in
@@ -1001,6 +1046,12 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # plugin's resolve with the choice in the token
         ent["tracks"] = announced
         extra["tracks"] = announced
+    # a sidecar VTT the browser must fetch: ride it through the relay (same
+    # origin as the stream, the plugin's headers applied) so CORS never eats
+    # the subtitles — the bar mounts whatever url comes back
+    for s in ((ent.get("tracks") or {}).get("subs") or []):
+        if s.get("vtt"):
+            s["vtt"] = sidecar_via_relay(tok, s["vtt"])
     start = int(start or 0)
     if start > 0 and is_hls:
         # «watch from the beginning»: we can't go back further than the DVR
@@ -1806,7 +1857,9 @@ async def now_playing(db: Session) -> list[dict]:
             # web paints its track selectors and «from the beginning» with it
             ent = plugin_relay(relay_token_of(live.stream_url))
             if ent:
-                e["dvr_seconds"] = int(ent.get("dvr") or 0)
+                # a VOD's window is the whole program, not a rewind window:
+                # echoing it would hand the bar the frozen dvr/dvr clock
+                e["dvr_seconds"] = 0 if ent.get("vod") else int(ent.get("dvr") or 0)
                 # the launched choice: the token's when it recorded one, else
                 # the session's (both are written by play(); either answers)
                 e["audio"] = (str(ent["audio"]) if ent.get("audio") is not None

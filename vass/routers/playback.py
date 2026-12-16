@@ -24,6 +24,8 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
+from ..playback import (_plugin_b64u, _plugin_seg_url,  # noqa: F401  (the relay's URL shape lives in the core now)
+                        _plugin_unb64u)
 from .. import vasspick
 from ..auth import require_user
 from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
@@ -1209,24 +1211,6 @@ async def darrvod_subs_vtt(source_id: int, ctype: str, content_uuid: str,
 # for the dumb LAN devices. If the origin is HLS the list is rewritten so
 # segments and keys also pass through here (same host).
 
-def _plugin_b64u(s: str) -> str:
-    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
-
-
-def _plugin_unb64u(s: str) -> str:
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
-
-
-def _plugin_seg_url(token: str, abs_url: str) -> str:
-    # ffmpeg (and the techo5 add-on behind) looks at the path's extension
-    # and rejects segments without one («not in allowed_segment
-    # extensions»): we give it the original resource's extension in the
-    # relay's path. hls.js and mpv don't care.
-    ext = urlparse(abs_url).path.lower().rsplit(".", 1)[-1]
-    ext = ext if re.fullmatch(r"[a-z0-9]{1,5}", ext) else "bin"
-    return f"/play/plugin/{token}/seg.{ext}?u={_plugin_b64u(abs_url)}"
-
-
 def _plugin_host_ok(ent: dict, u: str) -> bool:
     """The relay isn't an open proxy: it only serves resources from the
     domain (or subdomains) of the stream the plugin itself resolved."""
@@ -1434,7 +1418,7 @@ def _stream_ctype(url: str) -> str:
     return {"m3u8": "application/vnd.apple.mpegurl", "mp3": "audio/mpeg",
             "m4a": "audio/mp4", "aac": "audio/aac", "ogg": "audio/ogg",
             "mp4": "video/mp4", "mkv": "video/x-matroska",
-            "ts": "video/mp2t"}.get(ext, "application/octet-stream")
+            "ts": "video/mp2t", "vtt": "text/vtt"}.get(ext, "application/octet-stream")
 
 
 @router.api_route("/play/plugin/{token}", methods=["GET", "HEAD"])
@@ -1474,7 +1458,11 @@ async def serve_plugin_seg(token: str, request: Request, ext: str = "", u: str =
         target = _plugin_unb64u(u)
     except Exception:
         raise HTTPException(400, "invalid resource")
-    if not target.startswith(("http://", "https://")) or not _plugin_host_ok(ent, target):
+    if not target.startswith(("http://", "https://")):
+        raise HTTPException(403, "resource outside the stream's domain")
+    # the plugin's own announced sidecars (VTT subs on a third domain) are
+    # trusted: the resolve named them for this very session
+    if not _plugin_host_ok(ent, target) and target not in ent.get("sidecars", ()):
         raise HTTPException(403, "resource outside the stream's domain")
     if request.method == "HEAD":
         return Response(status_code=200, media_type=_stream_ctype(target))

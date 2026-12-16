@@ -432,6 +432,26 @@ def test_plugin_oven_hands_the_show_mpegts(monkeypatch):
     assert rh.headers["content-type"].startswith("video/mp2t")
 
 
+def test_seg_route_serves_announced_sidecars_on_other_domains(monkeypatch):
+    # a plugin's VTT usually lives on its own domain (YouTube's timedtext
+    # isn't googlevideo): the resolve announced it, so the relay serves it —
+    # anything else outside the stream's domain stays a 403
+    from fastapi.testclient import TestClient
+    from vass.server import app
+    tok = PB._plugin_token("http://o/live/master.m3u8", {})
+    c = TestClient(app)
+    off = "http://subs.example/es.vtt"
+    u = PB._plugin_b64u(off)
+    assert c.head(f"/play/plugin/{tok}/seg.vtt?u={u}").status_code == 403
+    PB.sidecar_via_relay(tok, off)          # what the resolve's announcement does
+    r = c.head(f"/play/plugin/{tok}/seg.vtt?u={u}")
+    assert r.status_code == 200
+    assert "vtt" in r.headers["content-type"]
+    # same-domain urls keep working without any announcement
+    same = PB._plugin_b64u("http://cdn.o/es.vtt")
+    assert c.head(f"/play/plugin/{tok}/seg.vtt?u={same}").status_code == 200
+
+
 # --- the same trim serves a VOD seek (va-yt 0.4.4, HLS-first) -----------------
 # The seek stores duration − position in the token (the trim's edge currency,
 # what the web's hot swap already sends for these streams); the variant the

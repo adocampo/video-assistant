@@ -7,6 +7,7 @@ import { i18n } from '../i18n'
 import { reportWatch, resumeAt } from './watch'
 import { startTask, endTask } from './tasks'
 import { isLiveTarget } from './pluginficha'
+import { sidecarSwap } from './subs'
 
 export const players = ref([])
 export const nowPlaying = ref([])
@@ -183,7 +184,11 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
     // the stream starts at the requested point, the <video> must not seek
     playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0,
             !!r.startTrimmed)
-    setSubTrack(meta.subsVtt || '')   // Dispatcharr VOD subs: sidecar VTT track
+    // the chosen subtitle may ride a sidecar VTT — the plugin's announcement
+    // (the relay already routed it through itself) or the Dispatcharr
+    // recipe: it mounts over the stream that just started
+    const s = (r.tracks?.subs || []).find((x) => String(x.index) === String(subs))
+    setSubTrack(s?.vtt || meta.subsVtt || '')
   }
   else stopWeb()   // switching to an external player for this tab's video
   playCtx.target = target
@@ -303,16 +308,26 @@ export function currentPosition() {
 }
 
 // the hot swap the owner asked for: stop, relaunch the same destination with
-// the new tracks and start = where we were, whatever the origin
+// the new tracks and start = where we were, whatever the origin. Live (plugin
+// HLS) counts seconds behind the edge — the relay cuts its DVR window there;
+// VOD (Plex, files, Dispatcharr VOD) counts from the item's start, and the
+// reload resumes at that same position (±1 s). A sidecar subtitle on the web
+// player doesn't even need the relaunch: the <track> mounts over the stream
+// that's already playing (lib/subs.js decides).
 export async function switchTracks(audio, subs) {
   if (!playCtx.target) return
+  const p = players.value.find((x) => x.id === playCtx.playerId)
+  const mount = sidecarSwap(playCtx.tracks, playCtx.subs, subs,
+                            String(audio || '') !== (playCtx.audio || ''),
+                            p?.kind === 'browser' && webPlayer.active)
+  if (mount !== null) {
+    setSubTrack(mount)
+    playCtx.subs = String(subs ?? '')
+    saveCtx()
+    return
+  }
   const live = isLiveTarget(playCtx.target, playCtx.dvrSeconds)
   const meta = ctxMeta()
-  // Dispatcharr VOD subs ride as a sidecar VTT in the browser: the announced
-  // subtitle track carries that sidecar's url, and the player mounts it
-  const s = (playCtx.tracks?.subs || []).find(
-    (x) => String(x.index) === String(subs))
-  if (s?.vtt) meta.subsVtt = s.vtt
   return playOn(playCtx.playerId, playCtx.target, audio, subs, meta,
                 live ? currentBack() : currentPosition())
 }
