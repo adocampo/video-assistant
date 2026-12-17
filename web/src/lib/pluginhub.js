@@ -25,6 +25,21 @@ export function hubCards(list) {
   return out
 }
 
+// flat sidebar entries for the Plugins group: one per provider that declares
+// sections, each opening its section view directly (/plugins/{pluginId}/
+// {provider}) with the plugin's own art. The group IS these entries — the
+// hub row is gone (a «Plugins» group holding a «Plugins» row said plugins
+// twice) and Transcodificación/Home Assistant live in Ajustes now. `icon` is
+// the fallback glyph for when the plugin art doesn't load.
+export function pluginNavItems(list) {
+  return hubCards(list).map((c) => ({
+    to: `/plugins/${encodeURIComponent(c.pluginId)}/${encodeURIComponent(c.provider)}`,
+    label: c.title,
+    img: c.icon,
+    icon: 'puzzle',
+  }))
+}
+
 // the paging answer of a section mirrors browse's: `more` already decided
 // server-side; the view only asks for the next page when it says so
 export function nextOffset(answer) {

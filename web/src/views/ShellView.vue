@@ -16,6 +16,8 @@ import { currentTask, startTask, endTask } from '../lib/tasks'
 import { loadSettings } from '../lib/settings'
 import { loadUserPrefs } from '../lib/prefs'
 import { loadLibraries, libraryOf } from '../lib/libraries'
+import { primePluginIcons } from '../lib/plugins'
+import { pluginNavItems } from '../lib/pluginhub'
 import PlayerBar from '../components/PlayerBar.vue'
 import CommandPalette from '../components/CommandPalette.vue'
 import VassLogo from '../components/VassLogo.vue'
@@ -87,6 +89,7 @@ onMounted(async () => {
   loadUserPrefs()  // per-user web-player look (subtitle style) — paints its <style>
   loadSettings()   // e.g. movieDetail decides whether the movie opens as a page or a popup
   loadLibraries().catch(() => {})   // the toolbar wants the library name right away
+  loadPluginNav()  // the Plugins group: one flat entry per declaring plugin
   // ProfileView notifies when the profile changes (avatar, name…)
   window.addEventListener('vass:me', () => refreshMe().catch(() => {}))
   window.addEventListener('vass:toast', onVaToast)
@@ -125,7 +128,24 @@ function onNav(item, navigate) {
   drawer.value = false
 }
 
-const sections = [
+// The Plugins group is built by declaration, not by hand: one flat entry per
+// provider that ships sections (YouTube today, Twitch tomorrow), each opening
+// its section view directly with the plugin's own art. The old hub row is
+// gone — a «Plugins» group holding a «Plugins» row said plugins twice — and
+// so are Transcodificación and Home Assistant: both already had their card
+// in Ajustes, that's where they live. No declaring plugin: no group.
+const pluginNav = ref([])
+async function loadPluginNav() {
+  try {
+    const list = await api.get('/api/plugins')
+    primePluginIcons(list)   // the entries and their icons ride one answer
+    pluginNav.value = pluginNavItems(list)
+  } catch {
+    pluginNav.value = []
+  }
+}
+
+const sections = computed(() => [
   {
     label: 'nav.explore',
     items: [
@@ -144,21 +164,16 @@ const sections = [
       { to: '/library/libraries', icon: 'database', title: 'nav.libraries' },
     ],
   },
-  {
-    label: 'nav.plugins',
-    items: [
-      { to: '/plugins', icon: 'puzzle', title: 'nav.plugins' },
-      { to: '/plugins/transcode', icon: 'cpu', title: 'nav.transcode' },
-      { to: '/plugins/homeassistant', icon: 'house', title: 'nav.homeassistant' },
-    ],
-  },
+  ...(pluginNav.value.length
+    ? [{ label: 'nav.plugins', items: pluginNav.value }]
+    : []),
   {
     label: 'nav.system',
     items: [
       { to: '/settings', icon: 'settings', title: 'nav.settings' },
     ],
   },
-]
+])
 
 // library the current route belongs to (if it has a libId): the toolbar shows
 // its CATEGORY ("Series"/"Movies", translated) from the first frame — the
@@ -245,11 +260,16 @@ function saveEdit() {
 
 function itemCfg(to) { return cfg.value.items?.[to] || {} }
 function sectionCfg(key) { return cfg.value.sections?.[key] || {} }
-function itemLabel(item) { return itemCfg(item.to).title || t(item.title) }
+// a dynamic plugin entry carries its label literally (it IS the name); the
+// static ones carry an i18n key
+function itemLabel(item) { return itemCfg(item.to).title || item.label || t(item.title) }
 function sectionLabel(key) { return sectionCfg(key).label || t(key) }
 
+// plugin art that failed to load: the entry falls back to the puzzle glyph
+const brokenIcon = ref(new Set())
+
 function visibleSections() {
-  return sections
+  return sections.value
     .map(s => ({
       ...s,
       items: s.items.filter(i => editMode.value || !itemCfg(i.to).hidden),
@@ -325,7 +345,9 @@ function applyRename() {
                        :class="{ active: isActive(item.to) && !editMode,
                                  'edit-hidden': editMode && itemCfg(item.to).hidden }"
                        @click="onNav(item, navigate)">
-                    <component :is="icons[item.icon]" :size="16" />
+                    <img v-if="item.img && !brokenIcon.has(item.to)" :src="item.img"
+                         class="menu-img" alt="" @error="brokenIcon.add(item.to)" />
+                    <component v-else :is="icons[item.icon]" :size="16" />
                     <span v-if="!rail || smAndDown" class="menu-label">{{ itemLabel(item) }}</span>
                     <span v-if="item.badge && (!rail || smAndDown) && !editMode" class="menu-shortcut">
                       {{ item.badge }}
@@ -675,6 +697,11 @@ function applyRename() {
   background: rgba(var(--v-theme-on-surface), 0.12);
 }
 .menu-btn svg { flex: none; }
+/* plugin art rides the same 16px slot as the lucide glyphs */
+.menu-btn img.menu-img {
+  width: 16px; height: 16px; border-radius: 3px;
+  object-fit: cover; flex: none;
+}
 .menu-label {
   overflow: hidden;
   text-overflow: ellipsis;

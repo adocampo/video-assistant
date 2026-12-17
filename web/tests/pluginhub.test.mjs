@@ -3,7 +3,7 @@
 // paging offset rides the browse-style answer.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hubCards, nextOffset } from '../src/lib/pluginhub.js'
+import { hubCards, nextOffset, pluginNavItems } from '../src/lib/pluginhub.js'
 
 const plugin = (id, over = {}) => ({
   id, name: id.toUpperCase(), state: 'ok', icon: `/api/plugins/${id}/icon`,
@@ -55,6 +55,33 @@ test('several declaring providers, several cards; holes tolerated', () => {
 test('garbage in, nothing out', () => {
   assert.deepEqual(hubCards(undefined), [])
   assert.deepEqual(hubCards([{}, plugin('x')]), [])
+})
+
+// the Plugins sidebar group is exactly these entries: one flat row per
+// declaring provider, opening its section view directly — no hub row, no
+// Transcodificación, no Home Assistant (those live in Ajustes)
+test('nav items: one flat entry per declaring provider, section view direct', () => {
+  const list = [plugin('va-yt', {
+    providers_detail: [prov('youtube', { title: 'YouTube', sections: true })],
+  })]
+  const items = pluginNavItems(list)
+  assert.equal(items.length, 1)
+  assert.deepEqual(items[0], {
+    to: '/plugins/va-yt/youtube', label: 'YouTube',
+    img: '/api/plugins/va-yt/icon', icon: 'puzzle',
+  })
+})
+
+test('nav items follow the hub rules and encode their route', () => {
+  const list = [plugin('p lugin', {
+    providers_detail: [prov('a b', { sections: true }),
+                       prov('off', { sections: true, enabled: false })],
+  }), plugin('dead', { state: 'failed',
+                       providers_detail: [prov('z', { sections: true })] })]
+  const items = pluginNavItems(list)
+  assert.deepEqual(items.map((i) => i.to), ['/plugins/p%20lugin/a%20b'])
+  assert.deepEqual(pluginNavItems([]), [])
+  assert.deepEqual(pluginNavItems(undefined), [])
 })
 
 test('nextOffset walks the pages like browse does', () => {
