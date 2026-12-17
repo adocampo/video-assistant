@@ -1,0 +1,38 @@
+// The state of a channel card, kept in memory for the life of the page: the
+// pages already accumulated and the scroll the user left behind. The owner's
+// flow: enter a video from position 180 of the grid, come back with the
+// browser's «back» — the grid paints at once with its pages and lands where
+// it was, no reload from zero. Same shape as the search cache before it:
+// memory, not storage, so an F5 honestly starts fresh. The cap keeps memory
+// honest: the least-recently-used channel goes first.
+
+const MAX_ENTRIES = 8
+
+export function cacheKey(pluginId, provider, ref) {
+  return `${pluginId}|${provider}|${ref}`
+}
+
+export function createChannelCache({ max = MAX_ENTRIES } = {}) {
+  // Map keeps insertion order: the first key is the least recently used
+  const entries = new Map()
+
+  function get(key) {
+    const e = entries.get(key)
+    if (!e) return null
+    entries.delete(key); entries.set(key, e)   // touch: most recent use last
+    return e
+  }
+
+  function put(key, data) {
+    entries.delete(key)
+    entries.set(key, { data })
+    while (entries.size > max) entries.delete(entries.keys().next().value)
+  }
+
+  return { get, put,
+           size: () => entries.size,
+           clear: () => entries.clear() }
+}
+
+// the one the views use
+export const channelCache = createChannelCache()

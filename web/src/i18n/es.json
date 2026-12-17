@@ -144,7 +144,8 @@
   "channel": {
     "videos": "Vídeos",
     "subsN": "{n} suscriptores",
-    "videosN": "{n} vídeos"
+    "videosN": "{n} vídeos",
+    "dayBefore": "antes de ayer"
   },
   "pluginFicha": {
     "geo": "restrito por zona",

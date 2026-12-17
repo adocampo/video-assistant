@@ -5,7 +5,7 @@
 // the API nor know sources: it receives normalized data and places each
 // block; what is source-specific enters through slots (slot content is
 // compiled at the caller, so its scoped styles travel with it).
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fmtDuration } from '../lib/plex'
 import ProviderBadge from './ProviderBadge.vue'
@@ -40,18 +40,42 @@ const props = defineProps({
   epGrid: { type: Boolean, default: false },      // channel cards: tile grid
   epMore: { type: Boolean, default: false },      // the plugin has more pages
   epLoading: { type: Boolean, default: false },   // a page is on its way
+  epFailed: { type: Boolean, default: false },    // a page failed: stop, retry by hand
 })
 const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'loadPage'])
 const { t } = useI18n()
 
 const EP_PAGE = 60
-const shownEps = computed(() => (props.epShown
-  ? props.episodes.slice(0, props.epShown) : props.episodes))
+// the grid pages itself (infinite scroll) wherever IntersectionObserver
+// exists: no «cargar más» in the way, and the client-side cap is pointless —
+// the server pages (60 at a time) are the pagination. Without the observer
+// the button stands as the fallback.
+const ioOk = typeof IntersectionObserver !== 'undefined'
+const autoGrid = computed(() => props.epGrid && ioOk)
+const shownEps = computed(() => (autoGrid.value ? props.episodes
+  : props.epShown ? props.episodes.slice(0, props.epShown) : props.episodes))
 
 // broken poster: the fallback is decided by the shell, and forgotten on item change
 const posterBroken = ref(false)
 watch(() => props.poster, () => { posterBroken.value = false })
 const posterOk = computed(() => props.poster && !posterBroken.value)
+
+// Infinite scroll: a sentinel at the foot of the grid asks the card for the
+// next page as it comes into view (a bit early, so the tiles are there before
+// the user hits the bottom). The parent owns the pacing — it stops the
+// sentinel when the channel runs out, and a failed page retires the
+// auto-loader: hammering a plugin that just answered an error is not pacing.
+const sentinel = ref(null)
+let io = null
+watch(sentinel, (el) => {
+  if (io) { io.disconnect(); io = null }
+  if (!el) return
+  io = new IntersectionObserver(
+    (entries) => { if (entries.some((e) => e.isIntersecting)) emit('loadPage') },
+    { rootMargin: '600px 0px' })
+  io.observe(el)
+}, { flush: 'post' })
+onBeforeUnmount(() => { if (io) io.disconnect() })
 </script>
 
 <template>
@@ -134,7 +158,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                   <span v-if="ep.duration_ms" class="ep-badge">
                     {{ fmtDuration(ep.duration_ms) }}</span>
                 </div>
-                <div class="ep-t-title">{{ ep.title }}</div>
+                <div class="ep-t-title" :title="ep.title">{{ ep.title }}</div>
                 <div v-if="ep.date" class="ep-t-date text-caption
                      text-medium-emphasis">{{ ep.date }}</div>
               </div>
@@ -148,7 +172,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                 </div>
                 <div class="ep-body">
                   <div class="d-flex align-center" style="gap: 8px">
-                    <div class="ep-title text-truncate">{{ ep.title }}</div>
+                    <div class="ep-title text-truncate" :title="ep.title">{{ ep.title }}</div>
                     <span v-if="ep.duration_ms"
                           class="text-caption text-medium-emphasis ep-dur">
                       {{ fmtDuration(ep.duration_ms) }}</span>
@@ -164,6 +188,11 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                                                 : 'mdi-play-circle-outline'" />
               </div>
             </template>
+            <!-- infinite scroll: the foot of the grid asks for the next page -->
+            <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
+                 class="ep-sentinel">
+              <v-progress-linear v-if="epLoading" indeterminate color="primary" />
+            </div>
             <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
               <v-btn variant="text" color="primary" @click="emit('showMore')">
                 {{ t('detail.showMoreEps',
@@ -171,7 +200,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                        left: episodes.length - shownEps.length }) }}
               </v-btn>
             </div>
-            <div v-else-if="epMore" class="text-center mt-2">
+            <div v-else-if="epMore && (!autoGrid || epFailed)" class="text-center mt-2">
               <v-btn variant="text" color="primary" :loading="epLoading"
                      @click="emit('loadPage')">
                 {{ t('detail.loadMoreEps') }}
@@ -251,7 +280,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                     <span v-if="ep.duration_ms" class="ep-badge">
                       {{ fmtDuration(ep.duration_ms) }}</span>
                   </div>
-                  <div class="ep-t-title">{{ ep.title }}</div>
+                  <div class="ep-t-title" :title="ep.title">{{ ep.title }}</div>
                   <div v-if="ep.date" class="ep-t-date text-caption
                        text-medium-emphasis">{{ ep.date }}</div>
                 </div>
@@ -265,7 +294,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                   </div>
                   <div class="ep-body">
                     <div class="d-flex align-center" style="gap: 8px">
-                      <div class="ep-title text-truncate">{{ ep.title }}</div>
+                      <div class="ep-title text-truncate" :title="ep.title">{{ ep.title }}</div>
                       <span v-if="ep.duration_ms"
                             class="text-caption text-medium-emphasis ep-dur">
                         {{ fmtDuration(ep.duration_ms) }}</span>
@@ -281,6 +310,11 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                                                   : 'mdi-play-circle-outline'" />
                 </div>
               </template>
+              <!-- infinite scroll: the foot of the grid asks for the next page -->
+              <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
+                   class="ep-sentinel">
+                <v-progress-linear v-if="epLoading" indeterminate color="primary" />
+              </div>
               <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
                 <v-btn variant="text" color="primary" @click="emit('showMore')">
                   {{ t('detail.showMoreEps',
@@ -288,7 +322,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                          left: episodes.length - shownEps.length }) }}
                 </v-btn>
               </div>
-              <div v-else-if="epMore" class="text-center mt-2">
+              <div v-else-if="epMore && (!autoGrid || epFailed)" class="text-center mt-2">
                 <v-btn variant="text" color="primary" :loading="epLoading"
                        @click="emit('loadPage')">
                   {{ t('detail.loadMoreEps') }}
@@ -406,4 +440,6 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
               display: -webkit-box; -webkit-line-clamp: 2;
               -webkit-box-orient: vertical; overflow: hidden; }
 .ep-t-date { margin-top: 2px; }
+/* foot of the grid: the invisible strip that triggers the next page */
+.ep-sentinel { height: 1px; margin-top: 8px; }
 </style>

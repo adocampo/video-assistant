@@ -6,13 +6,14 @@
 // little more. With IMDb on the detail, TMDB (enrich endpoint) finishes the
 // job: ratings, cast with photos and related titles. Favorite and watched
 // are stored right here, in the core tables, keyed plugin:{provider}:{ref}.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount, uploadLabel } from '../lib/channel'
+import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery } from '../lib/pluginficha'
 import { qualityChoices, savedQuality } from '../lib/quality'
 import { seenFor, markSeen, markUnseen, loadWatch,
@@ -48,6 +49,7 @@ const extraEps = ref([])      // pages 2+ of a paging card, accumulated
 const epPages = ref(0)        // pages of the card already accumulated
 const epLoading = ref(false)  // a page is on its way
 const serverMore = ref(false) // the card announced episodes_more
+const epFailed = ref(false)   // a page failed: the auto-loader stops, retry by hand
 
 const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
                 en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
@@ -121,11 +123,15 @@ const episodes = computed(() => [...(full.value?.episodes || []), ...extraEps.va
   .map((e) => ({
     key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
     synopsis: e.synopsis, audio_only: !!e.audio_only, busy: epBusy.value === e.ref,
-    date: uploadLabel(e.upload_date, locale.value),
+    date: uploadLabel(e.upload_date, locale.value, undefined,
+                      t('channel.dayBefore')),
     raw: e,
   })))
-// the server page button stands by only when the client list is exhausted
-const epMore = computed(() => serverMore.value && epShown.value >= episodes.value.length)
+// the server page button stands by only when the client list is exhausted;
+// a channel grid has no client cap (the pages are the pagination), so its
+// sentinel stands while the card promises pages
+const epMore = computed(() => serverMore.value
+  && (cmeta.value || epShown.value >= episodes.value.length))
 
 // --- what TMDB finishes via IMDb: ratings, cast with photos, recs ---
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
@@ -187,10 +193,54 @@ async function toggleSeen() {
                         duration: Math.round((d.value.duration_ms || 0) / 1000) })
 }
 
+// The state of a channel card lives in memory (lib/channelcache): the pages
+// already accumulated and the scroll the user left behind. Coming back from a
+// video with the browser's arrow paints the grid at once and lands where the
+// user was — no reload from zero. Only channel cards are cached (a video's
+// card is a one-off) and only in page mode (the route is what the arrow walks
+// back); F5 starts fresh because the cache dies with the page.
+let shownKey = ''   // the card this instance was showing (scroll bank)
+
+function chanKey() {
+  return cacheKey(props.pluginId, props.provider, refStr.value)
+}
+function storeCard() {
+  if (props.page && channelMeta(full.value))
+    channelCache.put(shownKey, { detail: full.value, extraEps: extraEps.value,
+                                 epPages: epPages.value,
+                                 serverMore: serverMore.value,
+                                 scroll: window.scrollY })
+}
+function bankScroll() {
+  const hit = shownKey && channelCache.get(shownKey)
+  if (hit) hit.data.scroll = window.scrollY
+}
+async function restoreScroll(y) {
+  await nextTick()
+  requestAnimationFrame(() => window.scrollTo(0, y))
+}
+
+// the selectors born with something chosen, like on Plex: the track marked
+// default in the provider's detail() (if none, the first), and the resolution
+// chosen last time — preselected only when this ladder actually offers it
+async function pickTracks() {
+  const a = full.value?.audio || []
+  const adef = a.findIndex((x) => x.default)
+  audio.value = adef >= 0 ? String(adef) : (a.length ? '0' : '')
+  const s = full.value?.subtitles || []
+  const sdef = s.findIndex((x) => x.default)
+  subs.value = sdef >= 0 ? String(sdef) : ''
+  if (!prefsReady()) await loadPrefs()
+  quality.value = savedQuality(playPrefs.value[itemKey.value], qualityItems.value)
+}
+
 // immediate: in page mode open is already true on mount — without this the
 // route detail (plugin-ficha) never triggers the load
 watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   if (!on || !refStr.value) return
+  bankScroll()          // leaving a card: bank its scroll before it swaps
+  const key = chanKey()
+  shownKey = key
   full.value = null
   audio.value = ''
   subs.value = ''
@@ -198,25 +248,33 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   epShown.value = 60
   extraEps.value = []
   epPages.value = 0
+  epFailed.value = false
   serverMore.value = false
   if (!props.pluginId) return
+  const hit = props.page ? channelCache.get(key) : null
+  if (hit && channelMeta(hit.data.detail)) {
+    // the cache IS the answer: pages as they were, no network, no bar
+    full.value = hit.data.detail
+    extraEps.value = hit.data.extraEps
+    epPages.value = hit.data.epPages
+    serverMore.value = hit.data.serverMore
+    epShown.value = (hit.data.detail.episodes?.length || 0)
+      + hit.data.extraEps.length
+    pickTracks()
+    if (hit.data.scroll > 0) {
+      restoreScroll(hit.data.scroll)
+      hit.data.scroll = 0   // consumed: a later visit starts at the top
+    }
+    return
+  }
+  if (props.page) window.scrollTo(0, 0)   // a fresh card starts at its top
   loading.value = true
   try {
     full.value = await api.get(`/api/plugins/${props.pluginId}/detail`,
       { provider: props.provider, ref: refStr.value })
     serverMore.value = !!full.value.episodes_more
-    // the selector is born with something chosen, like on Plex: the track
-    // marked default in the provider's detail() (if none, the first)
-    const a = full.value.audio || []
-    const adef = a.findIndex((x) => x.default)
-    audio.value = adef >= 0 ? String(adef) : (a.length ? '0' : '')
-    const s = full.value.subtitles || []
-    const sdef = s.findIndex((x) => x.default)
-    subs.value = sdef >= 0 ? String(sdef) : ''
-    // the resolution chosen last time for this item (per user, like the
-    // tracks): it preselects only when this ladder actually offers it
-    if (!prefsReady()) await loadPrefs()
-    quality.value = savedQuality(playPrefs.value[itemKey.value], qualityItems.value)
+    await pickTracks()
+    storeCard()
   } catch { /* detail with what the item brought: no tracks or episodes */ }
   finally { loading.value = false }
 }, { immediate: true })
@@ -267,8 +325,11 @@ function onEpisode(row) {
   playEpisode(row)
 }
 
-// «load more» over a paging card: the next page accumulates on the list;
-// a page that fails keeps the button standing for the next click
+// the next page of a paging card: it accumulates on the list. The infinite
+// scroll calls this as the sentinel comes into view; a page that arrives
+// empty is the end of the channel — the loader stops even if the card still
+// promises more (a lying promise must not mean hammering the plugin). A page
+// that fails stops the auto-loader too: the button stands for a manual retry.
 async function loadPage() {
   if (!props.pluginId || epLoading.value) return
   epLoading.value = true
@@ -278,11 +339,12 @@ async function loadPage() {
     const got = (more?.episodes) || []
     extraEps.value = [...extraEps.value, ...got]
     epPages.value += 1
-    // the click asked to see more: the new page shows, it doesn't hide
-    // behind the client-side pagination
+    // the new page shows, it doesn't hide behind the client-side pagination
     epShown.value += got.length
-    if (!more?.episodes_more) serverMore.value = false
-  } catch { /* the button stays: the next click tries again */ }
+    serverMore.value = !!more?.episodes_more && got.length > 0
+    epFailed.value = false
+    storeCard()
+  } catch { /* the button stands: the next click tries again */ }
   finally { epLoading.value = false }
 }
 </script>
@@ -301,6 +363,7 @@ async function loadPage() {
                :episodes="episodes" :ep-shown="epShown"
                :episodes-label="cmeta ? t('channel.videos') : ''"
                :ep-grid="!!cmeta" :ep-more="epMore" :ep-loading="epLoading"
+               :ep-failed="epFailed"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"
                @episode="onEpisode" @show-more="epShown += 60"

@@ -140,17 +140,33 @@ async def detail(self, ref, page=0):
 * `channel_meta` decora el héroe (avatar redondo, `@handle · 1,9 M
   suscriptores · 4,2 K vídeos` como línea de metadatos, su `description`
   como sinopsis) y convierte la lista de episodios en rejilla: miniatura
-  16:9 con la duración en la esquina, título debajo y fecha de subida.
+  16:9 con la duración en la esquina, título debajo (cortado a dos líneas,
+  entero con el ratón encima) y fecha de subida.
   `subscribers` y `videos` son enteros (el core los formatea por idioma);
   todo campo que falte no se pinta — la ficha degrada con lo que haya.
-* Cada episodio puede traer `upload_date` (`YYYYMMDD`, la forma de yt-dlp):
-  la rejilla la pinta relativa («hace 5 días», «hace 3 semanas») y pasa a
-  fecha normal pasada una año.
+* Cada episodio puede traer `upload_date`. El core acepta `YYYYMMDD` (la
+  forma de yt-dlp), `YYYYMMDDHHMMSS`, ISO (`2026-03-12`, `2026-03-12T18:30[:30]`,
+  con `Z` respetada) y epoch en segundos o milisegundos; lo pinta como
+  YouTube: minutos y horas si la fecha trae hora, «hoy», «ayer», «antes de
+  ayer», días hasta la semana y semanas hasta el mes — y de ahí en adelante
+  fecha absoluta («12 de marzo de 2024»), que es donde YouTube deja de ser
+  relativo. Una fila sin fecha no pinta hueco ni se inventa nada; basura
+  nunca se pinta. Si tu superficie conoce la hora de subida, manda el
+  timestamp completo: con `YYYYMMDD` el suelo es «hoy».
 * **Paginación**: si el `detail` acepta segundo argumento (`detail(ref,
   page=0)`, detectado por firma como el `offset` de `browse`), el core pasa
   la página de `GET /api/plugins/{id}/detail?provider=&ref=&page=`. El
-  proveedor anuncia `episodes_more: true` mientras le queden páginas y la
-  vista ofrece «Cargar más» que las acumula. Quien no pagina nunca ve `page`.
+  proveedor anuncia `episodes_more: true` mientras le queden páginas. La
+  rejilla del canal la agota sola: al llegar abajo carga la siguiente página
+  sin botón (IntersectionObserver; el «Cargar más» queda solo como fallback
+  sin observador o para reintentar una página que falló). Una página que
+  llega vacía es el fin del canal: el cargador se para aunque `episodes_more`
+  siga prometiendo — no se martillea al proveedor. Quien no pagina nunca ve
+  `page`.
+* **Estado al volver**: la vista de canal recuerda en memoria (vida de la
+  página) las páginas acumuladas y el scroll por canal; volver de un vídeo
+  con la flecha del navegador pinta todo al instante sin recargar. Un F5
+  empieza honradamente de cero.
 * Un vídeo de canal se abre **en su ficha** (pantalla completa, con su
   descripción), nunca reproduce a pelo: la regla global de la ficha manda
   también dentro del canal.
