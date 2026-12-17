@@ -1,0 +1,112 @@
+<script setup>
+// The one grid every plugin list wears: 16:9 tiles (thumb with the duration
+// in the corner and the live/audio marks, title, sub line) and the
+// infinite-scroll sentinel at its foot. The channel grid and the hub sections
+// are the same presentation (owner, lot 4) — the narrow list died 17-dic and
+// the section view's tall posters die with it: YouTube art is 16:9.
+// Pacing belongs to the parent: it stops `more` when the plugin runs out and
+// raises `failed` when a page blows up — a failed page retires the auto-loader
+// to a manual retry; hammering a plugin that just answered an error is not
+// pacing. The client cap (`capLeft`) is for cards that answer everything at
+// once (a va-tve program with 859 episodes): the button walks them locally.
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { fmtDuration } from '../lib/plex'
+
+const props = defineProps({
+  items: { type: Array, default: () => [] },   // tiles normalized by lib/tiles
+  more: Boolean,                    // the plugin promises another page
+  loading: Boolean,                 // a page is on its way
+  failed: Boolean,                  // last page failed: retry by hand
+  capLeft: { type: Number, default: 0 },  // items hidden behind the cap
+  capStep: { type: Number, default: 60 },
+})
+const emit = defineEmits(['tile', 'load-page', 'show-more'])
+const { t } = useI18n()
+
+// The grid pages itself (infinite scroll) wherever IntersectionObserver
+// exists: no «cargar más» in the way, and the server pages are the
+// pagination. Without the observer the buttons stand as the fallback.
+const ioOk = typeof IntersectionObserver !== 'undefined'
+const sentinel = ref(null)
+let io = null
+watch(sentinel, (el) => {
+  if (io) { io.disconnect(); io = null }
+  if (!el) return
+  io = new IntersectionObserver(
+    (entries) => { if (entries.some((e) => e.isIntersecting)) emit('load-page') },
+    { rootMargin: '600px 0px' })
+  io.observe(el)
+}, { flush: 'post' })
+onBeforeUnmount(() => { if (io) io.disconnect() })
+</script>
+
+<template>
+  <div>
+    <div class="ep-grid">
+      <div v-for="it in items" :key="it.key" class="ep-tile"
+           @click="emit('tile', it)">
+        <div class="ep-t169">
+          <v-img v-if="it.poster" :src="it.poster" cover class="ep-timg" />
+          <div v-else class="ep-timg ep-noimg">
+            <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
+          </div>
+          <span v-if="it.audio_only" class="ep-audio" title="audio">
+            <v-icon size="13">mdi-music</v-icon>
+          </span>
+          <span v-if="it.live" class="ep-live">{{ t('search.live') }}</span>
+          <span v-if="it.duration_ms" class="ep-badge">
+            {{ fmtDuration(it.duration_ms) }}</span>
+        </div>
+        <div class="ep-t-title" :title="it.title">{{ it.title }}</div>
+        <div v-if="it.sub" class="ep-t-date text-caption
+             text-medium-emphasis">{{ it.sub }}</div>
+      </div>
+    </div>
+    <!-- infinite scroll: the foot of the grid asks for the next page -->
+    <div v-if="ioOk && more && !failed" ref="sentinel" class="ep-sentinel">
+      <v-progress-linear v-if="loading" indeterminate color="primary" />
+    </div>
+    <div v-if="capLeft > 0" class="text-center mt-2">
+      <v-btn variant="text" color="primary" @click="emit('show-more')">
+        {{ t('detail.showMoreEps', { n: Math.min(capStep, capLeft),
+                                     left: capLeft }) }}
+      </v-btn>
+    </div>
+    <div v-else-if="more && (!ioOk || failed)" class="text-center mt-2">
+      <v-btn variant="text" color="primary" :loading="loading"
+             @click="emit('load-page')">
+        {{ t('detail.loadMoreEps') }}
+      </v-btn>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+           gap: 20px 16px; margin-top: 10px; }
+.ep-tile { cursor: pointer; min-width: 0; }
+.ep-t169 { position: relative; aspect-ratio: 16 / 9; border-radius: 8px;
+           overflow: hidden; background: rgb(var(--v-theme-surface-variant)); }
+.ep-timg { width: 100%; height: 100%; }
+.ep-noimg { display: flex; align-items: center; justify-content: center; }
+.ep-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.82);
+            color: #fff; font-size: 11.5px; line-height: 1; padding: 3px 5px;
+            border-radius: 4px; font-variant-numeric: tabular-nums; }
+/* audio-only episodes (podcasts on a program card): the music chip the
+   narrow list used to wear, now on the tile */
+.ep-audio { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px;
+            border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff;
+            display: flex; align-items: center; justify-content: center; }
+/* live rows (a channel that is on air): the red chip the section grid wore */
+.ep-live { position: absolute; left: 6px; top: 6px; font-size: 10px;
+           font-weight: 700; letter-spacing: 0.06em; background: #c62828;
+           color: #fff; padding: 2px 6px; border-radius: 4px; }
+.ep-tile:hover .ep-t-title { color: #03a9f4; }
+.ep-t-title { margin-top: 8px; font-size: 14px; line-height: 1.3;
+              display: -webkit-box; -webkit-line-clamp: 2;
+              -webkit-box-orient: vertical; overflow: hidden; }
+.ep-t-date { margin-top: 2px; }
+/* foot of the grid: the invisible strip that triggers the next page */
+.ep-sentinel { height: 1px; margin-top: 8px; }
+</style>

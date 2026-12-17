@@ -5,11 +5,11 @@
 // the API nor know sources: it receives normalized data and places each
 // block; what is source-specific enters through slots (slot content is
 // compiled at the caller, so its scoped styles travel with it).
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fmtDuration } from '../lib/plex'
 import ProviderBadge from './ProviderBadge.vue'
 import CastRow from './CastRow.vue'
+import TileGrid from './TileGrid.vue'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -45,18 +45,10 @@ const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'load
 const { t } = useI18n()
 
 const EP_PAGE = 60
-// plugin episode lists ride the 16:9 tile grid — always (the owner, 17-dic:
-// «no quiero listado, quiero thumbnails»). The old narrow list is gone: no
-// card, declared or degraded, can fall back into it.
-// The grid pages itself (infinite scroll) wherever IntersectionObserver
-// exists: no «cargar más» in the way, and the server pages are the
-// pagination. Without the observer the buttons stand as the fallback.
-const ioOk = typeof IntersectionObserver !== 'undefined'
-const autoGrid = computed(() => ioOk)
 // the client cap applies to every card: a channel keeps epShown level with
-// its accumulated pages (the sentinel is its pagination), while a program
-// that answers 859 episodes at once shows 60 and wears the «mostrar más»
-// button — 859 tiles at once is how a tab freezes
+// its accumulated pages (the grid's sentinel is its pagination), while a
+// program that answered 859 episodes at once shows 60 and wears the
+// «mostrar más» button — 859 tiles at once is how a tab freezes
 const shownEps = computed(() => (props.epShown
   ? props.episodes.slice(0, props.epShown) : props.episodes))
 
@@ -64,23 +56,6 @@ const shownEps = computed(() => (props.epShown
 const posterBroken = ref(false)
 watch(() => props.poster, () => { posterBroken.value = false })
 const posterOk = computed(() => props.poster && !posterBroken.value)
-
-// Infinite scroll: a sentinel at the foot of the grid asks the card for the
-// next page as it comes into view (a bit early, so the tiles are there before
-// the user hits the bottom). The parent owns the pacing — it stops the
-// sentinel when the channel runs out, and a failed page retires the
-// auto-loader: hammering a plugin that just answered an error is not pacing.
-const sentinel = ref(null)
-let io = null
-watch(sentinel, (el) => {
-  if (io) { io.disconnect(); io = null }
-  if (!el) return
-  io = new IntersectionObserver(
-    (entries) => { if (entries.some((e) => e.isIntersecting)) emit('loadPage') },
-    { rootMargin: '600px 0px' })
-  io.observe(el)
-}, { flush: 'post' })
-onBeforeUnmount(() => { if (io) io.disconnect() })
 </script>
 
 <template>
@@ -152,44 +127,12 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
             </div>
             <!-- the episode list is the YouTube-style grid for every card:
                  big 16:9 thumb with the duration in the corner, title below,
-                 upload date under it (the narrow list died 17-dic) -->
-            <div class="ep-grid">
-              <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
-                   @click="emit('episode', ep)">
-                <div class="ep-t169">
-                  <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-timg" />
-                  <div v-else class="ep-timg ep-noimg">
-                    <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
-                  </div>
-                  <span v-if="ep.audio_only" class="ep-audio" title="audio">
-                    <v-icon size="13">mdi-music</v-icon>
-                  </span>
-                  <span v-if="ep.duration_ms" class="ep-badge">
-                    {{ fmtDuration(ep.duration_ms) }}</span>
-                </div>
-                <div class="ep-t-title" :title="ep.title">{{ ep.title }}</div>
-                <div v-if="ep.date" class="ep-t-date text-caption
-                     text-medium-emphasis">{{ ep.date }}</div>
-              </div>
-            </div>
-            <!-- infinite scroll: the foot of the grid asks for the next page -->
-            <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
-                 class="ep-sentinel">
-              <v-progress-linear v-if="epLoading" indeterminate color="primary" />
-            </div>
-            <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
-              <v-btn variant="text" color="primary" @click="emit('showMore')">
-                {{ t('detail.showMoreEps',
-                     { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
-                       left: episodes.length - shownEps.length }) }}
-              </v-btn>
-            </div>
-            <div v-else-if="epMore && (!autoGrid || epFailed)" class="text-center mt-2">
-              <v-btn variant="text" color="primary" :loading="epLoading"
-                     @click="emit('loadPage')">
-                {{ t('detail.loadMoreEps') }}
-              </v-btn>
-            </div>
+                 the sub line under it (the narrow list died 17-dic) -->
+            <TileGrid :items="shownEps" :more="epMore" :loading="epLoading"
+                      :failed="epFailed" :cap-left="episodes.length - shownEps.length"
+                      :cap-step="EP_PAGE"
+                      @tile="emit('episode', $event)" @load-page="emit('loadPage')"
+                      @show-more="emit('showMore')" />
           </div>
         </div>
         <slot name="after" />
@@ -253,43 +196,11 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                   · {{ t('detail.episodesCount', { n: episodes.length }) }}
                 </span>
               </div>
-              <div class="ep-grid">
-                <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
-                     @click="emit('episode', ep)">
-                  <div class="ep-t169">
-                    <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-timg" />
-                    <div v-else class="ep-timg ep-noimg">
-                      <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
-                    </div>
-                    <span v-if="ep.audio_only" class="ep-audio" title="audio">
-                      <v-icon size="13">mdi-music</v-icon>
-                    </span>
-                    <span v-if="ep.duration_ms" class="ep-badge">
-                      {{ fmtDuration(ep.duration_ms) }}</span>
-                  </div>
-                  <div class="ep-t-title" :title="ep.title">{{ ep.title }}</div>
-                  <div v-if="ep.date" class="ep-t-date text-caption
-                       text-medium-emphasis">{{ ep.date }}</div>
-                </div>
-              </div>
-              <!-- infinite scroll: the foot of the grid asks for the next page -->
-              <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
-                   class="ep-sentinel">
-                <v-progress-linear v-if="epLoading" indeterminate color="primary" />
-              </div>
-              <div v-if="episodes.length > shownEps.length" class="text-center mt-2">
-                <v-btn variant="text" color="primary" @click="emit('showMore')">
-                  {{ t('detail.showMoreEps',
-                       { n: Math.min(EP_PAGE, episodes.length - shownEps.length),
-                         left: episodes.length - shownEps.length }) }}
-                </v-btn>
-              </div>
-              <div v-else-if="epMore && (!autoGrid || epFailed)" class="text-center mt-2">
-                <v-btn variant="text" color="primary" :loading="epLoading"
-                       @click="emit('loadPage')">
-                  {{ t('detail.loadMoreEps') }}
-                </v-btn>
-              </div>
+              <TileGrid :items="shownEps" :more="epMore" :loading="epLoading"
+                        :failed="epFailed" :cap-left="episodes.length - shownEps.length"
+                        :cap-step="EP_PAGE"
+                        @tile="emit('episode', $event)" @load-page="emit('loadPage')"
+                        @show-more="emit('showMore')" />
             </div>
           </div>
         </div>
@@ -369,30 +280,8 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 
-/* episode listing: the 16:9 tile grid is the only shape (the narrow list
-   died 17-dic — the owner wants thumbnails everywhere, and a click that
-   opens the ficha, never a play) */
+/* episode listing: the 16:9 tile grid lives in TileGrid — the one shape
+   every plugin list wears (the narrow list died 17-dic: thumbnails
+   everywhere, and a click that opens the ficha, never a play) */
 .eps { margin-top: 16px; }
-.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-           gap: 20px 16px; margin-top: 10px; }
-.ep-tile { cursor: pointer; min-width: 0; }
-.ep-t169 { position: relative; aspect-ratio: 16 / 9; border-radius: 8px;
-           overflow: hidden; background: rgb(var(--v-theme-surface-variant)); }
-.ep-timg { width: 100%; height: 100%; }
-.ep-noimg { display: flex; align-items: center; justify-content: center; }
-.ep-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.82);
-            color: #fff; font-size: 11.5px; line-height: 1; padding: 3px 5px;
-            border-radius: 4px; font-variant-numeric: tabular-nums; }
-/* audio-only episodes (podcasts on a program card): the music chip the
-   narrow list used to wear, now on the tile */
-.ep-audio { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px;
-            border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff;
-            display: flex; align-items: center; justify-content: center; }
-.ep-tile:hover .ep-t-title { color: #03a9f4; }
-.ep-t-title { margin-top: 8px; font-size: 14px; line-height: 1.3;
-              display: -webkit-box; -webkit-line-clamp: 2;
-              -webkit-box-orient: vertical; overflow: hidden; }
-.ep-t-date { margin-top: 2px; }
-/* foot of the grid: the invisible strip that triggers the next page */
-.ep-sentinel { height: 1px; margin-top: 8px; }
 </style>

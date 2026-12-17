@@ -113,6 +113,16 @@ class Provider:
 * `section` responde items en la forma habitual (el `ref` es opaco y lo abre
   el propio proveedor); el offset es opcional, detectado como en `browse`, y
   el endpoint dice `more` solo con página llena y proveedor que pagina.
+* La rejilla de un apartado es la del canal (lote 4 del owner): miniatura
+  16:9, título y la línea `canal · fecha · vistas`. Cada parte sale solo si
+  el item la anuncia — `channel`, `upload_date` (las mismas formas que en
+  `episodes[]`: `YYYYMMDD`, ISO, epoch…) y `view_count`; una fila sin fecha
+  no pinta fecha, nada se inventa. El paginado es scroll infinito: página
+  vacía termina el apartado aunque `more` siga prometiendo.
+* Una **lista de reproducción** es un item más del apartado: su `detail(ref)`
+  responde con `episodes[]` (los vídeos, con sus `upload_date`/`view_count`)
+  y `episodes_more` si pagina — la ficha la pinta con la misma rejilla. El
+  core no conoce el concepto: es el contrato de `detail` de siempre.
 * Endpoints: `GET /api/plugins/{id}/sections?provider=` y `GET
   /api/plugins/{id}/section?provider=&id=&limit=&offset=`. Proveedor que no
   declara las secciones, apagado o muerto: 404 con motivo claro — la SPA
@@ -158,6 +168,9 @@ async def detail(self, ref, page=0):
   relativo. Una fila sin fecha no pinta hueco ni se inventa nada; basura
   nunca se pinta. Si tu superficie conoce la hora de subida, manda el
   timestamp completo: con `YYYYMMDD` el suelo es «hoy».
+* Cada episodio puede traer también `view_count` (entero): la rejilla lo
+  suma a la línea del tile — `canal · fecha · vistas` — en formato compacto
+  y localizado («12 mil vistas»); sin él, esa parte no se pinta.
 * **Paginación**: si el `detail` acepta segundo argumento (`detail(ref,
   page=0)`, detectado por firma como el `offset` de `browse`), el core pasa
   la página de `GET /api/plugins/{id}/detail?provider=&ref=&page=`. El

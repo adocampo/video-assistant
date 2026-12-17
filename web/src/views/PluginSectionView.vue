@@ -1,10 +1,19 @@
 <script setup>
 // The view a hub card opens: the provider's apartados (sections()), and from
-// one of them its items (section()). Items open the usual full-screen ficha
-// (or the popup when movieDetail says so) — the hub never plays blind. The
-// selected apartado rides in the query (?sec=), so the browser's back returns
-// to the list of apartados and a pasted link paints the right grid.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+// one of them its items (section()). Items ride the ONE grid every plugin
+// list wears — the channel grid (owner, lot 4: Suscripciones, Ver más tarde,
+// Historial… render «como el grid de canal»: 16:9 thumbs with title, date
+// and views, never a narrow list) — and a click opens the usual full-screen
+// ficha (or the popup when movieDetail says so); the hub never plays blind.
+// A playlist is just another item: its detail() brings the videos as
+// episodes[] and the ficha renders them on the same grid.
+// The selected apartado rides in the query (?sec=), so the browser's back
+// returns to the list of apartados and a pasted link paints the right grid.
+// Paging is the grid's infinite scroll, and the pages a section accumulated
+// (plus the scroll) live in memory (lib/channelcache): back from a video
+// paints at once where the user left it — «Ver más tarde» never reloads from
+// zero. A row without a date paints no date: nothing is invented.
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
@@ -12,9 +21,12 @@ import { toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { fichaQuery } from '../lib/pluginficha'
 import { nextOffset } from '../lib/pluginhub'
+import { tileFrom } from '../lib/tiles'
+import { cacheKey, sectionCache } from '../lib/channelcache'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
+import TileGrid from '../components/TileGrid.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const pluginId = computed(() => String(route.params.pluginId || ''))
@@ -32,12 +44,20 @@ const itemsError = ref('')
 const more = ref(false)
 const fetched = ref(0)
 const loadingMore = ref(false)
-const broken = ref(new Set())
+const failed = ref(false)   // a page blew up: the auto-loader retires to a retry
 const pdetail = ref(null)
 
-const idOf = (it, i) => `${it.ref}-${i}`
 const secTitle = computed(
   () => sections.value.find((s) => s.id === sec.value)?.title || sec.value)
+// the items on the one tile shape: channel · date · views, each part only
+// when the plugin announces it
+const tiles = computed(() => items.value.map((it, i) => ({
+  ...tileFrom(it, {
+    locale: locale.value, dayBefore: t('channel.dayBefore'),
+    viewsLabel: (n) => t('channel.viewsN', { n }),
+  }),
+  key: `${it.ref}-${i}`,   // refs can repeat across pages: the index keeps keys unique
+})))
 
 // the toolbar crumb is ours while we're the view: set it on every change and
 // erase it on unmount only if it's still ours (the house pattern)
@@ -45,11 +65,6 @@ let myCrumb = ''
 function setCrumb() {
   myCrumb = toolbarCrumb.value = sec.value
     ? `${title.value} · ${secTitle.value}` : title.value
-}
-
-function subFor(it) {
-  if (it.live) return it.epg?.now?.titulo || it.channel || t('search.live')
-  return [it.program, it.program_type].filter(Boolean).join(' • ')
 }
 
 async function load() {
@@ -74,13 +89,54 @@ async function load() {
   }
 }
 
+// --- the section's memory: pages + scroll, keyed by apartado --------------
+// Same deal as the channel card: the cache IS the answer on the way back —
+// no network, no bar, the scroll lands where the user left it. F5 starts
+// fresh because the cache dies with the page.
+let shownKey = ''   // the apartado this instance is showing (scroll bank)
+
+function snapshot(scroll) {
+  return { items: items.value, fetched: fetched.value,
+           more: more.value, scroll }
+}
+function store() {   // the pages changed: the banked scroll comes along
+  if (!shownKey) return
+  const hit = sectionCache.get(shownKey)
+  sectionCache.put(shownKey, snapshot(hit?.data?.scroll || 0))
+}
+function bank() {    // leaving the apartado: the scroll goes with the pages
+  if (!shownKey) return
+  const hit = sectionCache.get(shownKey)
+  if (hit) hit.data.scroll = window.scrollY
+  else if (items.value.length) sectionCache.put(shownKey, snapshot(window.scrollY))
+}
+async function restoreScroll(y) {
+  await nextTick()
+  requestAnimationFrame(() => window.scrollTo(0, y))
+}
+
 async function loadItems() {
   if (!sec.value) return
+  shownKey = cacheKey(pluginId.value, provider.value, sec.value)
+  const hit = sectionCache.get(shownKey)
+  if (hit) {
+    items.value = hit.data.items
+    fetched.value = hit.data.fetched
+    more.value = hit.data.more
+    failed.value = false
+    itemsError.value = ''
+    if (hit.data.scroll > 0) {
+      restoreScroll(hit.data.scroll)
+      hit.data.scroll = 0   // consumed: a later visit starts at the top
+    }
+    return
+  }
   itemsLoading.value = true
   itemsError.value = ''
   items.value = []
   fetched.value = 0
   more.value = false
+  failed.value = false
   try {
     const d = await api.get(`/api/plugins/${pluginId.value}/section`,
                             { provider: provider.value, id: sec.value,
@@ -88,6 +144,7 @@ async function loadItems() {
     items.value = d.items || []
     fetched.value = nextOffset(d)
     more.value = !!d.more
+    store()
   } catch (e) {
     itemsError.value = e.message || String(e)
   } finally {
@@ -95,18 +152,28 @@ async function loadItems() {
   }
 }
 
+// The next page, asked by the grid's sentinel as its foot comes into view.
+// Pacing is honest, same rules as the channel: a page that arrives empty
+// ends the section even while `more` keeps promising (a lying promise must
+// not mean hammering the plugin), and a page that fails retires the
+// auto-loader to the manual retry button.
 async function loadMore() {
-  if (loadingMore.value || itemsLoading.value) return
+  if (loadingMore.value || itemsLoading.value || !sec.value) return
   loadingMore.value = true
+  itemsError.value = ''
   try {
     const d = await api.get(`/api/plugins/${pluginId.value}/section`,
                             { provider: provider.value, id: sec.value,
                               limit: 60, offset: fetched.value })
+    const got = d.items || []
     const have = new Set(items.value.map((it) => it.ref))
-    items.value = [...items.value, ...(d.items || []).filter((it) => !have.has(it.ref))]
+    items.value = [...items.value, ...got.filter((it) => !have.has(it.ref))]
     fetched.value = nextOffset(d)
-    more.value = !!d.more
+    more.value = !!d.more && got.length > 0
+    failed.value = false
+    store()
   } catch (e) {
+    failed.value = true
     itemsError.value = e.message || String(e)
   } finally {
     loadingMore.value = false
@@ -122,13 +189,15 @@ function backToSections() {
 }
 
 watch(sec, (v) => {
+  bank()          // leaving the old apartado: its scroll goes with its pages
   setCrumb()
   if (v) loadItems()
 })
 
 function play(it) {
   // the usual ficha, page or popup by the global movieDetail setting — the
-  // hub item is just another plugin item (ref opaque, detail() fills the rest)
+  // hub item is just another plugin item (ref opaque, detail() fills the rest;
+  // a playlist's detail() brings its videos and the grid renders them)
   if (gsettings.value.movieDetail !== 'popup')
     return router.push({ path: `/plugin-ficha/${pluginId.value}/${provider.value}`,
                          query: fichaQuery(it) })
@@ -140,6 +209,7 @@ onMounted(async () => {
   if (sec.value) loadItems()
 })
 onUnmounted(() => {
+  bank()
   if (myCrumb && toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
 </script>
@@ -181,7 +251,8 @@ onUnmounted(() => {
       </div>
     </template>
 
-    <!-- level 2: the items of one apartado -->
+    <!-- level 2: the items of one apartado — the channel grid, with its
+         infinite scroll and its round-trip memory -->
     <template v-else>
       <div class="d-flex align-center" style="gap: 6px; margin-bottom: 10px">
         <v-btn icon="mdi-arrow-left" size="small" variant="text"
@@ -189,28 +260,11 @@ onUnmounted(() => {
         <span class="text-subtitle-1">{{ secTitle }}</span>
       </div>
       <div v-if="itemsError" class="text-body-2 text-error mb-3">{{ itemsError }}</div>
-      <div class="tiles">
-        <div v-for="(it, i) in items" :key="idOf(it, i)" class="tile" @click="play(it)">
-          <div class="tile-img" :class="it.live ? 'wide' : 'tall'">
-            <img v-if="it.poster && !broken.has(idOf(it, i))" :src="it.poster"
-                 loading="lazy" :alt="it.title" @error="broken.add(idOf(it, i))" />
-            <div v-else class="tile-fallback">
-              <v-icon size="44" color="#6d6d6d">mdi-television-classic</v-icon>
-            </div>
-            <div v-if="it.live" class="tile-live">{{ t('search.live') }}</div>
-          </div>
-          <div class="tile-title text-truncate">{{ it.title }}</div>
-          <div class="tile-sub text-truncate">{{ subFor(it) }}</div>
-        </div>
-      </div>
+      <TileGrid :items="tiles" :more="more" :loading="loadingMore" :failed="failed"
+                @tile="play($event.raw)" @load-page="loadMore" />
       <div v-if="!itemsLoading && !items.length && !itemsError"
            class="text-body-2 text-medium-emphasis mt-8 text-center">
         {{ t('browse.empty') }}
-      </div>
-      <div v-if="more && !itemsLoading" class="text-center mt-6">
-        <v-btn variant="tonal" color="primary" :loading="loadingMore" @click="loadMore">
-          {{ t('browse.loadMore') }}
-        </v-btn>
       </div>
     </template>
 
@@ -234,40 +288,4 @@ onUnmounted(() => {
 .sec-row:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
 .row-text { min-width: 0; }
 .row-title { font-size: 15px; }
-
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(180px, 46vw), 1fr));
-  gap: 22px 16px;
-}
-.tile { cursor: pointer; min-width: 0; }
-.tile-img {
-  position: relative;
-  border-radius: 10px;
-  overflow: hidden;
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  transition: transform 0.15s, shadow 0.15s;
-}
-.tile-img.tall { aspect-ratio: 2 / 3; }
-.tile-img.wide { aspect-ratio: 16 / 9; }
-.tile:hover .tile-img {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-.tile-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.tile-fallback {
-  width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
-}
-.tile-live {
-  position: absolute; top: 8px; left: 8px;
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
-  background: #c62828; color: #fff; padding: 2px 6px; border-radius: 4px;
-}
-.tile-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
-.tile-sub {
-  font-size: 11.5px; line-height: 1.35;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-}
 </style>

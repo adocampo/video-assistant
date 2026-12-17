@@ -1,10 +1,12 @@
-// The state of a channel card, kept in memory for the life of the page: the
-// pages already accumulated and the scroll the user left behind. The owner's
-// flow: enter a video from position 180 of the grid, come back with the
-// browser's «back» — the grid paints at once with its pages and lands where
-// it was, no reload from zero. Same shape as the search cache before it:
-// memory, not storage, so an F5 honestly starts fresh. The cap keeps memory
-// honest: the least-recently-used channel goes first.
+// The state of a paged plugin list, kept in memory for the life of the page:
+// the pages already accumulated and the scroll the user left behind. The
+// owner's flow: enter a video from position 180 of the grid, come back with
+// the browser's «back» — the grid paints at once with its pages and lands
+// where it was, no reload from zero. Same shape as the search cache before
+// it: memory, not storage, so an F5 honestly starts fresh. The cap keeps
+// memory honest: the least-recently-used entry goes first. Two lists share
+// the rules: a channel card (channelCache, keyed by ref) and a hub section
+// (sectionCache, keyed by section id — «Ver más tarde» pages like a channel).
 
 const MAX_ENTRIES = 8
 
@@ -36,3 +38,5 @@ export function createChannelCache({ max = MAX_ENTRIES } = {}) {
 
 // the one the views use
 export const channelCache = createChannelCache()
+// the one the hub sections use: same LRU, keyed by section instead of ref
+export const sectionCache = createChannelCache()

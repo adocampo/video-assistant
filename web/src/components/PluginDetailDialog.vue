@@ -12,7 +12,8 @@ import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
-import { channelMeta, compactCount, uploadLabel } from '../lib/channel'
+import { channelMeta, compactCount } from '../lib/channel'
+import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery } from '../lib/pluginficha'
 import { qualityChoices, savedQuality } from '../lib/quality'
@@ -116,15 +117,14 @@ const subItems = computed(() => [
 // the resolution ladder the resolve announced (grafted onto the detail by
 // the core): no announcement, no selector — the plugin's own floor stands
 const qualityItems = computed(() => qualityChoices(full.value?.qualities))
-// the card's episodes plus every page the «load more» has accumulated;
-// upload_date (YYYYMMDD, the plugin's own shape) paints as «hace 5 días»
+// the card's episodes plus every page the «load more» has accumulated, on
+// the one tile every plugin grid wears: upload_date paints as «hace 5 días»
+// and view_count as «12 mil vistas» where the plugin announces them — a row
+// without either paints neither, nothing is invented
 const episodes = computed(() => [...(full.value?.episodes || []), ...extraEps.value]
-  .map((e) => ({
-    key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
-    audio_only: !!e.audio_only,
-    date: uploadLabel(e.upload_date, locale.value, undefined,
-                      t('channel.dayBefore')),
-    raw: e,
+  .map((e) => tileFrom(e, {
+    locale: locale.value, dayBefore: t('channel.dayBefore'),
+    viewsLabel: (n) => t('channel.viewsN', { n }),
   })))
 // the server page promise: a grid has no client cap for a channel (the pages
 // are the pagination, the sentinel walks them), so its sentinel stands while

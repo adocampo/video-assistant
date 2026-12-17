@@ -145,6 +145,7 @@
     "videos": "Videos",
     "subsN": "{n} subscribers",
     "videosN": "{n} videos",
+    "viewsN": "{n} views",
     "dayBefore": "day before yesterday"
   },
   "pluginFicha": {

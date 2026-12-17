@@ -3,7 +3,7 @@
 // desde cero. Memoria de la página: un F5 empieza honradamente de cero.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cacheKey, createChannelCache } from '../src/lib/channelcache.js'
+import { cacheKey, channelCache, createChannelCache, sectionCache } from '../src/lib/channelcache.js'
 
 test('cacheKey: a channel is its plugin, provider and ref', () => {
   assert.equal(cacheKey('vass-youtube', 'youtube', 'ch:UC1'),
@@ -36,4 +36,15 @@ test('channelCache: a put over the same key replaces the state, not duplicates i
   assert.equal(c.size(), 1)
   assert.equal(c.get('k').data.epPages, 2)
   assert.equal(c.get('k').data.scroll, 4000)
+})
+
+test('sectionCache: la misma LRU para los apartados, y no pisa la de canal', () => {
+  // «Ver más tarde» acumula páginas igual que un canal: misma factoría,
+  // instancia aparte — una no puede desalojar a la otra
+  const key = cacheKey('vass-youtube', 'youtube', 'wlater')
+  assert.equal(key, 'vass-youtube|youtube|wlater')
+  sectionCache.put(key, { items: [1, 2, 3], fetched: 3, more: true, scroll: 0 })
+  assert.equal(channelCache.get(key), null)
+  assert.equal(sectionCache.get(key).data.items.length, 3)
+  sectionCache.clear()
 })
