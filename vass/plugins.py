@@ -118,6 +118,9 @@ class PluginInfo:
     dir: str = ""              # package dir: where manifest.json lives, so
                                # the manifest's local assets (icon) resolve
     icon_error: str = ""       # why the manifest's `icon` was rejected ('' = ok)
+    modules: list[str] = field(default_factory=list)
+                               # top-level import names owned by the plugin's
+                               # own dist: what drop() purges from sys.modules
     reg: _Reg = field(default_factory=_Reg)
 
     def public(self) -> dict:
@@ -242,6 +245,48 @@ def _read_manifest(module) -> dict:
         return {}
 
 
+def _owned_toplevels(module) -> list[str]:
+    """Top-level import names that belong to the plugin's OWN distribution.
+
+    This is what drop() purges from sys.modules, so the answer comes from the
+    installed metadata (which dist ships which top-level), never from a name
+    guess: a plugin's third-party deps — yt_dlp and friends — share the
+    process but not the dist, and their modules must survive the plugin's
+    update (the core and the other plugins keep importing them). A dep that
+    merely shares a name prefix with the plugin is never collateral damage.
+    """
+    top = getattr(module, "__name__", "").split(".")[0]
+    if not top:
+        return []
+    try:
+        pkgs = importlib.metadata.packages_distributions()
+    except Exception:  # noqa: BLE001 — metadata is best-effort: own module at least
+        return [top]
+    mine = set(pkgs.get(top, ()))
+    owned = {top}
+    if mine:  # every top-level shipped by the same dist (multi-package plugins)
+        owned |= {m for m, dists in pkgs.items() if mine & set(dists)}
+    return sorted(owned)
+
+
+def _purge_modules(toplevels) -> int:
+    """Drop the plugin's own modules (and submodules) from sys.modules.
+
+    The stale-module fix (va-yt, 17-dic, with evidence): pip installs the new
+    version on disk but Python keeps serving the old module from memory until
+    restart — the log announces the manifest's fresh version while the code
+    running is the old one. With these gone, the rescan's ep.load() re-imports
+    from disk and an update from the marketplace takes effect without
+    restarting the server."""
+    tops = {t for t in toplevels if t}
+    gone = 0
+    for name in list(sys.modules):
+        if name.split(".")[0] in tops:
+            sys.modules.pop(name, None)
+            gone += 1
+    return gone
+
+
 def icon_problem(icon_dir: str, name: str) -> str:
     """'' when the manifest's `icon` is a square PNG at an allowed size; a
     clear reason otherwise (the plugin then rides the neutral glyph).
@@ -305,9 +350,14 @@ class Registry:
             await self._load_one(pid, loader, version)
 
     async def _load_one(self, pid: str, loader, version: str) -> PluginInfo:
+        modules: list[str] = []
         try:
             self.plugins[pid] = PluginInfo(id=pid)
             module = loader()
+            # banked before anything can fail: if the module made it into
+            # sys.modules, drop() must know its names to purge it later
+            modules = _owned_toplevels(module)
+            self.plugins[pid].modules = modules
             register = getattr(module, "register", None)
             if not callable(register):
                 raise AttributeError("the module doesn't expose register(api)")
@@ -334,7 +384,8 @@ class Registry:
         except Exception as e:  # noqa: BLE001 — isolation is the job
             log.exception("plugin %s: failed to load", pid)
             info = PluginInfo(id=pid, state=State.FAILED, version=version,
-                              error=f"didn't load: {type(e).__name__}: {e}")
+                              error=f"didn't load: {type(e).__name__}: {e}",
+                              modules=modules)  # a half-loaded module is still in memory
             self.plugins[pid] = info
             return info
 
@@ -358,7 +409,13 @@ class Registry:
         return newly
 
     async def drop(self, pid: str) -> None:
-        """Unloads a plugin hot (before pip uninstall)."""
+        """Unloads a plugin hot (before pip uninstall/upgrade).
+
+        The plugin's own modules leave sys.modules too: without the purge the
+        next ep.load() hands back the cached module and an update silently
+        keeps running the old code (the log says the new version — it comes
+        from the fresh manifest — while memory serves the old one). The
+        rescan right after a drop re-imports the entry point from disk."""
         info = self.plugins.pop(pid, None)
         if not info:
             return
@@ -367,6 +424,9 @@ class Registry:
                 await _run(fn, timeout=HOOK_TIMEOUT)
             except Exception:  # noqa: BLE001
                 log.exception("plugin %s: shutdown hook in drop", pid)
+        if (purged := _purge_modules(info.modules)):
+            log.info("plugin %s: %d module(s) purged from memory (%s)",
+                     pid, purged, ", ".join(info.modules))
 
     def _discover(self) -> list[tuple[str, Any, str]]:
         """(id, loading callable, version) from entry-points and loose files."""
