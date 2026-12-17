@@ -13,7 +13,7 @@
 // (plus the scroll) live in memory (lib/channelcache): back from a video
 // paints at once where the user left it — «Ver más tarde» never reloads from
 // zero. A row without a date paints no date: nothing is invented.
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
@@ -204,12 +204,17 @@ function play(it) {
   pdetail.value = { item: it, provider: provider.value, pluginId: pluginId.value }
 }
 
-onMounted(async () => {
-  await load()
+onMounted(() => {
+  // the apartado paints first (a cache hit paints synchronously, so the
+  // browser's own scroll restoration finds a tall page); the apartados list
+  // and the provider title are the crumb's business, not the grid's
   if (sec.value) loadItems()
+  load()
 })
+// bank on BEFORE unmount: by unmounted the page we navigate to has already
+// scrolled itself to the top, and the scroll we would save is a lie of zero
+onBeforeUnmount(bank)
 onUnmounted(() => {
-  bank()
   if (myCrumb && toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
 </script>
