@@ -37,7 +37,6 @@ const props = defineProps({
   episodes: { type: Array, default: () => [] },   // normalized rows
   epShown: { type: Number, default: 0 },          // pagination; 0 = all
   episodesLabel: { type: String, default: '' },   // «Vídeos» on channels
-  epGrid: { type: Boolean, default: false },      // channel cards: tile grid
   epMore: { type: Boolean, default: false },      // the plugin has more pages
   epLoading: { type: Boolean, default: false },   // a page is on its way
   epFailed: { type: Boolean, default: false },    // a page failed: stop, retry by hand
@@ -46,14 +45,20 @@ const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'load
 const { t } = useI18n()
 
 const EP_PAGE = 60
-// the grid pages itself (infinite scroll) wherever IntersectionObserver
-// exists: no «cargar más» in the way, and the client-side cap is pointless —
-// the server pages (60 at a time) are the pagination. Without the observer
-// the button stands as the fallback.
+// plugin episode lists ride the 16:9 tile grid — always (the owner, 17-dic:
+// «no quiero listado, quiero thumbnails»). The old narrow list is gone: no
+// card, declared or degraded, can fall back into it.
+// The grid pages itself (infinite scroll) wherever IntersectionObserver
+// exists: no «cargar más» in the way, and the server pages are the
+// pagination. Without the observer the buttons stand as the fallback.
 const ioOk = typeof IntersectionObserver !== 'undefined'
-const autoGrid = computed(() => props.epGrid && ioOk)
-const shownEps = computed(() => (autoGrid.value ? props.episodes
-  : props.epShown ? props.episodes.slice(0, props.epShown) : props.episodes))
+const autoGrid = computed(() => ioOk)
+// the client cap applies to every card: a channel keeps epShown level with
+// its accumulated pages (the sentinel is its pagination), while a program
+// that answers 859 episodes at once shows 60 and wears the «mostrar más»
+// button — 859 tiles at once is how a tab freezes
+const shownEps = computed(() => (props.epShown
+  ? props.episodes.slice(0, props.epShown) : props.episodes))
 
 // broken poster: the fallback is decided by the shell, and forgotten on item change
 const posterBroken = ref(false)
@@ -145,9 +150,10 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                 · {{ t('detail.episodesCount', { n: episodes.length }) }}
               </span>
             </div>
-            <!-- channel cards ride the YouTube-style grid: big 16:9 thumb
-                 with the duration in the corner, title below, upload date -->
-            <div v-if="epGrid" class="ep-grid">
+            <!-- the episode list is the YouTube-style grid for every card:
+                 big 16:9 thumb with the duration in the corner, title below,
+                 upload date under it (the narrow list died 17-dic) -->
+            <div class="ep-grid">
               <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
                    @click="emit('episode', ep)">
                 <div class="ep-t169">
@@ -155,6 +161,9 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                   <div v-else class="ep-timg ep-noimg">
                     <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
                   </div>
+                  <span v-if="ep.audio_only" class="ep-audio" title="audio">
+                    <v-icon size="13">mdi-music</v-icon>
+                  </span>
                   <span v-if="ep.duration_ms" class="ep-badge">
                     {{ fmtDuration(ep.duration_ms) }}</span>
                 </div>
@@ -163,31 +172,6 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                      text-medium-emphasis">{{ ep.date }}</div>
               </div>
             </div>
-            <template v-else>
-              <div v-for="ep in shownEps" :key="ep.key" class="ep"
-                   @click="emit('episode', ep)">
-                <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
-                <div v-else class="ep-thumb ep-noimg">
-                  <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
-                </div>
-                <div class="ep-body">
-                  <div class="d-flex align-center" style="gap: 8px">
-                    <div class="ep-title text-truncate" :title="ep.title">{{ ep.title }}</div>
-                    <span v-if="ep.duration_ms"
-                          class="text-caption text-medium-emphasis ep-dur">
-                      {{ fmtDuration(ep.duration_ms) }}</span>
-                  </div>
-                  <div v-if="ep.synopsis"
-                       class="ep-syn text-caption text-medium-emphasis">
-                    {{ ep.synopsis }}</div>
-                </div>
-                <v-icon :size="18" class="ep-play" flex-none
-                        :color="ep.busy ? 'primary' : 'medium-emphasis'"
-                        :icon="ep.busy ? 'mdi-loading mdi-spin'
-                                : ep.audio_only ? 'mdi-music-box-outline'
-                                                : 'mdi-play-circle-outline'" />
-              </div>
-            </template>
             <!-- infinite scroll: the foot of the grid asks for the next page -->
             <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
                  class="ep-sentinel">
@@ -269,7 +253,7 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                   · {{ t('detail.episodesCount', { n: episodes.length }) }}
                 </span>
               </div>
-              <div v-if="epGrid" class="ep-grid">
+              <div class="ep-grid">
                 <div v-for="ep in shownEps" :key="ep.key" class="ep-tile"
                      @click="emit('episode', ep)">
                   <div class="ep-t169">
@@ -277,6 +261,9 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                     <div v-else class="ep-timg ep-noimg">
                       <v-icon size="26" color="#666">mdi-play-box-outline</v-icon>
                     </div>
+                    <span v-if="ep.audio_only" class="ep-audio" title="audio">
+                      <v-icon size="13">mdi-music</v-icon>
+                    </span>
                     <span v-if="ep.duration_ms" class="ep-badge">
                       {{ fmtDuration(ep.duration_ms) }}</span>
                   </div>
@@ -285,31 +272,6 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
                        text-medium-emphasis">{{ ep.date }}</div>
                 </div>
               </div>
-              <template v-else>
-                <div v-for="ep in shownEps" :key="ep.key" class="ep"
-                     @click="emit('episode', ep)">
-                  <v-img v-if="ep.poster" :src="ep.poster" cover class="ep-thumb" />
-                  <div v-else class="ep-thumb ep-noimg">
-                    <v-icon size="20" color="#666">mdi-play-box-outline</v-icon>
-                  </div>
-                  <div class="ep-body">
-                    <div class="d-flex align-center" style="gap: 8px">
-                      <div class="ep-title text-truncate" :title="ep.title">{{ ep.title }}</div>
-                      <span v-if="ep.duration_ms"
-                            class="text-caption text-medium-emphasis ep-dur">
-                        {{ fmtDuration(ep.duration_ms) }}</span>
-                    </div>
-                    <div v-if="ep.synopsis"
-                         class="ep-syn text-caption text-medium-emphasis">
-                      {{ ep.synopsis }}</div>
-                  </div>
-                  <v-icon :size="18" class="ep-play" flex-none
-                          :color="ep.busy ? 'primary' : 'medium-emphasis'"
-                          :icon="ep.busy ? 'mdi-loading mdi-spin'
-                                  : ep.audio_only ? 'mdi-music-box-outline'
-                                                  : 'mdi-play-circle-outline'" />
-                </div>
-              </template>
               <!-- infinite scroll: the foot of the grid asks for the next page -->
               <div v-if="autoGrid && epMore && !epFailed" ref="sentinel"
                    class="ep-sentinel">
@@ -407,34 +369,25 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
 
-/* flat episode list (plugins and whoever uses it): small poster, title,
-   duration and synopsis; 60-at-a-time pagination for catalogs of thousands */
+/* episode listing: the 16:9 tile grid is the only shape (the narrow list
+   died 17-dic — the owner wants thumbnails everywhere, and a click that
+   opens the ficha, never a play) */
 .eps { margin-top: 16px; }
-.ep { display: flex; gap: 12px; align-items: center; padding: 8px 4px;
-      cursor: pointer; border-radius: 8px; }
-.ep:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
-.ep-thumb { width: 96px; height: 54px; flex: none; border-radius: 6px;
-            overflow: hidden; background: rgb(var(--v-theme-surface-variant));
-            display: flex; align-items: center; justify-content: center; }
-.ep-noimg { display: flex; align-items: center; justify-content: center; }
-.ep-body { min-width: 0; flex: 1; }
-.ep-title { font-size: 14px; }
-.ep-dur { flex: none; }
-.ep-syn { display: -webkit-box; -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical; overflow: hidden; }
-.ep-play { flex: none; }
-
-/* channel listing, YouTube-style: big 16:9 tiles, duration in the corner,
-   title below (two lines max) and the upload date under it */
 .ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
            gap: 20px 16px; margin-top: 10px; }
 .ep-tile { cursor: pointer; min-width: 0; }
 .ep-t169 { position: relative; aspect-ratio: 16 / 9; border-radius: 8px;
            overflow: hidden; background: rgb(var(--v-theme-surface-variant)); }
 .ep-timg { width: 100%; height: 100%; }
+.ep-noimg { display: flex; align-items: center; justify-content: center; }
 .ep-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.82);
             color: #fff; font-size: 11.5px; line-height: 1; padding: 3px 5px;
             border-radius: 4px; font-variant-numeric: tabular-nums; }
+/* audio-only episodes (podcasts on a program card): the music chip the
+   narrow list used to wear, now on the tile */
+.ep-audio { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px;
+            border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff;
+            display: flex; align-items: center; justify-content: center; }
 .ep-tile:hover .ep-t-title { color: #03a9f4; }
 .ep-t-title { margin-top: 8px; font-size: 14px; line-height: 1.3;
               display: -webkit-box; -webkit-line-clamp: 2;

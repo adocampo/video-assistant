@@ -43,7 +43,6 @@ const audio = ref('')         // audio track index ("", "0", "1"…
 const subs = ref('')          // subtitle index ('' = none)
 const quality = ref('')       // resolution height ('' = the plugin's floor)
 const busy = ref(false)
-const epBusy = ref('')        // ref of the episode being sent to play
 const epShown = ref(60)       // episode list pagination
 const extraEps = ref([])      // pages 2+ of a paging card, accumulated
 const epPages = ref(0)        // pages of the card already accumulated
@@ -122,16 +121,17 @@ const qualityItems = computed(() => qualityChoices(full.value?.qualities))
 const episodes = computed(() => [...(full.value?.episodes || []), ...extraEps.value]
   .map((e) => ({
     key: e.ref, poster: e.poster, title: e.title, duration_ms: e.duration_ms,
-    synopsis: e.synopsis, audio_only: !!e.audio_only, busy: epBusy.value === e.ref,
+    audio_only: !!e.audio_only,
     date: uploadLabel(e.upload_date, locale.value, undefined,
                       t('channel.dayBefore')),
     raw: e,
   })))
-// the server page button stands by only when the client list is exhausted;
-// a channel grid has no client cap (the pages are the pagination), so its
-// sentinel stands while the card promises pages
+// the server page promise: a grid has no client cap for a channel (the pages
+// are the pagination, the sentinel walks them), so its sentinel stands while
+// the card promises pages; a card that answered everything at once (a va-tve
+// program) is walked by the client-side «mostrar más» instead
 const epMore = computed(() => serverMore.value
-  && (cmeta.value || epShown.value >= episodes.value.length))
+  && epShown.value >= episodes.value.length)
 
 // --- what TMDB finishes via IMDb: ratings, cast with photos, recs ---
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
@@ -193,19 +193,20 @@ async function toggleSeen() {
                         duration: Math.round((d.value.duration_ms || 0) / 1000) })
 }
 
-// The state of a channel card lives in memory (lib/channelcache): the pages
-// already accumulated and the scroll the user left behind. Coming back from a
-// video with the browser's arrow paints the grid at once and lands where the
-// user was — no reload from zero. Only channel cards are cached (a video's
-// card is a one-off) and only in page mode (the route is what the arrow walks
-// back); F5 starts fresh because the cache dies with the page.
+// The state of a card with episodes lives in memory (lib/channelcache): the
+// pages already accumulated and the scroll the user left behind. Coming back
+// from a video with the browser's arrow paints the grid at once and lands
+// where the user was — no reload from zero. Any card with episodes is cached
+// (a channel — declared or degraded — and a program card alike; a video's
+// card is a one-off) and only in page mode (the route is what the arrow
+// walks back); F5 starts fresh because the cache dies with the page.
 let shownKey = ''   // the card this instance was showing (scroll bank)
 
 function chanKey() {
   return cacheKey(props.pluginId, props.provider, refStr.value)
 }
 function storeCard() {
-  if (props.page && channelMeta(full.value))
+  if (props.page && (full.value?.episodes?.length))
     channelCache.put(shownKey, { detail: full.value, extraEps: extraEps.value,
                                  epPages: epPages.value,
                                  serverMore: serverMore.value,
@@ -236,9 +237,16 @@ async function pickTracks() {
 
 // immediate: in page mode open is already true on mount — without this the
 // route detail (plugin-ficha) never triggers the load
+// Generation guard: every navigation owns the card until the next one comes
+// along. A slow answer for a card the user already left (a channel's innertube
+// detail, a video extraction) must never paint over the card that won — the
+// owner's round trip goes video → back → grid, and the late video answer used
+// to replace that restored grid with a plain card.
+let cardGen = 0
 watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   if (!on || !refStr.value) return
   bankScroll()          // leaving a card: bank its scroll before it swaps
+  const gen = ++cardGen
   const key = chanKey()
   shownKey = key
   full.value = null
@@ -252,7 +260,7 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   serverMore.value = false
   if (!props.pluginId) return
   const hit = props.page ? channelCache.get(key) : null
-  if (hit && channelMeta(hit.data.detail)) {
+  if (hit) {
     // the cache IS the answer: pages as they were, no network, no bar
     full.value = hit.data.detail
     extraEps.value = hit.data.extraEps
@@ -270,13 +278,15 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   if (props.page) window.scrollTo(0, 0)   // a fresh card starts at its top
   loading.value = true
   try {
-    full.value = await api.get(`/api/plugins/${props.pluginId}/detail`,
+    const card = await api.get(`/api/plugins/${props.pluginId}/detail`,
       { provider: props.provider, ref: refStr.value })
-    serverMore.value = !!full.value.episodes_more
+    if (gen !== cardGen) return   // the user moved on: this answer is stale
+    full.value = card
+    serverMore.value = !!card.episodes_more
     await pickTracks()
     storeCard()
   } catch { /* detail with what the item brought: no tracks or episodes */ }
-  finally { loading.value = false }
+  finally { if (gen === cardGen) loading.value = false }
 }, { immediate: true })
 
 async function play(player) {
@@ -301,28 +311,13 @@ async function play(player) {
   }
 }
 
-async function playEpisode(row) {
-  epBusy.value = row.key
-  try {
-    await playPluginItem(props.provider, row.raw)
-    emit('update:open', false)
-  } catch (e) {
-    window.dispatchEvent(new CustomEvent('vass:toast',
-      { detail: e.message || String(e) }))
-  } finally {
-    epBusy.value = ''
-  }
-}
-
-// the channel rule (owner): a video inside a channel opens its own ficha —
-// never plays on its own; programs (va-tve's progs) keep playing episodes
+// the ficha rule (owner, restated 17-dic): a click on any plugin video — in
+// a channel, in a program card, declared or degraded — opens its full-screen
+// ficha and NEVER plays on its own. The card's own Play button is the only
+// hand that starts a stream.
 function onEpisode(row) {
-  if (cmeta.value) {
-    router.push({ path: `/plugin-ficha/${props.pluginId}/${props.provider}`,
-                  query: fichaQuery(row.raw) })
-    return
-  }
-  playEpisode(row)
+  router.push({ path: `/plugin-ficha/${props.pluginId}/${props.provider}`,
+                query: fichaQuery(row.raw) })
 }
 
 // the next page of a paging card: it accumulates on the list. The infinite
@@ -362,7 +357,7 @@ async function loadPage() {
                :cast="cast" :has-actions="true" :has-media="true"
                :episodes="episodes" :ep-shown="epShown"
                :episodes-label="cmeta ? t('channel.videos') : ''"
-               :ep-grid="!!cmeta" :ep-more="epMore" :ep-loading="epLoading"
+               :ep-more="epMore" :ep-loading="epLoading"
                :ep-failed="epFailed"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"

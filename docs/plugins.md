@@ -120,11 +120,14 @@ class Provider:
 
 ### La ficha de canal (`detail` con `channel_meta`)
 
-Un proveedor puede convertir su `detail()` en una ficha de canal: avatar,
-nombre, `@handle`, nº de suscriptores y de vídeos, descripción propia y un
-listado estilo YouTube (rejilla de miniaturas 16:9). La declaración es
-`channel_meta` en la respuesta de `detail` — sin ella la ficha es corriente
-y corriente se pinta; el core no adivina canales:
+Un proveedor puede decorar su `detail()` como ficha de canal: avatar,
+nombre, `@handle`, nº de suscriptores y de vídeos, descripción propia. La
+declaración es `channel_meta` en la respuesta de `detail` — sin ella la
+ficha no se inventa nada y pinta lo que haya; el core no adivina canales.
+Lo que NO depende de la declaración: el listado de vídeos **siempre** es la
+rejilla estilo YouTube (miniaturas 16:9) y un click **siempre** abre la
+ficha — la lista estrecha murió el 17-dic por orden del owner («no quiero
+listado, quiero thumbnails»):
 
 ```python
 async def detail(self, ref, page=0):
@@ -139,9 +142,11 @@ async def detail(self, ref, page=0):
 
 * `channel_meta` decora el héroe (avatar redondo, `@handle · 1,9 M
   suscriptores · 4,2 K vídeos` como línea de metadatos, su `description`
-  como sinopsis) y convierte la lista de episodios en rejilla: miniatura
-  16:9 con la duración en la esquina, título debajo (cortado a dos líneas,
-  entero con el ratón encima) y fecha de subida.
+  como sinopsis). La rejilla de episodios — miniatura 16:9 con la duración
+  en la esquina, título debajo (cortado a dos líneas, entero con el ratón
+  encima) y fecha de subida — es la forma de TODO listado de plugin,
+  declarado o no: una ficha degradada (el canal cuyo `channel_meta` no
+  llegó) pinta rejilla igual, nunca la lista estrecha de antes.
   `subscribers` y `videos` son enteros (el core los formatea por idioma);
   todo campo que falte no se pinta — la ficha degrada con lo que haya.
 * Cada episodio puede traer `upload_date`. El core acepta `YYYYMMDD` (la
@@ -163,13 +168,17 @@ async def detail(self, ref, page=0):
   llega vacía es el fin del canal: el cargador se para aunque `episodes_more`
   siga prometiendo — no se martillea al proveedor. Quien no pagina nunca ve
   `page`.
-* **Estado al volver**: la vista de canal recuerda en memoria (vida de la
-  página) las páginas acumuladas y el scroll por canal; volver de un vídeo
-  con la flecha del navegador pinta todo al instante sin recargar. Un F5
-  empieza honradamente de cero.
-* Un vídeo de canal se abre **en su ficha** (pantalla completa, con su
-  descripción), nunca reproduce a pelo: la regla global de la ficha manda
-  también dentro del canal.
+* **Estado al volver**: la ficha con episodios recuerda en memoria (vida de
+  la página) las páginas acumuladas y el scroll; volver de un vídeo con la
+  flecha del navegador pinta todo al instante sin recargar — también cuando
+  la respuesta venía degradada (sin `channel_meta`), que se cachea igual.
+  Un F5 empieza honradamente de cero. Y una respuesta que llega tarde, para
+  una ficha que el usuario ya dejó, no pinta nada: la generación manda.
+* Un click en cualquier episodio — de canal o de programa, declarado o
+  degradado— abre **su ficha** a pantalla completa (con su descripción),
+  nunca reproduce a pelo: la regla global de la ficha manda en toda vista
+  de plugin; el botón Play de la ficha es la única mano que empieza un
+  stream.
 
 ### Ejemplo mínimo (drop-in)
 
