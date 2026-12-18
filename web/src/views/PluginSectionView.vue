@@ -1,18 +1,23 @@
 <script setup>
-// The view a hub card opens: the provider's apartados (sections()), and from
-// one of them its items (section()). Items ride the ONE grid every plugin
-// list wears — the channel grid (owner, lot 4: Suscripciones, Ver más tarde,
-// Historial… render «como el grid de canal»: 16:9 thumbs with title, date
-// and views, never a narrow list) — and a click opens the usual full-screen
-// ficha (or the popup when movieDetail says so); the hub never plays blind.
-// A playlist is just another item: its detail() brings the videos as
-// episodes[] and the ficha renders them on the same grid.
-// The selected apartado rides in the query (?sec=), so the browser's back
-// returns to the list of apartados and a pasted link paints the right grid.
-// Paging is the grid's infinite scroll, and the pages a section accumulated
-// (plus the scroll) live in memory (lib/channelcache): back from a video
-// paints at once where the user left it — «Ver más tarde» never reloads from
-// zero. A row without a date paints no date: nothing is invented.
+// The view a hub card opens: a TAB per apartado the provider declares
+// (sections()), in the declared order, landing on the one it marks `main`
+// (contract: docs/plugins.md — the core and the SPA never reorder). Each tab
+// wears the items on the ONE grid every plugin list rides — the channel grid
+// (owner, lot 4: 16:9 thumbs with title, date and views, never a narrow
+// list) — and a click opens the usual full-screen ficha (or the popup when
+// movieDetail says so); the hub never plays blind. A playlist is just another
+// item: its detail() brings the videos as episodes[] and the ficha renders
+// them on the same grid.
+// The active tab rides in the query (?sec=), so the browser's back walks the
+// tabs and a pasted link paints the right grid; a ?sec the provider doesn't
+// declare falls back to the main tab. Switching tabs never re-reads a visited
+// one: the pages a section accumulated (plus the scroll) live in memory
+// (lib/channelcache) — the tab paints at once, zero calls. F5 starts fresh.
+// Rows may wear per-section actions (mutations): when the active apartado
+// declares them and the plugin serves the endpoint, each tile offers the
+// action (button for one, menu for several) behind a light confirmation; a
+// verified:true takes the row out in place and retires the section's cache.
+// A row without a date paints no date: nothing is invented.
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -20,11 +25,13 @@ import { api } from '../lib/api'
 import { toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { fichaQuery } from '../lib/pluginficha'
-import { nextOffset } from '../lib/pluginhub'
+import { mainSection, nextOffset } from '../lib/pluginhub'
 import { tileFrom, uniqueTileKeys } from '../lib/tiles'
 import { cacheKey, sectionCache } from '../lib/channelcache'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, onUnsubscribed } from '../lib/unsub'
+import { canMutate, mutateSectionItem, mutateMessage,
+         invalidateSection } from '../lib/mutate'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import TileGrid from '../components/TileGrid.vue'
 
@@ -51,20 +58,35 @@ const pdetail = ref(null)
 
 // «Dejar de seguir» per row: the action rides a channel row (ch: ref) of a
 // plugin that serves the endpoint. Destructive — it mutates the owner's real
-// account — so the row button opens an explicit confirmation, never a one-click.
+// account — so the row button opens an explicit confirmation, never a
+// one-click. The same honesty covers the declared section mutations below.
 const unsubOk = ref(false)
 const unsubAsk = ref(null)   // { ref, name } while the confirmation is open
 const unsubBusy = ref(false)
+// per-section row actions (quitar de Ver más tarde, unlike…): the plugin
+// serves POST <router>/section/mutate and the active apartado declares its
+// mutations (the core already stripped the promise if the route isn't there)
+const mutateOk = ref(false)
+const mutAsk = ref(null)     // { section, ref, title, action, label, confirm }
+const mutBusy = ref(false)
 watch(pluginId, async (id) => {
   unsubOk.value = await canUnsubscribe(id).catch(() => false)
+  mutateOk.value = await canMutate(id).catch(() => false)
 }, { immediate: true })
 
 const secTitle = computed(
   () => sections.value.find((s) => s.id === sec.value)?.title || sec.value)
+// the actions the ACTIVE apartado declares, once the plugin proved the
+// endpoint: one action is a button on every tile, several are a menu
+const currentMutations = computed(() => {
+  if (!mutateOk.value) return []
+  const s = sections.value.find((x) => x.id === sec.value)
+  return (s?.mutations || []).filter((m) => m && m.action)
+})
 // the items on the one tile shape: channel · date · views, each part only
 // when the plugin announces it. The keys are the refs (uniqueTileKeys):
-// when a goodbye takes a row out, the tiles that stay keep their keys and
-// slide up into the gap instead of remounting
+// when a goodbye or a mutation takes a row out, the tiles that stay keep
+// their keys and slide up into the gap instead of remounting
 const tiles = computed(() => {
   const keys = uniqueTileKeys(items.value)
   return items.value.map((it, i) => ({
@@ -97,6 +119,14 @@ async function load() {
     const me = (plugins || []).flatMap((p) => p.providers_detail || [])
                  .find((pr) => pr.id === provider.value)
     title.value = me?.title || provider.value
+    // the landing tab: ?sec wins while it's a declared apartado; a missing or
+    // stale one falls to the provider's main (first when nobody declares) —
+    // replace, not push: the way back still leaves the view, it doesn't
+    // walk through a URL that doesn't exist
+    if (!sections.value.some((s) => s.id === sec.value)) {
+      const main = mainSection(sections.value)
+      router.replace(main ? { query: { sec: main } } : { query: {} })
+    }
     setCrumb()
   } catch (e) {
     sections.value = []
@@ -108,8 +138,9 @@ async function load() {
 
 // --- the section's memory: pages + scroll, keyed by apartado --------------
 // Same deal as the channel card: the cache IS the answer on the way back —
-// no network, no bar, the scroll lands where the user left it. F5 starts
-// fresh because the cache dies with the page.
+// no network, no bar, the scroll lands where the user left it. It's also
+// what makes a tab switch cheap: a visited tab paints from memory, zero
+// calls. F5 starts fresh because the cache dies with the page.
 let shownKey = ''   // the apartado this instance is showing (scroll bank)
 let offUnsub = null // the 'vass:unsubscribed' listener's way out
 
@@ -122,9 +153,9 @@ function store() {   // the pages changed: the banked scroll comes along
   const hit = sectionCache.get(shownKey)
   sectionCache.put(shownKey, snapshot(hit?.data?.scroll || 0))
 }
-// a confirmed goodbye takes the row out of the grid now, and the section's
-// memory keeps it out: the channel is gone from the account, the cache that
-// still shows it would be a lie (the card route announces the same event)
+// a confirmed goodbye or mutation takes the row out of the grid now, and the
+// section's memory keeps it out: the account says the row is gone, a cache
+// that still shows it would be a lie (the card route announces the same event)
 function removeRow(ref) {
   const kept = items.value.filter((it) => it.ref !== ref)
   if (kept.length === items.value.length) return
@@ -207,12 +238,8 @@ async function loadMore() {
   }
 }
 
-function openSection(s) {
-  router.push({ query: { sec: s.id } })
-}
-function backToSections() {
-  if (window.history.state?.back) router.push({ query: {} })
-  else router.push(`/plugins/${pluginId.value}/${provider.value}`)
+function goSection(id) {
+  if (id && id !== sec.value) router.push({ query: { sec: id } })
 }
 
 watch(sec, (v) => {
@@ -258,10 +285,41 @@ async function doUnsub() {
   }
 }
 
+function askMutate(raw, m) {
+  mutAsk.value = { section: sec.value, ref: raw.ref,
+                   title: raw.title || raw.ref, action: m.action,
+                   label: m.label || m.action, confirm: m.confirm || '' }
+}
+
+// the confirmation's hand for a declared row action: one row, one action,
+// the plugin's own endpoint. A verified:true retires the section's cached
+// pages and takes the row out in place (no reload, the count walks down —
+// same choreography as the unsubscribe goodbye); false/null says so
+// honestly; an error shows the plugin's reason and touches no cache.
+async function doMutate() {
+  if (!mutAsk.value) return
+  mutBusy.value = true
+  const a = mutAsk.value
+  try {
+    const res = await mutateSectionItem(pluginId.value, a)
+    const m = mutateMessage(res)
+    invalidateSection(pluginId.value, provider.value, a.section)
+    if (m.confirmed && a.section === sec.value) removeRow(a.ref)
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t(m.key, { name: a.title }) }))
+    mutAsk.value = null
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: e.message || String(e) }))
+  } finally {
+    mutBusy.value = false
+  }
+}
+
 onMounted(() => {
   // the apartado paints first (a cache hit paints synchronously, so the
-  // browser's own scroll restoration finds a tall page); the apartados list
-  // and the provider title are the crumb's business, not the grid's
+  // browser's own scroll restoration finds a tall page); the tab list and
+  // the provider title are the crumb's business, not the grid's
   if (sec.value) loadItems()
   load()
   // a card opened from this grid (popup mode) announces its goodbye: the
@@ -285,7 +343,7 @@ onUnmounted(() => {
   <div>
     <v-progress-linear v-if="loading || itemsLoading" indeterminate color="primary" />
 
-    <!-- the apartado didn't load (or the provider stopped declaring it):
+    <!-- the apartados didn't load (or the provider stopped declaring them):
          say so and hand the way back, never a silent half-grid -->
     <div v-if="error" class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ error }}
@@ -295,60 +353,84 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- level 1: the apartados -->
-    <template v-else-if="!sec">
-      <div v-if="sections.length" class="rows">
-        <div v-for="s in sections" :key="s.id" class="sec-row" @click="openSection(s)">
-          <v-avatar color="surface-variant" size="36">
-            <v-icon size="18">{{ s.icon || 'mdi-play-box-multiple-outline' }}</v-icon>
-          </v-avatar>
-          <div class="row-text">
-            <div class="row-title">{{ s.title || s.id }}</div>
-          </div>
-          <v-spacer />
-          <v-icon size="18" class="text-medium-emphasis">mdi-chevron-right</v-icon>
-        </div>
+    <template v-else>
+      <div class="d-flex align-center" style="gap: 6px">
+        <v-btn icon="mdi-arrow-left" size="small" variant="text"
+               :title="t('pluginsHub.back')" @click="router.push('/plugins')" />
+        <span class="text-subtitle-1">{{ title }}</span>
+        <!-- the count of what the grid holds: it walks with the pages and
+             goes down the moment a goodbye or a mutation takes a row out
+             (the same live count the channel card wears beside its episodes) -->
+        <span v-if="items.length" class="text-caption text-medium-emphasis sec-count">
+          · {{ items.length }}
+        </span>
       </div>
-      <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
+
+      <!-- one tab per apartado, in the declared order; the active one is the
+           ?sec of the URL, so the browser's back walks the tabs. The bar only
+           mounts once ?sec names a declared apartado: v-tabs would otherwise
+           «correct» an empty or stale value to the first tab and push it over
+           the landing (the main tab must win, not the first one) -->
+      <v-tabs v-if="sections.some((s) => s.id === sec)" :model-value="sec"
+              density="compact" class="sec-tabs mb-1" slider-color="primary"
+              @update:model-value="goSection">
+        <v-tab v-for="s in sections" :key="s.id" :value="s.id">
+          {{ s.title || s.id }}
+        </v-tab>
+      </v-tabs>
+
+      <div v-if="!sections.length && !loading"
+           class="text-body-2 text-medium-emphasis mt-8 text-center">
         {{ t('pluginsHub.noSections') }}
         <div class="mt-3">
           <v-btn size="small" variant="tonal" color="primary"
                  @click="router.push('/plugins')">{{ t('pluginsHub.back') }}</v-btn>
         </div>
       </div>
-    </template>
 
-    <!-- level 2: the items of one apartado — the channel grid, with its
-         infinite scroll and its round-trip memory -->
-    <template v-else>
-      <div class="d-flex align-center" style="gap: 6px; margin-bottom: 10px">
-        <v-btn icon="mdi-arrow-left" size="small" variant="text"
-               :title="t('pluginsHub.back')" @click="backToSections" />
-        <span class="text-subtitle-1">{{ secTitle }}</span>
-        <!-- the count of what the grid holds: it walks with the pages and
-             goes down the moment a goodbye takes a row out (the same live
-             count the channel card wears beside its episodes) -->
-        <span v-if="items.length" class="text-caption text-medium-emphasis sec-count">
-          · {{ items.length }}
-        </span>
-      </div>
-      <div v-if="itemsError" class="text-body-2 text-error mb-3">{{ itemsError }}</div>
-      <TileGrid :items="tiles" :more="more" :loading="loadingMore" :failed="failed"
-                @tile="play($event.raw)" @load-page="loadMore">
-        <!-- a channel row of a plugin that serves unsubscribe gets its door
-             out; a video row (yt:, pl:…) never wears it -->
-        <template #tile-actions="{ item }">
-          <v-btn v-if="unsubOk && (item.raw?.ref || '').startsWith('ch:')"
-                 icon size="x-small" class="tile-unsub"
-                 :title="t('unsub.button')" @click.stop="askUnsub(item.raw)">
-            <v-icon size="14">mdi-account-minus-outline</v-icon>
-          </v-btn>
-        </template>
-      </TileGrid>
-      <div v-if="!itemsLoading && !items.length && !itemsError"
-           class="text-body-2 text-medium-emphasis mt-8 text-center">
-        {{ t('browse.empty') }}
-      </div>
+      <!-- the items of the active apartado — the channel grid, with its
+           infinite scroll and its round-trip memory -->
+      <template v-else-if="sec">
+        <div v-if="itemsError" class="text-body-2 text-error mb-3">{{ itemsError }}</div>
+        <TileGrid :items="tiles" :more="more" :loading="loadingMore" :failed="failed"
+                  @tile="play($event.raw)" @load-page="loadMore">
+          <template #tile-actions="{ item }">
+            <!-- a channel row of a plugin that serves unsubscribe gets its
+                 door out; a video row (yt:, pl:…) never wears it -->
+            <v-btn v-if="unsubOk && (item.raw?.ref || '').startsWith('ch:')"
+                   icon size="x-small" class="tile-action"
+                   :title="t('unsub.button')" @click.stop="askUnsub(item.raw)">
+              <v-icon size="14">mdi-account-minus-outline</v-icon>
+            </v-btn>
+            <!-- the actions the apartado declares: one is a button, several
+                 are a menu; both confirm before touching the account -->
+            <v-btn v-if="currentMutations.length === 1"
+                   icon size="x-small" class="tile-action"
+                   :title="currentMutations[0].label || t('mutate.action')"
+                   @click.stop="askMutate(item.raw, currentMutations[0])">
+              <v-icon size="14">{{ currentMutations[0].icon || 'mdi-dots-horizontal' }}</v-icon>
+            </v-btn>
+            <v-menu v-else-if="currentMutations.length > 1" offset="y">
+              <template #activator="{ props }">
+                <v-btn v-bind="props" icon size="x-small" class="tile-action"
+                       :title="t('mutate.action')" @click.stop>
+                  <v-icon size="14">mdi-dots-horizontal</v-icon>
+                </v-btn>
+              </template>
+              <v-list density="compact">
+                <v-list-item v-for="m in currentMutations" :key="m.action"
+                             :prepend-icon="m.icon || 'mdi-chevron-right'"
+                             :title="m.label || m.action"
+                             @click.stop="askMutate(item.raw, m)" />
+              </v-list>
+            </v-menu>
+          </template>
+        </TileGrid>
+        <div v-if="!itemsLoading && !items.length && !itemsError && !loading"
+             class="text-body-2 text-medium-emphasis mt-8 text-center">
+          {{ t('browse.empty') }}
+        </div>
+      </template>
     </template>
 
     <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
@@ -372,25 +454,33 @@ onUnmounted(() => {
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <!-- light confirmation for a declared row action: the label says what
+         it does, the body names the row — the account changes on confirm -->
+    <v-dialog v-model="mutAsk" max-width="400">
+      <v-card variant="flat" color="surface" class="pa-2">
+        <v-card-title class="text-h6">{{ mutAsk?.label }}</v-card-title>
+        <v-card-text class="text-body-2">
+          {{ mutAsk?.confirm
+             || t('mutate.confirmBody', { name: mutAsk?.title || '' }) }}
+        </v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" :disabled="mutBusy" @click="mutAsk = null">
+            {{ t('common.cancel') }}
+          </v-btn>
+          <v-btn color="error" :loading="mutBusy" @click="doMutate">
+            {{ t('mutate.confirm') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
 <style scoped>
-.rows { display: flex; flex-direction: column; }
 /* the row's way out rides the thumb on a dark chip: readable over any
    avatar, and red on touch so it reads as the destructive hand */
-.tile-unsub { background: rgba(0, 0, 0, 0.66); color: #fff; opacity: 1; }
-.tile-unsub:hover { background: rgba(198, 40, 40, 0.92); }
-.sec-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 8px;
-  border-radius: 8px;
-  cursor: pointer;
-  min-width: 0;
-}
-.sec-row:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
-.row-text { min-width: 0; }
-.row-title { font-size: 15px; }
+.tile-action { background: rgba(0, 0, 0, 0.66); color: #fff; opacity: 1; }
+.tile-action:hover { background: rgba(198, 40, 40, 0.92); }
+.sec-tabs { margin-left: -12px; margin-right: -12px; }
 </style>

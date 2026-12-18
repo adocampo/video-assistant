@@ -3,7 +3,7 @@
 // paging offset rides the browse-style answer.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hubCards, nextOffset, pluginNavItems } from '../src/lib/pluginhub.js'
+import { hubCards, mainSection, nextOffset, pluginNavItems } from '../src/lib/pluginhub.js'
 
 const plugin = (id, over = {}) => ({
   id, name: id.toUpperCase(), state: 'ok', icon: `/api/plugins/${id}/icon`,
@@ -89,4 +89,17 @@ test('nextOffset walks the pages like browse does', () => {
   assert.equal(nextOffset({ offset: 60, items: [1] }), 61)
   assert.equal(nextOffset({}), 0)
   assert.equal(nextOffset(null), 0)
+})
+
+// the tabbed view lands on the provider's main section: the flag decides,
+// the first of the list is the honest default when nobody declares
+test('mainSection: the declared main lands, first stands when nobody declares', () => {
+  assert.equal(mainSection([{ id: 'subs' }, { id: 'recs', main: true },
+                            { id: 'later' }]), 'recs')
+  assert.equal(mainSection([{ id: 'subs' }, { id: 'recs' }]), 'subs')
+  // several declaring main: the first declaration wins, no argument
+  assert.equal(mainSection([{ id: 'a', main: true }, { id: 'b', main: true }]), 'a')
+  assert.equal(mainSection([]), '')
+  assert.equal(mainSection(undefined), '')
+  assert.equal(mainSection([null, { id: 'x' }]), 'x')   // holes tolerated
 })

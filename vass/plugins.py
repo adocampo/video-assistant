@@ -759,8 +759,25 @@ class Registry:
             if r is None:
                 raise LookupError(f"provider {provider_id} unavailable")
             # shape-guarded: an entry without id is nothing to open
-            return [s for s in (r or [])
-                    if isinstance(s, dict) and s.get("id")]
+            out = [s for s in (r or [])
+                   if isinstance(s, dict) and s.get("id")]
+            # per-section mutations ride the same honesty as the unsubscribe
+            # flag: the endpoint is the declaration. A section may announce
+            # `mutations` (the row actions the plugin can perform), but if the
+            # plugin doesn't mount POST <router>/section/mutate the promise is
+            # a dead button — so the core strips it and the grid wears nothing.
+            serves = self._serves_section_mutations(info)
+            for s in out:
+                acts = s.get("mutations")
+                if not serves or not isinstance(acts, list):
+                    s.pop("mutations", None)
+                    continue
+                # an action without its id is nothing to send
+                s["mutations"] = [m for m in acts
+                                  if isinstance(m, dict) and m.get("action")]
+                if not s["mutations"]:
+                    s.pop("mutations", None)
+            return out
         raise LookupError(f"unknown provider: {provider_id}")
 
     async def section(self, provider_id: str, section_id: str,
@@ -791,19 +808,25 @@ class Registry:
 
     # ---- status / manual control ----------------------------------------
 
-    def _serves_unsubscribe(self, info: PluginInfo) -> bool:
-        """Does this plugin mount POST <router>/unsubscribe? The endpoint is
-        the declaration (the va-yt 0.10.0 contract): a plugin that grows the
-        route gets the «Dejar de seguir» UI without the core ever naming a
-        brand. The answer comes from the plugin's own mounted routers — the
-        SPA can't probe it, an unmatched GET falls into the SPA catch-all
-        and comes back HTML 200."""
-        paths = {f"{r.prefix}/unsubscribe" for r in info.reg.routers if r.prefix}
+    def _serves_post(self, info: PluginInfo, path: str) -> bool:
+        """Does this plugin mount POST <router>/<path> on one of its own
+        routers? The endpoint is the declaration (the va-yt 0.10.0 contract):
+        a plugin that grows the route grows the UI without the core ever
+        naming a brand. The answer comes from the plugin's own mounted
+        routers — the SPA can't probe, an unmatched GET falls into the SPA
+        catch-all and comes back HTML 200."""
+        paths = {f"{r.prefix}/{path}" for r in info.reg.routers if r.prefix}
         if not paths:
             return False
         return any(getattr(route, "path", "") in paths
                    and "POST" in (getattr(route, "methods", None) or ())
                    for r in info.reg.routers for route in r.routes)
+
+    def _serves_unsubscribe(self, info: PluginInfo) -> bool:
+        return self._serves_post(info, "unsubscribe")
+
+    def _serves_section_mutations(self, info: PluginInfo) -> bool:
+        return self._serves_post(info, "section/mutate")
 
     def status(self) -> list[dict]:
         off = _providers_off()
@@ -815,6 +838,10 @@ class Registry:
             # probe for it — an unmatched GET falls into the SPA catch-all and
             # answers HTML 200 — so the core reads the plugin's mounted routers.
             d["unsubscribe"] = self._serves_unsubscribe(i)
+            # row actions per section (quitar de Ver más tarde, unlike…): the
+            # plugin's own POST <router>/section/mutate is what makes the
+            # sections' `mutations` declarations real (see sections())
+            d["section_mutations"] = self._serves_section_mutations(i)
             d["providers_detail"] = [{
                 "id": p.id, "title": getattr(p, "title", p.id),
                 "media": str(getattr(p, "media", "") or ""),

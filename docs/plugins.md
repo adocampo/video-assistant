@@ -93,14 +93,18 @@ da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
 ### Secciones de hub (la pestaña Plugins)
 
 La pestaña **Plugins** es un hub: cada proveedor que declare rincones propios
-obtiene una tarjeta que abre su vista, y cada apartado una rejilla de items
-que abren la ficha de siempre (`/plugin-ficha`). El contrato son dos métodos
-opcionales del proveedor, con guarda de dispatcher igual que el resto:
+obtiene una tarjeta, y la tarjeta abre una **vista con pestañas**: la página
+principal es la sección que el proveedor declare como **principal** y las
+pestañas son las demás, **en el orden declarado**. Dentro de cada pestaña, la
+rejilla de items abre la ficha de siempre (`/plugin-ficha`). El contrato son
+dos métodos opcionales del proveedor, con guarda de dispatcher igual que el
+resto:
 
 ```python
 class Provider:
     async def sections(self) -> list[dict]:
-        # [{"id": "canales", "title": "Canales", "icon": "mdi-youtube"?}]
+        # [{"id": "sugeridos", "title": "Sugeridos", "main": True},
+        #  {"id": "suscripciones", "title": "Suscripciones"}, …]
         ...
     async def section(self, section_id: str, limit: int,
                       offset: int = 0) -> list[dict]:
@@ -113,6 +117,12 @@ class Provider:
   como `providers_detail[].sections` en `GET /api/plugins`. Quien no los
   declara no aparece en la pestaña — degradación por construcción, sin
   código por plugin.
+* **Orden y principal**: la posición en la lista de `sections()` es el orden
+  de las pestañas — el core y la SPA no reordenan nunca. Una sección puede
+  declarar `main: true`: esa es la página que se abre al entrar (sin `?sec=`
+  en la URL). Nadie declara `main` → la primera de la lista; varias → la
+  primera que lo declare. El flag viaja tal cual en
+  `GET /api/plugins/{id}/sections`.
 * `section` responde items en la forma habitual (el `ref` es opaco y lo abre
   el propio proveedor); el offset es opcional, detectado como en `browse`, y
   el endpoint dice `more` solo con página llena y proveedor que pagina.
@@ -122,6 +132,10 @@ class Provider:
   `episodes[]`: `YYYYMMDD`, ISO, epoch…) y `view_count`; una fila sin fecha
   no pinta fecha, nada se inventa. El paginado es scroll infinito: página
   vacía termina el apartado aunque `more` siga prometiendo.
+* **Cambiar de pestaña no recarga lo ya visitado**: las páginas acumuladas y
+  el scroll de cada apartado viven en memoria (la misma caché del canal);
+  volver a una pestaña visitada pinta al instante, cero llamadas. Un F5
+  empieza honrado.
 * Una **lista de reproducción** es un item más del apartado: su `detail(ref)`
   responde con `episodes[]` (los vídeos, con sus `upload_date`/`view_count`)
   y `episodes_more` si pagina — la ficha la pinta con la misma rejilla. El
@@ -130,6 +144,49 @@ class Provider:
   /api/plugins/{id}/section?provider=&id=&limit=&offset=`. Proveedor que no
   declara las secciones, apagado o muerto: 404 con motivo claro — la SPA
   avisa y no pinta medias tintas.
+
+### Mutaciones por sección (acciones por fila)
+
+Mismo patrón que la baja de suscripción: **el endpoint es la declaración**.
+Un proveedor puede anunciar en cada sección las acciones que admite por fila
+(quitar de Ver más tarde, dejar de dar like…), y el plugin las sirve todas
+por una única ruta propia:
+
+```python
+# en sections():
+{"id": "ver-mas-tarde", "title": "Ver más tarde",
+ "mutations": [{"action": "remove", "label": "Quitar de Ver más tarde",
+                "icon": "mdi-close"}]}
+
+# en el router del plugin:
+@router.post("/section/mutate")
+async def section_mutate(body: dict):
+    # body: {"section": "ver-mas-tarde", "ref": "yt:…",
+    #        "action": "remove", "dry_run": bool?}
+    return {"ok": True, "verified": True, "section": "ver-mas-tarde",
+            "ref": "yt:…", "action": "remove"}
+```
+
+* El core detecta `POST <router>/section/mutate` en los routers montados del
+  plugin (igual que `unsubscribe`) y publica `section_mutations: true` en
+  `GET /api/plugins`. **Una sección que declare `mutations` sin montar la
+  ruta miente**: el core retira la declaración al responder `sections()` —
+  sin endpoint no hay botones muertos.
+* Cada mutación: `action` (opaco, viaja tal cual al endpoint; sin él no
+  cuenta), `label` (texto del botón y de la confirmación), `icon` (opcional,
+  glifo mdi). Una acción declarada = botón por tile; varias = menú por tile.
+* La rejilla ofrece la acción en cada tile con **confirmación ligera** antes
+  de enviar (la mutación cambia la cuenta real del usuario; la SPA nunca
+  manda `dry_run`).
+* La respuesta admite los tres sabores de `verified` de la baja: `true` es
+  la única que **quita la fila de la rejilla en el sitio** (sin recargar,
+  con el contador del apartado ajustado) y retira la caché del apartado —
+  la vuelta desde la ficha re-lee ya sin la entrada; `false`/`null` se dicen
+  honestamente y la fila queda; un error (400/404/502 con `detail`) muestra
+  el motivo del plugin y no toca ninguna caché.
+* `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la
+  puerta de las pruebas.
+
 
 ### La ficha de canal (`detail` con `channel_meta`)
 

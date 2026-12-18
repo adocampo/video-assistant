@@ -156,6 +156,14 @@
     "stillListed": "La baja se envió, pero YouTube sigue listando el canal; compruébalo en un momento",
     "sentUnverified": "La baja se envió, pero YouTube no permitió verificarla"
   },
+  "mutate": {
+    "action": "Acción",
+    "confirm": "Confirmar",
+    "confirmBody": "«{name}» — esto cambia tu cuenta real en cuanto confirmes.",
+    "done": "Cambio aplicado: «{name}»",
+    "stillThere": "El cambio se envió, pero la lista sigue mostrando «{name}»; compruébalo en un momento",
+    "sentUnverified": "El cambio se envió, pero no se pudo verificar"
+  },
   "pluginFicha": {
     "geo": "restrito por zona",
     "director": "Dirección",

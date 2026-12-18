@@ -156,6 +156,14 @@
     "stillListed": "The unsubscribe was sent, but YouTube still lists the channel; check again in a moment",
     "sentUnverified": "The unsubscribe was sent, but YouTube wouldn't let us verify it"
   },
+  "mutate": {
+    "action": "Action",
+    "confirm": "Confirm",
+    "confirmBody": "“{name}” — this changes your real account once you confirm.",
+    "done": "Change applied: “{name}”",
+    "stillThere": "The change was sent, but the list still shows “{name}”; check again in a moment",
+    "sentUnverified": "The change was sent, but it couldn't be verified"
+  },
   "pluginFicha": {
     "geo": "geo-restricted",
     "director": "Directed by",

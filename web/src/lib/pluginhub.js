@@ -45,3 +45,13 @@ export function pluginNavItems(list) {
 export function nextOffset(answer) {
   return (answer?.offset || 0) + (answer?.items?.length || 0)
 }
+
+// The tabbed section view lands on the provider's main section: the one that
+// declares `main: true` (first declaration wins), or the first in the list
+// when nobody declares — the order of tabs is the order of the list, the
+// core and the SPA never reorder (contract: docs/plugins.md).
+export function mainSection(sections) {
+  const list = (sections || []).filter((s) => s && s.id)
+  const main = list.find((s) => s.main)
+  return (main || list[0] || {}).id || ''
+}
