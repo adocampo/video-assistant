@@ -91,3 +91,13 @@ Trabajo por delante:
 - **Actualizaciones**: política de upgrade (migraciones de esquema SQLite en el
   arranque, notas por release). La integración HA y el picker ya versionan por su
   lado; VA era el único que no.
+- **Ficha de persona**: cast clicable → ficha TMDB de actor a pantalla
+  completa (foto, bio, filmografía con estados de biblioteca y badges de
+  fuente). Contrato: COORDINATION-person-ficha.md — lanzar al cerrar el
+  buscador/paleta (mismo terreno).
+- **Baja de suscripción (UI)**: va-yt 0.10.0 ya sirve
+  `POST /api/x-yt/unsubscribe` (ref `ch:UC…`, `dry_run`, verificación por
+  re-lectura). Decidir UI: botón «Dejar de seguir» en la ficha de canal con
+  confirmación (destructiva) y/o acción por fila en Suscripciones; tras
+  `verified:true`, invalidar la caché de la sección. Contrato en la nota
+  va-yt del INBOX (18-dic).

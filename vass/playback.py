@@ -913,6 +913,18 @@ async def announced_card(provider: str, ref: str) -> dict:
     quals = announced_qualities(r)
     if quals:
         card["qualities"] = quals
+    # the channel the video belongs to (contract: channel_ref + channel_name):
+    # with a ref the ficha paints the channel's name clickable — its card is
+    # one detail() away; without one the name (if any) stays plain text
+    chan_ref = str(r.get("channel_ref") or "").strip()
+    if chan_ref:
+        card["channel_ref"] = chan_ref
+        chan_name = str(r.get("channel_name") or r.get("channel") or "").strip()
+        if chan_name:
+            card["channel_name"] = chan_name
+    # the file facts ride the same card: «Detalles del archivo» reads them
+    if isinstance(r.get("file"), dict) and r["file"]:
+        card["file"] = r["file"]
     if len(_card_cache) > 256:
         _card_cache.clear()
     _card_cache[key] = (_t.monotonic(), card)
@@ -941,16 +953,19 @@ def announced_qualities(r: dict) -> list[dict]:
     return out
 
 
-_qual_cache: dict[tuple[str, str], tuple[float, list]] = {}
+_qual_cache: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
-async def announced_qualities_for(provider: str, ref: str) -> list[dict]:
-    """The ladder a provider's resolve announces, for a card that paints
-    itself (detail()): the announcement lives in the resolve, so the core
-    asks once per ref and keeps the answer — a card visit never waits on an
-    extraction the card didn't ask for. A resolve that fails, is guarded or
-    announces nothing answers empty: no selector beats a lying one, and the
-    card stands either way."""
+async def announced_extra(provider: str, ref: str) -> dict:
+    """What a resolve announces beyond the card's own fields: the resolution
+    ladder (`qualities`), the channel the video belongs to (`channel_ref`
+    + `channel_name`) and the honest facts of the stream about to play
+    (`file`) — all per docs/plugins.md. For cards that paint themselves
+    (detail()): the announcement lives in the resolve, so the core asks once
+    per ref and keeps the answer — a card visit never waits on an extraction
+    the card didn't ask for. A resolve that fails, is guarded or announces
+    nothing answers empty: no selector beats a lying one, and no link beats
+    a dead one."""
     import time as _t
     from .plugins import registry
     key = (provider, ref)
@@ -958,16 +973,30 @@ async def announced_qualities_for(provider: str, ref: str) -> list[dict]:
     if hit and _t.monotonic() - hit[0] < _CARD_TTL:
         return hit[1]
     try:
-        # the card already paid its detail(): the ladder is a bonus and never
-        # gets to hold the card hostage — a short budget, and silence on timeout
+        # the card already paid its detail(): the extras are a bonus and never
+        # get to hold the card hostage — a short budget, and silence on timeout
         r = await asyncio.wait_for(registry.resolve(provider, ref), 8.0)
-    except Exception:  # noqa: BLE001 — dead, off, guarded or slow: no selector
-        return []
-    quals = announced_qualities(r)
+    except Exception:  # noqa: BLE001 — dead, off, guarded or slow: nothing announced
+        return {"qualities": []}
+    out: dict = {"qualities": announced_qualities(r)}
+    chan_ref = str(r.get("channel_ref") or "").strip()
+    if chan_ref:
+        out["channel_ref"] = chan_ref
+        out["channel_name"] = str(r.get("channel_name") or r.get("channel")
+                                  or "").strip()
+    if isinstance(r.get("file"), dict) and r["file"]:
+        out["file"] = r["file"]
     if len(_qual_cache) > 256:
         _qual_cache.clear()
-    _qual_cache[key] = (_t.monotonic(), quals)
-    return quals
+    _qual_cache[key] = (_t.monotonic(), out)
+    return out
+
+
+async def announced_qualities_for(provider: str, ref: str) -> list[dict]:
+    """The ladder a provider's resolve announces, for a card that paints
+    itself (detail()): kept for its callers — the answer lives in
+    announced_extra, one resolve per ref whatever the card asks for."""
+    return (await announced_extra(provider, ref)).get("qualities") or []
 
 
 def _announced_meta(r: dict, target: dict, ref: str) -> tuple[str, str, int]:
@@ -1382,6 +1411,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                                item_ref=f"{target.get('kind')}:{target}",
                                item_key=ikey, position_s=int(start or 0),
                                title=r["title"], via_proxy=r["via"] == "proxy",
+                               source=source_label(target),
                                stream_url=r["url"],
                                duration_s=int(r.get("duration") or 0),
                                thumb=(r.get("meta") or {}).get("thumb")
@@ -1470,6 +1500,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
                            item_ref=f"{target.get('kind')}:{target}",
                            item_key=ikey,
                            title=r["title"], via_proxy=r["via"] == "proxy",
+                           source=source_label(target),
                            stream_url=r["url"],
                            duration_s=int(r.get("duration") or 0))
     # the announced tracks and the launched choice ride with the session:
@@ -1696,6 +1727,34 @@ def _target_from_ref(item_ref: str) -> dict | None:
     except (ValueError, SyntaxError):
         return None
     return t if isinstance(t, dict) else None
+
+
+def source_label(target: dict) -> str:
+    """Where a playback comes from, in human words: what the history's «Vía»
+    column shows, recorded at launch while the core still knows. Native kinds
+    answer with their own name; a plugin answers with ITS display name (the
+    manifest's: «RTVE Play», «YouTube»), because «plugin» says nothing to the
+    user and the provider id is jargon. Unknown or empty target → ''."""
+    kind = str((target or {}).get("kind") or "")
+    if kind == "plex":
+        return "plex"
+    if kind == "file":
+        return "local"
+    if kind in ("darr", "darrvod"):
+        return "dispatcharr"
+    if kind == "plugin":
+        provider = str((target or {}).get("provider") or "")
+        name = ""
+        if provider:
+            try:
+                from .plugins import registry
+                pid = registry.owner_of(provider)
+                info = registry.plugins.get(pid) if pid else None
+                name = str((info.manifest.get("name") if info else "") or "").strip()
+            except Exception:  # noqa: BLE001 — the label is a bonus: a registry
+                pass           # that can't answer must never sink the playback
+        return name or provider or "plugin"
+    return kind
 
 
 def _with_start(url: str, position: int) -> str:

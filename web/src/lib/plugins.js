@@ -32,6 +32,19 @@ export function pluginIcon(id = '', name = '') {
   return lookupIcon(iconIndex.value, id, name)
 }
 
+// id → display name of the installed plugins (the ficha's «Fuente» row):
+// one request feeds every card, like the icon store beside it.
+let namesPromise = null
+export function pluginNames() {
+  if (!namesPromise) {
+    namesPromise = api.get('/api/plugins')
+      .then((rows) => Object.fromEntries(
+        (rows || []).map((p) => [p.id, p.name || p.id])))
+      .catch(() => { namesPromise = null; return {} })
+  }
+  return namesPromise
+}
+
 export function guessMedia(r) {
   if (r.media) return r.media
   const s = `${r.id} ${r.title || ''}`.toLowerCase()

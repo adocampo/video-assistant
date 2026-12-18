@@ -28,6 +28,10 @@ const props = defineProps({
   provider: String,                 // ProviderBadge badge ('' = none)
   titleChips: { type: Array, default: () => [] },  // [{icon, color, label}]
   metaLine: String,                 // e.g. "2026 · 1h 48m · TP"
+  // the channel the item belongs to ({name}): painted right after the meta
+  // line as a door to the channel's own card (emit 'channel'). Absent, the
+  // meta line is plain text — a name that goes nowhere never dresses as link
+  metaChannel: { type: Object, default: null },
   genres: { type: Array, default: () => [] },
   genreAction: { type: Boolean, default: true },   // clickable chips
   summary: String,
@@ -41,8 +45,15 @@ const props = defineProps({
   epLoading: { type: Boolean, default: false },   // a page is on its way
   epFailed: { type: Boolean, default: false },    // a page failed: stop, retry by hand
 })
-const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'loadPage'])
+const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'loadPage', 'channel'])
 const { t } = useI18n()
+
+// A long description doesn't belong in the column beside the poster: past a
+// couple of paragraphs it earns the full width the layout has (under the
+// hero on the page, under the poster row in the dialog) and breathes with
+// its own line breaks. Short ones stay where they always were.
+const WIDE_SUMMARY = 300
+const wide = computed(() => (props.summary || '').length > WIDE_SUMMARY)
 
 const EP_PAGE = 60
 // the client cap applies to every card: a channel keeps epShown level with
@@ -89,7 +100,12 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                 {{ c.label }}
               </v-chip>
             </h1>
-            <div class="hero-meta">{{ metaLine }}</div>
+            <div class="hero-meta">
+              <span v-if="metaLine">{{ metaLine }}</span>
+              <span v-if="metaLine && metaChannel"> · </span>
+              <a v-if="metaChannel" class="meta-chan" :title="metaChannel.name"
+                 @click="emit('channel')">{{ metaChannel.name }}</a>
+            </div>
             <slot name="ratings" />
             <div v-if="hasActions" class="hero-actions"><slot name="actions" :page="true" /></div>
             <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-3">
@@ -99,10 +115,14 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                 {{ g }}
               </v-chip>
             </div>
-            <p v-if="summary" class="hero-summary">{{ summary }}</p>
+            <p v-if="summary && !wide" class="hero-summary">{{ summary }}</p>
           </div>
         </div>
       </div>
+
+      <!-- a long description takes the page's own width: the column beside
+           the poster was never its size -->
+      <p v-if="page && wide" class="page-summary">{{ summary }}</p>
 
       <!-- page-mode sections: cast, details, extras, episodes -->
       <template v-if="page">
@@ -170,7 +190,10 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
               </v-chip>
             </div>
             <div class="text-body-2 text-medium-emphasis detail-meta">
-              {{ metaLine }}
+              <span v-if="metaLine">{{ metaLine }}</span>
+              <span v-if="metaLine && metaChannel"> · </span>
+              <a v-if="metaChannel" class="meta-chan" :title="metaChannel.name"
+                 @click="emit('channel')">{{ metaChannel.name }}</a>
             </div>
             <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-2">
               <v-chip v-for="g in genres" :key="g" size="small" variant="tonal"
@@ -179,7 +202,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                 {{ g }}
               </v-chip>
             </div>
-            <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
+            <p v-if="summary && !wide" class="text-body-2 detail-summary">{{ summary }}</p>
             <template v-if="cast.length">
               <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
               <CastRow :cast="cast" :hint="title" class="mt-1" />
@@ -204,6 +227,8 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             </div>
           </div>
         </div>
+        <!-- the long description, full card width: same rule as the page -->
+        <p v-if="wide" class="page-summary dialog-summary">{{ summary }}</p>
       </template>
     </v-card>
   </component>
@@ -236,8 +261,16 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .hero-info { min-width: 0; padding-bottom: 4px; }
 .hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
 .hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
+/* the channel name in the meta line: a door, not decoration */
+.meta-chan { color: #4fc3f7; cursor: pointer; text-decoration: none; }
+.meta-chan:hover { text-decoration: underline; }
 .hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
+.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9;
+  max-width: 760px; white-space: pre-wrap; }
+/* a description long enough to own the layout: full width, its own breaks */
+.page-summary { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55;
+  color: #c9c9c9; margin: 18px 0 0; padding: 0 2px; }
+.dialog-summary { padding: 0 24px 20px; margin-top: 4px; }
 .back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
   width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
@@ -274,7 +307,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .detail-info { min-width: 0; flex: 1; }
 .detail-title { font-weight: 600; line-height: 1.2; }
 .detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
-.detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; }
+.detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; white-space: pre-wrap; }
 .detail-cast-head { margin-top: 12px; color: #a9a9a9; text-transform: uppercase; letter-spacing: 0.4px; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .genre-chip { cursor: pointer; }

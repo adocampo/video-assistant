@@ -15,7 +15,8 @@ import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
-import { fichaQuery } from '../lib/pluginficha'
+import { fichaQuery, channelLinkOf, mediaRowsOf } from '../lib/pluginficha'
+import { pluginNames } from '../lib/plugins'
 import { qualityChoices, savedQuality } from '../lib/quality'
 import { seenFor, markSeen, markUnseen, loadWatch,
          playPrefs, loadPrefs, prefsReady, savePrefs } from '../lib/watch'
@@ -61,6 +62,17 @@ const refStr = computed(() => props.refStr || props.item?.ref || '')
 // hero and turns the episode list into the YouTube-style grid. Absent, the
 // card is a plain one — the core never guesses a channel from the data
 const cmeta = computed(() => channelMeta(full.value))
+// the channel the video belongs to: with a channel_ref announced (the
+// contract), its name is a door to the channel's card; without one the
+// name stays plain text — never a link that goes nowhere. A channel card
+// never links to itself.
+const channelLink = computed(() => (cmeta.value ? null : channelLinkOf(d.value)))
+// the plugin's display name for the media block («Fuente: YouTube»)
+const pluginName = ref('')
+watch(() => props.pluginId, async (id) => {
+  pluginName.value = ''
+  if (id) pluginName.value = (await pluginNames())[id] || ''
+}, { immediate: true })
 const cast = computed(() => {
   // with a TMDB match, TMDB's cast: it brings photos for the CastRow
   if (enrich.value?.cast?.length) return enrich.value.cast.slice(0, 12)
@@ -87,8 +99,11 @@ const metaLine = computed(() => {
     d.value.year,
     d.value.duration_ms ? fmtDuration(d.value.duration_ms) : '',
     // the channel (or program) names the card for items without a year or a
-    // synopsis — a YouTube live or an RTVE channel row says where it airs
-    d.value.channel || d.value.program,
+    // synopsis — a YouTube live or an RTVE channel row says where it airs.
+    // With a clickable channel the name rides the link, not the plain line.
+    channelLink.value
+      ? (d.value.program && !d.value.channel ? d.value.program : '')
+      : (d.value.channel || d.value.program),
     d.value.program_type,
     d.value.seasons > 1 ? t('pluginFicha.seasons', { n: d.value.seasons }) : '',
   ].filter(Boolean).join(' · ')
@@ -117,6 +132,10 @@ const subItems = computed(() => [
 // the resolution ladder the resolve announced (grafted onto the detail by
 // the core): no announcement, no selector — the plugin's own floor stands
 const qualityItems = computed(() => qualityChoices(full.value?.qualities))
+// «Detalles del archivo», filled with what the plugin really announced
+// (source, duration, ladder, tracks, director) — nothing announced, nothing
+// shown: the header hides itself instead of framing an empty section
+const mediaRows = computed(() => mediaRowsOf(d.value, { providerName: pluginName.value }))
 // the card's episodes plus every page the «load more» has accumulated, on
 // the one tile every plugin grid wears: upload_date paints as «hace 5 días»
 // and view_count as «12 mil vistas» where the plugin announces them — a row
@@ -320,6 +339,16 @@ function onEpisode(row) {
                 query: fichaQuery(row.raw) })
 }
 
+// the meta line's channel name clicked: the channel's own card, same door
+// the Canales grids use. In dialog mode the card closes for the page.
+function openChannel() {
+  const c = channelLink.value
+  if (!c || !props.pluginId) return
+  if (!props.page) emit('update:open', false)
+  router.push({ path: `/plugin-ficha/${props.pluginId}/${props.provider}`,
+                query: { ref: c.ref, title: c.name } })
+}
+
 // the next page of a paging card: it accumulates on the list. The infinite
 // scroll calls this as the sentinel comes into view; a page that arrives
 // empty is the end of the channel — the loader stops even if the card still
@@ -352,15 +381,18 @@ async function loadPage() {
                poster-icon="mdi-puzzle-outline" poster-wide
                :poster-round="!!cmeta"
                :title="d.title" :meta-line="metaLine" :title-chips="titleChips"
+               :meta-channel="channelLink"
                :genres="genres" :genre-action="false"
                :summary="cmeta?.description || d.synopsis || d.description"
-               :cast="cast" :has-actions="true" :has-media="true"
+               :cast="cast" :has-actions="true"
+               :has-media="mediaRows.length > 0 || !!imdbUrl"
                :episodes="episodes" :ep-shown="epShown"
                :episodes-label="cmeta ? t('channel.videos') : ''"
                :ep-more="epMore" :ep-loading="epLoading"
                :ep-failed="epFailed"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"
+               @channel="openChannel"
                @episode="onEpisode" @show-more="epShown += 60"
                @load-page="loadPage">
     <template #ratings>
@@ -399,10 +431,10 @@ async function loadPage() {
       </v-btn>
     </template>
     <template #media>
-      <div class="d-flex flex-column" style="gap: 4px; font-size: 13.5px">
-        <div v-if="d.director">
-          <span class="text-medium-emphasis">{{ t('pluginFicha.director') }}:</span>
-          {{ d.director }}
+      <div class="d-flex flex-column media-rows">
+        <div v-for="r in mediaRows" :key="r.k" class="media-row">
+          <span class="text-medium-emphasis">{{ t(`detail.${r.k}`) }}:</span>
+          {{ r.v }}
         </div>
         <a v-if="imdbUrl" :href="imdbUrl" target="_blank" rel="noopener"
            class="text-decoration-none">
@@ -432,6 +464,9 @@ async function loadPage() {
 <style scoped>
 .play-select { max-width: 170px; }
 .play-select :deep(.v-field) { min-height: 40px; }
+
+/* the media block: one line per detail the plugin really announced */
+.media-rows { gap: 4px; font-size: 13.5px; }
 
 /* hero ratings and related titles: same treatment as on the Plex detail */
 .hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }

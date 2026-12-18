@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn } from '../lib/players'
+import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn, playCtx } from '../lib/players'
+import { webPlayer } from '../lib/webplayer'
+import { histState, canStop, viaLabel } from '../lib/history'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 
@@ -26,9 +28,28 @@ async function scanHa() {
 async function load() {
   ha.value = await api.get('/api/ha/status').catch(() => null)
   await refreshPlayers()
+  await loadHistory()
+}
+async function loadHistory() {
   history.value = await api.get('/api/play/history').catch(() => [])
 }
 onMounted(load)
+
+// stop from a history row: media_stop to that device (stopOn also covers
+// this tab's own <video> when the row is the browser player) and the row
+// repaints with the truth — no stale «Reproduciendo» left behind.
+const stopping = ref(null)
+async function stopRow(h) {
+  stopping.value = h.player_id
+  try {
+    await stopOn(h.player_id)
+  } catch (e) {
+    toast(e.message || String(e))
+  } finally {
+    stopping.value = null
+    await loadHistory()
+  }
+}
 
 // kind badge: fixed color per player nature (matches the Sources look)
 const kindBadge = (p) => p.kind === 'group'
@@ -121,9 +142,18 @@ const histTitle = (h) => h.watch_kind === 'episode' && h.show
   : h.title
 const stateChip = (s) => ({
   playing: { color: 'success', label: t('players.statePlaying') },
+  paused: { color: 'warning', label: t('players.statePaused') },
   stopped: { color: 'grey', label: t('players.stateStopped') },
   done: { color: 'primary', label: t('players.stateDone') },
+  desconocido: { color: 'grey', label: t('players.stateUnknown') },
 }[s] || { color: 'grey', label: s })
+// the row's honest state: the server already asked HA for the live ones;
+// this tab's own <video> is the one truth only we know (the browser player
+// has no HA sensor to ask)
+const histStateOf = (h) => histState(h, {
+  browserPlayerId: players.value.find((p) => p.kind === 'browser')?.id,
+  webActive: webPlayer.active, webPlaying: webPlayer.playing,
+})
 </script>
 
 <template>
@@ -222,6 +252,7 @@ const stateChip = (s) => ({
             <th>{{ t('players.colVia') }}</th>
             <th>{{ t('players.colState') }}</th>
             <th class="text-right">{{ t('players.colWhen') }}</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
@@ -229,18 +260,27 @@ const stateChip = (s) => ({
             <td class="text-truncate" style="max-width: 340px">{{ histTitle(h) }}</td>
             <td>{{ h.player }}</td>
             <td>
-              <v-chip size="x-small" variant="tonal"
-                      :color="h.via_proxy ? 'primary' : 'grey'">
-                {{ h.via_proxy ? t('play.viaProxy') : t('play.viaDirect') }}
+              <v-chip v-if="viaLabel(h)" size="x-small" variant="tonal" color="grey">
+                {{ viaLabel(h) }}
               </v-chip>
+              <span v-else class="text-caption text-medium-emphasis">—</span>
             </td>
             <td>
-              <v-chip size="x-small" variant="tonal" :color="stateChip(h.state).color">
-                {{ stateChip(h.state).label }}
+              <v-chip size="x-small" variant="tonal"
+                      :color="stateChip(histStateOf(h)).color">
+                {{ stateChip(histStateOf(h)).label }}
               </v-chip>
             </td>
             <td class="text-right text-caption text-medium-emphasis text-no-wrap">
               {{ fmtTime(h.started_at) }}
+            </td>
+            <td class="text-right">
+              <!-- a row that is really playing can be stopped from here -->
+              <v-btn v-if="canStop(h, histStateOf(h))" icon variant="text" size="small"
+                     :loading="stopping === h.player_id" :title="t('players.stopRow')"
+                     @click="stopRow(h)">
+                <v-icon size="18">mdi-stop-circle-outline</v-icon>
+              </v-btn>
             </td>
           </tr>
         </tbody>

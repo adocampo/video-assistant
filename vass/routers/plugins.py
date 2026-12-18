@@ -85,14 +85,23 @@ async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
             card = await registry.detail(provider, ref, max(0, page))
         except LookupError as e:
             raise HTTPException(404, str(e))
-        # the resolution ladder lives in the resolve's announcement (the
-        # contract): a provider that paints its own card gets it grafted —
-        # cached per ref, so the card never pays an extraction per visit,
-        # and silent when the resolve doesn't offer one.
-        if isinstance(card, dict) and not card.get("qualities"):
-            quals = await playback.announced_qualities_for(provider, ref)
-            if quals:
-                card["qualities"] = quals
+        # the resolution ladder, the channel and the file facts live in the
+        # resolve's announcement (the contract): a provider that paints its
+        # own card gets them grafted — cached per ref, so the card never pays
+        # an extraction per visit, and silent when the resolve doesn't offer.
+        # A card that already announces everything pays no extraction at all.
+        if isinstance(card, dict) and (not card.get("qualities")
+                                       or not card.get("channel_ref")
+                                       or not card.get("file")):
+            extra = await playback.announced_extra(provider, ref)
+            if not card.get("qualities") and extra.get("qualities"):
+                card["qualities"] = extra["qualities"]
+            if extra.get("channel_ref") and not card.get("channel_ref"):
+                card["channel_ref"] = extra["channel_ref"]
+                if extra.get("channel_name") and not card.get("channel_name"):
+                    card["channel_name"] = extra["channel_name"]
+            if extra.get("file") and not card.get("file"):
+                card["file"] = extra["file"]
         return card
     try:
         return await playback.announced_card(provider, ref)

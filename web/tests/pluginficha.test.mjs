@@ -46,3 +46,86 @@ test('isLiveTarget: only plugin targets, live flag or a DVR window decide', () =
   assert.equal(isLiveTarget({ kind: 'plex' }, 600), false)     // VOD semantics
   assert.equal(isLiveTarget(null, 0), false)
 })
+
+// ── the channel door and the media block (owner, 18-dic) ─────────────────────
+
+import { channelLinkOf, mediaRowsOf } from '../src/lib/pluginficha.js'
+
+test('channelLinkOf: a ref makes the name a door, its absence never', () => {
+  assert.deepEqual(channelLinkOf({ channel_ref: 'ch:UC1', channel_name: 'Maxinomics' }),
+                   { ref: 'ch:UC1', name: 'Maxinomics' })
+  // no channel_name: the plain channel name rides the link
+  assert.deepEqual(channelLinkOf({ channel_ref: 'ch:UC1', channel: 'Maxinomics' }),
+                   { ref: 'ch:UC1', name: 'Maxinomics' })
+  // name without ref: text, not a dead link
+  assert.equal(channelLinkOf({ channel: 'Maxinomics' }), null)
+  // ref without any name: nothing to paint, nothing to link
+  assert.equal(channelLinkOf({ channel_ref: 'ch:UC1' }), null)
+  assert.equal(channelLinkOf({}), null)
+  assert.equal(channelLinkOf(null), null)
+  // whitespace-only is absence, not a link to nowhere
+  assert.equal(channelLinkOf({ channel_ref: '  ', channel_name: 'X' }), null)
+})
+
+test('mediaRowsOf: only what the plugin announced, in order', () => {
+  const rows = mediaRowsOf({
+    duration_ms: 125000,
+    qualities: [{ q: 144 }, { q: 720, label: '720p' }],
+    audio: [{ name: 'Español' }, { language: 'en' }],
+    subtitles: [{ language: 'es' }],
+    director: 'Alán Barroso',
+  }, { providerName: 'YouTube' })
+  assert.deepEqual(rows, [
+    { k: 'viaSource', v: 'YouTube' },
+    { k: 'duration', v: '2m' },
+    { k: 'quality', v: '144–720p' },
+    { k: 'audio', v: 'Español · en' },
+    { k: 'subtitles', v: 'es' },
+    { k: 'director', v: 'Alán Barroso' },
+  ])
+})
+
+test('mediaRowsOf: a bare card answers empty — the section hides, no theatre', () => {
+  assert.deepEqual(mediaRowsOf({}), [])
+  assert.deepEqual(mediaRowsOf({ title: 'solo título' }, {}), [])
+  // junk in the ladder or the tracks paints nothing
+  assert.deepEqual(mediaRowsOf({ qualities: [{ q: 'nope' }, null],
+                                 audio: [{}], subtitles: 'basura' }), [])
+  // one step names itself; no range for a single rung
+  assert.deepEqual(mediaRowsOf({ qualities: [{ q: 360 }] }),
+                   [{ k: 'quality', v: '360p' }])
+})
+
+test('mediaRowsOf: the file facts ride the section, each key on its row', () => {
+  const rows = mediaRowsOf({
+    duration_ms: 1182000,
+    qualities: [{ q: 144 }, { q: 720 }],
+    file: { duration: 1182, resolutions: [720, 480, 144], video_codec: 'H.264',
+            audio_codec: 'AAC', container: 'hls', size_mb: 143.6 },
+  }, { providerName: 'YouTube' })
+  assert.deepEqual(rows, [
+    { k: 'viaSource', v: 'YouTube' },
+    { k: 'duration', v: '19m' },
+    { k: 'quality', v: '144–720p' },
+    { k: 'videoCodec', v: 'H.264' },
+    { k: 'audioCodec', v: 'AAC' },
+    { k: 'container', v: 'HLS' },
+    { k: 'size', v: '144 MB' },
+  ])
+})
+
+test('mediaRowsOf: a live file says what it is and nothing more', () => {
+  // a live HLS announces live + container: honest and short, no invented size
+  assert.deepEqual(mediaRowsOf({ file: { live: true, container: 'hls' } }),
+                   [{ k: 'container', v: 'HLS' }])
+  // no ladder but the file knows its resolutions: they answer the quality row
+  assert.deepEqual(mediaRowsOf({ file: { resolutions: [720, 240] } }),
+                   [{ k: 'quality', v: '240–720p' }])
+  // a card without duration_ms: the file's own seconds fill the row
+  assert.deepEqual(mediaRowsOf({ file: { duration: 90 } }),
+                   [{ k: 'duration', v: '1m' }])
+  // big files speak GB, and a file that isn't a dict is silence
+  assert.deepEqual(mediaRowsOf({ file: { size_mb: 2560 } }),
+                   [{ k: 'size', v: '2,5 GB' }])
+  assert.deepEqual(mediaRowsOf({ file: 'basura' }), [])
+})

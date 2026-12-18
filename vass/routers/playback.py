@@ -430,16 +430,48 @@ def subs_status(key: str, user: User = Depends(require_user)):
     return {"state": job["state"], "pct": job.get("pct", 0)}
 
 
+# what HA's live sensor says → what the history's «Estado» may claim. A
+# stored «playing» is a snapshot from launch time: the device may have
+# stopped on its own long ago, so the live rows are asked of HA at read time.
+# A player that doesn't answer (no sensor, HA down, entity gone) is
+# «desconocido»: the list never vouches for what it can't see.
+_LIVE_STATES = {"playing": "playing", "buffering": "playing",
+                "loading": "playing", "paused": "paused",
+                "idle": "stopped", "off": "stopped", "standby": "stopped"}
+
+
 @api.get("/play/history")
-def history(user: User = Depends(require_user),
-            db: Session = Depends(get_session)):
+async def history(user: User = Depends(require_user),
+                  db: Session = Depends(get_session)):
+    """Recent playbacks. Finished rows keep the state we wrote when they
+    ended; a stored «playing» is checked against the player's real state in
+    HA (one get_states through now_playing) so a device that stopped by
+    itself doesn't keep posing as playing. «Vía» shows the source recorded
+    at launch (plex, dispatcharr, local, the plugin's name); rows older
+    than the column get it derived from the stored target."""
     rows = db.exec(select(PlaybackSession).order_by(
         PlaybackSession.started_at.desc()).limit(30)).all()
     players_by_id = {p.id: p.name for p in db.exec(select(Player)).all()}
-    return [{"title": s.title, "player": players_by_id.get(s.player_id, "?"),
-             "started_at": s.started_at.isoformat(), "state": s.state,
-             "via_proxy": s.via_proxy, "watch_kind": s.watch_kind,
-             "show": s.show, "season": s.season, "ep": s.ep} for s in rows]
+    live = {e["id"]: str(e.get("state") or "")
+            for e in await playback.now_playing(db)}
+    out = []
+    for s in rows:
+        state = s.state
+        if state == "playing":
+            state = _LIVE_STATES.get(live.get(s.player_id, ""), "desconocido")
+        source = s.source or playback.source_label(
+            playback._target_from_ref(s.item_ref) or {})
+        out.append({"title": s.title, "player": players_by_id.get(s.player_id, "?"),
+                    "player_id": s.player_id,
+                    "started_at": s.started_at.isoformat(), "state": state,
+                    # what the core wrote at the end (or «playing» still): the
+                    # client needs it to know a «desconocido» row is one that
+                    # may be lying — and so may be worth a stop
+                    "stored_state": s.state,
+                    "source": source,
+                    "via_proxy": s.via_proxy, "watch_kind": s.watch_kind,
+                    "show": s.show, "season": s.season, "ep": s.ep})
+    return out
 
 
 # --- playable URLs for players (no auth, LAN) ---

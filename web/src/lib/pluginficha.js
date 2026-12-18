@@ -6,6 +6,8 @@
 // links still paint the card while the provider's detail() (when it has one)
 // fills in the rest.
 
+import { fmtDuration } from './plex.js'
+
 // query for /plugin-ficha from a search/browse item
 export function fichaQuery(item) {
   const q = { ref: item.ref }
@@ -41,4 +43,63 @@ export function fichaItem(query) {
 export function isLiveTarget(target, dvrSeconds) {
   if (!target || target.kind !== 'plugin') return false
   return !!target.live || (dvrSeconds || 0) > 0
+}
+
+// The channel the video belongs to, as the ficha wears it: the plugin
+// announces channel_ref + channel_name (docs/plugins.md) and with a ref the
+// name is a door — clicking it opens the channel's own card. No ref, no
+// link: a name that goes nowhere must not dress as one.
+export function channelLinkOf(d) {
+  const ref = String(d?.channel_ref || '').trim()
+  const name = String(d?.channel_name || d?.channel || '').trim()
+  return ref && name ? { ref, name } : null
+}
+
+// The «Detalles del archivo» block of a plugin card, from what the plugin
+// really announced — never from what the section would like to show. Each
+// row is {k, v} with k the label key under `detail.`; an empty answer means
+// the section has nothing to say and its header stays hidden.
+export function mediaRowsOf(d, { providerName = '' } = {}) {
+  const rows = []
+  if (providerName) rows.push({ k: 'viaSource', v: providerName })
+  // the resolve's honest file facts (docs/plugins.md): what the stream
+  // about to play actually is — codecs, container, size. Every key optional:
+  // a live HLS announces live+container and nothing else, and that is told.
+  const f = (d?.file && typeof d.file === 'object') ? d.file : {}
+  const ms = Number(d?.duration_ms) || 0
+  const fileSec = Number(f.duration) || 0
+  if (ms > 0) rows.push({ k: 'duration', v: fmtDuration(ms) })
+  else if (fileSec > 0) rows.push({ k: 'duration', v: fmtDuration(fileSec * 1000) })
+  // the announced ladder in one line: one step names itself, a staircase
+  // shows its range (144–720p) — the selector beside the Play is the detail.
+  // Without a ladder, the file's own resolutions answer the same question.
+  const quals = (Array.isArray(d?.qualities) ? d.qualities : [])
+    .map((q) => Number(q?.q)).filter((q) => q > 0)
+  const ladder = quals.length ? quals
+    : (Array.isArray(f.resolutions) ? f.resolutions : [])
+      .map((q) => Number(q)).filter((q) => q > 0)
+  if (ladder.length) {
+    const lo = Math.min(...ladder), hi = Math.max(...ladder)
+    rows.push({ k: 'quality', v: lo === hi ? `${hi}p` : `${lo}–${hi}p` })
+  }
+  const word = (x) => String(x || '').trim()
+  if (word(f.video_codec)) rows.push({ k: 'videoCodec', v: word(f.video_codec) })
+  if (word(f.audio_codec)) rows.push({ k: 'audioCodec', v: word(f.audio_codec) })
+  if (word(f.container)) rows.push({ k: 'container', v: word(f.container).toUpperCase() })
+  const mb = Number(f.size_mb) || 0
+  if (mb > 0) {
+    rows.push({ k: 'size', v: mb >= 1024
+      ? `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
+      : `${Math.round(mb)} MB` })
+  }
+  const trackLine = (list) => (Array.isArray(list) ? list : [])
+    .map((x) => String(x?.name || x?.language || x?.lang || '').trim())
+    .filter(Boolean).join(' · ')
+  const aud = trackLine(d?.audio)
+  if (aud) rows.push({ k: 'audio', v: aud })
+  const subs = trackLine(d?.subtitles)
+  if (subs) rows.push({ k: 'subtitles', v: subs })
+  const dir = String(d?.director || '').trim()
+  if (dir) rows.push({ k: 'director', v: dir })
+  return rows
 }

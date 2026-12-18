@@ -55,6 +55,7 @@ def _migrate() -> None:
         "ALTER TABLE playback_sessions ADD COLUMN tracks_json TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN audio TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN subs TEXT DEFAULT ''",
+        "ALTER TABLE playback_sessions ADD COLUMN source TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -235,6 +236,10 @@ class PlaybackSession(SQLModel, table=True):
     started_at: datetime = Field(default_factory=utcnow)
     state: str = "playing"  # playing | stopped | done
     via_proxy: bool = False
+    # where the playback really came from, recorded at launch: plex,
+    # dispatcharr, local, or the plugin's display name (RTVE Play, YouTube…).
+    # The history's «Vía» column reads this, never a guess.
+    source: str = ""
     stream_url: str = ""
     position_s: int = 0
     duration_s: int = 0   # item duration: now_playing returns it verbatim

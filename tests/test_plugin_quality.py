@@ -144,7 +144,9 @@ def test_detail_survives_a_dead_resolve(monkeypatch):
 
 def test_detail_keeps_the_plugin_own_ladder(monkeypatch):
     # si el plugin ya trae qualities en su detail(), manda la suya: el core
-    # no vuelve a preguntar
+    # no la toca. El resolve sí se consulta — desde 18-dic también anuncia
+    # el canal (channel_ref/channel_name) y esta ficha no lo lleva: sin
+    # resolver no hay puerta al canal. Una vez por ref (la caché), no por visita.
     class OwnLadder(CardQualityProvider):
         id = "own"
 
@@ -155,6 +157,29 @@ def test_detail_keeps_the_plugin_own_ladder(monkeypatch):
     c = client_for(reg, monkeypatch)
     card = c.get("/api/plugins/hub/detail?provider=own&ref=x").json()
     assert card["qualities"] == [{"q": 1080, "label": "1080p"}]
+    assert prov.resolves == 1        # la escalera no se pide a voces: el canal sí
+    again = c.get("/api/plugins/hub/detail?provider=own&ref=x").json()
+    assert again["qualities"] == card["qualities"]
+    assert prov.resolves == 1        # dos visitas, un solo resolve
+
+
+def test_detail_with_all_announcements_pays_no_resolve(monkeypatch):
+    # una ficha que ya anuncia escalera, canal Y archivo no paga extracción:
+    # las tres extras del resolve están cubiertas, nada que injertar
+    class FullLadder(CardQualityProvider):
+        id = "full"
+
+        async def detail(self, ref):
+            return {"title": "T", "qualities": [{"q": 1080}],
+                    "channel_ref": "ch:propio", "channel_name": "El suyo",
+                    "file": {"container": "mp4"}}
+    prov = FullLadder()
+    reg, _ = make_reg(prov)
+    c = client_for(reg, monkeypatch)
+    card = c.get("/api/plugins/hub/detail?provider=full&ref=x").json()
+    assert card["qualities"] == [{"q": 1080}]
+    assert card["channel_ref"] == "ch:propio"
+    assert card["file"] == {"container": "mp4"}
     assert prov.resolves == 0
 
 
