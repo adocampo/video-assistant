@@ -21,7 +21,7 @@ import { toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { fichaQuery } from '../lib/pluginficha'
 import { nextOffset } from '../lib/pluginhub'
-import { tileFrom } from '../lib/tiles'
+import { tileFrom, uniqueTileKeys } from '../lib/tiles'
 import { cacheKey, sectionCache } from '../lib/channelcache'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, onUnsubscribed } from '../lib/unsub'
@@ -62,14 +62,19 @@ watch(pluginId, async (id) => {
 const secTitle = computed(
   () => sections.value.find((s) => s.id === sec.value)?.title || sec.value)
 // the items on the one tile shape: channel · date · views, each part only
-// when the plugin announces it
-const tiles = computed(() => items.value.map((it, i) => ({
-  ...tileFrom(it, {
-    locale: locale.value, dayBefore: t('channel.dayBefore'),
-    viewsLabel: (n) => t('channel.viewsN', { n }),
-  }),
-  key: `${it.ref}-${i}`,   // refs can repeat across pages: the index keeps keys unique
-})))
+// when the plugin announces it. The keys are the refs (uniqueTileKeys):
+// when a goodbye takes a row out, the tiles that stay keep their keys and
+// slide up into the gap instead of remounting
+const tiles = computed(() => {
+  const keys = uniqueTileKeys(items.value)
+  return items.value.map((it, i) => ({
+    ...tileFrom(it, {
+      locale: locale.value, dayBefore: t('channel.dayBefore'),
+      viewsLabel: (n) => t('channel.viewsN', { n }),
+    }),
+    key: keys[i],
+  }))
+})
 
 // the toolbar crumb is ours while we're the view: set it on every change and
 // erase it on unmount only if it's still ours (the house pattern)
@@ -320,6 +325,12 @@ onUnmounted(() => {
         <v-btn icon="mdi-arrow-left" size="small" variant="text"
                :title="t('pluginsHub.back')" @click="backToSections" />
         <span class="text-subtitle-1">{{ secTitle }}</span>
+        <!-- the count of what the grid holds: it walks with the pages and
+             goes down the moment a goodbye takes a row out (the same live
+             count the channel card wears beside its episodes) -->
+        <span v-if="items.length" class="text-caption text-medium-emphasis sec-count">
+          · {{ items.length }}
+        </span>
       </div>
       <div v-if="itemsError" class="text-body-2 text-error mb-3">{{ itemsError }}</div>
       <TileGrid :items="tiles" :more="more" :loading="loadingMore" :failed="failed"

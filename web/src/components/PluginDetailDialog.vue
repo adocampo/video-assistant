@@ -345,9 +345,13 @@ async function play(player) {
 }
 
 // the confirmation's hand: one channel to the plugin's endpoint. A verified
-// goodbye drops the cached Suscripciones pages (the row must not survive a
-// reload) and tells any mounted section grid to drop its row now; an error
-// shows the plugin's reason and leaves every cache exactly as it was.
+// goodbye closes the card itself — the channel is gone from the account and
+// the card would be lying about it: page mode goes back to the section,
+// whose cache was retired just before the way back (so the list re-reads
+// WITHOUT the row), and popup mode lets the mounted grid drop its row now
+// (the announce above). An unverified goodbye keeps the card open: the
+// honest answer is «still listed», never a fake exit. An error shows the
+// plugin's reason and leaves every cache exactly as it was.
 async function doUnsub() {
   unsubBusy.value = true
   try {
@@ -360,6 +364,7 @@ async function doUnsub() {
     window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t(m.key, { name }) }))
     unsubAsk.value = false
+    if (m.confirmed) emit('update:open', false)
   } catch (e) {
     window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: e.message || String(e) }))

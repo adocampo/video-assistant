@@ -209,8 +209,12 @@ y responde HTML 200.
 * La respuesta debe ser `{"ok": true, "verified": true|false|null, "channel",
   "name"}`: `verified:true` (la lista re-leída de YouTube, canal ausente) es
   la única que borra la fila de la rejilla y retira las páginas cacheadas de
-  los apartados del proveedor; `false`/`null` se dicen honestamente («sigue
-  listado» / «no se pudo verificar») y la fila queda.
+  los apartados del proveedor — y la única que **cierra la ficha de canal
+  por sí sola**: la caché del apartado se retira antes del regreso, así que
+  el listado se re-lee ya sin esa entrada (desde la rejilla, la fila sale
+  en el sitio, sin recargar la página, y el contador del apartado se ajusta).
+  `false`/`null` se dicen honestamente («sigue listado» / «no se pudo
+  verificar»), la ficha sigue abierta y la fila queda.
 * Los errores (400 sin sesión o ref malo, 404 no suscrito, 502 YouTube
   rechazó) muestran el motivo en un toast y no tocan ninguna caché.
 * La acción es destructiva (muta la cuenta real del owner): confirmación

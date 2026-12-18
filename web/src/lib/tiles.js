@@ -28,3 +28,20 @@ export function tileFrom(item, { locale, now, dayBefore = '',
     raw: item,   // the opaque item comes back on click: the view routes it
   }
 }
+
+// The keys for a grid that can lose a row in place (the «Dejar de seguir»
+// on the Suscripciones grid): the ref is the identity, never the index.
+// With the index in the key, deleting one tile renames every key after it
+// — Vue remounts those tiles instead of sliding them up into the gap, and
+// the goodbye animation dies. A ref that repeats (rare: a page can carry
+// a twin) gets a suffix from its second appearance on, so the first key
+// stays the bare ref and a removal never cascades renames.
+export function uniqueTileKeys(items) {
+  const seen = new Map()
+  return (items || []).map((it) => {
+    const base = String(it?.ref || it?.title || '')
+    const n = (seen.get(base) || 0) + 1
+    seen.set(base, n)
+    return n === 1 ? base : `${base}#${n}`
+  })
+}

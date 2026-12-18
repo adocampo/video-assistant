@@ -39,11 +39,24 @@ watch(sentinel, (el) => {
   io.observe(el)
 }, { flush: 'post' })
 onBeforeUnmount(() => { if (io) io.disconnect() })
+
+// A row taken out of the grid in place (the «Dejar de seguir» on the
+// Suscripciones grid): the leaving tile leaves the flow, so it must keep
+// its cell's box while it fades — frozen here, while it still stands in
+// the grid. The rest slide up into the gap with the house's .15s.
+function freezeCell(el) {
+  const r = el.getBoundingClientRect()
+  const g = el.offsetParent?.getBoundingClientRect?.() || { left: 0, top: 0 }
+  el.style.width = `${r.width}px`
+  el.style.height = `${r.height}px`
+  el.style.left = `${r.left - g.left}px`
+  el.style.top = `${r.top - g.top}px`
+}
 </script>
 
 <template>
   <div>
-    <div class="ep-grid">
+    <TransitionGroup tag="div" name="tile" class="ep-grid" @before-leave="freezeCell">
       <div v-for="it in items" :key="it.key" class="ep-tile"
            @click="emit('tile', it)">
         <div class="ep-t169">
@@ -67,7 +80,7 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
         <div v-if="it.sub" class="ep-t-date text-caption
              text-medium-emphasis">{{ it.sub }}</div>
       </div>
-    </div>
+    </TransitionGroup>
     <!-- infinite scroll: the foot of the grid asks for the next page -->
     <div v-if="ioOk && more && !failed" ref="sentinel" class="ep-sentinel">
       <v-progress-linear v-if="loading" indeterminate color="primary" />
@@ -89,7 +102,13 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
 
 <style scoped>
 .ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-           gap: 20px 16px; margin-top: 10px; }
+           gap: 20px 16px; margin-top: 10px; position: relative; }
+/* a row taken out of the grid (the «Dejar de seguir»): it leaves the flow
+   frozen in its cell and fades, while the rest slide up into the gap —
+   the house's .15s, same clock as every other transition on a tile */
+.tile-move { transition: transform .15s ease; }
+.tile-leave-active { position: absolute; transition: opacity .15s ease, transform .15s ease; }
+.tile-leave-to { opacity: 0; transform: scale(.92); }
 .ep-tile { cursor: pointer; min-width: 0; }
 .ep-t169 { position: relative; aspect-ratio: 16 / 9; border-radius: 8px;
            overflow: hidden; background: rgb(var(--v-theme-surface-variant)); }

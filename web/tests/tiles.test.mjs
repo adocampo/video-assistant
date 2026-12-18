@@ -56,3 +56,33 @@ test('las marcas viajan: live, audio_only, y el item opaco intacto en raw', () =
 test('sin título el ref hace de título: nunca un hueco vacío', () => {
   assert.equal(tileFrom({ ref: 'yt:4' }, FMT).title, 'yt:4')
 })
+
+// Las claves estables de la rejilla que puede perder una fila en vivo
+// («Dejar de seguir» en Suscripciones): la identidad es el ref, nunca el
+// índice — con el índice en la clave, borrar una fila renombraba todas las
+// siguientes y el grid remontaba los tiles en vez de deslizarlos al hueco.
+import { uniqueTileKeys } from '../src/lib/tiles.js'
+
+test('uniqueTileKeys: la identidad es el ref, no el índice', () => {
+  const items = [{ ref: 'ch:A' }, { ref: 'ch:B' }, { ref: 'ch:C' }]
+  assert.deepEqual(uniqueTileKeys(items), ['ch:A', 'ch:B', 'ch:C'])
+  // la prueba de la casa: quitada una fila, las que quedan conservan SU clave
+  assert.deepEqual(uniqueTileKeys([{ ref: 'ch:A' }, { ref: 'ch:C' }]),
+                   ['ch:A', 'ch:C'])
+})
+
+test('uniqueTileKeys: un ref repetido se apellida desde la segunda aparición', () => {
+  const items = [{ ref: 'ch:A' }, { ref: 'ch:A' }, { ref: 'ch:A' }, { ref: 'ch:B' }]
+  assert.deepEqual(uniqueTileKeys(items),
+                   ['ch:A', 'ch:A#2', 'ch:A#3', 'ch:B'])
+  // la primera clave es el ref pelado siempre: borrar gemelos no renombra a los demás
+  assert.deepEqual(uniqueTileKeys([{ ref: 'ch:A' }, { ref: 'ch:A' }]),
+                   ['ch:A', 'ch:A#2'])
+})
+
+test('uniqueTileKeys: sin ref manda el título; nada de claves vacías en cadena', () => {
+  assert.deepEqual(uniqueTileKeys([{ title: 'Uno' }, { ref: '', title: 'Dos' }]),
+                   ['Uno', 'Dos'])
+  assert.deepEqual(uniqueTileKeys([]), [])
+  assert.deepEqual(uniqueTileKeys(undefined), [])
+})
