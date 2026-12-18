@@ -23,6 +23,8 @@ import { fichaQuery } from '../lib/pluginficha'
 import { nextOffset } from '../lib/pluginhub'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, sectionCache } from '../lib/channelcache'
+import { canUnsubscribe, unsubscribeChannel, unsubMessage,
+         invalidateSections, onUnsubscribed } from '../lib/unsub'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import TileGrid from '../components/TileGrid.vue'
 
@@ -46,6 +48,16 @@ const fetched = ref(0)
 const loadingMore = ref(false)
 const failed = ref(false)   // a page blew up: the auto-loader retires to a retry
 const pdetail = ref(null)
+
+// «Dejar de seguir» per row: the action rides a channel row (ch: ref) of a
+// plugin that serves the endpoint. Destructive — it mutates the owner's real
+// account — so the row button opens an explicit confirmation, never a one-click.
+const unsubOk = ref(false)
+const unsubAsk = ref(null)   // { ref, name } while the confirmation is open
+const unsubBusy = ref(false)
+watch(pluginId, async (id) => {
+  unsubOk.value = await canUnsubscribe(id).catch(() => false)
+}, { immediate: true })
 
 const secTitle = computed(
   () => sections.value.find((s) => s.id === sec.value)?.title || sec.value)
@@ -94,6 +106,7 @@ async function load() {
 // no network, no bar, the scroll lands where the user left it. F5 starts
 // fresh because the cache dies with the page.
 let shownKey = ''   // the apartado this instance is showing (scroll bank)
+let offUnsub = null // the 'vass:unsubscribed' listener's way out
 
 function snapshot(scroll) {
   return { items: items.value, fetched: fetched.value,
@@ -103,6 +116,15 @@ function store() {   // the pages changed: the banked scroll comes along
   if (!shownKey) return
   const hit = sectionCache.get(shownKey)
   sectionCache.put(shownKey, snapshot(hit?.data?.scroll || 0))
+}
+// a confirmed goodbye takes the row out of the grid now, and the section's
+// memory keeps it out: the channel is gone from the account, the cache that
+// still shows it would be a lie (the card route announces the same event)
+function removeRow(ref) {
+  const kept = items.value.filter((it) => it.ref !== ref)
+  if (kept.length === items.value.length) return
+  items.value = kept
+  store()
 }
 function bank() {    // leaving the apartado: the scroll goes with the pages
   if (!shownKey) return
@@ -204,17 +226,52 @@ function play(it) {
   pdetail.value = { item: it, provider: provider.value, pluginId: pluginId.value }
 }
 
+function askUnsub(raw) {
+  unsubAsk.value = { ref: raw.ref, name: raw.title || raw.ref }
+}
+
+// the confirmation's hand: one channel to the plugin's endpoint. A verified
+// goodbye drops the cached pages (this section re-saves its corrected rows,
+// the rest of the account's sections re-read on the next visit); an error
+// shows the plugin's reason and leaves every cache exactly as it was.
+async function doUnsub() {
+  if (!unsubAsk.value) return
+  unsubBusy.value = true
+  try {
+    const res = await unsubscribeChannel(pluginId.value, unsubAsk.value.ref)
+    const m = unsubMessage(res)
+    invalidateSections(pluginId.value, provider.value)
+    if (m.confirmed) removeRow(unsubAsk.value.ref)
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t(m.key, { name: res?.name || unsubAsk.value.name }) }))
+    unsubAsk.value = null
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: e.message || String(e) }))
+  } finally {
+    unsubBusy.value = false
+  }
+}
+
 onMounted(() => {
   // the apartado paints first (a cache hit paints synchronously, so the
   // browser's own scroll restoration finds a tall page); the apartados list
   // and the provider title are the crumb's business, not the grid's
   if (sec.value) loadItems()
   load()
+  // a card opened from this grid (popup mode) announces its goodbye: the
+  // row on screen goes with it, the cache was already invalidated by the card
+  offUnsub = onUnsubscribed((e) => {
+    const d = e.detail || {}
+    if (d.pluginId !== pluginId.value || d.provider !== provider.value) return
+    if (d.verified) removeRow(d.ref)
+  })
 })
 // bank on BEFORE unmount: by unmounted the page we navigate to has already
 // scrolled itself to the top, and the scroll we would save is a lie of zero
 onBeforeUnmount(bank)
 onUnmounted(() => {
+  if (offUnsub) offUnsub()
   if (myCrumb && toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
 </script>
@@ -266,7 +323,17 @@ onUnmounted(() => {
       </div>
       <div v-if="itemsError" class="text-body-2 text-error mb-3">{{ itemsError }}</div>
       <TileGrid :items="tiles" :more="more" :loading="loadingMore" :failed="failed"
-                @tile="play($event.raw)" @load-page="loadMore" />
+                @tile="play($event.raw)" @load-page="loadMore">
+        <!-- a channel row of a plugin that serves unsubscribe gets its door
+             out; a video row (yt:, pl:…) never wears it -->
+        <template #tile-actions="{ item }">
+          <v-btn v-if="unsubOk && (item.raw?.ref || '').startsWith('ch:')"
+                 icon size="x-small" class="tile-unsub"
+                 :title="t('unsub.button')" @click.stop="askUnsub(item.raw)">
+            <v-icon size="14">mdi-account-minus-outline</v-icon>
+          </v-btn>
+        </template>
+      </TileGrid>
       <div v-if="!itemsLoading && !items.length && !itemsError"
            class="text-body-2 text-medium-emphasis mt-8 text-center">
         {{ t('browse.empty') }}
@@ -276,11 +343,33 @@ onUnmounted(() => {
     <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
                         :provider="pdetail?.provider" :plugin-id="pdetail?.pluginId"
                         @update:open="pdetail = null" />
+
+    <!-- explicit confirmation: this mutates the owner's real account -->
+    <v-dialog v-model="unsubAsk" max-width="400">
+      <v-card variant="flat" color="surface" class="pa-2">
+        <v-card-title class="text-h6">
+          {{ t('unsub.confirmTitle', { name: unsubAsk?.name || '' }) }}
+        </v-card-title>
+        <v-card-text class="text-body-2">{{ t('unsub.confirmBody') }}</v-card-text>
+        <v-card-actions class="justify-end">
+          <v-btn variant="text" :disabled="unsubBusy" @click="unsubAsk = null">
+            {{ t('common.cancel') }}
+          </v-btn>
+          <v-btn color="error" :loading="unsubBusy" @click="doUnsub">
+            {{ t('unsub.button') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
 <style scoped>
 .rows { display: flex; flex-direction: column; }
+/* the row's way out rides the thumb on a dark chip: readable over any
+   avatar, and red on touch so it reads as the destructive hand */
+.tile-unsub { background: rgba(0, 0, 0, 0.66); color: #fff; opacity: 1; }
+.tile-unsub:hover { background: rgba(198, 40, 40, 0.92); }
 .sec-row {
   display: flex;
   align-items: center;

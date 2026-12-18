@@ -57,6 +57,11 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
           <span v-if="it.live" class="ep-live">{{ t('search.live') }}</span>
           <span v-if="it.duration_ms" class="ep-badge">
             {{ fmtDuration(it.duration_ms) }}</span>
+          <!-- per-tile actions the parent offers (e.g. unsubscribe): always
+               visible, not on hover — a touch screen has no hover -->
+          <div v-if="$slots['tile-actions']" class="ep-t-actions">
+            <slot name="tile-actions" :item="it" />
+          </div>
         </div>
         <div class="ep-t-title" :title="it.title">{{ it.title }}</div>
         <div v-if="it.sub" class="ep-t-date text-caption
@@ -103,6 +108,10 @@ onBeforeUnmount(() => { if (io) io.disconnect() })
            font-weight: 700; letter-spacing: 0.06em; background: #c62828;
            color: #fff; padding: 2px 6px; border-radius: 4px; }
 .ep-tile:hover .ep-t-title { color: #03a9f4; }
+/* per-tile actions ride the thumb's top-right on a dark chip, so they
+   read over any artwork */
+.ep-t-actions { position: absolute; top: 5px; right: 5px;
+  display: flex; gap: 4px; }
 .ep-t-title { margin-top: 8px; font-size: 14px; line-height: 1.3;
               display: -webkit-box; -webkit-line-clamp: 2;
               -webkit-box-orient: vertical; overflow: hidden; }

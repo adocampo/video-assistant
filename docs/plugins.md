@@ -196,6 +196,30 @@ async def detail(self, ref, page=0):
   de plugin; el botón Play de la ficha es la única mano que empieza un
   stream.
 
+### Dejar de seguir (baja de suscripción)
+
+La UI de baja nace del endpoint, no de la marca: un plugin que monta
+`POST <router>/unsubscribe` (body `{"channel": "ch:UC…", "dry_run": bool?}`)
+recibe el botón «Dejar de seguir» en la ficha de canal y la acción por fila
+en los apartados del hub — el core detecta la ruta en los routers montados
+del plugin y publica `unsubscribe: true` en `GET /api/plugins`. La SPA no
+puede sondearlo por su cuenta: un GET sin ruta cae en el catch-all de la SPA
+y responde HTML 200.
+
+* La respuesta debe ser `{"ok": true, "verified": true|false|null, "channel",
+  "name"}`: `verified:true` (la lista re-leída de YouTube, canal ausente) es
+  la única que borra la fila de la rejilla y retira las páginas cacheadas de
+  los apartados del proveedor; `false`/`null` se dicen honestamente («sigue
+  listado» / «no se pudo verificar») y la fila queda.
+* Los errores (400 sin sesión o ref malo, 404 no suscrito, 502 YouTube
+  rechazó) muestran el motivo en un toast y no tocan ninguna caché.
+* La acción es destructiva (muta la cuenta real del owner): confirmación
+  explícita antes de enviar, y la fila se borra **por `ref`** — canales que
+  comparten nombre no son daño colateral (el owner sigue a dos «Alán
+  Barroso» de verdad).
+* `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la
+  puerta de las pruebas.
+
 ### Ejemplo mínimo (drop-in)
 
 `examples/vass_hola.py`, copiable tal cual a `<VASS_DATA_DIR>/plugins/`:

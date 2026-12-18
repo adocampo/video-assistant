@@ -31,7 +31,16 @@ export function createChannelCache({ max = MAX_ENTRIES } = {}) {
     while (entries.size > max) entries.delete(entries.keys().next().value)
   }
 
-  return { get, put,
+  function drop(key) { entries.delete(key) }
+  // one account mutation can stale every list it feeds (unsubscribing from
+  // a channel touches every personal section that could show it): the whole
+  // family goes, the next visit re-reads the truth
+  function dropPrefix(prefix) {
+    for (const k of [...entries.keys()])
+      if (k.startsWith(prefix)) entries.delete(k)
+  }
+
+  return { get, put, drop, dropPrefix,
            size: () => entries.size,
            clear: () => entries.clear() }
 }

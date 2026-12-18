@@ -148,6 +148,14 @@
     "viewsN": "{n} vistas",
     "dayBefore": "antes de ayer"
   },
+  "unsub": {
+    "button": "Dejar de seguir",
+    "confirmTitle": "¿Dejar de seguir a {name}?",
+    "confirmBody": "Esto cambia tu cuenta real de YouTube: dejarás de seguir al canal y sus vídeos saldrán de Suscripciones.",
+    "done": "Ya no sigues a {name}",
+    "stillListed": "La baja se envió, pero YouTube sigue listando el canal; compruébalo en un momento",
+    "sentUnverified": "La baja se envió, pero YouTube no permitió verificarla"
+  },
   "pluginFicha": {
     "geo": "restrito por zona",
     "director": "Dirección",

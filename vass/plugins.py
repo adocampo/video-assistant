@@ -791,11 +791,30 @@ class Registry:
 
     # ---- status / manual control ----------------------------------------
 
+    def _serves_unsubscribe(self, info: PluginInfo) -> bool:
+        """Does this plugin mount POST <router>/unsubscribe? The endpoint is
+        the declaration (the va-yt 0.10.0 contract): a plugin that grows the
+        route gets the «Dejar de seguir» UI without the core ever naming a
+        brand. The answer comes from the plugin's own mounted routers — the
+        SPA can't probe it, an unmatched GET falls into the SPA catch-all
+        and comes back HTML 200."""
+        paths = {f"{r.prefix}/unsubscribe" for r in info.reg.routers if r.prefix}
+        if not paths:
+            return False
+        return any(getattr(route, "path", "") in paths
+                   and "POST" in (getattr(route, "methods", None) or ())
+                   for r in info.reg.routers for route in r.routes)
+
     def status(self) -> list[dict]:
         off = _providers_off()
         out = []
         for i in sorted(self.plugins.values(), key=lambda i: i.id):
             d = i.public()
+            # «Dejar de seguir» UI: the plugin's own POST <router>/unsubscribe
+            # is the declaration (the va-yt 0.10.0 contract). The SPA cannot
+            # probe for it — an unmatched GET falls into the SPA catch-all and
+            # answers HTML 200 — so the core reads the plugin's mounted routers.
+            d["unsubscribe"] = self._serves_unsubscribe(i)
             d["providers_detail"] = [{
                 "id": p.id, "title": getattr(p, "title", p.id),
                 "media": str(getattr(p, "media", "") or ""),

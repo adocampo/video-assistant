@@ -148,6 +148,14 @@
     "viewsN": "{n} views",
     "dayBefore": "day before yesterday"
   },
+  "unsub": {
+    "button": "Unsubscribe",
+    "confirmTitle": "Unsubscribe from {name}?",
+    "confirmBody": "This changes your real YouTube account: you'll stop following the channel and its videos will leave Subscriptions.",
+    "done": "You no longer follow {name}",
+    "stillListed": "The unsubscribe was sent, but YouTube still lists the channel; check again in a moment",
+    "sentUnverified": "The unsubscribe was sent, but YouTube wouldn't let us verify it"
+  },
   "pluginFicha": {
     "geo": "geo-restricted",
     "director": "Directed by",

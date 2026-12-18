@@ -16,6 +16,8 @@ import { channelMeta, compactCount } from '../lib/channel'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf } from '../lib/pluginficha'
+import { canUnsubscribe, unsubscribeChannel, unsubMessage,
+         invalidateSections, announceUnsubscribed } from '../lib/unsub'
 import { pluginNames } from '../lib/plugins'
 import { qualityChoices, savedQuality } from '../lib/quality'
 import { seenFor, markSeen, markUnseen, loadWatch,
@@ -51,6 +53,18 @@ const epPages = ref(0)        // pages of the card already accumulated
 const epLoading = ref(false)  // a page is on its way
 const serverMore = ref(false) // the card announced episodes_more
 const epFailed = ref(false)   // a page failed: the auto-loader stops, retry by hand
+
+// «Dejar de seguir»: only for a channel card (ch: ref) of a plugin that
+// serves the endpoint. Destructive — it mutates the owner's real account —
+// so a click never suffices: the button opens an explicit confirmation.
+const unsubOk = ref(false)
+const unsubAsk = ref(false)
+const unsubBusy = ref(false)
+const isChannel = computed(() => refStr.value.startsWith('ch:'))
+const canUnsub = computed(() => unsubOk.value && isChannel.value)
+watch(() => props.pluginId, async (id) => {
+  unsubOk.value = await canUnsubscribe(id).catch(() => false)
+}, { immediate: true })
 
 const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
                 en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
@@ -330,6 +344,30 @@ async function play(player) {
   }
 }
 
+// the confirmation's hand: one channel to the plugin's endpoint. A verified
+// goodbye drops the cached Suscripciones pages (the row must not survive a
+// reload) and tells any mounted section grid to drop its row now; an error
+// shows the plugin's reason and leaves every cache exactly as it was.
+async function doUnsub() {
+  unsubBusy.value = true
+  try {
+    const res = await unsubscribeChannel(props.pluginId, refStr.value)
+    const m = unsubMessage(res)
+    const name = res?.name || d.value.title || ''
+    invalidateSections(props.pluginId, props.provider)
+    announceUnsubscribed({ pluginId: props.pluginId, provider: props.provider,
+                           ref: refStr.value, verified: m.confirmed, name })
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t(m.key, { name }) }))
+    unsubAsk.value = false
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: e.message || String(e) }))
+  } finally {
+    unsubBusy.value = false
+  }
+}
+
 // the ficha rule (owner, restated 17-dic): a click on any plugin video — in
 // a channel, in a program card, declared or degraded — opens its full-screen
 // ficha and NEVER plays on its own. The card's own Play button is the only
@@ -429,6 +467,11 @@ async function loadPage() {
              @click="toggleSeen">
         <v-icon>{{ seenNow ? 'mdi-check-circle' : 'mdi-check-circle-outline' }}</v-icon>
       </v-btn>
+      <v-btn v-if="canUnsub" variant="tonal" color="error"
+             prepend-icon="mdi-account-minus-outline"
+             :title="t('unsub.button')" @click="unsubAsk = true">
+        {{ t('unsub.button') }}
+      </v-btn>
     </template>
     <template #media>
       <div class="d-flex flex-column media-rows">
@@ -459,6 +502,24 @@ async function loadPage() {
       {{ t('browse.empty') }}
     </div>
   </div>
+
+  <!-- explicit confirmation: this mutates the owner's real account -->
+  <v-dialog v-model="unsubAsk" max-width="400">
+    <v-card variant="flat" color="surface" class="pa-2">
+      <v-card-title class="text-h6">
+        {{ t('unsub.confirmTitle', { name: d.title || '' }) }}
+      </v-card-title>
+      <v-card-text class="text-body-2">{{ t('unsub.confirmBody') }}</v-card-text>
+      <v-card-actions class="justify-end">
+        <v-btn variant="text" :disabled="unsubBusy" @click="unsubAsk = false">
+          {{ t('common.cancel') }}
+        </v-btn>
+        <v-btn color="error" :loading="unsubBusy" @click="doUnsub">
+          {{ t('unsub.button') }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <style scoped>
