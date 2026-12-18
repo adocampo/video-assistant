@@ -65,7 +65,8 @@ from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
 from . import darrvod, dispatcharr, fslib, metadata, plex, teleonline
-from .db import KV, Library, Source, engine, kv_put
+from . import watch as watch_mod
+from .db import KV, Library, Source, WatchState, engine, kv_put
 from .epg import Airing
 from .plugins import registry
 
@@ -239,15 +240,24 @@ def _libraries(db: Session) -> list[Library]:
 
 # --- cont: the watchlist that already existed ----------------------------------
 
+_CONT_PLUGIN_CAP = 20        # a row stays a row: this many per lending plugin
+
+
 async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
     """«Continue watching» as section items: the very rows /api/watch/resume
     answers (same code path, same data), each with the play target and the
     position to resume from. Entries the device can't play (unknown prefixes,
     Dispatcharr VOD rows without a VOD target) are dropped, exactly as the
-    picker drops them today."""
+    picker drops them today. On top of them ride the plugin rows: apartados
+    that declare `discover: true` lend their items to the row (the plugin's
+    checkbox — see _plugin_cont), coexisting with Plex and whatever the row
+    already had; the newest signal first, the plugin's own order for what
+    carries no timestamp of its own."""
     from .routers.watch import resume_items
-    out = []
-    for e in await resume_items(db, user_id, lang):
+    entries, plugin = await asyncio.gather(resume_items(db, user_id, lang),
+                                           _plugin_cont(db, user_id))
+    out: list[tuple[float, int, dict]] = []
+    for e in entries:
         if e["source"] == "plex" and e.get("lib_id") and e.get("rating_key"):
             target = {"kind": "plex", "lib_id": e["lib_id"],
                       "rating_key": e["rating_key"]}
@@ -276,8 +286,138 @@ async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
         item["kind"] = e.get("kind") or ""
         item["provider"] = e.get("provider") or ""
         item["duration"] = dur
-        out.append(item)
+        out.append((_iso_ts(e["updated"]), 0, item))
+    # the plugin rows merge by freshness: a YouTube video left half-way two
+    # minutes ago rides ahead of last week's Plex movie, and what the plugin
+    # lists without any local timestamp keeps the plugin's own order at the
+    # foot of the row (stable sort: equal keys keep arrival order)
+    out += [(ts, 1, item) for ts, item in plugin]
+    out.sort(key=lambda x: (-x[0], x[1]))
+    return [item for _, _, item in out]
+
+
+async def _plugin_cont(db: Session, user_id: int) -> list[tuple[float, dict]]:
+    """The plugin rows of «Continue watching». A provider that declares hub
+    sections is asked for the apartados wearing `discover: true` — the
+    plugin's own checkbox (va-yt's `discover_continue`): with it ON, its
+    «Continuar viendo» lends its rows to Discover's row. Without the flag
+    the provider isn't even asked: nothing changes, today's behavior.
+    Every provider runs on its own clock: a crawling portal loses its seat
+    in this build, not the row."""
+    jobs = [_capped(_plugin_cont_source(db, user_id, p),
+                    f"cont plugin «{p['id']}»", _BUDGET_TV_SOURCE)
+            for p in registry.section_sources()]
+    out: list[tuple[float, dict]] = []
+    for rows in await asyncio.gather(*jobs):
+        out += rows
     return out
+
+
+async def _plugin_cont_source(db: Session, user_id: int,
+                              p: dict) -> list[tuple[float, dict]]:
+    provider = str(p["id"])
+    try:
+        secs = await registry.sections(provider)
+    except Exception as e:        # noqa: BLE001 — a quiet plugin this round
+        log.debug("discover cont %s: sections failed (%s)", provider, _why(e))
+        return []
+    sids = [str(s["id"]) for s in secs
+            if isinstance(s, dict) and s.get("id") and s.get("discover")]
+    if not sids:
+        return []                 # no checkbox: this provider lends nothing
+    announced: list[dict] = []
+    for sid in sids:
+        try:
+            announced += await asyncio.wait_for(
+                registry.section(provider, sid, _CONT_PLUGIN_CAP),
+                _BUDGET_TV_SOURCE) or []
+        except Exception as e:    # noqa: BLE001 — the ledger below still rides
+            log.warning("discover cont %s/%s skipped: %s",
+                        provider, sid, _why(e))
+    return _plugin_cont_rows(db, user_id, p, announced)
+
+
+def _plugin_cont_rows(db: Session, user_id: int, p: dict,
+                      announced: list[dict]) -> list[tuple[float, dict]]:
+    """One provider's rows in the cont shape: the announced items merged with
+    VA's own ledger (the larger of the two wins — the owner's pact), and the
+    videos watched HERE that the apartado doesn't list yet riding on their
+    own: «visto también aquí» even while the provider hasn't marked a thing.
+    A video finished HERE is out of the row (watched is watched), and so is
+    everything the user removed from it (POST /watch/hide) until there's
+    progress newer than the removal."""
+    from .routers.watch import _hidden_map
+    provider = str(p["id"])
+    name = str(p.get("plugin") or p.get("title") or provider)
+    hidden = _hidden_map(db, user_id)
+    out: list[tuple[float, dict]] = []
+    seen: set[str] = set()
+    for it in announced:
+        if not isinstance(it, dict) or not it.get("ref"):
+            continue
+        ref = str(it["ref"])
+        key = watch_mod.plugin_key(provider, ref)
+        title = str(it.get("title") or "")
+        if not title or key in seen:
+            continue
+        seen.add(key)
+        row = db.get(WatchState, (user_id, key))
+        if row and row.completed:
+            continue            # watched HERE: out, however the provider lists it
+        ts = row.updated_at.timestamp() if row else 0.0
+        if hidden.get(key, -1) >= ts:
+            continue            # removed from the row; nothing newer to answer with
+        dur = (int(it.get("duration") or 0)
+               or int(it.get("duration_ms") or 0) // 1000)
+        pct, sec = watch_mod.merged_progress(row, it.get("progress_pct"),
+                                             it.get("resume_seconds"), dur)
+        item = _plugin_cont_item(p, provider, name, ref, key, title,
+                                 str(it.get("channel") or it.get("program") or ""),
+                                 str(it.get("poster") or ""), dur, pct, sec,
+                                 (row.kind if row else "movie"))
+        out.append((ts, item))
+    for w in db.exec(select(WatchState).where(
+            WatchState.user_id == user_id,
+            WatchState.item_key.like(f"{watch_mod.PLUGIN_PREFIX}%"))).all():
+        parts = watch_mod.plugin_key_parts(w.item_key)
+        if not parts or parts[0] != provider or w.item_key in seen:
+            continue
+        if w.completed or w.position_s < 30:
+            continue
+        if w.duration_s and w.position_s >= w.duration_s - 120:
+            continue            # nearly-finished counts as watched (row's rule)
+        ts = w.updated_at.timestamp()
+        if hidden.get(w.item_key, -1) >= ts:
+            continue
+        pct, sec = watch_mod.merged_progress(w, 0, 0, w.duration_s)
+        item = _plugin_cont_item(p, provider, name, parts[1], w.item_key,
+                                 w.title or parts[1], name, "",
+                                 w.duration_s, pct, sec, w.kind)
+        out.append((ts, item))
+    return out
+
+
+def _plugin_cont_item(p: dict, provider: str, name: str, ref: str, key: str,
+                      title: str, subtitle: str, poster: str, dur: int,
+                      pct: int | None, sec: int | None, kind: str) -> dict:
+    """One plugin row in the cont contract's shape: the picker plays it with
+    the plain plugin target and its resume start; the web opens the plugin's
+    own ficha (extra fields the picker ignores) and badges the card with the
+    plugin that streams it."""
+    item = {"title": title, "subtitle": subtitle, "poster_url": poster,
+            "action": {"type": "play",
+                       "target": {"kind": "plugin", "provider": provider,
+                                  "ref": ref},
+                       "start": int(sec or 0)},
+            "detail": {"page": "plugin", "plugin": str(p.get("plugin_id") or ""),
+                       "provider": provider, "ref": ref,
+                       **({"rs": int(sec)} if sec else {})},
+            "source": "plugin", "source_name": name,
+            "item_key": key, "kind": kind or "movie", "provider": "plugin",
+            "duration": int(dur or 0)}
+    if pct:
+        item["progress"] = round(min(1.0, pct / 100), 3)
+    return item
 
 
 def _cont_subtitle(e: dict) -> str:

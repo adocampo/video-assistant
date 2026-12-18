@@ -50,6 +50,13 @@ async def resume_items(db: Session, user_id: int, lang: str) -> list[dict]:
                           WatchState.completed == False,  # noqa: E712
                           WatchState.position_s >= 30)
                    .order_by(WatchState.updated_at.desc())).all()
+    # plugin progress (plugin:{provider}:{ref}) lives in the same table but
+    # rides Discover through its own door: the row only appears when the
+    # plugin declares the `discover` flag (see discover._plugin_cont). The
+    # picker's resume row keeps its shape untouched — without the checkbox,
+    # nothing changes out there.
+    rows = [w for w in rows
+            if not w.item_key.startswith(watch_mod.PLUGIN_PREFIX)]
     # already-nearly-finished doesn't go here (completed is written with a
     # delay): within 2 min of the end, it counts as watched
     rows = [w for w in rows

@@ -17,6 +17,12 @@ export function tileFrom(item, { locale, now, dayBefore = '',
   // duration_ms is the episode shape, duration (seconds) the search/browse one
   const dur = Math.round(Number(item.duration_ms)
                          || Number(item.duration) * 1000 || 0)
+  // the resume marks (the core's merged truth: the plugin's announcement and
+  // VA's own ledger, the larger wins): progress_pct paints the bar on the
+  // thumb, resume_seconds is where Play starts. Absent or zero: no bar, play
+  // from zero — nothing is invented, same rule as the date and the views.
+  const pct = Math.min(100, Math.max(0, Math.round(Number(item.progress_pct) || 0)))
+  const resume = Math.max(0, Math.round(Number(item.resume_seconds) || 0))
   return {
     key: String(item.ref ?? item.title ?? ''),
     poster: item.poster || '',
@@ -25,6 +31,8 @@ export function tileFrom(item, { locale, now, dayBefore = '',
     duration_ms: dur,
     audio_only: !!item.audio_only,
     live: !!item.live,
+    progress: pct > 0 ? pct / 100 : 0,
+    resume_seconds: resume,
     raw: item,   // the opaque item comes back on click: the view routes it
   }
 }

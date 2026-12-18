@@ -49,7 +49,7 @@ test('isLiveTarget: only plugin targets, live flag or a DVR window decide', () =
 
 // ── the channel door and the media block (owner, 18-dic) ─────────────────────
 
-import { channelLinkOf, mediaRowsOf } from '../src/lib/pluginficha.js'
+import { channelLinkOf, mediaRowsOf, resumeStartOf } from '../src/lib/pluginficha.js'
 
 test('channelLinkOf: a ref makes the name a door, its absence never', () => {
   assert.deepEqual(channelLinkOf({ channel_ref: 'ch:UC1', channel_name: 'Maxinomics' }),
@@ -128,4 +128,36 @@ test('mediaRowsOf: a live file says what it is and nothing more', () => {
   assert.deepEqual(mediaRowsOf({ file: { size_mb: 2560 } }),
                    [{ k: 'size', v: '2,5 GB' }])
   assert.deepEqual(mediaRowsOf({ file: 'basura' }), [])
+})
+
+// El resume del play de plugin (contrato «Continuar viendo»): la marca que
+// traía la fila y la que la ficha injerta del libro de VA son dos fuentes de
+// la misma verdad — la mayor manda. Un directo nunca reanuda: su start=
+// cuenta segundos hacia atrás desde el borde, otro animal.
+test('resumeStartOf: la mayor entre la fila y la ficha; sin marca, cero', () => {
+  assert.equal(resumeStartOf({ resume_seconds: 311 }, null), 311)
+  assert.equal(resumeStartOf(null, { resume_seconds: 500 }), 500)
+  assert.equal(resumeStartOf({ resume_seconds: 311 }, { resume_seconds: 500 }), 500)
+  assert.equal(resumeStartOf({ resume_seconds: 600 }, { resume_seconds: 500 }), 600)
+  assert.equal(resumeStartOf({}, {}), 0)
+  assert.equal(resumeStartOf(null, null), 0)
+})
+
+test('resumeStartOf: un directo jamas reanuda (el start live es otra cuenta)', () => {
+  assert.equal(resumeStartOf({ live: true, resume_seconds: 300 }, null), 0)
+  assert.equal(resumeStartOf({ resume_seconds: 300 }, { live: true }), 0)
+})
+
+test('fichaQuery/fichaItem: el resume viaja en la query y vuelve entero', () => {
+  const q = fichaQuery({ ref: 'yt:a', title: 'A', progress_pct: 42,
+                         resume_seconds: 311 })
+  assert.equal(q.pct, '42')
+  assert.equal(q.rs, '311')
+  const it = fichaItem(q)
+  assert.equal(it.progress_pct, 42)
+  assert.equal(it.resume_seconds, 311)
+  // sin marca no viaja nada: la query queda como siempre
+  const q2 = fichaQuery({ ref: 'yt:b', title: 'B' })
+  assert.ok(!('pct' in q2) && !('rs' in q2))
+  assert.ok(!('progress_pct' in fichaItem(q2)))
 })

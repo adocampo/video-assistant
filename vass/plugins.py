@@ -729,6 +729,27 @@ class Registry:
         return (callable(getattr(prov, "sections", None))
                 and callable(getattr(prov, "section", None)))
 
+    def section_sources(self) -> list[dict]:
+        """Providers that declare hub sections: [{id, title, plugin,
+        plugin_id}]. Discover's «Continue watching» row asks these for the
+        apartados that lend their rows to it (the `discover` flag — see
+        docs/plugins.md). The dead and turned-off ones don't count."""
+        out = []
+        off = _providers_off()
+        for info in self.plugins.values():
+            if info.state in (State.DISABLED, State.FAILED):
+                continue
+            for prov, _ in info.reg.providers.values():
+                if prov.id in off:
+                    continue
+                if (callable(getattr(prov, "sections", None))
+                        and callable(getattr(prov, "section", None))):
+                    out.append({"id": prov.id,
+                                "title": getattr(prov, "title", prov.id),
+                                "plugin": info.manifest.get("name", info.id),
+                                "plugin_id": info.id})
+        return out
+
     def section_pages(self, provider_id: str) -> bool:
         """Does the provider's section() accept an offset? Same contract as
         browse(): without it the first page is all there is and the SPA

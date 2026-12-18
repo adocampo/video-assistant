@@ -19,6 +19,14 @@ export function fichaQuery(item) {
   const chan = item.channel || item.program || ''
   if (chan) q.channel = String(chan)
   if (item.live) q.live = '1'
+  // the resume marks ride with the row: the grid item already carries the
+  // merged truth (the core grafted it), so even a card opened from scratch
+  // knows where the video was left — the detail's own graft adds VA's
+  // ledger, and Play takes the larger of the two (resumeStartOf)
+  const pct = Math.round(Number(item.progress_pct) || 0)
+  if (pct > 0) q.pct = String(pct)
+  const rs = Math.round(Number(item.resume_seconds) || 0)
+  if (rs > 0) q.rs = String(rs)
   return q
 }
 
@@ -32,7 +40,23 @@ export function fichaItem(query) {
   if (s > 0) it.duration_ms = s * 1000
   if (query.channel) it.channel = String(query.channel)
   if (query.live) it.live = true
+  const pct = Math.round(Number(query.pct) || 0)
+  if (pct > 0) it.progress_pct = pct
+  const rs = Math.round(Number(query.rs) || 0)
+  if (rs > 0) it.resume_seconds = rs
   return it
+}
+
+// Where Play starts a plugin VOD: the resume point the row carried and the
+// one the detail grafted from VA's ledger are two sources of the same truth
+// (the provider's mark at load vs. what was watched HERE) — the larger wins,
+// the owner's pact. A LIVE item never resumes: its start= counts seconds
+// back from the edge, a different animal entirely (see isLiveTarget).
+export function resumeStartOf(rowItem, detail) {
+  if ((rowItem && rowItem.live) || (detail && detail.live)) return 0
+  const a = Math.round(Number(rowItem && rowItem.resume_seconds) || 0)
+  const b = Math.round(Number(detail && detail.resume_seconds) || 0)
+  return Math.max(0, a, b)
 }
 
 // Hot-swap position semantics (the e7bdf2c recipe): a LIVE plugin stream

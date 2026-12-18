@@ -47,7 +47,116 @@ def item_key_of(target: dict) -> str:
             return f"plex:{target['lib_id']}:{target['rating_key']}"
     if k == "file":
         return f"file:{target.get('src_id')}:{target.get('path')}"
+    if k == "plugin":
+        # what was watched HERE in a plugin (a YouTube video through va-yt)
+        # lives under plugin:{provider}:{ref}: VA's own ledger, independent of
+        # whatever the provider marks on its side. The ref is opaque but never
+        # empty — without either half there's nothing to key.
+        prov = str(target.get("provider") or "")
+        ref = str(target.get("ref") or "")
+        if prov and ref:
+            return f"{PLUGIN_PREFIX}{prov}:{ref}"
     return ""
+
+
+# ---- the plugin ledger: VA's own progress, dual source with the provider ----
+
+PLUGIN_PREFIX = "plugin:"
+
+
+def plugin_key(provider: str, ref: str) -> str:
+    return f"{PLUGIN_PREFIX}{provider}:{ref}"
+
+
+def plugin_key_parts(item_key: str) -> tuple[str, str] | None:
+    """plugin:{provider}:{ref} → (provider, ref); None for any other key.
+    The ref keeps its own colons (yt:VIDEOID): the provider is the second
+    field, the ref is everything after it."""
+    if not (item_key or "").startswith(PLUGIN_PREFIX):
+        return None
+    rest = item_key[len(PLUGIN_PREFIX):]
+    provider, _, ref = rest.partition(":")
+    return (provider, ref) if provider and ref else None
+
+
+def merged_progress(row: WatchState | None, ann_pct=0, ann_sec=0,
+                    dur: int = 0) -> tuple[int | None, int | None]:
+    """The dual source of a plugin item: what the provider announced at load
+    (progress_pct / resume_seconds — YouTube's own marks) vs. what VASS
+    recorded HERE (the live ledger: web heartbeats, device estimation). The
+    larger of the two wins — that's the owner's pact: watching here counts
+    even while the provider hasn't marked a thing, and the provider's truth
+    counts for what was watched out there.
+
+    Returns (progress_pct 0..100 | None, resume_seconds | None); both None
+    means nothing to say (no bar, play from zero). A row completed HERE
+    answers (None, 0): watched is watched — no bar, no resume, even while
+    the provider still lists the row half-watched."""
+    dur = int(dur or 0)
+    if row and row.duration_s and not dur:
+        dur = int(row.duration_s)
+    if row and row.completed:
+        return None, 0
+    loc = int(row.position_s or 0) if row else 0
+    try:
+        ann_sec = max(0, int(ann_sec or 0))
+    except (TypeError, ValueError):
+        ann_sec = 0
+    try:
+        ann_pct = int(ann_pct or 0)
+    except (TypeError, ValueError):
+        ann_pct = 0
+    ann_pct = max(0, min(100, ann_pct))
+    # the announced percent becomes seconds when the duration is known (the
+    # same account YouTube makes when it resumes: pct × duración)
+    if not ann_sec and ann_pct and dur > 0:
+        ann_sec = round(dur * ann_pct / 100)
+    sec = max(loc, ann_sec)
+    pct: int | None = None
+    if dur > 0:
+        pct = max(0, min(100, round(sec * 100 / dur)))
+    elif ann_pct:
+        pct = ann_pct          # no duration anywhere: the percent stands alone
+    if not pct and not sec:
+        return None, None
+    return pct, sec
+
+
+def graft_item_progress(db: Session, user_id: int | None, key: str,
+                        it: dict) -> None:
+    """One item/card comes back with the merged truth written over the plain
+    announcement: progress_pct and resume_seconds carry the larger of the
+    provider's mark and VA's ledger (see merged_progress). A completed row
+    erases both: nothing to resume from a video finished here. Without a
+    user there's no ledger to consult: the plain announcement stands."""
+    if user_id is None:
+        return
+    dur = int(it.get("duration") or 0) or int(it.get("duration_ms") or 0) // 1000
+    pct, sec = merged_progress(db.get(WatchState, (user_id, key)),
+                               it.get("progress_pct"),
+                               it.get("resume_seconds"), dur)
+    if pct is None and sec is None:
+        return
+    if pct is None:
+        it.pop("progress_pct", None)
+    else:
+        it["progress_pct"] = pct
+    if sec:
+        it["resume_seconds"] = int(sec)
+    else:
+        it.pop("resume_seconds", None)
+
+
+def graft_progress(db: Session, user_id: int | None, provider: str,
+                   items: list) -> None:
+    """Section items in bulk: every row with a ref gets the merged progress
+    under plugin:{provider}:{ref}. Rows the plugin already announced (its own
+    resume marks) pass through the same merge — a video further along HERE
+    paints the bar further along, and one finished HERE loses the bar."""
+    for it in items or []:
+        if isinstance(it, dict) and it.get("ref"):
+            graft_item_progress(db, user_id,
+                                plugin_key(provider, str(it["ref"])), it)
 
 
 def kind_for(db: Session, item_key: str) -> str:

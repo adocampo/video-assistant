@@ -70,6 +70,12 @@ function freezeCell(el) {
           <span v-if="it.live" class="ep-live">{{ t('search.live') }}</span>
           <span v-if="it.duration_ms" class="ep-badge">
             {{ fmtDuration(it.duration_ms) }}</span>
+          <!-- the resume mark (the merged progress: the plugin's own or VA's,
+               the larger wins): the same barrita the Discover row wears, at
+               the foot of the thumb — YouTube's own treatment -->
+          <div v-if="it.progress > 0" class="ep-prog">
+            <div :style="{ width: Math.round(it.progress * 100) + '%' }" />
+          </div>
           <!-- per-tile actions the parent offers (e.g. unsubscribe): always
                visible, not on hover — a touch screen has no hover -->
           <div v-if="$slots['tile-actions']" class="ep-t-actions">
@@ -117,6 +123,11 @@ function freezeCell(el) {
 .ep-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.82);
             color: #fff; font-size: 11.5px; line-height: 1; padding: 3px 5px;
             border-radius: 4px; font-variant-numeric: tabular-nums; }
+/* the resume bar at the foot of the thumb: the Discover row's cw-bar worn
+   by the tile — same house accent, same quiet height */
+.ep-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+           background: rgba(0, 0, 0, 0.55); }
+.ep-prog > div { height: 100%; background: #03a9f4; }
 /* audio-only episodes (podcasts on a program card): the music chip the
    narrow list used to wear, now on the tile */
 .ep-audio { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px;

@@ -176,6 +176,18 @@ async function onAction(sec, it) {
     router.push(`/airing/${d.src}/${d.channel}/${d.start}`)
     return
   }
+  if (d.page === 'plugin') {
+    // a plugin row (its «Continuar viendo» lent to the row): the plugin's own
+    // ficha, with the resume point riding along (rs) so Play continues even
+    // before the detail's own graft answers
+    const q = { ref: d.ref, title: it.title }
+    if (it.poster_url) q.poster = it.poster_url
+    if (it.duration) q.dur = String(it.duration)
+    if (it.subtitle) q.channel = it.subtitle
+    if (d.rs) q.rs = String(d.rs)
+    router.push({ path: `/plugin-ficha/${d.plugin}/${d.provider}`, query: q })
+    return
+  }
   if (d.page === 'movie') {
     // the same card the catalog uses; the global setting still decides
     // full-screen page vs popup for movies (series and airings are pages)
@@ -252,7 +264,9 @@ function dropFromCont(it) {
         <div v-for="(it, i) in sec.items" :key="cardKey(sec, it, i)"
              class="cw-card" @click="onAction(sec, it)">
           <div class="cw-poster">
-            <ProviderBadge v-if="sec.id === 'cont'" :provider="it.provider || 'other'" />
+            <ProviderBadge v-if="sec.id === 'cont'" :provider="it.provider || 'other'"
+                           :name="it.source_name || ''" :plugin-id="it.detail?.plugin || ''"
+                           :label="it.source_name || ''" />
             <ProviderBadge v-else-if="badgeFor(sec, it)" v-bind="badgeFor(sec, it)" />
             <div v-if="sec.id === 'cont'" class="cw-actions">
               <v-btn icon size="x-small" variant="tonal" color="success"

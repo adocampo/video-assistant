@@ -86,3 +86,31 @@ test('uniqueTileKeys: sin ref manda el título; nada de claves vacías en cadena
   assert.deepEqual(uniqueTileKeys([]), [])
   assert.deepEqual(uniqueTileKeys(undefined), [])
 })
+
+// La marca de reanudación (el contrato «Continuar viendo»): progress_pct
+// pinta la barrita del tile y resume_seconds es donde arranca el Play. El
+// core ya manda la verdad fusionada (lo del proveedor vs. lo visto aquí);
+// el tile se limita a consumirla. Sin marca, sin barra: nada se inventa.
+test('progress_pct llega como fracción y resume_seconds tal cual', () => {
+  const it = tileFrom({ ref: 'yt:a', title: 'A', progress_pct: 42,
+                        resume_seconds: 311 }, FMT)
+  assert.equal(it.progress, 0.42)
+  assert.equal(it.resume_seconds, 311)
+})
+
+test('sin marca no hay barra ni resume; la basura tampoco la pinta', () => {
+  const it = tileFrom({ ref: 'yt:b', title: 'B' }, FMT)
+  assert.equal(it.progress, 0)
+  assert.equal(it.resume_seconds, 0)
+  for (const junk of [{}, { progress_pct: 'media' }, { progress_pct: -5 },
+                      { progress_pct: 0 }, { resume_seconds: -3 }]) {
+    const t = tileFrom({ ref: 'x', title: 'X', ...junk }, FMT)
+    assert.equal(t.progress, 0)
+    assert.equal(t.resume_seconds, 0)
+  }
+})
+
+test('el percent se recorta al rango: 0..100, ni un pelo más', () => {
+  assert.equal(tileFrom({ ref: 'x', title: 'X', progress_pct: 150 }, FMT).progress, 1)
+  assert.equal(tileFrom({ ref: 'x', title: 'X', progress_pct: 100 }, FMT).progress, 1)
+})

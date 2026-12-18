@@ -187,6 +187,57 @@ async def section_mutate(body: dict):
 * `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la
   puerta de las pruebas.
 
+### «Continuar viendo»: progreso por item y la fila de Discover
+
+Un apartado puede llevar la marca de reanudación de su proveedor (el contrato
+que la lane de va-yt declaró el 18-dic para su «Continuar viendo»): el id del
+apartado es opaco para el core, que no conoce ninguna marca — todo va por
+declaración.
+
+```python
+# en sections(): la casilla del plugin («aparecer en el Continuar viendo
+# de Discover») se declara como bandera en la sección que presta sus filas
+{"id": "continuar-viendo", "title": "Continuar viendo", "discover": True}
+
+# en section(): cada fila que el proveedor sabe a medias anuncia
+{"ref": "yt:…", "title": "…", "poster": "…", "duration_ms": 742000,
+ "progress_pct": 42,      # entero 0–100: la marca del proveedor
+ "resume_seconds": 311}   # entero; solo cuando el punto se sabe
+```
+
+* **Barra en el tile**: la rejilla de un apartado pinta la barrita de progreso
+  al pie de la miniatura (la misma de la fila on-the-go de Discover) cuando el
+  item trae `progress_pct`. Sin marca no hay barra: nada se inventa.
+* **Reanudar al reproducir**: la ficha pasa `start=resume_seconds` al play de
+  plugin VOD (el mecanismo ya existía: el relay corta ahí, el reproductor web
+  busca ahí). Un item directo (`live`) nunca reanuda: su `start` cuenta
+  segundos hacia atrás desde el borde, que es otro animal.
+* **Doble fuente — manda la mayor**: el core lleva su propio libro
+  (`plugin:{provider}:{ref}` en `watch_states`). Toda reproducción de un ref
+  de plugin registra progreso y visto AQUÍ, sea cual sea el plugin (corazón
+  del reproductor web y estimación de los aparatos tontos). Al responder
+  `section` y `detail` el core injerta la verdad fusionada:
+  `progress_pct`/`resume_seconds` viajan con el MAYOR entre lo anunciado por
+  el proveedor (la verdad de fuera al cargar) y lo registrado aquí (en vivo).
+  Un vídeo terminado aquí borra el resume aunque el proveedor aún lo liste a
+  medias — visto es visto.
+* **La casilla de Discover**: una sección que declara `"discover": true`
+  presta sus items a la fila «Continuar viendo» de `GET /api/discover`,
+  conviviendo con Plex y con lo que la fila ya tuviera (por frescura; lo que
+  el proveedor lista sin marca de tiempo propia cierra la fila en su orden).
+  La bandera viaja tal cual en `GET /api/plugins/{id}/sections`. **Sin la
+  bandera la sección no se consulta siquiera**: la casilla OFF es el
+  comportamiento de siempre, cero llamadas extra. Cada proveedor corre con su
+  reloj dentro de la sección (8 s): un portal perezoso pierde su sitio en ese
+  refresco, no la fila entera.
+* **Lo visto aquí que el proveedor aún no lista** (YouTube no lo ha marcado)
+  también monta en la fila, con el progreso del libro de VA: «visto también
+  aquí» sin esperar a nadie. Un vídeo terminado aquí, o retirado de la fila
+  (`POST /watch/hide`), sale de ella y vuelve solo con progreso más nuevo.
+* El sync hacia fuera (marcar el visto en el proveedor) es negocio del plugin
+  (va-yt: `sync_watched`, on por defecto): el core no marca nada fuera; su
+  libro es local.
+
 
 ### La ficha de canal (`detail` con `channel_meta`)
 

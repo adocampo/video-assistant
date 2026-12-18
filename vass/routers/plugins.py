@@ -9,10 +9,12 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlmodel import Session
 
 from .. import marketplace, playback
+from .. import watch as watch_mod
 from ..auth import require_admin, require_user
-from ..db import User
+from ..db import User, get_session
 from ..plugins import icon_problem, registry
 
 api = APIRouter(prefix="/api/plugins", tags=["plugins"])
@@ -71,7 +73,8 @@ def disable_provider(plugin_id: str, provider: str,
 
 @api.get("/{plugin_id}/detail")
 async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
-                 user: User = Depends(require_user)):
+                 user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
     """Card of a plugin item (metadata + audio/subtitle tracks).
     `ref` is opaque: the plugin produces it in search/browse and opens it
     itself. A provider without detail() still gets a card: what its resolve
@@ -102,9 +105,19 @@ async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
                     card["channel_name"] = extra["channel_name"]
             if extra.get("file") and not card.get("file"):
                 card["file"] = extra["file"]
+        # the resume point of this very video rides too: VA's ledger merged
+        # over whatever the card announced — the ficha resumes from there
+        # (the same dual source the section grid wears)
+        if isinstance(card, dict):
+            watch_mod.graft_item_progress(db, getattr(user, "id", None),
+                                          watch_mod.plugin_key(provider, ref),
+                                          card)
         return card
     try:
-        return await playback.announced_card(provider, ref)
+        card = await playback.announced_card(provider, ref)
+        watch_mod.graft_item_progress(db, getattr(user, "id", None),
+                                      watch_mod.plugin_key(provider, ref), card)
+        return card
     except LookupError as e:
         raise HTTPException(404, str(e))
 
@@ -126,7 +139,8 @@ async def hub_sections(plugin_id: str, provider: str,
 @api.get("/{plugin_id}/section")
 async def hub_section(plugin_id: str, provider: str, id: str,
                       limit: int = 60, offset: int = 0,
-                      user: User = Depends(require_user)):
+                      user: User = Depends(require_user),
+                      db: Session = Depends(get_session)):
     """Items of one hub subsection (contract: `section(id, limit, offset=0)`).
     Same paging answer as browse: `more` only when the page came back full and
     the provider accepts the offset."""
@@ -137,6 +151,11 @@ async def hub_section(plugin_id: str, provider: str, id: str,
         items = await registry.section(provider, id, lim, off)
     except LookupError as e:
         raise HTTPException(404, str(e))
+    # the dual source rides with the items: whatever the plugin announced
+    # (progress_pct/resume_seconds — its own resume marks) merges with VA's
+    # ledger for the same ref, the larger wins (the «visto también aquí»
+    # contract — docs/plugins.md)
+    watch_mod.graft_progress(db, getattr(user, "id", None), provider, items)
     return {"items": items, "offset": off, "limit": lim,
             "more": len(items) == lim and registry.section_pages(provider)}
 

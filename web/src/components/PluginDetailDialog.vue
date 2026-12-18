@@ -15,7 +15,7 @@ import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
-import { fichaQuery, channelLinkOf, mediaRowsOf } from '../lib/pluginficha'
+import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, announceUnsubscribed } from '../lib/unsub'
 import { pluginNames } from '../lib/plugins'
@@ -332,9 +332,14 @@ async function play(player) {
       || ((full.value?.subtitles || []).length ? 'none' : '')
     if (itemKey.value)
       savePrefs(itemKey.value, audio.value, subs.value, quality.value)
+    // resume where it was left — the plugin's mark or VA's own ledger, the
+    // larger of the two (the existing plugin-VOD start= machinery cuts the
+    // relay there; the web player seeks). The user saying otherwise is the
+    // bar's own seek; a silent resume is the honest default.
+    const start = resumeStartOf(props.item, full.value)
     await playPluginItem(props.provider, { ...d.value },
                          { audio: audio.value, subs: sub, player,
-                           q: quality.value })
+                           q: quality.value, start })
     emit('update:open', false)
   } catch (e) {
     window.dispatchEvent(new CustomEvent('vass:toast',
