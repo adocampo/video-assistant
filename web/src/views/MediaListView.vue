@@ -13,6 +13,7 @@ import { fichaQuery } from '../lib/pluginficha'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 
 // MA's 'Artists' screen, catalog version: a poster grid with a search box and
 // the usual options menu (multiple selection, genres, favorites, provider,
@@ -34,6 +35,14 @@ const libs = ref([])        // libraries of our type (show/movie)
 // tve_series in Series…): filtering by them switches the grid to browse()
 const pluginSources = ref([])
 const activePlugin = ref(null)   // provider id; null = native libraries
+// The face of a plugin provider: the icon the plugin itself ships (resolved
+// through the registry by plugin id; the puzzle is only the fallback). The
+// view has the plugin id beside the provider id, so no badge has to guess.
+function pluginFace(id) {
+  const src = pluginSources.value.find((p) => p.id === id)
+  return { pluginId: src?.pluginId || id || '', name: src?.title || '' }
+}
+const activeFace = computed(() => pluginFace(activePlugin.value))
 const pdetail = ref(null)        // {item, provider, pluginId} plugin detail
 const pMore = ref(false)         // the provider paginates and the page came full
 const pFetched = ref(0)          // raw items received: the real offset
@@ -623,7 +632,11 @@ onUnmounted(() => {
       </v-chip>
       <v-chip v-if="activePlugin" size="small" variant="tonal" color="primary" closable
               @click:close="setLib(null)">
-        {{ pluginSources.find((p) => p.id === activePlugin)?.title || activePlugin }}
+        <template #prepend>
+          <SourceIcon source="plugin" :plugin-id="activeFace.pluginId"
+                      :name="activeFace.name" :size="16" />
+        </template>
+        {{ activeFace.name || activePlugin }}
       </v-chip>
       <v-chip v-if="favOnly" size="small" variant="tonal" color="error"
               prepend-icon="mdi-heart" closable @click:close="setFav(false)">
@@ -640,7 +653,9 @@ onUnmounted(() => {
            class="poster-card" :class="{ 'is-selected': selected.has(keyOf(it)) }"
            @click="onCard(it)">
         <div class="poster-img">
-          <ProviderBadge :provider="it._plugin ? 'plugin' : (libProv[it.library_id] || 'other')" />
+          <ProviderBadge v-bind="it._plugin
+                                 ? { provider: 'plugin', ...pluginFace(it._plugin) }
+                                 : { provider: libProv[it.library_id] || 'other' }" />
           <v-icon v-if="inLib(it)" size="18" class="lib-badge"
                   :color="libBadge(it).color"
                   :title="t(libBadge(it).title)">mdi-check-circle</v-icon>
