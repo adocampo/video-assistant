@@ -24,8 +24,13 @@
 // retires the section's cache; a verified addition keeps the row (the video
 // doesn't leave the list because you liked it) and retires the provider's
 // family so the apartados that gained the row re-read on the next visit.
-// The ficha of an item opened from here wears the same declared actions.
-// A row without a date paints no date: nothing is invented.
+// The retired cache MANDATES over the optimistic goodbye (owner, 19-dic):
+// the next visit re-reads the plugin, so a plugin that said verified:true
+// but still lists the row gets painted back into reality — the grid lies for
+// one view at most, the bank never. No path takes a row out without an
+// explicit verified:true. The ficha of an item opened from here wears the
+// same declared actions. A row without a date paints no date: nothing is
+// invented.
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -162,14 +167,19 @@ function snapshot(scroll) {
   return { items: items.value, fetched: fetched.value,
            more: more.value, scroll }
 }
+// The bank only speaks for sections that are still in it: a mutation or a
+// goodbye RETIRED the section's memory on purpose, and re-banking the
+// corrected rows would resurrect a memory the account may contradict (the
+// owner, 19-dic: la cache invalidada manda sobre la quita optimista — the
+// next visit re-reads the plugin and reality paints, lie or no lie).
 function store() {   // the pages changed: the banked scroll comes along
   if (!shownKey) return
   const hit = sectionCache.get(shownKey)
-  sectionCache.put(shownKey, snapshot(hit?.data?.scroll || 0))
+  if (hit) sectionCache.put(shownKey, snapshot(hit.data.scroll || 0))
 }
-// a confirmed goodbye or mutation takes the row out of the grid now, and the
-// section's memory keeps it out: the account says the row is gone, a cache
-// that still shows it would be a lie (the card route announces the same event)
+// a confirmed goodbye or mutation takes the row out of the grid NOW (the
+// account said it's gone, showing it would be the other lie) but leaves the
+// section retired: the grid is the optimistic face, the re-read is the truth
 function removeRow(ref) {
   const kept = items.value.filter((it) => it.ref !== ref)
   if (kept.length === items.value.length) return
@@ -180,7 +190,7 @@ function bank() {    // leaving the apartado: the scroll goes with the pages
   if (!shownKey) return
   const hit = sectionCache.get(shownKey)
   if (hit) hit.data.scroll = window.scrollY
-  else if (items.value.length) sectionCache.put(shownKey, snapshot(window.scrollY))
+  // never creates: a retired apartado stays retired until a real re-read
 }
 async function restoreScroll(y) {
   await nextTick()
@@ -216,7 +226,9 @@ async function loadItems() {
     items.value = d.items || []
     fetched.value = nextOffset(d)
     more.value = !!d.more
-    store()
+    // the fresh reality goes to the bank: this is the only place a section's
+    // memory is born (store() and bank() only keep it alive, never resurrect)
+    sectionCache.put(shownKey, snapshot(0))
   } catch (e) {
     itemsError.value = e.message || String(e)
   } finally {
@@ -283,9 +295,10 @@ function askUnsub(raw) {
 }
 
 // the confirmation's hand: one channel to the plugin's endpoint. A verified
-// goodbye drops the cached pages (this section re-saves its corrected rows,
-// the rest of the account's sections re-read on the next visit); an error
-// shows the plugin's reason and leaves every cache exactly as it was.
+// goodbye drops the account's cached pages (this section re-reads on the
+// next visit, the rest of the account's sections too — reality decides who
+// is gone); an error shows the plugin's reason and leaves every cache
+// exactly as it was.
 async function doUnsub() {
   if (!unsubAsk.value) return
   unsubBusy.value = true
@@ -452,7 +465,8 @@ onUnmounted(() => {
                    @click.stop="askMutate(item.raw, currentMutations[0])">
               <v-icon size="14">{{ houseIcon(currentMutations[0]) }}</v-icon>
             </v-btn>
-            <v-menu v-else-if="currentMutations.length > 1" offset="y">
+            <v-menu v-else-if="currentMutations.length > 1"
+                    :offset="8" location="bottom end">
               <template #activator="{ props }">
                 <v-btn v-bind="props" icon size="x-small" :class="mutClass(currentMutations)"
                        :title="t('mutate.action')" @click.stop>

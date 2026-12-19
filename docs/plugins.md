@@ -217,15 +217,24 @@ async def section_mutate(body: dict):
   declaradas a la ficha (por query en modo página: F5 y links pegados pintan
   igual); el POST viaja idéntico — `{section, ref, action}` contra la misma
   ruta del plugin. Mismos sabores de `verified`, misma coreografía: un quite
-  confirmado saca la fila del grid en el sitio (modo popup) o corrige la
-  caché para que la vuelta la muestre ya sin la entrada (modo página); un
-  añadido confirmado deja la ficha abierta y la rejilla intacta. Un item
-  abierto desde fuera de cualquier apartado (búsqueda, paleta) no viste
-  acciones: no hay apartado que las declare.
+  confirmado saca la fila del grid en el sitio (modo popup) o retira la
+  caché del apartado (modo página); un añadido confirmado deja la ficha
+  abierta y la rejilla intacta. Un item abierto desde fuera de cualquier
+  apartado (búsqueda, paleta) no viste acciones: no hay apartado que las
+  declare.
+* **La caché retirada manda sobre la quita optimista (dueño, 19-dic)**: un
+  `verified:true` de quite saca la fila del grid en el sitio, pero retira la
+  caché del apartado y **nada la vuelve a guardar**. Así, si el plugin mintió
+  (dijo `verified:true` pero al re-leer la lista la entrada sigue ahí), al
+  reabrir el apartado el core re-lee la realidad y **la entrada vuelve a
+  pintarse**: la rejilla miente una vista como mucho, la memoria nunca. Un
+  `verified:false`/`null` **no quita la fila por ningún camino** (avisa con
+  honestidad y la deja); ningún otro camino quita una fila sin un
+  `verified:true` explícito.
 * La respuesta admite los tres sabores de `verified` de la baja: `true` es
   la única que confirma (quita la fila si la acción es de quite, con el
   contador del apartado ajustado, y retira la caché que corresponda —
-  la vuelta desde la ficha re-lee ya sin la entrada); `false`/`null` se dicen
+  la vuelta desde la ficha re-lee la realidad); `false`/`null` se dicen
   honestamente y la fila queda; un error (400/404/502 con `detail`) muestra
   el motivo del plugin y no toca ninguna caché.
 * `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la

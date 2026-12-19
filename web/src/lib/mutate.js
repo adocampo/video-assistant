@@ -107,9 +107,11 @@ export function mutationTakesRowOut(m) {
 }
 
 // The account changed for THIS apartado: its cached pages may now be lying
-// about this row, so the section goes — the grid on screen re-saves its own
-// corrected rows right after (other apartados keep their memory: an unlike
-// only changes Me gusta, it doesn't stale Suscripciones).
+// about this row, so the section goes. The grid drops the row in place, but
+// the retired cache mandates over that optimism: nothing re-banks a retired
+// section, so a plugin that said verified:true yet still lists the row gets
+// painted back on the next read (other apartados keep their memory: an
+// unlike only changes Me gusta, it doesn't stale Suscripciones).
 export function invalidateSection(pluginId, provider, sectionId) {
   sectionCache.drop(cacheKey(pluginId, provider, sectionId))
 }

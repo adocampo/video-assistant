@@ -58,8 +58,10 @@ export function unsubMessage(res) {
 
 // The account changed: every cached personal section of this provider may
 // now be lying about this channel, so the whole family goes — the next
-// visit re-reads the truth. (The section the user is looking at re-saves
-// its own corrected rows right after this.)
+// visit re-reads the truth. The grid on screen drops the row it is showing
+// in place, but the retired cache MANDATES over that optimistic goodbye:
+// nothing re-banks a retired section, so a plugin that lied about the change
+// gets painted back into reality on the next read (owner, 19-dic).
 export function invalidateSections(pluginId, provider) {
   sectionCache.dropPrefix(`${pluginId}|${provider}|`)
 }
