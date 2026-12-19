@@ -2,7 +2,7 @@
 // item the route paints from it, and the live/VOD split the hot swap rides on.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fichaQuery, fichaItem, isLiveTarget } from '../src/lib/pluginficha.js'
+import { fichaQuery, fichaItem, isLiveTarget, fichaActions } from '../src/lib/pluginficha.js'
 
 test('fichaQuery carries the row fields the card needs', () => {
   const q = fichaQuery({ ref: 'yt:abc', title: 'Un tráiler',
@@ -160,4 +160,49 @@ test('fichaQuery/fichaItem: el resume viaja en la query y vuelve entero', () => 
   const q2 = fichaQuery({ ref: 'yt:b', title: 'B' })
   assert.ok(!('pct' in q2) && !('rs' in q2))
   assert.ok(!('progress_pct' in fichaItem(q2)))
+})
+
+// --- the apartado context rides with the card (owner, 19-dic): the ficha
+// wears the row actions the section declared, and a pasted link paints the
+// same card with the same actions -------------------------------------------
+
+test('fichaQuery: the section context travels with the row (sec + mut)', () => {
+  const ctx = { section: 'sugeridos',
+                mutations: [{ action: 'like', label: 'Me gusta' },
+                            { action: 'watchlater', label: 'Añadir a Ver más tarde',
+                              icon: 'mdi-clock-plus-outline' }] }
+  const q = fichaQuery({ ref: 'yt:1', title: 'V' }, ctx)
+  assert.equal(q.sec, 'sugeridos')
+  assert.deepEqual(JSON.parse(q.mut),
+                   [{ action: 'like', label: 'Me gusta' },
+                    { action: 'watchlater', label: 'Añadir a Ver más tarde',
+                      icon: 'mdi-clock-plus-outline' }])
+})
+
+test('fichaQuery: no section, no actions, no extra query keys', () => {
+  assert.deepEqual(fichaQuery({ ref: 'r' }, null), { ref: 'r' })
+  assert.deepEqual(fichaQuery({ ref: 'r' }, { section: 'x', mutations: [] }),
+                   { ref: 'r' })
+  assert.deepEqual(fichaQuery({ ref: 'r' }, { mutations: [{ action: 'like' }] }),
+                   { ref: 'r' })   // actions without an apartado: nothing to POST
+})
+
+test('fichaActions roundtrips what fichaQuery sent', () => {
+  const q = fichaQuery({ ref: 'yt:1' },
+    { section: 'historial', mutations: [{ action: 'remove', label: 'Quitar',
+                                          confirm: '¿Seguro?', kind: 'remove' }] })
+  assert.deepEqual(fichaActions(q),
+    { section: 'historial',
+      mutations: [{ action: 'remove', label: 'Quitar', confirm: '¿Seguro?',
+                    kind: 'remove' }] })
+})
+
+test('fichaActions: junk stays out — the card is an honest ficha without actions', () => {
+  assert.equal(fichaActions({}), null)
+  assert.equal(fichaActions({ sec: 'a' }), null)                 // no mut
+  assert.equal(fichaActions({ sec: 'a', mut: 'not json' }), null)
+  assert.equal(fichaActions({ sec: 'a', mut: '[]' }), null)
+  assert.equal(fichaActions({ sec: 'a', mut: '[{"label":"sin action"}]' }), null)
+  // actions without an apartado to POST them to: nothing
+  assert.equal(fichaActions({ mut: '[{"action":"like"}]' }), null)
 })

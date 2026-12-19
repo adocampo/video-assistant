@@ -10,7 +10,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
-import { fichaItem } from '../lib/pluginficha'
+import { fichaItem, fichaActions } from '../lib/pluginficha'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +18,7 @@ const target = computed(() => ({
   pluginId: String(route.params.pluginId || ''),
   provider: String(route.params.provider || ''),
   item: fichaItem(route.query),
+  acts: fichaActions(route.query),
 }))
 function goBack() {
   // the usual arrow: back when there's a way back; a link opened from
@@ -32,5 +33,6 @@ function goBack() {
   <PluginDetailDialog :open="true" page :ref-str="target.item.ref"
                       :item="target.item"
                       :provider="target.provider" :plugin-id="target.pluginId"
+                      :section="target.acts?.section" :mutations="target.acts?.mutations"
                       @update:open="goBack()" />
 </template>

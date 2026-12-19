@@ -3,7 +3,8 @@
 // paging offset rides the browse-style answer.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hubCards, mainSection, nextOffset, pluginNavItems } from '../src/lib/pluginhub.js'
+import { hubCards, mainSection, nextOffset, pluginNavItems,
+         firstHubPath } from '../src/lib/pluginhub.js'
 
 const plugin = (id, over = {}) => ({
   id, name: id.toUpperCase(), state: 'ok', icon: `/api/plugins/${id}/icon`,
@@ -102,4 +103,23 @@ test('mainSection: the declared main lands, first stands when nobody declares', 
   assert.equal(mainSection([]), '')
   assert.equal(mainSection(undefined), '')
   assert.equal(mainSection([null, { id: 'x' }]), 'x')   // holes tolerated
+})
+
+// the old /plugins card view died with the 19-dic lot: the route is only a
+// door now, and it points at the first declared plugin's tabs (the sidebar
+// entry is the parent — the tabbed view is the root)
+test('firstHubPath: the old hub route lands on the first declared tabs view', () => {
+  const list = [plugin('vass-youtube', {
+    providers_detail: [prov('youtube', { sections: true }),
+                       prov('youtube_live', { sections: true })],
+  })]
+  assert.equal(firstHubPath(list), '/plugins/vass-youtube/youtube')
+  // ids with characters that must not break the path get encoded
+  const odd = [plugin('a b', { providers_detail: [prov('c/d', { sections: true })] })]
+  assert.equal(firstHubPath(odd), '/plugins/a%20b/c%2Fd')
+  // nothing declares sections (or the list is unreadable): nothing to land on
+  assert.equal(firstHubPath([]), '')
+  assert.equal(firstHubPath(undefined), '')
+  assert.equal(firstHubPath([plugin('x', { state: 'failed',
+    providers_detail: [prov('p', { sections: true })] })]), '')
 })

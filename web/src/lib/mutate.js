@@ -59,10 +59,63 @@ export function mutateMessage(res) {
   return { confirmed: false, key: 'mutate.sentUnverified' }
 }
 
+// --- the house semantics of a declared action (owner, 19-dic) --------------
+// The action id is opaque to the core, but its WORDS are human, and the owner
+// unified the UI around them: every removal wears the same minus — the row
+// leaves the list, that's all the tile needs to say (the unlike's thumbs-down
+// died: a minus is coherent with «quitar de Ver más tarde»). The additions
+// wear the clear glyph the house dictates: like → thumb-up, watch later →
+// clock-plus. A plugin may pin the semantics with `kind: "remove" | "add"`;
+// its own `icon` only speaks for actions the house doesn't name.
+const REMOVE_WORDS = /unlike|remove|delete|clear|hide|forget|quitar|borrar|ocultar|eliminar/
+const LIKE_WORDS = /\blike\b|me gusta/
+const LATER_WORDS = /watch[_ -]?later|watchlater|wlater|m[aá]s tarde/
+
+// 'remove' | 'like' | 'watchlater' | 'add' | 'unknown' — one reading drives
+// BOTH the icon and what a verified answer does to the grid: only removals
+// take the row out (a like leaves the video where it is).
+export function mutationKind(m) {
+  if (!m) return 'unknown'
+  if (m.kind === 'remove' || m.kind === 'add') return m.kind
+  const text = `${m.action || ''} ${m.label || ''}`.toLowerCase()
+  if (REMOVE_WORDS.test(text)) return 'remove'
+  if (LIKE_WORDS.test(text)) return 'like'
+  if (LATER_WORDS.test(text)) return 'watchlater'
+  return 'unknown'
+}
+
+export function houseIcon(m) {
+  const k = mutationKind(m)
+  if (k === 'remove') return 'mdi-minus'
+  if (k === 'like') return 'mdi-thumb-up-outline'
+  if (k === 'watchlater') return 'mdi-clock-plus-outline'
+  if (k === 'add') return m.icon || 'mdi-plus'
+  return (m && m.icon) || 'mdi-dots-horizontal'
+}
+
+// verified:true is a confirmed change — but only a REMOVAL takes the row out
+// of the grid. An addition (like, watch later) is confirmed by the toast and
+// the row stands: the video doesn't leave Sugeridos because you liked it.
+export function mutationTakesRowOut(m) {
+  return mutationKind(m) === 'remove'
+}
+
 // The account changed for THIS apartado: its cached pages may now be lying
 // about this row, so the section goes — the grid on screen re-saves its own
 // corrected rows right after (other apartados keep their memory: an unlike
 // only changes Me gusta, it doesn't stale Suscripciones).
 export function invalidateSection(pluginId, provider, sectionId) {
   sectionCache.drop(cacheKey(pluginId, provider, sectionId))
+}
+
+// The card and the grid are separate views over one truth: the card acts,
+// a mounted grid drops the row it is showing (the house event pattern, same
+// as the unsubscribe announce).
+export function announceMutated(detail) {
+  window.dispatchEvent(new CustomEvent('vass:mutated', { detail }))
+}
+
+export function onMutated(fn) {
+  window.addEventListener('vass:mutated', fn)
+  return () => window.removeEventListener('vass:mutated', fn)
 }

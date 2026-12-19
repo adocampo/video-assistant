@@ -18,6 +18,8 @@ import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, announceUnsubscribed } from '../lib/unsub'
+import { canMutate, mutateSectionItem, mutateMessage, houseIcon,
+         mutationTakesRowOut, invalidateSection, announceMutated } from '../lib/mutate'
 import { pluginNames } from '../lib/plugins'
 import { qualityChoices, savedQuality } from '../lib/quality'
 import { seenFor, markSeen, markUnseen, loadWatch,
@@ -34,6 +36,11 @@ const props = defineProps({
   refStr: { type: String, default: '' },    // ref to open without an item
   provider: { type: String, default: '' },
   pluginId: { type: String, default: '' },
+  // the apartado this item was opened from and the row actions it declares:
+  // the ficha wears the same actions the tile wears (owner, 19-dic — «añadir
+  // a Ver más tarde» and «me gusta» belong on the card, not only on the grid)
+  section: { type: String, default: '' },
+  mutations: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['update:open'])
 const { t, locale } = useI18n()
@@ -65,6 +72,21 @@ const canUnsub = computed(() => unsubOk.value && isChannel.value)
 watch(() => props.pluginId, async (id) => {
   unsubOk.value = await canUnsubscribe(id).catch(() => false)
 }, { immediate: true })
+
+// the row actions the apartado declared, worn by the card: they only exist
+// when the card knows its apartado AND the plugin proved the mutate endpoint
+// (the core already stripped the promise if the route isn't there). The house
+// paints the icon and decides who takes the row out — same reading as on the
+// tile (lib/mutate).
+const mutateOk = ref(false)
+const mutAsk = ref(null)     // { action, label, confirm, removes } while open
+const mutBusy = ref(false)
+watch(() => props.pluginId, async (id) => {
+  mutateOk.value = await canMutate(id).catch(() => false)
+}, { immediate: true })
+const declared = computed(() => (props.section && mutateOk.value ? props.mutations : [])
+  .filter((m) => m && m.action)
+  .map((m) => ({ ...m, icon: houseIcon(m), removes: mutationTakesRowOut(m) })))
 
 const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
                 en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
@@ -378,6 +400,44 @@ async function doUnsub() {
   }
 }
 
+// the confirmation's hand for a declared row action, from the card: one row,
+// one action, the plugin's own endpoint (the apartado travels with it — the
+// endpoint is the declaration). A verified removal retires the apartado's
+// cache and announces the goodbye: a mounted grid (popup mode) drops the
+// row in place, and on the page route the way back re-reads already without
+// it. A verified addition keeps the row everywhere and retires the provider's
+// family (the apartados that gained the row re-read on the next visit). The
+// card itself stays open either way: a liked video is not a gone video. An
+// error shows the plugin's reason and touches no cache.
+function askMutate(m) {
+  mutAsk.value = { action: m.action, label: m.label || m.action,
+                   confirm: m.confirm || '', removes: m.removes }
+}
+async function doMutate() {
+  if (!mutAsk.value) return
+  mutBusy.value = true
+  try {
+    const res = await mutateSectionItem(props.pluginId,
+      { section: props.section, ref: refStr.value, action: mutAsk.value.action })
+    const m = mutateMessage(res)
+    if (m.confirmed && mutAsk.value.removes)
+      invalidateSection(props.pluginId, props.provider, props.section)
+    else if (m.confirmed)
+      invalidateSections(props.pluginId, props.provider)
+    announceMutated({ pluginId: props.pluginId, provider: props.provider,
+                      section: props.section, ref: refStr.value,
+                      verified: m.confirmed, removes: mutAsk.value.removes })
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t(m.key, { name: d.value.title || refStr.value }) }))
+    mutAsk.value = null
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: e.message || String(e) }))
+  } finally {
+    mutBusy.value = false
+  }
+}
+
 // the ficha rule (owner, restated 17-dic): a click on any plugin video — in
 // a channel, in a program card, declared or degraded — opens its full-screen
 // ficha and NEVER plays on its own. The card's own Play button is the only
@@ -477,6 +537,15 @@ async function loadPage() {
              @click="toggleSeen">
         <v-icon>{{ seenNow ? 'mdi-check-circle' : 'mdi-check-circle-outline' }}</v-icon>
       </v-btn>
+      <!-- the actions the apartado declared for this row: same confirmation
+           and same honest answers as on the tile (the endpoint is the
+           declaration — the card just wears what the section announced) -->
+      <v-btn v-for="m in declared" :key="m.action" variant="tonal"
+             :color="m.removes ? 'error' : undefined"
+             :prepend-icon="m.icon" :title="m.label || m.action"
+             @click="askMutate(m)">
+        {{ m.label || m.action }}
+      </v-btn>
       <v-btn v-if="canUnsub" variant="tonal" color="error"
              prepend-icon="mdi-account-minus-outline"
              :title="t('unsub.button')" @click="unsubAsk = true">
@@ -526,6 +595,26 @@ async function loadPage() {
         </v-btn>
         <v-btn color="error" :loading="unsubBusy" @click="doUnsub">
           {{ t('unsub.button') }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+
+  <!-- light confirmation for a declared row action: the label says what it
+       does, the body names the row — the account changes on confirm -->
+  <v-dialog v-model="mutAsk" max-width="400">
+    <v-card variant="flat" color="surface" class="pa-2">
+      <v-card-title class="text-h6">{{ mutAsk?.label }}</v-card-title>
+      <v-card-text class="text-body-2">
+        {{ mutAsk?.confirm || t('mutate.confirmBody', { name: d.title || '' }) }}
+      </v-card-text>
+      <v-card-actions class="justify-end">
+        <v-btn variant="text" :disabled="mutBusy" @click="mutAsk = null">
+          {{ t('common.cancel') }}
+        </v-btn>
+        <v-btn :color="mutAsk?.removes ? 'error' : 'primary'" :loading="mutBusy"
+               @click="doMutate">
+          {{ t('mutate.confirm') }}
         </v-btn>
       </v-card-actions>
     </v-card>

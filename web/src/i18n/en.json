@@ -10,6 +10,7 @@
     "close": "Close",
     "delete": "Delete",
     "back": "Back",
+    "home": "Home",
     "language": "Language",
     "theme": "Theme",
     "dark": "Dark",
@@ -76,11 +77,7 @@
     }
   },
   "pluginsHub": {
-    "empty": "No installed plugin offers its own sections yet. Management (install, enable, configure) lives in Settings → Plugins.",
-    "failed": "Couldn't read the plugin list.",
-    "cta": "Go to Settings → Plugins",
-    "noSections": "This plugin doesn't declare sections yet: update it or check its documentation.",
-    "back": "Back to Plugins"
+    "noSections": "This plugin doesn't declare sections yet: update it or check its documentation."
   },
   "placeholders": {
     "players": {

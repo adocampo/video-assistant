@@ -39,7 +39,7 @@ import PluginConfigView from './views/PluginConfigView.vue'
 import SettingsAboutView from './views/SettingsAboutView.vue'
 import TranscodeView from './views/TranscodeView.vue'
 import HaStatusView from './views/HaStatusView.vue'
-import PluginHubView from './views/PluginHubView.vue'
+import PluginRedirectView from './views/PluginRedirectView.vue'
 import PluginSectionView from './views/PluginSectionView.vue'
 
 const routes = [
@@ -103,10 +103,12 @@ const routes = [
         meta: { icon: 'mdi-television-classic', lucide: 'tv-minimal', titleKey: 'guide.title' } },
       { path: 'library/libraries', component: LibrariesView,
         meta: { icon: 'mdi-database-outline', lucide: 'database', titleKey: 'nav.libraries' } },
-      // The Plugins tab is a flat list of the plugins that bring content
-      // (entries by declaration, docs/plugins.md); management lives in
-      // /settings/plugins
-      { path: 'plugins', component: PluginHubView,
+      // The Plugins tab is no longer a card view: the sidebar lists each
+      // plugin directly and its tabbed view is the root (the plugin is the
+      // parent, owner 19-dic). /plugins only survives as the door for old
+      // links — it lands on the first declared plugin's tabs. Management
+      // lives in /settings/plugins
+      { path: 'plugins', component: PluginRedirectView,
         meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.plugins' } },
       { path: 'plugins/:pluginId/:provider', component: PluginSectionView,
         meta: { icon: 'mdi-puzzle-outline', lucide: 'puzzle', titleKey: 'nav.plugins' } },

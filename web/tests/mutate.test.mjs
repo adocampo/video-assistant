@@ -5,7 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mutationRouters, mutateMessage, canMutate, mutateSectionItem,
-         resetMutate, invalidateSection } from '../src/lib/mutate.js'
+         resetMutate, invalidateSection, mutationKind, houseIcon,
+         mutationTakesRowOut } from '../src/lib/mutate.js'
 import { cacheKey, sectionCache } from '../src/lib/channelcache.js'
 
 function stubFetch(handler) {
@@ -98,4 +99,63 @@ test('invalidateSection: only the changed apartado goes — an unlike does not s
   assert.equal(sectionCache.get(liked), null)
   assert.notEqual(sectionCache.get(subs), null)   // the rest keeps its memory
   sectionCache.clear()
+})
+
+// --- the house semantics (owner, 19-dic): every removal wears the minus,
+// the additions wear the clear glyph the house dictates, and only removals
+// take the row out of the grid --------------------------------------------
+
+test('mutationKind: the words of the opaque action decide (removals first)', () => {
+  // the owner's four, exactly as the va-yt lane is expected to name them
+  assert.equal(mutationKind({ action: 'remove', label: 'Quitar de Ver más tarde' }), 'remove')
+  assert.equal(mutationKind({ action: 'unlike', label: 'Quitar «me gusta»' }), 'remove')
+  assert.equal(mutationKind({ action: 'remove', label: 'Quitar del Historial' }), 'remove')
+  assert.equal(mutationKind({ action: 'remove', label: 'Quitar de Continuar viendo' }), 'remove')
+  assert.equal(mutationKind({ action: 'like', label: 'Me gusta' }), 'like')
+  assert.equal(mutationKind({ action: 'watchlater', label: 'Añadir a Ver más tarde' }), 'watchlater')
+  // the removal reading wins over the later words («quitar de Ver más
+  // tarde» is a goodbye, not an addition) and unlike over like
+  assert.equal(mutationKind({ action: 'remove', label: 'Quitar de ver más tarde' }), 'remove')
+  assert.equal(mutationKind({ action: 'unlike' }), 'remove')
+  // other removal words the lanes may use
+  for (const a of ['delete', 'clear', 'hide', 'forget', 'borrar', 'ocultar', 'eliminar'])
+    assert.equal(mutationKind({ action: a }), 'remove', a)
+  // an explicit kind pins it, words be damned
+  assert.equal(mutationKind({ action: 'whatever', kind: 'remove' }), 'remove')
+  assert.equal(mutationKind({ action: 'remove', kind: 'add' }), 'add')
+  // nothing matches: honest unknown
+  assert.equal(mutationKind({ action: 'dance' }), 'unknown')
+  assert.equal(mutationKind(null), 'unknown')
+})
+
+test('houseIcon: minus for every removal, thumb-up for like, clock for watch later', () => {
+  // the owner's complaint, pinned: the unlike's thumbs-down is DEAD — the
+  // declared icon loses to the house rule for every removal
+  assert.equal(houseIcon({ action: 'unlike', label: 'Quitar «me gusta»',
+                           icon: 'mdi-thumb-down-outline' }), 'mdi-minus')
+  assert.equal(houseIcon({ action: 'remove', label: 'Quitar de Ver más tarde',
+                           icon: 'mdi-bookmark-remove-outline' }), 'mdi-minus')
+  assert.equal(houseIcon({ action: 'remove', label: 'Quitar del Historial' }), 'mdi-minus')
+  // the additions wear the clear glyph the house dictates
+  assert.equal(houseIcon({ action: 'like', label: 'Me gusta' }), 'mdi-thumb-up-outline')
+  assert.equal(houseIcon({ action: 'watchlater', label: 'Añadir a Ver más tarde' }),
+               'mdi-clock-plus-outline')
+  assert.equal(houseIcon({ action: 'add_to_wl', label: 'Añadir a Ver más tarde' }),
+               'mdi-clock-plus-outline')
+  // the plugin's own icon only speaks for what the house doesn't name
+  assert.equal(houseIcon({ action: 'dance', icon: 'mdi-dance' }), 'mdi-dance')
+  assert.equal(houseIcon({ action: 'dance' }), 'mdi-dots-horizontal')
+  // an explicit add without a glyph: a plus, never a guess
+  assert.equal(houseIcon({ action: 'whatever', kind: 'add' }), 'mdi-plus')
+  assert.equal(houseIcon({ action: 'whatever', kind: 'add', icon: 'mdi-star' }), 'mdi-star')
+})
+
+test('mutationTakesRowOut: only removals empty the row — a like leaves the video in place', () => {
+  assert.equal(mutationTakesRowOut({ action: 'remove', label: 'Quitar de Ver más tarde' }), true)
+  assert.equal(mutationTakesRowOut({ action: 'unlike', label: 'Quitar «me gusta»' }), true)
+  assert.equal(mutationTakesRowOut({ action: 'remove', label: 'Quitar del Historial' }), true)
+  assert.equal(mutationTakesRowOut({ action: 'like', label: 'Me gusta' }), false)
+  assert.equal(mutationTakesRowOut({ action: 'watchlater', label: 'Añadir a Ver más tarde' }), false)
+  assert.equal(mutationTakesRowOut({ action: 'dance' }), false)  // unknown: the row stands
+  assert.equal(mutationTakesRowOut({ action: 'x', kind: 'remove' }), true)
 })

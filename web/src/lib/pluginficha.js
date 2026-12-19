@@ -8,8 +8,13 @@
 
 import { fmtDuration } from './plex.js'
 
-// query for /plugin-ficha from a search/browse item
-export function fichaQuery(item) {
+// query for /plugin-ficha from a search/browse item. `ctx` is the optional
+// section context ({section, mutations}): the apartado's declared row actions
+// ride with the card (the owner, 19-dic — «anadir a Ver más tarde» and «me
+// gusta» must be reachable from the ficha, not only from the tile). They
+// travel in the query like every other row field, so F5 and pasted links
+// paint the same card with the same actions.
+export function fichaQuery(item, ctx = null) {
   const q = { ref: item.ref }
   if (item.title) q.title = String(item.title)
   if (item.poster) q.poster = String(item.poster)
@@ -27,7 +32,37 @@ export function fichaQuery(item) {
   if (pct > 0) q.pct = String(pct)
   const rs = Math.round(Number(item.resume_seconds) || 0)
   if (rs > 0) q.rs = String(rs)
+  const muts = cleanMutations(ctx?.mutations)
+  if (ctx?.section && muts.length) {
+    q.sec = String(ctx.section)
+    q.mut = JSON.stringify(muts)
+  }
   return q
+}
+
+// only what the endpoint needs, nothing invented on the way: an action id is
+// required, the rest is the plugin's own text
+function cleanMutations(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((m) => m && typeof m.action === 'string' && m.action)
+    .map((m) => {
+      const out = { action: String(m.action) }
+      for (const k of ['label', 'icon', 'confirm', 'kind'])
+        if (m[k] != null) out[k] = String(m[k])
+      return out
+    })
+}
+
+// the row actions a route-opened ficha wears: the apartado they were declared
+// on plus the actions themselves, read back from the query. Junk or nothing:
+// no actions (the card is still a perfectly honest ficha without them).
+export function fichaActions(query) {
+  const section = String(query?.sec || '')
+  if (!section || !query?.mut) return null
+  let parsed
+  try { parsed = JSON.parse(String(query.mut)) } catch { return null }
+  const mutations = cleanMutations(parsed)
+  return mutations.length ? { section, mutations } : null
 }
 
 // the item a route-opened ficha paints from its query (empty beyond ref when

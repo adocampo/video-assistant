@@ -10,6 +10,7 @@
     "close": "Cerrar",
     "delete": "Eliminar",
     "back": "Volver",
+    "home": "Inicio",
     "language": "Idioma",
     "theme": "Tema",
     "dark": "Oscuro",
@@ -76,11 +77,7 @@
     }
   },
   "pluginsHub": {
-    "empty": "Ningún plugin instalado ofrece todavía secciones propias. La gestión (instalar, activar, configurar) vive en Ajustes → Plugins.",
-    "failed": "No se pudo leer la lista de plugins.",
-    "cta": "Ir a Ajustes → Plugins",
-    "noSections": "Este plugin aún no declara apartados: actualízalo o revisa su documentación.",
-    "back": "Volver a Plugins"
+    "noSections": "Este plugin aún no declara apartados: actualízalo o revisa su documentación."
   },
   "placeholders": {
     "players": {

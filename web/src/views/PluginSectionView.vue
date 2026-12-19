@@ -1,5 +1,8 @@
 <script setup>
-// The view a hub card opens: a TAB per apartado the provider declares
+// The view the sidebar entry opens — and the ROOT of the plugin: the sidebar
+// entry is the parent (owner, 19-dic), so there is no back arrow anywhere:
+// the header crumb «Plugins · YouTube · apartado» is a crumb, not a door.
+// A TAB per apartado the provider declares
 // (sections()), in the declared order, landing on the one it marks `main`
 // (contract: docs/plugins.md — the core and the SPA never reorder). Each tab
 // wears the items on the ONE grid every plugin list rides — the channel grid
@@ -15,8 +18,13 @@
 // (lib/channelcache) — the tab paints at once, zero calls. F5 starts fresh.
 // Rows may wear per-section actions (mutations): when the active apartado
 // declares them and the plugin serves the endpoint, each tile offers the
-// action (button for one, menu for several) behind a light confirmation; a
-// verified:true takes the row out in place and retires the section's cache.
+// action (button for one, menu for several) behind a light confirmation; the
+// house paints the icon (removals the minus, like/watch-later their clear
+// glyph — lib/mutate). A verified removal takes the row out in place and
+// retires the section's cache; a verified addition keeps the row (the video
+// doesn't leave the list because you liked it) and retires the provider's
+// family so the apartados that gained the row re-read on the next visit.
+// The ficha of an item opened from here wears the same declared actions.
 // A row without a date paints no date: nothing is invented.
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -30,8 +38,8 @@ import { tileFrom, uniqueTileKeys } from '../lib/tiles'
 import { cacheKey, sectionCache } from '../lib/channelcache'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, onUnsubscribed } from '../lib/unsub'
-import { canMutate, mutateSectionItem, mutateMessage,
-         invalidateSection } from '../lib/mutate'
+import { canMutate, mutateSectionItem, mutateMessage, houseIcon,
+         mutationTakesRowOut, invalidateSection, onMutated } from '../lib/mutate'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import TileGrid from '../components/TileGrid.vue'
 
@@ -83,6 +91,11 @@ const currentMutations = computed(() => {
   const s = sections.value.find((x) => x.id === sec.value)
   return (s?.mutations || []).filter((m) => m && m.action)
 })
+// the chip under the action stays dark for additions (a like is not a
+// goodbye): red hover only when the apartado's actions actually remove rows
+function mutClass(ms) {
+  return ms.some(mutationTakesRowOut) ? 'tile-action' : 'tile-action tile-add'
+}
 // the items on the one tile shape: channel · date · views, each part only
 // when the plugin announces it. The keys are the refs (uniqueTileKeys):
 // when a goodbye or a mutation takes a row out, the tiles that stay keep
@@ -143,6 +156,7 @@ async function load() {
 // calls. F5 starts fresh because the cache dies with the page.
 let shownKey = ''   // the apartado this instance is showing (scroll bank)
 let offUnsub = null // the 'vass:unsubscribed' listener's way out
+let offMut = null   // the 'vass:mutated' listener's way out
 
 function snapshot(scroll) {
   return { items: items.value, fetched: fetched.value,
@@ -251,11 +265,17 @@ watch(sec, (v) => {
 function play(it) {
   // the usual ficha, page or popup by the global movieDetail setting — the
   // hub item is just another plugin item (ref opaque, detail() fills the rest;
-  // a playlist's detail() brings its videos and the grid renders them)
+  // a playlist's detail() brings its videos and the grid renders them). The
+  // apartado's declared actions ride with the card: the ficha is where the
+  // user decides to like or save for later, so it wears the same actions the
+  // tile wears (same endpoint, same confirmation, same honest answers).
+  const ctx = currentMutations.value.length
+    ? { section: sec.value, mutations: currentMutations.value } : null
   if (gsettings.value.movieDetail !== 'popup')
     return router.push({ path: `/plugin-ficha/${pluginId.value}/${provider.value}`,
-                         query: fichaQuery(it) })
-  pdetail.value = { item: it, provider: provider.value, pluginId: pluginId.value }
+                         query: fichaQuery(it, ctx) })
+  pdetail.value = { item: it, provider: provider.value, pluginId: pluginId.value,
+                    section: ctx?.section || '', mutations: ctx?.mutations || [] }
 }
 
 function askUnsub(raw) {
@@ -288,14 +308,18 @@ async function doUnsub() {
 function askMutate(raw, m) {
   mutAsk.value = { section: sec.value, ref: raw.ref,
                    title: raw.title || raw.ref, action: m.action,
-                   label: m.label || m.action, confirm: m.confirm || '' }
+                   label: m.label || m.action, confirm: m.confirm || '',
+                   removes: mutationTakesRowOut(m) }
 }
 
 // the confirmation's hand for a declared row action: one row, one action,
-// the plugin's own endpoint. A verified:true retires the section's cached
+// the plugin's own endpoint. A verified REMOVAL retires the section's cached
 // pages and takes the row out in place (no reload, the count walks down —
-// same choreography as the unsubscribe goodbye); false/null says so
-// honestly; an error shows the plugin's reason and touches no cache.
+// same choreography as the unsubscribe goodbye); a verified ADDITION keeps
+// the row and retires the provider's whole family (the apartados that now
+// list the row — Me gusta, Ver más tarde — re-read on the next visit).
+// false/null says so honestly; an error shows the plugin's reason and
+// touches no cache.
 async function doMutate() {
   if (!mutAsk.value) return
   mutBusy.value = true
@@ -303,8 +327,12 @@ async function doMutate() {
   try {
     const res = await mutateSectionItem(pluginId.value, a)
     const m = mutateMessage(res)
-    invalidateSection(pluginId.value, provider.value, a.section)
-    if (m.confirmed && a.section === sec.value) removeRow(a.ref)
+    if (m.confirmed && a.removes) {
+      invalidateSection(pluginId.value, provider.value, a.section)
+      if (a.section === sec.value) removeRow(a.ref)
+    } else if (m.confirmed) {
+      invalidateSections(pluginId.value, provider.value)
+    }
     window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t(m.key, { name: a.title }) }))
     mutAsk.value = null
@@ -329,12 +357,21 @@ onMounted(() => {
     if (d.pluginId !== pluginId.value || d.provider !== provider.value) return
     if (d.verified) removeRow(d.ref)
   })
+  // the same for a declared action done from the card: a verified removal
+  // takes the row out here too (the card already retired the right cache);
+  // an addition leaves the grid alone — the row never left the list
+  offMut = onMutated((e) => {
+    const d = e.detail || {}
+    if (d.pluginId !== pluginId.value || d.provider !== provider.value) return
+    if (d.verified && d.removes && d.section === sec.value) removeRow(d.ref)
+  })
 })
 // bank on BEFORE unmount: by unmounted the page we navigate to has already
 // scrolled itself to the top, and the scroll we would save is a lie of zero
 onBeforeUnmount(bank)
 onUnmounted(() => {
   if (offUnsub) offUnsub()
+  if (offMut) offMut()
   if (myCrumb && toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
 })
 </script>
@@ -344,19 +381,21 @@ onUnmounted(() => {
     <v-progress-linear v-if="loading || itemsLoading" indeterminate color="primary" />
 
     <!-- the apartados didn't load (or the provider stopped declaring them):
-         say so and hand the way back, never a silent half-grid -->
+         say so and hand the way home, never a silent half-grid -->
     <div v-if="error" class="text-body-2 text-medium-emphasis mt-8 text-center">
       {{ error }}
       <div class="mt-3">
         <v-btn size="small" variant="tonal" color="primary"
-               @click="router.push('/plugins')">{{ t('pluginsHub.back') }}</v-btn>
+               @click="router.push('/')">{{ t('common.home') }}</v-btn>
       </div>
     </div>
 
     <template v-else>
+      <!-- the plugin's own name and the live count: no back arrow — this view
+           IS the root of the plugin (the sidebar entry is the parent, owner
+           19-dic); the header crumb «Plugins · YouTube · apartado» is the
+           crumb, plain text, never a door -->
       <div class="d-flex align-center" style="gap: 6px">
-        <v-btn icon="mdi-arrow-left" size="small" variant="text"
-               :title="t('pluginsHub.back')" @click="router.push('/plugins')" />
         <span class="text-subtitle-1">{{ title }}</span>
         <!-- the count of what the grid holds: it walks with the pages and
              goes down the moment a goodbye or a mutation takes a row out
@@ -384,7 +423,7 @@ onUnmounted(() => {
         {{ t('pluginsHub.noSections') }}
         <div class="mt-3">
           <v-btn size="small" variant="tonal" color="primary"
-                 @click="router.push('/plugins')">{{ t('pluginsHub.back') }}</v-btn>
+                 @click="router.push('/')">{{ t('common.home') }}</v-btn>
         </div>
       </div>
 
@@ -403,23 +442,26 @@ onUnmounted(() => {
               <v-icon size="14">mdi-account-minus-outline</v-icon>
             </v-btn>
             <!-- the actions the apartado declares: one is a button, several
-                 are a menu; both confirm before touching the account -->
+                 are a menu; both confirm before touching the account. The
+                 house paints the icon: every removal a minus, like and watch
+                 later their clear glyphs (the plugin's own icon only speaks
+                 for actions the house doesn't name) -->
             <v-btn v-if="currentMutations.length === 1"
-                   icon size="x-small" class="tile-action"
+                   icon size="x-small" :class="mutClass(currentMutations)"
                    :title="currentMutations[0].label || t('mutate.action')"
                    @click.stop="askMutate(item.raw, currentMutations[0])">
-              <v-icon size="14">{{ currentMutations[0].icon || 'mdi-dots-horizontal' }}</v-icon>
+              <v-icon size="14">{{ houseIcon(currentMutations[0]) }}</v-icon>
             </v-btn>
             <v-menu v-else-if="currentMutations.length > 1" offset="y">
               <template #activator="{ props }">
-                <v-btn v-bind="props" icon size="x-small" class="tile-action"
+                <v-btn v-bind="props" icon size="x-small" :class="mutClass(currentMutations)"
                        :title="t('mutate.action')" @click.stop>
                   <v-icon size="14">mdi-dots-horizontal</v-icon>
                 </v-btn>
               </template>
               <v-list density="compact">
                 <v-list-item v-for="m in currentMutations" :key="m.action"
-                             :prepend-icon="m.icon || 'mdi-chevron-right'"
+                             :prepend-icon="houseIcon(m)"
                              :title="m.label || m.action"
                              @click.stop="askMutate(item.raw, m)" />
               </v-list>
@@ -435,6 +477,7 @@ onUnmounted(() => {
 
     <PluginDetailDialog :open="!!pdetail" :item="pdetail?.item"
                         :provider="pdetail?.provider" :plugin-id="pdetail?.pluginId"
+                        :section="pdetail?.section" :mutations="pdetail?.mutations"
                         @update:open="pdetail = null" />
 
     <!-- explicit confirmation: this mutates the owner's real account -->
@@ -468,7 +511,8 @@ onUnmounted(() => {
           <v-btn variant="text" :disabled="mutBusy" @click="mutAsk = null">
             {{ t('common.cancel') }}
           </v-btn>
-          <v-btn color="error" :loading="mutBusy" @click="doMutate">
+          <v-btn :color="mutAsk?.removes ? 'error' : 'primary'" :loading="mutBusy"
+                 @click="doMutate">
             {{ t('mutate.confirm') }}
           </v-btn>
         </v-card-actions>
@@ -482,5 +526,7 @@ onUnmounted(() => {
    avatar, and red on touch so it reads as the destructive hand */
 .tile-action { background: rgba(0, 0, 0, 0.66); color: #fff; opacity: 1; }
 .tile-action:hover { background: rgba(198, 40, 40, 0.92); }
+/* an addition (like, watch later) is not a goodbye: the chip stays dark */
+.tile-add:hover { background: rgba(0, 0, 0, 0.82); }
 .sec-tabs { margin-left: -12px; margin-right: -12px; }
 </style>

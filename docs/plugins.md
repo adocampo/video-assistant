@@ -90,15 +90,20 @@ TMDB) solo cuando hay algún proveedor instalado y activo que declare `yt:`,
 y lo reproduce como un item de plugin corriente (`GET /api/tmdb/{kind}/{id}/trailer`
 da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
 
-### Secciones de hub (la pestaña Plugins)
+### Secciones de hub (la barra lateral Plugins)
 
-La pestaña **Plugins** es un hub: cada proveedor que declare rincones propios
-obtiene una tarjeta, y la tarjeta abre una **vista con pestañas**: la página
-principal es la sección que el proveedor declare como **principal** y las
-pestañas son las demás, **en el orden declarado**. Dentro de cada pestaña, la
-rejilla de items abre la ficha de siempre (`/plugin-ficha`). El contrato son
-dos métodos opcionales del proveedor, con guarda de dispatcher igual que el
-resto:
+Cada proveedor que declare rincones propios obtiene una **entrada directa en
+la barra lateral** (grupo Plugins, con el arte del plugin), y la entrada abre
+su **vista con pestañas**: la página principal es la sección que el proveedor
+declare como **principal** y las pestañas son las demás, **en el orden
+declarado**. **El plugin es el padre (dueño, 19-dic): la vista de pestañas es
+la raíz** — sin flecha de atrás (el breadcrumb «Plugins · YouTube · apartado»
+del header es miga de pan, no botón) y la vieja vista de tarjetas de plugins
+murió sin dejar rastro: `/plugins` solo sobrevive como puerta para enlaces
+viejos y redirige a la vista de pestañas del primer declarante. Dentro de
+cada pestaña, la rejilla de items abre la ficha de siempre (`/plugin-ficha`).
+El contrato son dos métodos opcionales del proveedor, con guarda de
+dispatcher igual que el resto:
 
 ```python
 class Provider:
@@ -112,10 +117,10 @@ class Provider:
         ...
 ```
 
-* La tarjeta solo sale si el proveedor declara **ambos** métodos (una
+* La entrada solo sale si el proveedor declara **ambos** métodos (una
   sección que no se puede rellenar no es una sección); el core lo publica
   como `providers_detail[].sections` en `GET /api/plugins`. Quien no los
-  declara no aparece en la pestaña — degradación por construcción, sin
+  declara no aparece en la barra lateral — degradación por construcción, sin
   código por plugin.
 * **Orden y principal**: la posición en la lista de `sections()` es el orden
   de las pestañas — el core y la SPA no reordenan nunca. Una sección puede
@@ -156,7 +161,9 @@ por una única ruta propia:
 # en sections():
 {"id": "ver-mas-tarde", "title": "Ver más tarde",
  "mutations": [{"action": "remove", "label": "Quitar de Ver más tarde",
-                "icon": "mdi-close"}]}
+                "kind": "remove"}]}
+# (el `icon` no hace falta: la casa pinta el menos en toda acción de quitar;
+#  `kind` es opcional — sin él, las palabras del action/label deciden)
 
 # en el router del plugin:
 @router.post("/section/mutate")
@@ -174,14 +181,46 @@ async def section_mutate(body: dict):
   sin endpoint no hay botones muertos.
 * Cada mutación: `action` (opaco, viaja tal cual al endpoint; sin él no
   cuenta), `label` (texto del botón y de la confirmación), `icon` (opcional,
-  glifo mdi). Una acción declarada = botón por tile; varias = menú por tile.
+  glifo mdi — ver la política de la casa abajo), `confirm` (opcional, texto
+  propio de la confirmación) y `kind` (opcional: `"remove"` o `"add"` — fija
+  la semántica sin depender del nombre). Una acción declarada = botón por
+  tile; varias = menú por tile.
+* **La casa pinta el icono (dueño, 19-dic)**: el `action` es opaco pero sus
+  palabras son humanas, y la UI queda unificada por ellas. **Toda acción de
+  quitar lleva el MENOS** (`mdi-minus`) — el unlike pierde su pulgar hacia
+  abajo: un menos es coherente con «quitar de Ver más tarde». Las de añadir
+  llevan el glifo claro que dicta la casa: like → `mdi-thumb-up-outline`,
+  watch later → `mdi-clock-plus-outline`. La lectura es: `kind` manda; sin
+  `kind`, las palabras del `action`/`label` deciden — quitar: `unlike`,
+  `remove`, `delete`, `clear`, `hide`, `forget`, `quitar`, `borrar`,
+  `ocultar`, `eliminar` (la lectura de quite gana, así «quitar de Ver más
+  tarde» es quite y no añadido); like: `like` / «me gusta»; watch later:
+  `watchlater`/`watch later`/`wlater`/«más tarde». El `icon` declarado solo
+  habla para acciones que la casa no nombra (si no, `mdi-dots-horizontal`).
+* **Qué hace un `verified:true` depende de la semántica**: solo las de
+  **quitar** vacían la fila. Un `verified:true` en una de **añadir** (like,
+  watch later) confirma el cambio con su toast y **la fila se queda** — el
+  vídeo no abandona Sugeridos por darle like — y la familia de apartados del
+  proveedor se retira de la caché (el apartado que ahora lista la fila, Me
+  gusta o Ver más tarde, re-lee en la próxima visita).
 * La rejilla ofrece la acción en cada tile con **confirmación ligera** antes
   de enviar (la mutación cambia la cuenta real del usuario; la SPA nunca
   manda `dry_run`).
+* **La ficha del vídeo viste las mismas acciones del apartado del que salió**
+  (dueño, 19-dic: «añadir a Ver más tarde» y «me gusta» se deciden en la
+  ficha, no solo en el tile). El core pasa el apartado y sus mutaciones
+  declaradas a la ficha (por query en modo página: F5 y links pegados pintan
+  igual); el POST viaja idéntico — `{section, ref, action}` contra la misma
+  ruta del plugin. Mismos sabores de `verified`, misma coreografía: un quite
+  confirmado saca la fila del grid en el sitio (modo popup) o corrige la
+  caché para que la vuelta la muestre ya sin la entrada (modo página); un
+  añadido confirmado deja la ficha abierta y la rejilla intacta. Un item
+  abierto desde fuera de cualquier apartado (búsqueda, paleta) no viste
+  acciones: no hay apartado que las declare.
 * La respuesta admite los tres sabores de `verified` de la baja: `true` es
-  la única que **quita la fila de la rejilla en el sitio** (sin recargar,
-  con el contador del apartado ajustado) y retira la caché del apartado —
-  la vuelta desde la ficha re-lee ya sin la entrada; `false`/`null` se dicen
+  la única que confirma (quita la fila si la acción es de quite, con el
+  contador del apartado ajustado, y retira la caché que corresponda —
+  la vuelta desde la ficha re-lee ya sin la entrada); `false`/`null` se dicen
   honestamente y la fila queda; un error (400/404/502 con `detail`) muestra
   el motivo del plugin y no toca ninguna caché.
 * `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la

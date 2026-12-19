@@ -40,6 +40,17 @@ export function pluginNavItems(list) {
   }))
 }
 
+// the old /plugins card view died (the sidebar entry IS the parent: the
+// tabbed view is the root): the route only survives as the door for old
+// links, and it lands on the first declared plugin's tabs — nothing
+// declares, nothing to land on (the caller falls home).
+export function firstHubPath(list) {
+  const c = hubCards(list)[0]
+  return c
+    ? `/plugins/${encodeURIComponent(c.pluginId)}/${encodeURIComponent(c.provider)}`
+    : ''
+}
+
 // the paging answer of a section mirrors browse's: `more` already decided
 // server-side; the view only asks for the next page when it says so
 export function nextOffset(answer) {
