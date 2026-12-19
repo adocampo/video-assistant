@@ -330,7 +330,9 @@
     "fixClear": "Restore automatic match",
     "cast": "Cast",
     "fixDone": "Metadata updated",
-    "fixCleared": "Back to automatic match"
+    "fixCleared": "Back to automatic match",
+    "similarMovies": "Similar movies",
+    "similarSeries": "Similar series"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",

@@ -1,7 +1,10 @@
 <script setup>
 // "More like this" of the detail pages: grid of TMDB posters. Each row
-// {tmdb_id, title, year, poster, owned?}; the click is decided by the caller
-// (each detail page knows where its recommendations go).
+// {tmdb_id, title, year, poster, owned?, ownedText?, ownedIcon?, cls?}; the
+// click is decided by the caller (each detail page knows where its
+// recommendations go). `cls` carries the caller's own frame classes (the
+// series detail paints a different border per ownership state) and the
+// owned band takes its words and icon from the row when it says so.
 defineProps({ items: { type: Array, default: () => [] },
              ownedLabel: { type: String, default: '' } })
 const emit = defineEmits(['open'])
@@ -10,11 +13,11 @@ const emit = defineEmits(['open'])
 <template>
   <div v-if="items.length" class="rec-grid">
     <div v-for="r in items" :key="r.tmdb_id" class="rec-card" @click="emit('open', r)">
-      <div class="rec-img" :class="{ owned: r.owned }">
+      <div class="rec-img" :class="[{ owned: r.owned }, r.cls || {}]">
         <img :src="r.poster" loading="lazy" :alt="r.title" />
         <div v-if="r.owned" class="rec-owned">
-          <v-icon size="13">mdi-check-circle</v-icon>
-          <span>{{ ownedLabel }}</span>
+          <v-icon size="13">{{ r.ownedIcon || 'mdi-check-circle' }}</v-icon>
+          <span>{{ r.ownedText || ownedLabel }}</span>
         </div>
       </div>
       <div class="rec-title text-truncate">{{ r.title }}</div>
@@ -36,6 +39,12 @@ const emit = defineEmits(['open'])
   background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
 }
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+/* fine ownership frames the series detail passes through `cls`: purple =
+   halfway (seasons missing), blue = airing, orange/red = ended or canceled */
+.rec-img.ongoing { outline-color: #2196f3; }
+.rec-img.partial { outline-color: #7c4dff; }
+.rec-img.canceled { outline-color: #ff9800; }
+.rec-img.dead-partial { outline-color: #ef5350; }
 .rec-owned {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
   display: flex; align-items: center; gap: 4px;

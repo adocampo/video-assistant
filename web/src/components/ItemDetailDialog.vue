@@ -17,7 +17,6 @@ import BrandIcon from './BrandIcon.vue'
 import CastRow from './CastRow.vue'
 import MediaDetails from './MediaDetails.vue'
 import DetailShell from './DetailShell.vue'
-import RecGrid from './RecGrid.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -648,6 +647,10 @@ const titleChips = computed(() => {
                :cast="castList"
                :has-actions="frame().type === 'item'"
                :has-media="frame().type === 'item'"
+               :recs="recGrid" :recs-title="t('detail.similarMovies')"
+               :recs-sub="recs.length ? t('series.relatedFrom') : ''"
+               :recs-owned-label="t('series.inLibrary')"
+               @open-rec="router.push(`/tmdb/movie/${$event.tmdb_id}`)"
                @close="close" @back="back" @genre="goGenre">
 
     <!-- inner breadcrumb of the page-detail (episode): Series › show › season -->
@@ -806,14 +809,8 @@ const titleChips = computed(() => {
       </template>
     </template>
 
-    <!-- related titles and where each piece of data comes from (page mode asks for them) -->
+    <!-- where each piece of data comes from (page mode asks for it) -->
     <template #after>
-      <div v-if="recs.length" class="page-body rec-section">
-        <div class="section-head">{{ t('tmdbd.related') }}</div>
-        <div class="section-sub">{{ t('series.relatedFrom') }}</div>
-        <RecGrid :items="recGrid" :owned-label="t('series.inLibrary')"
-                 @open="router.push(`/tmdb/movie/${$event.tmdb_id}`)" />
-      </div>
       <div class="page-body provider-section">
         <div class="section-head">{{ t('series.providerDetails') }}</div>
         <div class="provider-list">

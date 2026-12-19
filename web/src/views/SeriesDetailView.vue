@@ -11,13 +11,14 @@ import { plexKey, fileKey, watchOf, seenFor, resumeAt, progressPct,
 import { players, playerIcon, playOn } from '../lib/players'
 import { gsettings } from '../lib/settings'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
-import ProviderBadge from '../components/ProviderBadge.vue'
+import DetailShell from '../components/DetailShell.vue'
 import BrandIcon from '../components/BrandIcon.vue'
-import CastRow from '../components/CastRow.vue'
 
-// MA's artist detail, Series version: header with fanart, metadata and
-// genres; seasons (like albums); related series (TMDB); and at the end,
-// where each piece of data comes from (Provider details).
+// The series detail: the Plex card, wearing the ONE detail template
+// (DetailShell) like every other source — hero, cast, season list, related
+// titles and provider details all come from the shell; what stays here is
+// the Plex logic: seasons enriched with TMDB, missing seasons with their
+// Seerr request, per-season RT badges, quick play and the watch marks.
 
 const props = defineProps({ libId: String, showKey: String })
 const { t, locale } = useI18n()
@@ -109,6 +110,11 @@ const deadStatus = computed(() => {
   if (s === 'Ended') return { key: 'ended', color: 'grey', icon: 'mdi-check-decagram' }
   return null
 })
+const titleChips = computed(() =>
+  deadStatus.value
+    ? [{ icon: deadStatus.value.icon, color: deadStatus.value.color,
+         label: t(`tmdbd.status.${deadStatus.value.key}`) }]
+    : [])
 
 // --- Seerr: request the missing seasons ---
 const seerr = ref({ configured: false })
@@ -297,9 +303,7 @@ async function playFirst() {
     if (gsettings.value.movieDetail !== "popup")
       router.push(`/movie/${libId.value}/${ep.ratingKey}`)
     else detail.value = { libId: libId.value, ratingKey: ep.ratingKey }
-  } catch { /* what to do */ } finally {
-    playBusy.value = false
-  }
+  } catch { /* what to do */ } finally { playBusy.value = false }
 }
 
 // mark the whole series watched/unwatched: the server expands the key to
@@ -315,9 +319,9 @@ function openSeason(s) {
   router.push(`/series/${libId.value}/${showKey.value}/season/${s.ratingKey}`)
 }
 
-// --- expandable seasons: click on the row → the chapters come out right
-// here (like MA's albums); click on the photo or the arrow → the season
-// page. Episodes are fetched the first time each season opens and stay cached
+// --- expandable seasons (the shell's SeasonList): click on the row → the
+// chapters come out right here; click on the photo → the season's page.
+// Episodes are fetched the first time each season opens and stay cached
 const openSeasons = ref(new Set())
 const epsOf = ref({})        // season ratingKey → episodes
 const epBusy = ref('')
@@ -326,7 +330,7 @@ const quickBusy = ref('')    // episode being quick-played
 
 // the missing seasons have no ratingKey: they expand with a pseudokey
 // and their episodes come from TMDB (already cached in tmdbSeasons)
-const sKey = (s) => (s.missing ? `tmdb-s${s.n}` : s.ratingKey)
+const sKey = (s) => String(s.missing ? `tmdb-s${s.n}` : s.ratingKey)
 const isExpanded = (s) => openSeasons.value.has(sKey(s))
 async function toggleSeasonOpen(s) {
   const open = new Set(openSeasons.value)
@@ -351,7 +355,7 @@ async function toggleSeasonOpen(s) {
     return
   }
   if (!epsOf.value[s.ratingKey]) {
-    epBusy.value = s.ratingKey
+    epBusy.value = sKey(s)
     try {
       const eps = await api.get(`/api/libraries/${libId.value}/children/${s.ratingKey}`,
                                 { lang: locale.value })
@@ -471,11 +475,6 @@ function goGenre(g) {
   router.push({ path: '/series', query: { genre: g } })
 }
 
-// lowercase, without accents or punctuation: "Star Wars:" ↔ "star wars"
-const norm = (s) => (s || '').toLowerCase().normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
-  .replace(/\s+/g, ' ').trim()
-
 // "in your library" badge of the related titles: we ask about all the
 // tmdb_ids in one go (the server answers from its index, without searching
 // Plex by title: exact match by guid, not the fuzzy blunder of before)
@@ -511,433 +510,277 @@ function openRelated(r) {
   if (hit && hit.library_id) router.push(`/series/${hit.library_id}/${hit.ratingKey}`)
   else router.push(`/tmdb/tv/${r.tmdb_id}`)
 }
+
+// ── the normalized rows the shell's SeasonList wears ────────────────────────
+// season row: cover, title, sub line (year · episodes) and the TMDB
+// synopsis; the RT badges, the Seerr button and the watch mark ride in the
+// season-extra slot (they are Plex furniture, not part of the template)
+const seasonRowsShell = computed(() => seasonRows.value.map((s) => ({
+  key: sKey(s),
+  n: s.n,
+  missing: !!s.missing,
+  open: isExpanded(s),
+  title: s.missing
+    ? (s.ts?.title || t('series.seasonN', { n: s.n }))
+    : s.title,
+  sub: [
+    t('series.seasonN', { n: s.n }),
+    s.missing ? (s.ts?.air_date || '').slice(0, 4) : (s.year || (s.ts?.air_date || '').slice(0, 4)),
+    s.leafCount ? t('series.episodesN', { n: s.leafCount })
+      : (s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : ''),
+  ].filter(Boolean).join(' · '),
+  summary: s.ts?.overview || '',
+  poster: s.missing
+    ? (s.ts?.poster || '')
+    : (s.thumb ? imgUrl(libId.value, s.thumb) : (s.ts?.poster || '')),
+  raw: s,
+})))
+
+// the episodes of each expanded season: yours (Plex, with the watch marks)
+// or the TMDB preview of the ones you don't have yet (nobody plays those)
+const epsOfShell = computed(() => {
+  const out = {}
+  for (const s of seasonRows.value) {
+    const key = sKey(s)
+    if (s.missing) {
+      out[key] = (tmdbSeasons.value[s.n]?.episodes || []).map((e) => ({
+        key: `tmdb-${s.n}-${e.episode}`,
+        num: e.episode,
+        title: e.title,
+        thumb: e.still || '',
+        meta: [e.air_date, e.runtime ? t('tmdbd.runtimeMin', { n: e.runtime }) : '']
+          .filter(Boolean).join(' · '),
+        summary: e.overview || '',
+        seen: null, pct: 0, missing: true,
+      }))
+      continue
+    }
+    out[key] = (epsOf.value[s.ratingKey] || []).map((e) => ({
+      key: String(e.ratingKey),
+      num: e.index,
+      title: e.title,
+      thumb: epStill(e, s.n)?.url || '',
+      meta: [epAir(e, s.n), fmtDuration(e.duration)].filter(Boolean).join(' · '),
+      summary: epSummary(e, s.n),
+      seen: epSeen(e), pct: epPct(e),
+      raw: e,
+    }))
+  }
+  return out
+})
+function onEpRow(row, season) {
+  if (season?.raw?.missing) return          // TMDB previews don't open
+  openEp(row.raw)
+}
+
+// related titles through the shell's recs grid: the ownership band and the
+// fine frame (airing/partial/canceled) travel on each row
+const recRows = computed(() => recs.value.map((r) => ({
+  ...r,
+  owned: !!inLib.value[`tv:${r.tmdb_id}`],
+  ownedText: halfOwned(r.tmdb_id)
+    ? t('series.partiallyDownloaded') : t('series.inLibrary'),
+  ownedIcon: halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle',
+  cls: frameClass(r.tmdb_id),
+})))
 </script>
 
 <template>
-  <div>
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
-
-    <template v-if="show">
-      <!-- header with fanart -->
-      <div class="hero">
-        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
-        <div class="hero-fade" />
-        <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
-          <v-icon size="22">mdi-arrow-left</v-icon>
-        </div>
-        <div class="hero-body">
-          <div class="hero-poster">
-            <img v-if="poster" :src="poster" :alt="show.title"
-                 @error="broken.add('poster')" />
-            <div v-else class="poster-fallback">
-              <v-icon size="40">mdi-television-classic</v-icon>
-            </div>
-          </div>
-          <div class="hero-info">
-            <h1 class="hero-title">
-              <ProviderBadge text :provider="libInfo?.source_kind || 'other'" />{{ show.title }}
-              <v-chip v-if="deadStatus" size="small" variant="tonal"
-                      :color="deadStatus.color" class="status-chip">
-                <v-icon start size="14">{{ deadStatus.icon }}</v-icon>
-                {{ t(`tmdbd.status.${deadStatus.key}`) }}
-              </v-chip>
-            </h1>
-            <div class="hero-meta">{{ metaLine }}</div>
-            <div v-if="ratingChips.length || seerrHref" class="hero-ratings">
-              <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
-                 :href="r.href || undefined" target="_blank" rel="noopener"
-                 :title="r.label">
-                <BrandIcon :brand="r.brand" :size="15" />
-                <b>{{ r.score }}</b>
-                <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
-              </a>
-              <a v-if="seerrHref" class="rating-chip" :href="seerrHref"
-                 target="_blank" rel="noopener" :title="t('tmdbd.openInSeerr')">
-                <BrandIcon brand="seerr" :size="17" />
-              </a>
-            </div>
-            <div class="hero-actions">
-              <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
-                     :loading="playBusy" @click="playFirst">
-                {{ t('series.play') }}
-              </v-btn>
-              <v-btn icon variant="text"
-                     :color="isFav ? 'error' : undefined"
-                     :title="t('series.favoritesOnly')" @click="toggleFav">
-                <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
-              </v-btn>
-              <v-btn icon variant="text" :loading="markBusy"
-                     :title="t('play.markSeen')" @click="markShow(true)">
-                <v-icon>mdi-check-circle-outline</v-icon>
-              </v-btn>
-              <v-btn icon variant="text" :loading="markBusy"
-                     :title="t('play.markUnseen')" @click="markShow(false)">
-                <v-icon>mdi-eye-off-outline</v-icon>
-              </v-btn>
-            </div>
-            <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-3">
-              <v-chip v-for="g in genres" :key="g" size="small" variant="tonal"
-                      class="genre-chip" :title="g" @click="goGenre(g)">
-                {{ g }}
-              </v-chip>
-            </div>
-            <p v-if="show.summary || tmdb?.overview" class="hero-summary">
-              {{ show.summary || tmdb.overview }}
-            </p>
-            <!-- canceled + halfway: the missing seasons are never going to
-                 air; better to say so here than to expect too much -->
-            <v-alert v-if="deadStatus?.key === 'canceled' && missingCount"
-                     type="error" variant="tonal" density="compact"
-                     icon="mdi-close-octagon" class="mt-3">
-              {{ t('series.canceledNever') }}
-            </v-alert>
-          </div>
-        </div>
+  <DetailShell v-if="show"
+               page :open="true" :loading="loading"
+               :hero-bg="heroBg" :poster="poster" poster-icon="mdi-television-classic"
+               :title="show.title" :provider="libInfo?.source_kind || 'other'"
+               :title-chips="titleChips" :meta-line="metaLine"
+               :genres="genres" :summary="show.summary || tmdb?.overview"
+               :cast="tmdb?.cast || []" :has-actions="true"
+               :seasons="seasonRowsShell" :eps-of="epsOfShell"
+               :eps-busy="epBusy" :seasons-sub="seasonsSub"
+               :recs="recRows" :recs-title="t('detail.similarSeries')"
+               :recs-sub="recs.length ? t('series.relatedFrom') : ''"
+               :recs-owned-label="t('series.inLibrary')"
+               @close="goBack" @genre="goGenre"
+               @season-toggle="toggleSeasonOpen($event.raw)"
+               @season-open="openSeason($event.raw)"
+               @episode="onEpRow"
+               @open-rec="openRelated($event)">
+    <template #ratings>
+      <div v-if="ratingChips.length || seerrHref" class="hero-ratings">
+        <a v-for="r in ratingChips" :key="r.label" class="rating-chip"
+           :href="r.href || undefined" target="_blank" rel="noopener"
+           :title="r.label">
+          <BrandIcon :brand="r.brand" :size="15" />
+          <b>{{ r.score }}</b>
+          <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
+        </a>
+        <a v-if="seerrHref" class="rating-chip" :href="seerrHref"
+           target="_blank" rel="noopener" :title="t('tmdbd.openInSeerr')">
+          <BrandIcon brand="seerr" :size="17" />
+        </a>
       </div>
+    </template>
 
-      <!-- cast: TMDB brings the series' cast (the own-series details now
-           look just like the TMDB ones) -->
-      <template v-if="tmdb?.cast?.length">
-        <div class="section-head">{{ t('tmdbd.cast') }}</div>
-        <CastRow :cast="tmdb.cast" :hint="tmdb.title" />
+    <template #actions>
+      <v-btn color="primary" variant="flat" prepend-icon="mdi-play"
+             :loading="playBusy" @click="playFirst">
+        {{ t('series.play') }}
+      </v-btn>
+      <v-btn icon variant="text"
+             :color="isFav ? 'error' : undefined"
+             :title="t('series.favoritesOnly')" @click="toggleFav">
+        <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>
+      </v-btn>
+      <v-btn icon variant="text" :loading="markBusy"
+             :title="t('play.markSeen')" @click="markShow(true)">
+        <v-icon>mdi-check-circle-outline</v-icon>
+      </v-btn>
+      <v-btn icon variant="text" :loading="markBusy"
+             :title="t('play.markUnseen')" @click="markShow(false)">
+        <v-icon>mdi-eye-off-outline</v-icon>
+      </v-btn>
+    </template>
+
+    <!-- canceled + halfway: the missing seasons are never going to air;
+         better to say so here than to expect too much -->
+    <template #extra>
+      <v-alert v-if="deadStatus?.key === 'canceled' && missingCount"
+               type="error" variant="tonal" density="compact"
+               icon="mdi-close-octagon" class="mt-3">
+        {{ t('series.canceledNever') }}
+      </v-alert>
+    </template>
+
+    <!-- Plex furniture on the season row: RT badges, the Seerr request for
+         the seasons you don't have, and the watch mark for the ones you do -->
+    <template #season-extra="{ season }">
+      <template v-if="season.raw">
+        <span v-if="rtS[season.n]?.tomato" class="rt-badge"
+              :title="`Tomatometer${rtS[season.n].avg ? ' · ' + rtS[season.n].avg + '/10' : ''}`">
+          <BrandIcon brand="rt" :size="12" /> {{ rtS[season.n].tomato }}%
+        </span>
+        <span v-if="rtS[season.n]?.pop" class="rt-badge" title="Popcornmeter">
+          <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
+          {{ rtS[season.n].pop }}%
+        </span>
       </template>
+      <v-chip v-if="season.missing && seasonRequested(season.n)" size="small"
+              variant="tonal" color="success" :title="t('tmdbd.alreadyRequested')">
+        <v-icon size="13" class="me-1">mdi-check-circle</v-icon>{{ t('tmdbd.requestedNow') }}
+      </v-chip>
+      <v-btn v-else-if="season.missing && seerr.configured" size="small"
+             variant="tonal" color="primary" :loading="seerrBusy === season.n"
+             :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
+        <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
+      </v-btn>
+      <v-btn v-if="!season.missing" icon size="small" variant="text"
+             :title="t(seasonSeen(season.raw) ? 'play.markUnseen' : 'play.markSeen')"
+             :loading="seasonBusyKey === season.raw.ratingKey"
+             @click.stop="toggleSeason(season.raw)">
+        <v-icon :color="seasonSeen(season.raw) ? 'success' : 'grey'" size="18">
+          {{ seasonSeen(season.raw) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
+        </v-icon>
+      </v-btn>
+    </template>
 
-      <!-- seasons (the series' "albums"): clicking the row expands them right
-           here; the photo or the arrow goes to the season's page -->
-      <div class="section-head">{{ t('series.seasons') }}</div>
-      <div class="section-sub">{{ seasonsSub }}</div>
-      <template v-for="s in seasonRows" :key="sKey(s)">
-        <!-- seasons you don't have yet: TMDB poster with a red border and
-             badge; they expand with their episodes (TMDB preview) and, with
-             Seerr configured, they get requested right from here -->
-        <template v-if="s.missing">
-          <div class="season-row missing" :class="{ open: isExpanded(s) }"
-               @click="toggleSeasonOpen(s)">
-            <div class="season-cover missing-cover">
-              <img v-if="s.ts?.poster" :src="s.ts.poster" loading="lazy" :alt="s.ts?.title || ''" />
-              <div v-else class="poster-fallback"><v-icon size="22">mdi-television-classic</v-icon></div>
-            </div>
-            <div class="season-main">
-              <div class="season-title">
-                {{ s.ts?.title || t('series.seasonN', { n: s.n }) }}
-                <span class="missing-badge">
-                  <v-icon size="12">mdi-book-alert-outline</v-icon>
-                  {{ t('series.missingBadge') }}
-                </span>
-              </div>
-              <div class="season-sub">
-                {{ [t('series.seasonN', { n: s.n }),
-                    (s.ts?.air_date || '').slice(0, 4),
-                    s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : '',
-                ].filter(Boolean).join(' · ') }}
-                <span v-if="rtS[s.n]?.tomato" class="rt-badge"
-                      :title="`Tomatometer${rtS[s.n].avg ? ' · ' + rtS[s.n].avg + '/10' : ''}`">
-                  <BrandIcon brand="rt" :size="12" /> {{ rtS[s.n].tomato }}%
-                </span>
-                <span v-if="rtS[s.n]?.pop" class="rt-badge" title="Popcornmeter">
-                  <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
-                  {{ rtS[s.n].pop }}%
-                </span>
-              </div>
-              <div v-if="s.ts?.overview" class="season-overview">{{ s.ts.overview }}</div>
-            </div>
-            <v-chip v-if="seasonRequested(s.n)" size="small" variant="tonal" color="success"
-                    :title="t('tmdbd.alreadyRequested')">
-              <v-icon size="13" class="me-1">mdi-check-circle</v-icon>{{ t('tmdbd.requestedNow') }}
-            </v-chip>
-            <v-btn v-else-if="seerr.configured" size="small" variant="tonal" color="primary"
-                   :loading="seerrBusy === s.n" :title="t('series.requestSeason')"
-                   @click.stop="requestSeason(s)">
-              <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
-            </v-btn>
-            <v-icon size="16" class="season-go" :title="t('series.viewSeason')">
-              {{ isExpanded(s) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}
-            </v-icon>
-          </div>
-          <div v-if="isExpanded(s)" class="season-eps">
-            <v-progress-linear v-if="epBusy === sKey(s)" indeterminate color="primary" />
-            <div v-for="e in tmdbSeasons[s.n]?.episodes || []" :key="e.episode"
-                 class="ep-row">
-              <div class="ep-still">
-                <img v-if="e.still" :src="e.still" loading="lazy" :alt="e.title" />
-                <div v-else class="poster-fallback"><v-icon size="20">mdi-image-outline</v-icon></div>
-              </div>
-              <div class="ep-main">
-                <div class="ep-title">
-                  <span class="ep-num">{{ e.episode }}</span>
-                  <span class="text-truncate">{{ e.title }}</span>
-                </div>
-                <div class="ep-meta">
-                  {{ [e.air_date, e.runtime ? t('tmdbd.runtimeMin', { n: e.runtime }) : '']
-                       .filter(Boolean).join(' · ') }}
-                </div>
-                <div v-if="e.overview" class="ep-summary">{{ e.overview }}</div>
-              </div>
-            </div>
-          </div>
+    <!-- hover play on the episode still: you pick the screen and it starts -->
+    <template #episode-still="{ episode, season }">
+      <v-menu v-if="players.length && !season.raw?.missing" :offset="4"
+              location="top start">
+        <template #activator="{ props: pp }">
+          <button v-bind="pp" class="ep-play" :title="t('play.playOn')"
+                  @click.stop>
+            <v-icon v-if="quickBusy === episode.raw.ratingKey" :size="22"
+                    icon="mdi-loading" spin />
+            <v-icon v-else :size="22">mdi-play</v-icon>
+          </button>
         </template>
-        <div v-else class="season-row" :class="{ open: isExpanded(s) }"
-             @click="toggleSeasonOpen(s)">
-          <div class="season-cover" :title="t('series.viewSeason')"
-               @click.stop="openSeason(s)">
-            <img v-if="s.thumb" :src="imgUrl(libId, s.thumb)" loading="lazy" :alt="s.title" />
-            <img v-else-if="s.ts?.poster" :src="s.ts.poster" loading="lazy" :alt="s.title" />
-            <div v-else class="poster-fallback"><v-icon size="22">mdi-television-classic</v-icon></div>
-          </div>
-          <div class="season-main">
-            <div class="season-title">{{ s.title }}</div>
-            <div class="season-sub">
-              {{ [t('series.seasonN', { n: s.n }),
-                  s.year || (s.ts?.air_date || '').slice(0, 4),
-                  s.leafCount ? t('series.episodesN', { n: s.leafCount })
-                    : (s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : ''),
-              ].filter(Boolean).join(' · ') }}
-              <span v-if="rtS[s.n]?.tomato" class="rt-badge"
-                    :title="`Tomatometer${rtS[s.n].avg ? ' · ' + rtS[s.n].avg + '/10' : ''}`">
-                <BrandIcon brand="rt" :size="12" /> {{ rtS[s.n].tomato }}%
-              </span>
-              <span v-if="rtS[s.n]?.pop" class="rt-badge" title="Popcornmeter">
-                <v-icon size="13" color="#f5c518">mdi-popcorn</v-icon>
-                {{ rtS[s.n].pop }}%
-              </span>
-            </div>
-          </div>
-          <v-btn icon size="small" variant="text"
-                 :title="t(seasonSeen(s) ? 'play.markUnseen' : 'play.markSeen')"
-                 :loading="seasonBusyKey === s.ratingKey" @click.stop="toggleSeason(s)">
-            <v-icon :color="seasonSeen(s) ? 'success' : 'grey'" size="18">
-              {{ seasonSeen(s) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
-            </v-icon>
-          </v-btn>
-          <v-icon size="16" class="season-go" :title="t('series.viewSeason')"
-                  @click.stop="openSeason(s)">mdi-chevron-right</v-icon>
-        </div>
+        <v-list density="compact" min-width="200" class="py-1">
+          <v-list-item v-for="p in players" :key="p.id"
+                       :prepend-icon="playerIcon(p)"
+                       :disabled="quickBusy === episode.raw.ratingKey"
+                       @click.stop="quickPlay(season.raw, episode.raw, p)">
+            <v-list-item-title>{{ p.name }}</v-list-item-title>
+            <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+          </v-list-item>
+        </v-list>
+      </v-menu>
+    </template>
 
-        <!-- the season's episodes, right here (only your own) -->
-        <div v-if="!s.missing && isExpanded(s)" class="season-eps">
-          <v-progress-linear v-if="epBusy === s.ratingKey" indeterminate color="primary" />
-          <div v-for="e in epsOf[s.ratingKey] || []" :key="e.ratingKey"
-               class="ep-row" @click="openEp(e)">
-            <div class="ep-still">
-              <img v-if="epStill(e, s.n)" :src="epStill(e, s.n).url" loading="lazy"
-                   :alt="e.title"
-                   @error="broken.add(`${epStill(e, s.n).tag}${e.ratingKey}`)" />
-              <div v-else class="poster-fallback"><v-icon size="20">mdi-play-box-outline</v-icon></div>
-              <span v-if="!epSeen(e)" class="ep-unseen" :title="t('series.unwatched')" />
-              <div v-if="epPct(e)" class="watch-progress">
-                <div :style="{ width: epPct(e) + '%' }" />
-              </div>
-              <v-icon v-if="epSeen(e)" size="16" class="ep-seen"
-                      color="success" fill="currentColor">mdi-check-circle</v-icon>
-              <!-- hover: play straight to the screen you choose -->
-              <v-menu v-if="players.length" :offset="4" location="top start">
-                <template #activator="{ props: pp }">
-                  <button v-bind="pp" class="ep-play" :title="t('play.playOn')"
-                          @click.stop>
-                    <v-icon v-if="quickBusy === e.ratingKey" :size="22"
-                            icon="mdi-loading" spin />
-                    <v-icon v-else :size="22">mdi-play</v-icon>
-                  </button>
-                </template>
-                <v-list density="compact" min-width="200" class="py-1">
-                  <v-list-item v-for="p in players" :key="p.id"
-                               :prepend-icon="playerIcon(p)"
-                               :disabled="quickBusy === e.ratingKey"
-                               @click.stop="quickPlay(s, e, p)">
-                    <v-list-item-title>{{ p.name }}</v-list-item-title>
-                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
-            </div>
-            <div class="ep-main">
-              <div class="ep-title">
-                <span class="ep-num">{{ e.index }}</span>
-                <span class="text-truncate">{{ e.title }}</span>
-              </div>
-              <div class="ep-meta">
-                {{ [epAir(e, s.n), fmtDuration(e.duration)].filter(Boolean).join(' · ') }}
-              </div>
-              <div v-if="epSummary(e, s.n)" class="ep-summary">
-                {{ epSummary(e, s.n) }}
-              </div>
-            </div>
-            <v-btn icon size="x-small" variant="text" class="ep-mark"
-                   :title="t(epSeen(e) ? 'play.markUnseen' : 'play.markSeen')"
-                   @click.stop="toggleEp(s, e)">
-              <v-icon size="17" :color="epSeen(e) ? 'success' : 'grey'">
-                {{ epSeen(e) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
-              </v-icon>
-            </v-btn>
-          </div>
-          <div v-if="!epBusy && !(epsOf[s.ratingKey] || []).length"
-               class="text-caption text-medium-emphasis pa-2">
-            {{ t('browse.empty') }}
-          </div>
-          <div class="eps-foot">
-            <span class="eps-link" @click="openSeason(s)">
-              <v-icon size="14" class="mr-1">mdi-open-in-page</v-icon>
-              {{ t('series.viewSeason') }}
-            </span>
-          </div>
-        </div>
-      </template>
+    <!-- the single watched/unwatched of the chapter -->
+    <template #episode-extra="{ episode, season }">
+      <v-btn v-if="!season.raw?.missing" icon size="x-small" variant="text"
+             :title="t(epSeen(episode.raw) ? 'play.markUnseen' : 'play.markSeen')"
+             @click.stop="toggleEp(season.raw, episode.raw)">
+        <v-icon size="17" :color="epSeen(episode.raw) ? 'success' : 'grey'">
+          {{ epSeen(episode.raw) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
+        </v-icon>
+      </v-btn>
+    </template>
 
-      <!-- related series -->
-      <template v-if="recs.length">
-        <div class="section-head">{{ t('series.related') }}</div>
-        <div class="section-sub">{{ t('series.relatedFrom') }}</div>
-        <div class="rec-grid">
-          <div v-for="r in recs" :key="r.tmdb_id" class="rec-card" @click="openRelated(r)">
-            <div class="rec-img" :class="{ owned: inLib[`tv:${r.tmdb_id}`],
-                  ...frameClass(r.tmdb_id) }">
-              <img :src="r.poster" loading="lazy" :alt="r.title" />
-              <!-- a glance: what you already have is visible without entering -->
-              <div v-if="inLib[`tv:${r.tmdb_id}`]" class="rec-owned">
-                <v-icon size="13">{{ halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle' }}</v-icon>
-                {{ t(halfOwned(r.tmdb_id) ? 'series.partiallyDownloaded' : 'series.inLibrary') }}
-              </div>
-            </div>
-            <div class="rec-title text-truncate">{{ r.title }}</div>
-            <div class="rec-year">{{ r.year || '' }}</div>
-          </div>
-        </div>
-      </template>
+    <!-- the way to the season's own page, from inside the expansion -->
+    <template #season-foot="{ season }">
+      <div v-if="!season.missing" class="eps-foot">
+        <span class="eps-link" @click="openSeason(season.raw)">
+          <v-icon size="14" class="mr-1">mdi-open-in-page</v-icon>
+          {{ t('series.viewSeason') }}
+        </span>
+      </div>
+    </template>
 
-      <!-- where each piece of data comes from -->
-      <div class="section-head">{{ t('series.providerDetails') }}</div>
-      <div class="provider-list">
-        <div v-for="(p, i) in providerRows" :key="i" class="provider-row">
-          <v-icon size="22" class="provider-icon">{{ p.icon }}</v-icon>
-          <div class="provider-main">
-            <div class="provider-title">
-              {{ p.title }}
-              <v-chip v-if="p.badge" size="x-small" variant="outlined" class="ms-2">
-                {{ p.badge }}
-              </v-chip>
+    <!-- where each piece of data comes from -->
+    <template #after>
+      <div class="page-body provider-section">
+        <div class="section-head">{{ t('series.providerDetails') }}</div>
+        <div class="provider-list">
+          <div v-for="(p, i) in providerRows" :key="i" class="provider-row">
+            <v-icon size="22" class="provider-icon">{{ p.icon }}</v-icon>
+            <div class="provider-main">
+              <div class="provider-title">
+                {{ p.title }}
+                <v-chip v-if="p.badge" size="x-small" variant="outlined" class="ms-2">
+                  {{ p.badge }}
+                </v-chip>
+              </div>
+              <a v-if="p.link" :href="p.uri" target="_blank" rel="noopener"
+                 class="provider-uri">{{ p.uri }}</a>
+              <div v-else class="provider-uri">{{ p.uri }}</div>
             </div>
-            <a v-if="p.link" :href="p.uri" target="_blank" rel="noopener"
-               class="provider-uri">{{ p.uri }}</a>
-            <div v-else class="provider-uri">{{ p.uri }}</div>
           </div>
         </div>
       </div>
     </template>
+  </DetailShell>
 
-    <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
-      {{ t('browse.empty') }}
-    </div>
-
-    <ItemDetailDialog :open="!!detail" :target="detail" @update:open="detail = null" />
+  <div v-else-if="!loading" class="text-body-2 text-medium-emphasis mt-8 text-center">
+    {{ t('browse.empty') }}
   </div>
+
+  <ItemDetailDialog :open="!!detail" :target="detail" @update:open="detail = null" />
 </template>
 
 <style scoped>
-.hero {
-  position: relative;
-  border-radius: 12px;
-  overflow: hidden;
-  background: rgb(var(--v-theme-surface));
-  min-height: 280px;
-}
-.hero-bg {
-  position: absolute; inset: 0;
-  background-size: cover; background-position: center 20%;
-}
-.hero-fade {
-  position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
-    rgba(24, 24, 24, 0.82) 70%, #181818 100%);
-}
-.hero-body {
-  position: relative;
-  display: flex; gap: 26px; align-items: flex-end;
-  padding: 28px;
-}
-.hero-poster {
-  flex: none; width: 170px; aspect-ratio: 2 / 3;
-  border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
-}
-.hero-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.poster-fallback {
-  width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  color: #4d4d4d;
-}
-.hero-info { min-width: 0; padding-bottom: 4px; }
-.hero-title { font-size: 2rem; font-weight: 700; line-height: 1.15; }
-.hero-title .status-chip { margin-left: 10px; vertical-align: 4px; }
-.hero-meta { margin-top: 6px; font-size: 13px; color: #c9c9c9; }
-.hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9; max-width: 760px; }
-.genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }
-
+/* styles of the slot content: they travel with this caller because the slot
+   is compiled here (ratings, the RT badges, the quick-play button, the
+   season foot and the provider list). section-head is duplicated from the
+   shell: the provider block uses it */
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
-.section-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); margin-bottom: 10px; }
+.page-body { padding: 0; }
 
-.season-row {
-  display: flex; align-items: center; gap: 14px;
-  padding: 8px; border-radius: 8px; cursor: pointer;
+.hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.rating-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 4px 10px; font-size: 13px;
+  color: inherit; text-decoration: none;
 }
-.season-row:hover { background: rgba(var(--v-theme-on-surface), 0.07); }
-.season-row.open { background: rgba(var(--v-theme-on-surface), 0.09); }
-.season-cover {
-  width: 56px; height: 84px; flex: none;
-  border-radius: 6px; overflow: hidden; background: rgb(var(--v-theme-surface));
-  cursor: pointer;
-}
-.season-cover:hover { outline: 2px solid #03a9f4; outline-offset: -2px; }
-.season-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.season-main { flex: 1; min-width: 0; }
-.season-title { font-size: 14.5px; }
-.season-sub { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
-.season-go { opacity: 0.7; }
-.season-go:hover { opacity: 1; color: #03a9f4; }
-.season-overview {
-  font-size: 12px; color: #8f8f8f; margin-top: 2px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
+a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
+.rating-chip b { font-size: 14px; }
+.rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
+.rt-badge {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
+  font-size: 12px; font-weight: 600; color: #e8e8e8;
+  background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
 }
 
-/* season you don't have yet: at a glance — red border, badge, dimmed poster;
-   no playing, but Seerr gets you out of the tight spot */
-.season-row.missing { border-left: 3px solid rgba(229, 57, 53, 0.7); }
-.season-cover.missing-cover { outline: 2px solid #e53935; outline-offset: -2px; }
-.season-cover.missing-cover:hover { outline-color: #ef5350; }
-.season-cover.missing-cover img { filter: grayscale(0.6) opacity(0.8); }
-.missing-badge {
-  display: inline-flex; align-items: center; gap: 4px;
-  margin-left: 8px; vertical-align: 2px;
-  font-size: 11px; font-weight: 600; color: #ff8a80;
-  background: rgba(229, 57, 53, 0.16); border: 1px solid rgba(229, 57, 53, 0.5);
-  border-radius: 6px; padding: 1px 7px;
-}
-
-/* episode panel of the expanded season: aligned after the cover */
-.season-eps { padding: 4px 0 8px 70px; }
-.ep-row {
-  display: flex; gap: 16px; align-items: flex-start;
-  padding: 8px; border-radius: 10px; cursor: pointer;
-}
-.ep-row:hover { background: rgba(var(--v-theme-on-surface), 0.07); }
-.ep-still {
-  position: relative; flex: none;
-  width: 156px; aspect-ratio: 16 / 9;
-  border-radius: 8px; overflow: hidden; background: rgb(var(--v-theme-surface));
-}
-.ep-still img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ep-unseen {
-  position: absolute; top: 6px; right: 6px;
-  width: 8px; height: 8px; border-radius: 50%;
-  background: #03a9f4; box-shadow: 0 0 6px rgba(3, 169, 244, 0.8);
-}
-.ep-seen { position: absolute; top: 4px; right: 4px; filter: drop-shadow(0 1px 3px #000); }
-.watch-progress {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
-  background: #ffffff40;
-}
-.watch-progress > div { height: 100%; background: #03a9f4; }
 /* hover play: appears over the thumbnail and lets you pick the screen */
 .ep-play {
   position: absolute; inset: 0; margin: auto; z-index: 2;
@@ -951,57 +794,12 @@ function openRelated(r) {
 .ep-play:hover { background: #03a9f4; }
 /* on touch screens there is no hover: the play is always visible */
 @media (hover: none) { .ep-play { opacity: 0.9; } }
-.ep-main { flex: 1; min-width: 0; }
-.ep-title { display: flex; align-items: baseline; gap: 8px; font-size: 14.5px; min-width: 0; }
-.ep-num { color: rgba(var(--v-theme-on-surface), 0.62); font-variant-numeric: tabular-nums; flex: none; }
-.ep-meta { margin-top: 2px; font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
-.ep-summary {
-  margin-top: 4px; font-size: 13px; color: #b8b8b8; line-height: 1.45;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+
 .eps-foot { padding: 2px 8px 0; }
 .eps-link {
   font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); cursor: pointer;
 }
 .eps-link:hover { color: #03a9f4; }
-
-@media (max-width: 700px) {
-  .season-eps { padding-left: 8px; }
-  .ep-still { width: 110px; }
-  .ep-summary { display: none; }
-}
-
-.rec-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(150px, 46vw), 1fr));
-  gap: 18px 14px;
-}
-.rec-card { cursor: pointer; min-width: 0; }
-.rec-img {
-  position: relative;
-  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
-  background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
-}
-.rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
-/* fine ownership frames: purple = halfway (seasons missing),
-   red = complete but the series ended/was canceled */
-.rec-img.ongoing { outline-color: #2196f3; }
-.rec-img.partial { outline-color: #7c4dff; }
-.rec-img.canceled { outline-color: #ff9800; }
-.rec-img.dead-partial { outline-color: #ef5350; }
-.rec-owned {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
-  display: flex; align-items: center; gap: 4px;
-  padding: 3px 6px; font-size: 11px; font-weight: 600; color: #fff;
-  background: rgba(46, 125, 50, 0.92);
-}
-.rec-card:hover .rec-img {
-  transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-.rec-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.rec-title { margin-top: 8px; font-size: 13.5px; }
-.rec-year { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
 
 .provider-list { border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12); }
 .provider-row {
@@ -1016,34 +814,4 @@ function openRelated(r) {
   text-decoration: none;
 }
 a.provider-uri:hover { color: #03a9f4; }
-
-@media (max-width: 700px) {
-  .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
-  .hero-poster { width: 130px; }
-}
-
-.hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
-.rating-chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px; padding: 4px 10px; font-size: 13px;
-  color: inherit; text-decoration: none;
-}
-a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
-.rating-chip b { font-size: 14px; }
-.rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
-.back-btn {
-  position: absolute; top: 14px; left: 14px; z-index: 3;
-  width: 38px; height: 38px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  transition: background 0.15s;
-}
-.back-btn:hover { background: rgba(0, 0, 0, 0.8); }
-.rt-badge {
-  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
-  font-size: 12px; font-weight: 600; color: #e8e8e8;
-  background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
-}
 </style>

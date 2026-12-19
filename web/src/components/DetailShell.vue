@@ -1,15 +1,21 @@
 <script setup>
 // The detail template, one for all sources (Plex, Dispatcharr, files,
 // plugins): hero with fanart + poster + title + meta + actions, synopsis,
-// cast, details and episode list with pagination. The shell does NOT call
-// the API nor know sources: it receives normalized data and places each
-// block; what is source-specific enters through slots (slot content is
-// compiled at the caller, so its scoped styles travel with it).
+// cast, details, and ONE body shape per kind of content — a movie wears its
+// flat extras, a series wears the season list (rows that expand into their
+// episodes, the source's pagination behind them), a channel or program
+// wears the 16:9 grid. Related titles («similares») close the page. The
+// shell does NOT call the API nor know sources: it receives normalized data
+// and places each block; what is source-specific enters through slots
+// (slot content is compiled at the caller, so its scoped styles travel
+// with it).
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProviderBadge from './ProviderBadge.vue'
 import CastRow from './CastRow.vue'
 import TileGrid from './TileGrid.vue'
+import SeasonList from './SeasonList.vue'
+import RecGrid from './RecGrid.vue'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -44,8 +50,22 @@ const props = defineProps({
   epMore: { type: Boolean, default: false },      // the plugin has more pages
   epLoading: { type: Boolean, default: false },   // a page is on its way
   epFailed: { type: Boolean, default: false },    // a page failed: stop, retry by hand
+  // the series shape: one row per season, expanding into its episodes
+  // (SeasonList owns the look; the caller owns the data and the fetching)
+  seasons: { type: Array, default: () => [] },
+  epsOf: { type: Object, default: () => ({}) },
+  epsBusy: { type: String, default: '' },
+  seasonsLabel: { type: String, default: '' },
+  seasonsSub: { type: String, default: '' },
+  // the «similares» section: TMDB related, dressed once for every source
+  recs: { type: Array, default: () => [] },
+  recsTitle: { type: String, default: '' },
+  recsSub: { type: String, default: '' },
+  recsOwnedLabel: { type: String, default: '' },
 })
-const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore', 'loadPage', 'channel'])
+const emit = defineEmits(['close', 'back', 'genre', 'episode', 'showMore',
+                          'loadPage', 'channel', 'season-toggle',
+                          'season-open', 'open-rec'])
 const { t } = useI18n()
 
 // A long description doesn't belong in the column beside the poster: past a
@@ -138,7 +158,30 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           <slot name="extra" />
           <slot name="notes" />
           <slot name="body" />
-          <div v-if="episodes.length" class="eps">
+          <!-- a series wears the season list (rows that expand into their
+               episodes); a channel or program keeps the flat 16:9 grid -->
+          <template v-if="seasons.length">
+            <div class="section-head">{{ seasonsLabel || t('detail.seasons') }}</div>
+            <div v-if="seasonsSub" class="section-sub">{{ seasonsSub }}</div>
+            <SeasonList :seasons="seasons" :eps-of="epsOf" :eps-busy="epsBusy"
+                        @toggle="emit('season-toggle', $event)"
+                        @open="emit('season-open', $event)"
+                        @episode="(e, s) => emit('episode', e, s)">
+              <template v-if="$slots['season-extra']" #season-extra="sc">
+                <slot name="season-extra" v-bind="sc" />
+              </template>
+              <template v-if="$slots['episode-still']" #episode-still="sc">
+                <slot name="episode-still" v-bind="sc" />
+              </template>
+              <template v-if="$slots['episode-extra']" #episode-extra="sc">
+                <slot name="episode-extra" v-bind="sc" />
+              </template>
+              <template v-if="$slots['season-foot']" #season-foot="sc">
+                <slot name="season-foot" v-bind="sc" />
+              </template>
+            </SeasonList>
+          </template>
+          <div v-else-if="episodes.length" class="eps">
             <div class="text-subtitle-2 mb-1">
               {{ episodesLabel || t('detail.episodes') }}
               <span class="text-caption text-medium-emphasis">
@@ -154,6 +197,14 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                       @tile="emit('episode', $event)" @load-page="emit('loadPage')"
                       @show-more="emit('showMore')" />
           </div>
+        </div>
+        <!-- «similares»: the related-titles section every ficha wears,
+             dressed once here so Plex and the plugins look the same -->
+        <div v-if="recs.length" class="page-body rec-section">
+          <div class="section-head">{{ recsTitle || t('tmdbd.related') }}</div>
+          <div v-if="recsSub" class="section-sub">{{ recsSub }}</div>
+          <RecGrid :items="recs" :owned-label="recsOwnedLabel"
+                   @open="emit('open-rec', $event)" />
         </div>
         <slot name="after" />
       </template>
@@ -212,7 +263,30 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             <slot name="notes" />
             <template v-if="hasMedia"><slot name="media" /></template>
             <slot name="body" />
-            <div v-if="episodes.length" class="eps">
+            <!-- the same body shapes as the page: seasons for a series,
+                 the flat grid for a channel or program -->
+            <template v-if="seasons.length">
+              <div class="section-head">{{ seasonsLabel || t('detail.seasons') }}</div>
+              <div v-if="seasonsSub" class="section-sub">{{ seasonsSub }}</div>
+              <SeasonList :seasons="seasons" :eps-of="epsOf" :eps-busy="epsBusy"
+                          @toggle="emit('season-toggle', $event)"
+                          @open="emit('season-open', $event)"
+                          @episode="(e, s) => emit('episode', e, s)">
+                <template v-if="$slots['season-extra']" #season-extra="sc">
+                  <slot name="season-extra" v-bind="sc" />
+                </template>
+                <template v-if="$slots['episode-still']" #episode-still="sc">
+                  <slot name="episode-still" v-bind="sc" />
+                </template>
+                <template v-if="$slots['episode-extra']" #episode-extra="sc">
+                  <slot name="episode-extra" v-bind="sc" />
+                </template>
+                <template v-if="$slots['season-foot']" #season-foot="sc">
+                  <slot name="season-foot" v-bind="sc" />
+                </template>
+              </SeasonList>
+            </template>
+            <div v-else-if="episodes.length" class="eps">
               <div class="text-subtitle-2 mb-1">
                 {{ episodesLabel || t('detail.episodes') }}
                 <span class="text-caption text-medium-emphasis">
@@ -279,6 +353,8 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 .back-btn:hover { background: rgba(0, 0, 0, 0.8); }
 
 .section-head { font-size: 1.1rem; font-weight: 600; margin: 28px 0 2px; }
+.section-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); margin-bottom: 10px; }
+.rec-section { padding-top: 8px; }
 
 @media (max-width: 700px) {
   .hero-body { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }

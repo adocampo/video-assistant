@@ -858,25 +858,81 @@ def external_ratings(db, imdb_id: str) -> dict:
     return out
 
 
+# a catalog title sometimes wears a locale tail («Miss Marple ES», «Show EN»):
+# TMDB doesn't know it and the search dies on the token. Only tried when the
+# raw title found nothing — a real title ending in one of these words is
+# never shrunk before its time.
+_LOCALE_TAIL = re.compile(r"\s*[-–]?\s*\b(es|en|lat|br|de|fr|it|pt|mx|ar)\b\s*$",
+                          re.I)
+
+
+def resolve_title(db, title: str, year=None, kind: str = "",
+                  lang: str = "en") -> dict | None:
+    """Resolve a card whose source ships no external ids (a plugin catalog
+    rarely publishes any) against TMDB by title + year — the same similarity
+    rules the palette dedupes the libraries with: normalized titles that
+    resemble each other and a year that agrees or sits one step away. So a
+    «Nosferatu» of 1979 doesn't dress up as the 2024 one, and a vlog called
+    «Nadie» doesn't hang off the movie. Returns {tmdb_id, kind} or None; the
+    negative is cached too: if TMDB doesn't know it, we don't hammer it on
+    every visit."""
+    if not tmdb_configured() or not (title or "").strip():
+        return None
+    lang = _lang_chain(lang)
+    y = str(year or "").strip()[:4]
+    kind = kind if kind in ("movie", "tv") else ""
+    ck = f"tmdb:title:{lang}:{_norm(title)}:{y}:{kind}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        return hit.get("hit")
+    tries = [title.strip()]
+    stripped = _LOCALE_TAIL.sub("", tries[0]).strip()
+    if stripped and stripped != tries[0]:
+        tries.append(stripped)
+    res = None
+    try:
+        for t in tries:
+            p = {"title": t, "year": int(y) if y.isdigit() else None,
+                 "season": None, "episode": None}
+            m = _lookup_fresh(p, lang, kind or None).get("match") or {}
+            if m.get("tmdb_id"):
+                res = {"tmdb_id": m["tmdb_id"],
+                       "kind": "tv" if m.get("type") == "tv" else "movie"}
+                break
+    except Exception:
+        return None                    # TMDB down: don't cache the error
+    _cache_put(db, ck, {"hit": res})
+    return res
+
+
 def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
-           lang: str = "en") -> dict | None:
+           lang: str = "en", title: str = "", year=None) -> dict | None:
     """TMDB material for a card whose origin isn't TMDB (plugins): from an
     IMDb id (or an already-known TMDB one) it resolves the TMDB id and
     gathers own rating, cast with photos, external ratings (OMDb) and
-    related. None if there's no way to match it."""
+    related. A card without any external id (va-pluto ships none) is resolved
+    by title + year instead — the core dresses every card, the plugin never
+    has to know. None if there's no way to match it."""
     if not tmdb_configured():
         return None
     lang = _lang_chain(lang)
     if not tmdb_id:
-        if not imdb:
-            return None
-        d = _tmdb(f"/find/{imdb}", {"external_source": "imdb_id"}, lang)
-        mv = next(iter(d.get("movie_results") or []), {})
-        tv = next(iter(d.get("tv_results") or []), {})
-        if mv.get("id"):
-            tmdb_id, kind = mv["id"], "movie"
-        elif tv.get("id"):
-            tmdb_id, kind = tv["id"], "tv"
+        if imdb:
+            d = _tmdb(f"/find/{imdb}", {"external_source": "imdb_id"}, lang)
+            mv = next(iter(d.get("movie_results") or []), {})
+            tv = next(iter(d.get("tv_results") or []), {})
+            if mv.get("id"):
+                tmdb_id, kind = mv["id"], "movie"
+            elif tv.get("id"):
+                tmdb_id, kind = tv["id"], "tv"
+            else:
+                return None
+        elif title:
+            hit = resolve_title(db, title, year, kind, lang)
+            if not hit:
+                return None
+            tmdb_id = hit["tmdb_id"]
+            kind = kind if kind in ("movie", "tv") else hit["kind"]
         else:
             return None
     kind = kind if kind in ("movie", "tv") else "movie"
@@ -890,6 +946,9 @@ def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
         return None
     imdb = imdb or det.get("imdb_id") or ""
     return {"tmdb_id": tmdb_id, "kind": kind, "imdb_id": imdb,
+            "title": det.get("title"), "year": det.get("year"),
+            "backdrop": det.get("backdrop") or "",
+            "poster": det.get("poster") or "",
             "rating": det.get("rating"), "vote_count": det.get("vote_count"),
             "cast": det.get("cast") or [],
             "ratings": external_ratings(db, imdb),

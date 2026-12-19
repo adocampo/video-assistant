@@ -330,7 +330,9 @@
     "fixClear": "Restaurar coincidencia automática",
     "cast": "Reparto",
     "fixDone": "Metadatos actualizados",
-    "fixCleared": "Vuelta a la coincidencia automática"
+    "fixCleared": "Vuelta a la coincidencia automática",
+    "similarMovies": "Películas similares",
+    "similarSeries": "Series similares"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",
