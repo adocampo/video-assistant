@@ -123,6 +123,16 @@ test('mutationKind: the words of the opaque action decide (removals first)', () 
   // an explicit kind pins it, words be damned
   assert.equal(mutationKind({ action: 'whatever', kind: 'remove' }), 'remove')
   assert.equal(mutationKind({ action: 'remove', kind: 'add' }), 'add')
+  // a pinned add can still be NAMED by its words: va-yt 0.14.0's real
+  // declarations — kind add, but the house still reads like and watch later
+  assert.equal(mutationKind({ action: 'like', kind: 'add', label: 'Me gusta',
+                              icon: 'mdi-thumb-up-outline' }), 'like')
+  assert.equal(mutationKind({ action: 'watch-later', kind: 'add',
+                              label: 'Añadir a Ver más tarde' }), 'watchlater')
+  assert.equal(mutationKind({ action: 'unlike', kind: 'remove',
+                              label: 'Quitar «me gusta»' }), 'remove')
+  assert.equal(mutationKind({ action: 'remove', kind: 'remove',
+                              label: 'Quitar de Continuar viendo' }), 'remove')
   // nothing matches: honest unknown
   assert.equal(mutationKind({ action: 'dance' }), 'unknown')
   assert.equal(mutationKind(null), 'unknown')
@@ -148,6 +158,13 @@ test('houseIcon: minus for every removal, thumb-up for like, clock for watch lat
   // an explicit add without a glyph: a plus, never a guess
   assert.equal(houseIcon({ action: 'whatever', kind: 'add' }), 'mdi-plus')
   assert.equal(houseIcon({ action: 'whatever', kind: 'add', icon: 'mdi-star' }), 'mdi-star')
+  // va-yt 0.14.0 live: the pinned adds named by their words still wear the
+  // house glyph — the declared bookmark-plus loses to the clock-plus
+  assert.equal(houseIcon({ action: 'watch-later', kind: 'add',
+                           label: 'Añadir a Ver más tarde',
+                           icon: 'mdi-bookmark-plus-outline' }), 'mdi-clock-plus-outline')
+  assert.equal(houseIcon({ action: 'like', kind: 'add', label: 'Me gusta' }),
+               'mdi-thumb-up-outline')
 })
 
 test('mutationTakesRowOut: only removals empty the row — a like leaves the video in place', () => {

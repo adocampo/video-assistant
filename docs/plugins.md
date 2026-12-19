@@ -183,19 +183,24 @@ async def section_mutate(body: dict):
   cuenta), `label` (texto del botón y de la confirmación), `icon` (opcional,
   glifo mdi — ver la política de la casa abajo), `confirm` (opcional, texto
   propio de la confirmación) y `kind` (opcional: `"remove"` o `"add"` — fija
-  la semántica sin depender del nombre). Una acción declarada = botón por
-  tile; varias = menú por tile.
+  lo grueso sin depender del nombre: `remove` es quite pase lo que pase;
+  `add` dice «no es quite», pero las palabras siguen pueden nombrarla — un
+  `like` con `kind: "add"` sigue vistiendo el pulgar de la casa). Una acción
+  declarada = botón por tile; varias = menú por tile.
 * **La casa pinta el icono (dueño, 19-dic)**: el `action` es opaco pero sus
   palabras son humanas, y la UI queda unificada por ellas. **Toda acción de
   quitar lleva el MENOS** (`mdi-minus`) — el unlike pierde su pulgar hacia
   abajo: un menos es coherente con «quitar de Ver más tarde». Las de añadir
   llevan el glifo claro que dicta la casa: like → `mdi-thumb-up-outline`,
-  watch later → `mdi-clock-plus-outline`. La lectura es: `kind` manda; sin
-  `kind`, las palabras del `action`/`label` deciden — quitar: `unlike`,
-  `remove`, `delete`, `clear`, `hide`, `forget`, `quitar`, `borrar`,
-  `ocultar`, `eliminar` (la lectura de quite gana, así «quitar de Ver más
-  tarde» es quite y no añadido); like: `like` / «me gusta»; watch later:
-  `watchlater`/`watch later`/`wlater`/«más tarde». El `icon` declarado solo
+  watch later → `mdi-clock-plus-outline`. La lectura: las palabras del
+  `action`/`label` nombran lo fino — quitar: `unlike`, `remove`, `delete`,
+  `clear`, `hide`, `forget`, `quitar`, `borrar`, `ocultar`, `eliminar` (la
+  lectura de quite gana, así «quitar de Ver más tarde» es quite y no
+  añadido); like: `like` / «me gusta»; watch later: `watchlater`/
+  `watch later`/`watch-later`/`wlater`/«más tarde». `kind` fija lo grueso:
+  `"remove"` es quite pase lo que digan las palabras; `"add"` dice «no es
+  quite» pero las palabras siguen pueden afinar a like/watch later (y
+  vestir su glifo); si no nombran nada, `mdi-plus`. El `icon` declarado solo
   habla para acciones que la casa no nombra (si no, `mdi-dots-horizontal`).
 * **Qué hace un `verified:true` depende de la semántica**: solo las de
   **quitar** vacían la fila. Un `verified:true` en una de **añadir** (like,

@@ -73,15 +73,21 @@ const LATER_WORDS = /watch[_ -]?later|watchlater|wlater|m[aá]s tarde/
 
 // 'remove' | 'like' | 'watchlater' | 'add' | 'unknown' — one reading drives
 // BOTH the icon and what a verified answer does to the grid: only removals
-// take the row out (a like leaves the video where it is).
+// take the row out (a like leaves the video where it is). The words name the
+// fine semantics; `kind` pins the coarse one: a pinned remove is a removal
+// whatever it says, and a pinned add can still be NAMED by its words — the
+// va-yt lane declares like and watch-later with kind add, and the house
+// still paints them thumb-up and clock-plus, not a generic plus.
 export function mutationKind(m) {
   if (!m) return 'unknown'
-  if (m.kind === 'remove' || m.kind === 'add') return m.kind
   const text = `${m.action || ''} ${m.label || ''}`.toLowerCase()
-  if (REMOVE_WORDS.test(text)) return 'remove'
-  if (LIKE_WORDS.test(text)) return 'like'
-  if (LATER_WORDS.test(text)) return 'watchlater'
-  return 'unknown'
+  const words = REMOVE_WORDS.test(text) ? 'remove'
+    : LIKE_WORDS.test(text) ? 'like'
+    : LATER_WORDS.test(text) ? 'watchlater' : ''
+  if (m.kind === 'remove') return 'remove'
+  if (m.kind === 'add')
+    return words === 'like' || words === 'watchlater' ? words : 'add'
+  return words || 'unknown'
 }
 
 export function houseIcon(m) {
