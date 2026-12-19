@@ -130,6 +130,16 @@ class Provider:
   a ese proveedor solo. Quien no quiera salir, que se apague por manifest
   (`capabilities.browse: false`, ver más abajo), no por un interruptor del
   usuario.
+* **La caja «Buscar película…/Buscar serie…» de la vista barre los plugins
+  igual que la paleta Ctrl+K** (owner, 19-dic): sin filtro de proveedor,
+  cada tecla lanza `browse(q)` de los navegables del tipo **en paralelo**
+  con la búsqueda nativa (`/api/search`) y las filas se tejen en la rejilla
+  con el mismo abanico, timeout propio por proveedor incluido (uno lento
+  jamás congela la respuesta nativa). El scroll encadena páginas por fuente
+  también buscando, y limpiar la caja devuelve al escaparate mixto. Con un
+  proveedor filtrado la caja sigue re-consultando solo a él, y con filtro
+  de librería o de género la búsqueda se queda nativa (un plugin no puede
+  honrar filtros ajenos).
 
 ### Secciones de hub (la barra lateral Plugins)
 

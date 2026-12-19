@@ -48,6 +48,15 @@ export function showFallbackButton({ more, failed, ioOk }) {
   return !!more && (!ioOk || !!failed)
 }
 
+// the view's search box sweeps the plugins under the same conditions as the
+// default grid (owner, 19-dic): no provider filter of any kind active. A
+// native library or a genre is Plex's business (a plugin can't honour
+// someone else's filters), favorites are a local view, and a plugin provider
+// already answers the box on its own
+export function searchMixesPlugins({ activePlugin, activeLib, genres, favOnly }) {
+  return !activePlugin && !activeLib && !favOnly && !(genres || []).length
+}
+
 // a slow provider can't freeze the grid: the call loses at `ms` and the
 // source drops out of this round (the native grid answers on its own)
 export function withTimeout(promise, ms, label = 'provider timeout') {

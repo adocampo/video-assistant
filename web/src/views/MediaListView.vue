@@ -10,7 +10,8 @@ import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources } from '../lib/plugins'
 import { fichaQuery } from '../lib/pluginficha'
-import { interleave, freshItems, pageMore, showFallbackButton, withTimeout } from '../lib/mixgrid'
+import { interleave, freshItems, pageMore, showFallbackButton, withTimeout,
+         searchMixesPlugins } from '../lib/mixgrid'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -279,14 +280,33 @@ async function load() {
       items.value = []
       total.value = favList.value.length
     } else if (q.value.trim()) {
-      const d = await api.get('/api/search', { q: q.value.trim() })
-      if (gen !== loadGen) return
-      let out = d.items.filter((i) => i.kind === props.kind)
-      if (activeLib.value) out = out.filter((i) => i.library_id === activeLib.value)
-      if (genresSel.value.length)
-        out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
-      items.value = sortItems(out)
-      total.value = items.value.length
+      // the search box sweeps the plugins too (owner, 19-dic): the same
+      // fan-out as the default grid — browse(q) of every navigable provider
+      // of this type runs IN PARALLEL with the native search (the calls
+      // start before we await it) and their rows weave in when they arrive,
+      // like Ctrl+K already does. A library or genre filter is Plex's
+      // business: with one on, the search stays native
+      const needle = q.value.trim()
+      const fan = searchMixesPlugins({ activePlugin: activePlugin.value,
+        activeLib: activeLib.value, genres: genresSel.value,
+        favOnly: favOnly.value }) ? startPluginFan() : null
+      try {
+        const d = await api.get('/api/search', { q: needle })
+        if (gen !== loadGen) return
+        let out = d.items.filter((i) => i.kind === props.kind)
+        if (activeLib.value) out = out.filter((i) => i.library_id === activeLib.value)
+        if (genresSel.value.length)
+          out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
+        items.value = sortItems(out)
+        total.value = items.value.length
+      } catch {
+        if (gen !== loadGen) return
+        items.value = []
+        total.value = 0
+      }
+      // native paints first (it's fast and its answer is complete); the
+      // plugin pages join when they land, each on its own timeout
+      if (fan) await weavePluginPages(fan, gen, needle)
     } else {
       // the default grid mixes the navigable plugins too (owner, 19-dic):
       // the native libraries answer fast and their total is known, so they
@@ -310,7 +330,10 @@ async function load() {
   } catch {
     if (gen === loadGen) { items.value = []; total.value = 0 }
   } finally {
-    if (gen === loadGen) loading.value = false
+    // the pump after the flag drops: a search round awaits its plugin weave
+    // inside the try, so its own pump ran while `loading` still stood — if
+    // the foot is already in reach, the next pages must chain anyway
+    if (gen === loadGen) { loading.value = false; pump(gen) }
   }
 }
 
@@ -339,18 +362,30 @@ function pump(gen) {
   if (el && el.getBoundingClientRect().top <= window.innerHeight + 600) loadMore()
 }
 
-// first page of every navigable provider, in parallel with the native grid
-// (and after it paints): each source that answers weaves its rows in; a
-// slow or dead provider drops out of the round with no drama for the rest
-async function loadPluginFirstPages(gen) {
+// first page of every navigable provider: the calls START here, in parallel
+// with whatever the caller is awaiting (the native grid or the native
+// search), each provider on its own timeout so a slow one can't freeze the
+// rest. The cursors are planted up front: the infinite scroll chains from
+// them even if this round ends up orphan
+function startPluginFan() {
   const srcs = pluginSources.value
-  if (!srcs.length) return
+  if (!srcs.length) return null
   for (const s of srcs) plug.value[s.id] = { fetched: 0, more: false, failed: false }
-  const res = await Promise.all(srcs.map((s) =>
+  return Promise.all(srcs.map((s) =>
     withTimeout(pluginBrowse(s.id, 0, PAGE), PLUGIN_TIMEOUT)
       .then((d) => ({ id: s.id, d }))
       .catch(() => ({ id: s.id, fail: true }))))
-  if (gen !== loadGen || activePlugin.value || favOnly.value || q.value.trim()) return
+}
+
+// weave the fan's first pages into the grid: every source that answered
+// gets its rows woven in; a slow or dead provider drops out of the round
+// with no drama for the rest. `needle` pins the round to the query that
+// started the fan: if the box changed in the meantime, this batch is orphan
+// (the native rows are already painted — the plugins must not sneak into a
+// grid that no longer asks for them)
+async function weavePluginPages(jobs, gen, needle = '') {
+  const res = await jobs
+  if (gen !== loadGen || activePlugin.value || favOnly.value || q.value.trim() !== needle) return
   const batches = []
   for (const r of res) {
     const st = plug.value[r.id]
@@ -364,6 +399,13 @@ async function loadPluginFirstPages(gen) {
   }
   if (batches.length) items.value = [...items.value, ...interleave(batches)]
   pump(gen)
+}
+
+// the default grid's fan-out (owner, 19-dic): fired once the native page is
+// painted, it never blocks the grid
+function loadPluginFirstPages(gen) {
+  const jobs = startPluginFan()
+  if (jobs) weavePluginPages(jobs, gen)
 }
 
 // the single-provider grid pages itself too (owner, 19-dic): the sentinel
@@ -404,7 +446,10 @@ async function loadMorePlugin(auto = true) {
 // for the scroll, we don't hammer third-party catalogs in the background.
 async function loadMore(plugins = true) {
   if (loading.value || activePlugin.value) return
-  if (favOnly.value || q.value.trim()) return
+  if (favOnly.value) return
+  // while searching the native answer is complete (hasMore is false): what
+  // chains here are the plugin sources' own pages (owner, 19-dic: the box's
+  // results scroll like the default grid, page by page per source)
   const nativeWanted = hasMore.value
   const plugs = plugins ? plugMoreSources() : []
   if (!nativeWanted && !plugs.length) return
