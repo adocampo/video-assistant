@@ -2,14 +2,18 @@
 // Grid of a browsable plugin provider (the extra source in Browse): the
 // provider supplies browse(), we only render items {ref,title,poster…} and on
 // click playback goes through the target kind='plugin'. No special treatment
-// per provider: whatever comes along works just like tve_live.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+// per provider: whatever comes along works just like tve_live. The paging UX
+// is the house's (owner, 19-dic): the sentinel chains the next browse() page
+// as the foot comes into view — the «load more» button is only the fallback
+// (no observer, or a failed page asking for a deliberate retry).
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { fichaQuery } from '../lib/pluginficha'
+import { freshItems, pageMore, showFallbackButton, withTimeout } from '../lib/mixgrid'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
 const { t } = useI18n()
@@ -24,10 +28,15 @@ const items = ref([])
 const loading = ref(false)
 const more = ref(false)          // the provider paginates and the page came back full
 const loadingMore = ref(false)
+const failed = ref(false)        // a page blew up: the button returns as retry
 const fetched = ref(0)           // raw items received: the real offset
 const q = ref('')
 const broken = ref(new Set())
 const snackbar = ref({ show: false, text: '' })
+const sentinel = ref(null)
+const ioOk = typeof IntersectionObserver !== 'undefined'
+const PLUGIN_TIMEOUT = 8000
+let loadGen = 0                  // counts load() calls: discards orphan pages
 function toast(text) { snackbar.value = { show: true, text } }
 
 const idOf = (it, i) => `${it.ref}-${i}`
@@ -37,42 +46,70 @@ function subFor(it) {
   return [it.program, it.program_type].filter(Boolean).join(' • ')
 }
 
+function browsePage(offset) {
+  return api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
+    + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=${offset}`)
+}
+
 async function load() {
+  const gen = ++loadGen
   loading.value = true
+  failed.value = false
   try {
-    const d = await api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
-      + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=0`)
+    const d = await browsePage(0)
+    if (gen !== loadGen) return
     items.value = d.items || []
     fetched.value = (d.items || []).length
     more.value = !!d.more
   } catch (e) {
+    if (gen !== loadGen) return
     items.value = []
     more.value = false
     toast(e.message || String(e))
   } finally {
-    loading.value = false
+    if (gen === loadGen) { loading.value = false; pump(gen) }
   }
 }
 
-// 'load more': the provider's next page (browse paginates by offset when the
-// plugin supports it; the backend knows and reports it in `more`)
-async function loadMore() {
-  if (loadingMore.value || loading.value) return
+// the next browse() page, asked by the sentinel as the foot comes into view
+// (the provider paginates by offset when it supports it; the backend knows
+// and reports it in `more`). Honest pacing: an empty page ends the provider
+// even while `more` promises, and a failed page retires the auto-loader to
+// the manual retry button — hammering a plugin that just answered an error
+// is not pacing.
+async function loadMore(auto = true) {
+  if (loadingMore.value || loading.value || !more.value) return
+  if (auto && failed.value) return
+  failed.value = false
+  const gen = loadGen
   loadingMore.value = true
   try {
-    const d = await api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
-      + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=${fetched.value}`)
-    const have = new Set(items.value.map((it) => it.ref))
-    const fresh = (d.items || []).filter((it) => !have.has(it.ref))
-    fetched.value += (d.items || []).length
+    const d = await withTimeout(browsePage(fetched.value), PLUGIN_TIMEOUT)
+    if (gen !== loadGen) return        // the grid restarted: this page is orphan
+    const got = d.items || []
+    const fresh = freshItems(items.value, got, (it) => it.ref)
+    fetched.value += got.length
     items.value = [...items.value, ...fresh]
-    more.value = !!d.more
+    more.value = pageMore(d, got.length)
   } catch (e) {
+    failed.value = true
     toast(e.message || String(e))
   } finally {
     loadingMore.value = false
+    pump(gen)
   }
 }
+
+// the sentinel is still within reach after a page (short provider, tall
+// screen): chain the next round without waiting for a scroll event that
+// will never come — the observer only speaks on a change of intersection
+function pump(gen) {
+  if (gen !== loadGen || loading.value || loadingMore.value || !more.value) return
+  const el = sentinel.value
+  if (el && el.getBoundingClientRect().top <= window.innerHeight + 600) loadMore()
+}
+
+let io = null
 
 let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
@@ -99,9 +136,15 @@ onMounted(async () => {
   myCrumb = title.value
   if (!disposed) toolbarCrumb.value = myCrumb
   await load()
+  await nextTick()
+  io = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting) loadMore()
+  }, { rootMargin: '600px 0px' })
+  if (sentinel.value) io.observe(sentinel.value)
 })
 onUnmounted(() => {
   disposed = true
+  io?.disconnect()
   clearTimeout(deb)
   if (toolbarMenu.value === myMenu) toolbarMenu.value = null
   if (toolbarCrumb.value === myCrumb) toolbarCrumb.value = ''
@@ -144,8 +187,16 @@ onUnmounted(() => {
       {{ t('browse.empty') }}
     </div>
 
-    <div v-if="more && !loading" class="text-center mt-6">
-      <v-btn variant="tonal" color="primary" :loading="loadingMore" @click="loadMore">
+    <!-- infinite scroll: the foot of the grid asks for the next page -->
+    <div ref="sentinel" class="sentinel">
+      <v-progress-linear v-if="loadingMore && items.length" indeterminate color="primary" />
+    </div>
+
+    <!-- the fallback only (no observer, or a page that failed): the house
+         scrolls by itself — «load more» is not the way (owner, 19-dic) -->
+    <div v-if="showFallbackButton({ more, failed, ioOk }) && !loading" class="text-center mt-6">
+      <v-btn variant="tonal" color="primary" :loading="loadingMore"
+             @click="loadMore(false)">
         {{ t('browse.loadMore') }}
       </v-btn>
     </div>
@@ -188,6 +239,8 @@ onUnmounted(() => {
   background: #c62828; color: #fff; padding: 2px 6px; border-radius: 4px;
 }
 .tile-title { margin-top: 8px; font-size: 13.5px; line-height: 1.3; }
+/* foot of the grid: the invisible strip that triggers the next page */
+.sentinel { height: 24px; margin-top: 12px; }
 .tile-sub {
   font-size: 11.5px; line-height: 1.35;
   color: rgba(var(--v-theme-on-surface), 0.62);

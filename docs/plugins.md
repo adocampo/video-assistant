@@ -90,6 +90,47 @@ TMDB) solo cuando hay algún proveedor instalado y activo que declare `yt:`,
 y lo reproduce como un item de plugin corriente (`GET /api/tmdb/{kind}/{id}/trailer`
 da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
 
+### Fuentes navegables (`browse`) — el paginado lo pone la casa
+
+Un proveedor puede añadir un tercer método opcional: el catálogo navegable.
+El core lo trata como una fuente más (Browse, el filtro de Películas/Series
+y la rejilla por defecto) y el contrato es una ventana sobre una lista:
+
+```python
+class Provider:
+    async def browse(self, query: str | None, limit: int,
+                     offset: int = 0) -> list[dict]: ...
+```
+
+* El `offset` es **opcional y se detecta por firma** (igual que en `section`):
+  un proveedor que no lo acepta sigue funcionando, pero su primera página es
+  la única que hay.
+* El core responde `GET /api/plugins/browse/{provider}?q=&limit=&offset=`
+  con `{items, offset, limit, more}`: `more` vale true solo con página llena
+  **y** proveedor que pagina — la SPA no adivina nada.
+* **El plugin solo declara offset; el scroll infinito lo pone la casa**
+  (owner, 19-dic). La SPA encadena sola la página siguiente al acercarse el
+  usuario al fondo de la rejilla (IntersectionObserver sobre un centinela,
+  guarda anti-doble-fetch y cero duplicados entre páginas), y el botón
+  «Cargar más» no es la vía: queda solo como *fallback* — un navegador sin
+  observer, o una página que falló y pide un reintento deliberado. Un
+  proveedor que no pagina (`more: false`) no llega a ofrecer botón: no hay
+  segunda página que encadenar. Ningún futuro plugin tiene que lidiar con
+  el paginado: es responsabilidad del core, no del proveedor.
+* **Ritmo honesto**: una página vacía termina el apartado aunque `more` siga
+  prometiendo (una promesa mentirosa no puede significar martillear al
+  plugin), y cada proveedor de terceros corre con timeout propio para que
+  uno lento no congele la rejilla de los demás.
+* **Una fuente navegable aparece en la rejilla por defecto de Películas y
+  Series sin que el usuario la active** (owner, 19-dic): la rejilla hace
+  fan-out en paralelo a las librerías nativas y al `browse()` de cada
+  proveedor cuyo media declarado sea movie/show, intercala las filas con
+  el logo de cada plugin, y el scroll infinito encadena páginas de TODAS
+  las fuentes activas. El filtro por proveedor sigue estrechando la rejilla
+  a ese proveedor solo. Quien no quiera salir, que se apague por manifest
+  (`capabilities.browse: false`, ver más abajo), no por un interruptor del
+  usuario.
+
 ### Secciones de hub (la barra lateral Plugins)
 
 Cada proveedor que declare rincones propios obtiene una **entrada directa en
@@ -511,6 +552,7 @@ Reinicio de VASS y `GET /api/plugins` lo lista con su estado. Para quitarlo,
 |---|---|---|
 | GET | `/api/plugins` | usuario: estado de todos los plugins |
 | GET | `/api/plugins/search?q=` | usuario: fan-out de búsqueda |
+| GET | `/api/plugins/browse/{provider}?q=&limit=&offset=` | usuario: rejilla navegable de un proveedor (ventana `{items, offset, limit, more}`) |
 | GET | `/api/plugins/{id}/resolve?provider=&ref=` | usuario: resolver un `ref` |
 | GET | `/api/plugins/{id}/sections?provider=` | usuario: apartados del hub del plugin |
 | GET | `/api/plugins/{id}/section?provider=&id=&limit=&offset=` | usuario: items de un apartado |

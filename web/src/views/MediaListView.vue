@@ -10,6 +10,7 @@ import { gsettings } from '../lib/settings'
 import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources } from '../lib/plugins'
 import { fichaQuery } from '../lib/pluginficha'
+import { interleave, freshItems, pageMore, showFallbackButton, withTimeout } from '../lib/mixgrid'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -47,6 +48,14 @@ const pdetail = ref(null)        // {item, provider, pluginId} plugin detail
 const pMore = ref(false)         // the provider paginates and the page came full
 const pFetched = ref(0)          // raw items received: the real offset
 const pLoadingMore = ref(false)
+const pFailed = ref(false)       // a page blew up: the button returns as retry
+// the default grid mixes the navigable plugins too (owner, 19-dic): one
+// cursor per provider — { fetched, more, failed } — so the infinite scroll
+// chains pages of every active source, not only of the native libraries
+const plug = ref({})
+// the fallback button only speaks when the observer can't (or a page failed)
+const ioOk = typeof IntersectionObserver !== 'undefined'
+const PLUGIN_TIMEOUT = 8000      // a slow provider can't freeze the native grid
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -141,8 +150,13 @@ const favList = computed(() => {
 })
 
 const shown = computed(() => (favOnly.value ? favList.value : items.value))
+// native progress of the mixed grid: `total` only counts the libraries, so
+// the plugin items woven in must not inflate the comparison (or the native
+// pages would stop before the library is over)
+const nativeCount = computed(() =>
+  items.value.reduce((n, it) => n + (it._plugin ? 0 : 1), 0))
 const hasMore = computed(() =>
-  !favOnly.value && !activePlugin.value && !q.value.trim() && items.value.length < total.value)
+  !favOnly.value && !activePlugin.value && !q.value.trim() && nativeCount.value < total.value)
 
 // --- multiple selection ---
 const selectMode = ref(false)
@@ -249,17 +263,15 @@ async function load() {
   const gen = ++loadGen
   loading.value = true
   start = 0
+  pFailed.value = false
+  plug.value = {}
   try {
     if (activePlugin.value) {
       // plugin provider: the grid is its browse(), with the search box
       // re-querying the provider (it filters better than us going blind)
-      const d = await api.get(
-        `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
-        { q: q.value.trim(), limit: 100, offset: 0 })
-      items.value = (d.items || []).map((it) => ({
-        ...it, _plugin: activePlugin.value,
-        thumb: it.poster, duration: it.duration_ms || 0,
-      }))
+      const d = await pluginBrowse(activePlugin.value, 0)
+      if (gen !== loadGen) return
+      items.value = (d.items || []).map((it) => wrapPlugin(it, activePlugin.value))
       pFetched.value = (d.items || []).length
       pMore.value = !!d.more
       total.value = items.value.length
@@ -268,6 +280,7 @@ async function load() {
       total.value = favList.value.length
     } else if (q.value.trim()) {
       const d = await api.get('/api/search', { q: q.value.trim() })
+      if (gen !== loadGen) return
       let out = d.items.filter((i) => i.kind === props.kind)
       if (activeLib.value) out = out.filter((i) => i.library_id === activeLib.value)
       if (genresSel.value.length)
@@ -275,65 +288,173 @@ async function load() {
       items.value = sortItems(out)
       total.value = items.value.length
     } else {
-      const d = await fetchPage(0)
-      items.value = sortItems(d.items)
-      total.value = d.total
-      prefetchRest(gen)      // the rest goes in the background, without waiting for the scroll
+      // the default grid mixes the navigable plugins too (owner, 19-dic):
+      // the native libraries answer fast and their total is known, so they
+      // paint first; the plugins' first pages weave in when they arrive,
+      // each provider on its own timeout so a slow one can't freeze the
+      // native grid. A genre filter is Plex's business: with one on, the
+      // grid stays native (a plugin can't honour someone else's genres)
+      try {
+        const d = await fetchPage(0)
+        if (gen !== loadGen) return
+        items.value = sortItems(d.items)
+        total.value = d.total
+        prefetchRest(gen)      // the rest goes in the background, without waiting for the scroll
+      } catch {
+        if (gen !== loadGen) return
+        items.value = []
+        total.value = 0
+      }
+      if (!genresSel.value.length && !activeLib.value) loadPluginFirstPages(gen)
     }
   } catch {
-    items.value = []
-    total.value = 0
-  } finally {
-    loading.value = false
-  }
-}
-
-// "load more" of the plugin grid: next page of browse() (the backend says
-// `more` only if the provider really paginates). It doesn't use native
-// infinite scroll: here the total is unknown and the provider rules.
-async function loadMorePlugin() {
-  if (pLoadingMore.value || loading.value || !activePlugin.value) return
-  pLoadingMore.value = true
-  try {
-    const d = await api.get(
-      `/api/plugins/browse/${encodeURIComponent(activePlugin.value)}`,
-      { q: q.value.trim(), limit: 100, offset: pFetched.value })
-    const have = new Set(items.value.map((it) => it.ref))
-    const fresh = (d.items || []).filter((it) => !have.has(it.ref))
-      .map((it) => ({ ...it, _plugin: activePlugin.value,
-                      thumb: it.poster, duration: it.duration_ms || 0 }))
-    pFetched.value += (d.items || []).length
-    items.value = [...items.value, ...fresh]
-    pMore.value = !!d.more
-    total.value = items.value.length
-  } catch { /* the current grid stays as-is */ }
-  finally { pLoadingMore.value = false }
-}
-
-async function loadMore() {
-  if (loading.value || !hasMore.value) return
-  const gen = loadGen
-  loading.value = true
-  try {
-    start += PAGE
-    const d = await fetchPage(start)
-    if (gen !== loadGen) return        // load() restarted the grid: out
-    // the server may have added/removed dedups between pages (the window
-    // shifts): filter out what we already have
-    const have = new Set(items.value.map(keyOf))
-    items.value = sortItems([...items.value,
-                             ...d.items.filter((it) => !have.has(keyOf(it)))])
-    total.value = d.total
-  } catch {
-    if (gen === loadGen) start -= PAGE
+    if (gen === loadGen) { items.value = []; total.value = 0 }
   } finally {
     if (gen === loadGen) loading.value = false
   }
 }
 
+function pluginBrowse(pid, offset, limit = 100) {
+  return api.get(`/api/plugins/browse/${encodeURIComponent(pid)}`,
+    { q: q.value.trim(), limit, offset })
+}
+const wrapPlugin = (it, pid) => ({
+  ...it, _plugin: pid, thumb: it.poster, duration: it.duration_ms || 0,
+})
+const pluginKey = (pid) => (it) => `plugin:${pid}:${it.ref}`
+function plugMoreSources() {
+  return pluginSources.value.filter((s) => {
+    const st = plug.value[s.id]
+    return st && st.more && !st.failed
+  })
+}
+
+// the sentinel is still within reach after an append (short page, or the
+// plugin pages just landed): chain the next round without waiting for a
+// scroll event that will never come — IntersectionObserver only speaks on
+// a change of intersection
+function pump(gen) {
+  if (gen !== loadGen || loading.value || pLoadingMore.value) return
+  const el = sentinel.value
+  if (el && el.getBoundingClientRect().top <= window.innerHeight + 600) loadMore()
+}
+
+// first page of every navigable provider, in parallel with the native grid
+// (and after it paints): each source that answers weaves its rows in; a
+// slow or dead provider drops out of the round with no drama for the rest
+async function loadPluginFirstPages(gen) {
+  const srcs = pluginSources.value
+  if (!srcs.length) return
+  for (const s of srcs) plug.value[s.id] = { fetched: 0, more: false, failed: false }
+  const res = await Promise.all(srcs.map((s) =>
+    withTimeout(pluginBrowse(s.id, 0, PAGE), PLUGIN_TIMEOUT)
+      .then((d) => ({ id: s.id, d }))
+      .catch(() => ({ id: s.id, fail: true }))))
+  if (gen !== loadGen || activePlugin.value || favOnly.value || q.value.trim()) return
+  const batches = []
+  for (const r of res) {
+    const st = plug.value[r.id]
+    if (!st) continue
+    if (r.fail) { st.failed = true; continue }
+    const got = r.d.items || []
+    st.fetched = got.length
+    st.more = pageMore(r.d, got.length)
+    batches.push(freshItems(items.value, got, pluginKey(r.id))
+      .map((it) => wrapPlugin(it, r.id)))
+  }
+  if (batches.length) items.value = [...items.value, ...interleave(batches)]
+  pump(gen)
+}
+
+// the single-provider grid pages itself too (owner, 19-dic): the sentinel
+// chains browse() pages as the foot comes into view — the «load more»
+// button is only the fallback (no observer, or a failed page asking for a
+// deliberate retry). The contract with the plugin doesn't change: offset
+// in, `more` out; the house does the scrolling.
+async function loadMorePlugin(auto = true) {
+  if (pLoadingMore.value || loading.value || !activePlugin.value) return
+  if (!pMore.value) return
+  if (auto && pFailed.value) return    // a failed page retires to the button
+  pFailed.value = false
+  const gen = loadGen
+  pLoadingMore.value = true
+  try {
+    const d = await withTimeout(pluginBrowse(activePlugin.value, pFetched.value),
+                                PLUGIN_TIMEOUT)
+    if (gen !== loadGen) return        // the grid restarted: this page is orphan
+    const got = d.items || []
+    const fresh = freshItems(items.value, got, (it) => it.ref)
+      .map((it) => wrapPlugin(it, activePlugin.value))
+    pFetched.value += got.length
+    items.value = [...items.value, ...fresh]
+    pMore.value = pageMore(d, got.length)   // an empty page ends the provider
+    total.value = items.value.length
+  } catch {
+    pFailed.value = true               // the grid stays as-is; the button returns
+  } finally {
+    pLoadingMore.value = false
+  }
+}
+
+// the sentinel's round: the next page of every source still promising one —
+// native libraries and plugin providers alike (owner, 19-dic: the infinite
+// scroll chains pages of ALL the active sources). One all-parallel batch,
+// zero duplicates against what the grid already holds, sources woven so the
+// mix stays even. `plugins=false` is the native prefetch: plugin pages wait
+// for the scroll, we don't hammer third-party catalogs in the background.
+async function loadMore(plugins = true) {
+  if (loading.value || activePlugin.value) return
+  if (favOnly.value || q.value.trim()) return
+  const nativeWanted = hasMore.value
+  const plugs = plugins ? plugMoreSources() : []
+  if (!nativeWanted && !plugs.length) return
+  const gen = loadGen
+  loading.value = true
+  try {
+    const jobs = []
+    if (nativeWanted) {
+      jobs.push(fetchPage(start + PAGE)
+        .then((d) => ({ native: d })).catch(() => ({ nativeFail: true })))
+    }
+    for (const s of plugs) {
+      jobs.push(withTimeout(pluginBrowse(s.id, plug.value[s.id].fetched, PAGE),
+                            PLUGIN_TIMEOUT)
+        .then((d) => ({ pid: s.id, d }))
+        .catch(() => ({ pid: s.id, fail: true })))
+    }
+    const res = await Promise.all(jobs)
+    if (gen !== loadGen) return        // load() restarted the grid: out
+    const batches = []
+    for (const r of res) {
+      if (r.native) {
+        start += PAGE                  // committed only once the page is in hand
+        total.value = r.native.total
+        // the server may have added/removed dedups between pages (the window
+        // shifts): filter out what we already have. Each page arrives in the
+        // server's order, so sorting the fresh is enough — the whole list
+        // must NOT be re-sorted: plugin rows keep the provider's own order
+        batches.push(sortItems(freshItems(items.value, r.native.items, keyOf)))
+      } else if (r.fail) {
+        if (plug.value[r.pid]) plug.value[r.pid].failed = true  // drops out
+      } else {
+        const st = plug.value[r.pid]
+        const got = r.d.items || []
+        st.fetched += got.length
+        st.more = pageMore(r.d, got.length)
+        batches.push(freshItems(items.value, got, pluginKey(r.pid))
+          .map((it) => wrapPlugin(it, r.pid)))
+      }
+    }
+    items.value = [...items.value, ...interleave(batches)]
+  } finally {
+    if (gen === loadGen) { loading.value = false; pump(gen) }
+  }
+}
+
 // --- background prefetch: with the first page on screen we keep asking for
 //     pages on our own, without waiting for the user to reach the end; at the
-//     end the whole library is in the grid (and in the server's cache) ---
+//     end the whole library is in the grid (and in the server's cache).
+//     Native only: the plugin pages wait for the real scroll ---
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function prefetchRest(gen) {
   let fails = 0
@@ -342,7 +463,7 @@ async function prefetchRest(gen) {
     if (gen !== loadGen || !hasMore.value) return
     if (loading.value) continue        // the sentinel is ahead: wait
     const before = items.value.length
-    await loadMore()
+    await loadMore(false)
     if (items.value.length === before && ++fails >= 3) return
   }
 }
@@ -600,8 +721,12 @@ onMounted(async () => {
   await init()
   await nextTick()
   io = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting) loadMore()
-  })
+    if (!entries[0].isIntersecting) return
+    // the foot of the grid chains the next page of whatever is on screen:
+    // the single provider alone, or every source of the mixed grid
+    if (activePlugin.value) loadMorePlugin()
+    else loadMore()
+  }, { rootMargin: '600px 0px' })
   if (sentinel.value) io.observe(sentinel.value)
   // someone fixed the match from the detail: reload the grid
   window.addEventListener('vass:matched', load)
@@ -736,13 +861,16 @@ onUnmounted(() => {
 
     <!-- infinite-scroll sentinel -->
     <div ref="sentinel" class="sentinel">
-      <v-progress-linear v-if="loading && shown.length" indeterminate color="primary" />
+      <v-progress-linear v-if="(loading || pLoadingMore) && shown.length"
+                         indeterminate color="primary" />
     </div>
 
-    <!-- "load more" of the plugin grid (browse paginated by offset) -->
-    <div v-if="activePlugin && pMore && !loading" class="text-center mt-4">
+    <!-- the fallback only (no observer, or a page that failed): the house
+         scrolls by itself — «load more» is not the way (owner, 19-dic) -->
+    <div v-if="activePlugin && showFallbackButton({ more: pMore, failed: pFailed, ioOk })
+               && !loading" class="text-center mt-4">
       <v-btn variant="tonal" color="primary" :loading="pLoadingMore"
-             @click="loadMorePlugin">{{ t('browse.loadMore') }}</v-btn>
+             @click="loadMorePlugin(false)">{{ t('browse.loadMore') }}</v-btn>
     </div>
 
     <!-- multiple-selection bar -->
