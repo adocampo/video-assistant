@@ -11,7 +11,8 @@ import { toolbarMenu } from '../lib/toolbar'
 import { loadPluginSources } from '../lib/plugins'
 import { fichaQuery } from '../lib/pluginficha'
 import { interleave, freshItems, pageMore, showFallbackButton, withTimeout,
-         searchMixesPlugins } from '../lib/mixgrid'
+         pluginRound, nativeInPlay } from '../lib/mixgrid'
+import { parseFilterQuery, buildFilterQuery } from '../lib/filters'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 import ProviderBadge from '../components/ProviderBadge.vue'
@@ -34,9 +35,8 @@ const detail = ref(null)     // movies: { libId, ratingKey } → ItemDetailDialo
 
 const libs = ref([])        // libraries of our type (show/movie)
 // plugin providers that bring content of this type (tve_movies in Movies,
-// tve_series in Series…): filtering by them switches the grid to browse()
+// tve_series in Series…): their browse() answers the grid and the box
 const pluginSources = ref([])
-const activePlugin = ref(null)   // provider id; null = native libraries
 // The face of a plugin provider: the icon the plugin itself ships (resolved
 // through the registry by plugin id; the puzzle is only the fallback). The
 // view has the plugin id beside the provider id, so no badge has to guess.
@@ -44,15 +44,9 @@ function pluginFace(id) {
   const src = pluginSources.value.find((p) => p.id === id)
   return { pluginId: src?.pluginId || id || '', name: src?.title || '' }
 }
-const activeFace = computed(() => pluginFace(activePlugin.value))
 const pdetail = ref(null)        // {item, provider, pluginId} plugin detail
-const pMore = ref(false)         // the provider paginates and the page came full
-const pFetched = ref(0)          // raw items received: the real offset
-const pLoadingMore = ref(false)
-const pFailed = ref(false)       // a page blew up: the button returns as retry
-// the default grid mixes the navigable plugins too (owner, 19-dic): one
-// cursor per provider — { fetched, more, failed } — so the infinite scroll
-// chains pages of every active source, not only of the native libraries
+// one cursor per plugin source in play — { fetched, more, failed } — so the
+// infinite scroll chains pages of every active source, one provider or many
 const plug = ref({})
 // the fallback button only speaks when the observer can't (or a page failed)
 const ioOk = typeof IntersectionObserver !== 'undefined'
@@ -89,16 +83,34 @@ const DESC_KEYS = new Set(['titleDesc', 'added', 'lastPlayed', 'playCount'])
 const plexSort = computed(
   () => (SORTS.find((s) => s.key === sortKey.value) || SORTS[0]).plex)
 
-// --- filters ---
-const activeLib = ref(null)   // null = all providers
+// --- filters (owner, 19-dic: cumulative source badges like the TV guide,
+// multi-genre, and everything inside a «Filtros» panel invisible until the
+// click; the state rides the route query so F5 and pasted links paint the
+// same grid) ---
+const selLibs = ref(new Set())     // native library ids; empty = no native pick
+const selPlugs = ref(new Set())    // plugin provider ids; empty = no plugin pick
+const showFilters = ref(false)     // the «Filtros» panel: invisible until clicked
 const genresSel = ref([])     // genre titles (Plex's id varies per library)
 const favOnly = ref(false)
 const genresByLib = ref({})   // libId -> [{key, title}]
 const favorites = ref([])
 const favKeys = computed(() => new Set(favorites.value.map((f) => f.item_key)))
 
+const filtersOn = computed(() =>
+  selLibs.value.size > 0 || selPlugs.value.size > 0
+  || genresSel.value.length > 0 || favOnly.value)
+// the plugin sources answering this round (pure rule in mixgrid): the ones
+// picked, or every navigable of the type with nothing picked; none while a
+// genre filter is on (a plugin can't honour someone else's genres)
+const roundPlugs = computed(() => pluginRound(pluginSources.value, {
+  selPlugs: [...selPlugs.value], selLibs: [...selLibs.value], genres: genresSel.value,
+}))
+const nativePlay = computed(() => nativeInPlay({
+  selPlugs: [...selPlugs.value], selLibs: [...selLibs.value],
+}))
+
 const targetLibs = computed(() =>
-  activeLib.value ? libs.value.filter((l) => l.id === activeLib.value) : libs.value)
+  selLibs.value.size ? libs.value.filter((l) => selLibs.value.has(l.id)) : libs.value)
 
 const genreUnion = computed(() => {
   const s = new Set()
@@ -145,7 +157,7 @@ const favList = computed(() => {
     .filter((f) => f.item_key.startsWith('plex:'))   // the plugin ones live in their detail
     .filter((f) => f.kind === props.kind)
     .map(favItem)
-    .filter((it) => !activeLib.value || it.library_id === activeLib.value)
+    .filter((it) => !selLibs.value.size || selLibs.value.has(it.library_id))
     .filter((it) => !needle || (it.title || '').toLowerCase().includes(needle))
     .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
 })
@@ -157,7 +169,7 @@ const shown = computed(() => (favOnly.value ? favList.value : items.value))
 const nativeCount = computed(() =>
   items.value.reduce((n, it) => n + (it._plugin ? 0 : 1), 0))
 const hasMore = computed(() =>
-  !favOnly.value && !activePlugin.value && !q.value.trim() && nativeCount.value < total.value)
+  !favOnly.value && !q.value.trim() && nativeCount.value < total.value)
 
 // --- multiple selection ---
 const selectMode = ref(false)
@@ -264,68 +276,15 @@ async function load() {
   const gen = ++loadGen
   loading.value = true
   start = 0
-  pFailed.value = false
   plug.value = {}
   try {
-    if (activePlugin.value) {
-      // plugin provider: the grid is its browse(), with the search box
-      // re-querying the provider (it filters better than us going blind)
-      const d = await pluginBrowse(activePlugin.value, 0)
-      if (gen !== loadGen) return
-      items.value = (d.items || []).map((it) => wrapPlugin(it, activePlugin.value))
-      pFetched.value = (d.items || []).length
-      pMore.value = !!d.more
-      total.value = items.value.length
-    } else if (favOnly.value) {
+    if (favOnly.value) {
       items.value = []
       total.value = favList.value.length
     } else if (q.value.trim()) {
-      // the search box sweeps the plugins too (owner, 19-dic): the same
-      // fan-out as the default grid — browse(q) of every navigable provider
-      // of this type runs IN PARALLEL with the native search (the calls
-      // start before we await it) and their rows weave in when they arrive,
-      // like Ctrl+K already does. A library or genre filter is Plex's
-      // business: with one on, the search stays native
-      const needle = q.value.trim()
-      const fan = searchMixesPlugins({ activePlugin: activePlugin.value,
-        activeLib: activeLib.value, genres: genresSel.value,
-        favOnly: favOnly.value }) ? startPluginFan() : null
-      try {
-        const d = await api.get('/api/search', { q: needle })
-        if (gen !== loadGen) return
-        let out = d.items.filter((i) => i.kind === props.kind)
-        if (activeLib.value) out = out.filter((i) => i.library_id === activeLib.value)
-        if (genresSel.value.length)
-          out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
-        items.value = sortItems(out)
-        total.value = items.value.length
-      } catch {
-        if (gen !== loadGen) return
-        items.value = []
-        total.value = 0
-      }
-      // native paints first (it's fast and its answer is complete); the
-      // plugin pages join when they land, each on its own timeout
-      if (fan) await weavePluginPages(fan, gen, needle)
+      await loadSearch(gen)
     } else {
-      // the default grid mixes the navigable plugins too (owner, 19-dic):
-      // the native libraries answer fast and their total is known, so they
-      // paint first; the plugins' first pages weave in when they arrive,
-      // each provider on its own timeout so a slow one can't freeze the
-      // native grid. A genre filter is Plex's business: with one on, the
-      // grid stays native (a plugin can't honour someone else's genres)
-      try {
-        const d = await fetchPage(0)
-        if (gen !== loadGen) return
-        items.value = sortItems(d.items)
-        total.value = d.total
-        prefetchRest(gen)      // the rest goes in the background, without waiting for the scroll
-      } catch {
-        if (gen !== loadGen) return
-        items.value = []
-        total.value = 0
-      }
-      if (!genresSel.value.length && !activeLib.value) loadPluginFirstPages(gen)
+      await loadShowcase(gen)
     }
   } catch {
     if (gen === loadGen) { items.value = []; total.value = 0 }
@@ -335,6 +294,59 @@ async function load() {
     // the foot is already in reach, the next pages must chain anyway
     if (gen === loadGen) { loading.value = false; pump(gen) }
   }
+}
+
+// the showcase: native pages + the plugin round woven in. With no source
+// picked the grid mixes everything (owner, 19-dic: a navigable source shows
+// up without the user activating it); with sources picked the grid belongs
+// to those sources alone. A genre filter is Plex's business: with one on,
+// the grid stays native (a plugin can't honour someone else's genres)
+async function loadShowcase(gen) {
+  if (nativePlay.value) {
+    try {
+      const d = await fetchPage(0)
+      if (gen !== loadGen) return
+      items.value = sortItems(d.items)
+      total.value = d.total
+      prefetchRest(gen)      // the rest goes in the background, without waiting for the scroll
+    } catch {
+      if (gen !== loadGen) return
+      items.value = []
+      total.value = 0
+    }
+  }
+  if (roundPlugs.value.length) weavePluginPages(startPluginFan(roundPlugs.value), gen)
+}
+
+// the search: native + the plugin round IN PARALLEL (the browse calls start
+// before we await the native answer) and their rows weave in when they
+// arrive. The box searches inside the picked sources — with a single plugin
+// picked it searches only in it, exactly as the old single-provider grid did
+// (owner, 19-dic); with only native libraries picked, /api/search filtered
+// to them answers alone
+async function loadSearch(gen) {
+  const needle = q.value.trim()
+  const plugs = roundPlugs.value
+  const fan = plugs.length ? startPluginFan(plugs) : null
+  if (nativePlay.value) {
+    try {
+      const d = await api.get('/api/search', { q: needle })
+      if (gen !== loadGen) return
+      let out = d.items.filter((i) => i.kind === props.kind)
+      if (selLibs.value.size) out = out.filter((i) => selLibs.value.has(i.library_id))
+      if (genresSel.value.length)
+        out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
+      items.value = sortItems(out)
+      total.value = items.value.length
+    } catch {
+      if (gen !== loadGen) return
+      items.value = []
+      total.value = 0
+    }
+  }
+  // native paints first (it's fast and its answer is complete); the
+  // plugin pages join when they land, each on its own timeout
+  if (fan) await weavePluginPages(fan, gen, needle)
 }
 
 function pluginBrowse(pid, offset, limit = 100) {
@@ -357,18 +369,17 @@ function plugMoreSources() {
 // scroll event that will never come — IntersectionObserver only speaks on
 // a change of intersection
 function pump(gen) {
-  if (gen !== loadGen || loading.value || pLoadingMore.value) return
+  if (gen !== loadGen || loading.value) return
   const el = sentinel.value
   if (el && el.getBoundingClientRect().top <= window.innerHeight + 600) loadMore()
 }
 
-// first page of every navigable provider: the calls START here, in parallel
-// with whatever the caller is awaiting (the native grid or the native
-// search), each provider on its own timeout so a slow one can't freeze the
-// rest. The cursors are planted up front: the infinite scroll chains from
-// them even if this round ends up orphan
-function startPluginFan() {
-  const srcs = pluginSources.value
+// first page of the plugin sources in play: the calls START here, in
+// parallel with whatever the caller is awaiting (the native grid or the
+// native search), each provider on its own timeout so a slow one can't
+// freeze the rest. The cursors are planted up front: the infinite scroll
+// chains from them even if this round ends up orphan
+function startPluginFan(srcs) {
   if (!srcs.length) return null
   for (const s of srcs) plug.value[s.id] = { fetched: 0, more: false, failed: false }
   return Promise.all(srcs.map((s) =>
@@ -385,7 +396,7 @@ function startPluginFan() {
 // grid that no longer asks for them)
 async function weavePluginPages(jobs, gen, needle = '') {
   const res = await jobs
-  if (gen !== loadGen || activePlugin.value || favOnly.value || q.value.trim() !== needle) return
+  if (gen !== loadGen || favOnly.value || q.value.trim() !== needle) return
   const batches = []
   for (const r of res) {
     const st = plug.value[r.id]
@@ -401,41 +412,20 @@ async function weavePluginPages(jobs, gen, needle = '') {
   pump(gen)
 }
 
-// the default grid's fan-out (owner, 19-dic): fired once the native page is
-// painted, it never blocks the grid
-function loadPluginFirstPages(gen) {
-  const jobs = startPluginFan()
-  if (jobs) weavePluginPages(jobs, gen)
-}
-
-// the single-provider grid pages itself too (owner, 19-dic): the sentinel
-// chains browse() pages as the foot comes into view — the «load more»
-// button is only the fallback (no observer, or a failed page asking for a
-// deliberate retry). The contract with the plugin doesn't change: offset
-// in, `more` out; the house does the scrolling.
-async function loadMorePlugin(auto = true) {
-  if (pLoadingMore.value || loading.value || !activePlugin.value) return
-  if (!pMore.value) return
-  if (auto && pFailed.value) return    // a failed page retires to the button
-  pFailed.value = false
-  const gen = loadGen
-  pLoadingMore.value = true
-  try {
-    const d = await withTimeout(pluginBrowse(activePlugin.value, pFetched.value),
-                                PLUGIN_TIMEOUT)
-    if (gen !== loadGen) return        // the grid restarted: this page is orphan
-    const got = d.items || []
-    const fresh = freshItems(items.value, got, (it) => it.ref)
-      .map((it) => wrapPlugin(it, activePlugin.value))
-    pFetched.value += got.length
-    items.value = [...items.value, ...fresh]
-    pMore.value = pageMore(d, got.length)   // an empty page ends the provider
-    total.value = items.value.length
-  } catch {
-    pFailed.value = true               // the grid stays as-is; the button returns
-  } finally {
-    pLoadingMore.value = false
-  }
+// the «load more» fallback over the plugin round (no observer, or a failed
+// page asking for a deliberate retry): the click clears the failures and
+// loadMore chains every source again
+const plugFallback = computed(() => {
+  const sts = Object.values(plug.value)
+  return showFallbackButton({
+    more: sts.some((s) => s.more),
+    failed: sts.some((s) => s.failed),
+    ioOk,
+  })
+})
+function retryPlugs() {
+  for (const st of Object.values(plug.value)) st.failed = false
+  loadMore()
 }
 
 // the sentinel's round: the next page of every source still promising one —
@@ -445,7 +435,7 @@ async function loadMorePlugin(auto = true) {
 // mix stays even. `plugins=false` is the native prefetch: plugin pages wait
 // for the scroll, we don't hammer third-party catalogs in the background.
 async function loadMore(plugins = true) {
-  if (loading.value || activePlugin.value) return
+  if (loading.value) return
   if (favOnly.value) return
   // while searching the native answer is complete (hasMore is false): what
   // chains here are the plugin sources' own pages (owner, 19-dic: the box's
@@ -567,17 +557,26 @@ function setSort(k) {
   load()
 }
 function syncQuery() {
-  const query = {}
-  if (activePlugin.value) query.plugin = activePlugin.value
-  else if (activeLib.value) query.lib = String(activeLib.value)
-  if (genresSel.value.length) query.genre = genresSel.value.join(',')
-  if (favOnly.value && !activePlugin.value) query.fav = '1'
-  router.replace({ query })
+  router.replace({ query: buildFilterQuery({
+    libs: selLibs.value, plugins: selPlugs.value,
+    genres: genresSel.value, fav: favOnly.value,
+  }) })
 }
-function setLib(id) { activeLib.value = id; activePlugin.value = null; syncQuery(); load() }
-function setPlugin(id) {
-  activePlugin.value = id
-  activeLib.value = null
+// the source badges are cumulative (owner, 19-dic): every click adds or
+// removes one source; nothing selected means all of them (the mixed
+// showcase). Picking a plugin retires favorites (favorites are a native
+// libraries thing)
+function toggleLib(id) {
+  const s = new Set(selLibs.value)
+  s.has(id) ? s.delete(id) : s.add(id)
+  selLibs.value = s
+  syncQuery()
+  load()
+}
+function togglePlug(id) {
+  const s = new Set(selPlugs.value)
+  s.has(id) ? s.delete(id) : s.add(id)
+  selPlugs.value = s
   favOnly.value = false        // favorites: native-libraries thing
   syncQuery()
   load()
@@ -622,29 +621,11 @@ function toggleSelectMode() {
   if (!selectMode.value) selected.value = new Set()
 }
 
-// --- toolbar menu (the three dots, like on MA) ---
+// --- toolbar menu (the three dots, like on MA): the filters moved to their
+// own «Filtros» panel (owner, 19-dic), the menu keeps the rest ---
 const menuItems = computed(() => [
   { icon: 'mdi-format-list-checkbox', label: t(`${K.value}.selectMultiple`),
     checked: selectMode.value, onClick: toggleSelectMode },
-  { icon: 'mdi-filter-variant-outline', label: t(`${K.value}.filterGenre`), children: [
-    { label: t(`${K.value}.allGenres`), checked: !genresSel.value.length,
-      onClick: () => setGenres([]) },
-    ...genreUnion.value.map((g) => ({
-      label: g, checked: genresSel.value.includes(g), onClick: () => toggleGenre(g) })),
-  ] },
-  { icon: 'mdi-heart-outline', label: t(`${K.value}.favoritesOnly`),
-    checked: favOnly.value, onClick: () => setFav(!favOnly.value) },
-  { icon: 'mdi-database-outline', label: t(`${K.value}.filterProvider`), children: [
-    { label: t(`${K.value}.allProviders`),
-      checked: !activeLib.value && !activePlugin.value,
-      onClick: () => setLib(null) },
-    ...libs.value.map((l) => ({
-      label: libName(l.id), checked: activeLib.value === l.id,
-      onClick: () => setLib(l.id) })),
-    ...pluginSources.value.map((p) => ({
-      label: `${p.title} · ${p.plugin}`, checked: activePlugin.value === p.id,
-      onClick: () => setPlugin(p.id) })),
-  ] },
   { icon: 'mdi-refresh', label: t(`${K.value}.refresh`),
     onClick: async () => {
       // reloading our proxy is pointless if Plex still has stale data:
@@ -674,9 +655,11 @@ const menuItems = computed(() => [
 ])
 watchEffect(() => { toolbarMenu.value = { items: menuItems.value } })
 
-// debounced search box
+// debounced search box: ~300 ms of silence since the last keystroke before
+// the round fires (owner, 19-dic: a fan-out per typed character makes
+// writing the query hurt)
 let deb = null
-watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
+watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 300) })
 
 // query → state: if only our route's query changes (genre chip from the
 // dialog, browser back button), Vue reuses the component and onMounted/init
@@ -685,6 +668,18 @@ watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
 // reuses the instance, and with a new kind the whole catalog has to restart
 // (libraries, genres, favorites, view preferences).
 const sameList = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
+const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x))
+// a pasted link may name sources this view doesn't have (dead library, other
+// kind's provider): they validate away and the grid paints what survives
+const validFilters = (query) => {
+  const f = parseFilterQuery(query)
+  return {
+    libs: new Set([...f.libs].filter((id) => libs.value.some((l) => l.id === id))),
+    plugins: new Set([...f.plugins].filter((id) => pluginSources.value.some((p) => p.id === id))),
+    genres: f.genres,
+    fav: f.fav,
+  }
+}
 let mountedKind = props.kind
 watch([() => props.kind, () => route.fullPath], async () => {
   if (route.path !== (isShow.value ? '/series' : '/movies')) return
@@ -707,18 +702,14 @@ watch([() => props.kind, () => route.fullPath], async () => {
     await init()
     return
   }
-  const qLib = Number(route.query.lib)
-  const lib = qLib && libs.value.some((l) => l.id === qLib) ? qLib : null
-  const plug = String(route.query.plugin || '') || null
-  const genres = String(route.query.genre || '').split(',').filter(Boolean)
-  const fav = route.query.fav === '1'
-  if (plug === activePlugin.value && lib === activeLib.value
-      && sameList(genres, genresSel.value) && fav === favOnly.value)
+  const f = validFilters(route.query)
+  if (sameSet(f.libs, selLibs.value) && sameSet(f.plugins, selPlugs.value)
+      && sameList(f.genres, genresSel.value) && f.fav === favOnly.value)
     return // the one changing the query is us (syncQuery): nothing to do
-  activePlugin.value = plug
-  activeLib.value = plug ? null : lib
-  genresSel.value = genres
-  favOnly.value = fav
+  selLibs.value = f.libs
+  selPlugs.value = f.plugins
+  genresSel.value = f.genres
+  favOnly.value = f.fav
   load()
 })
 
@@ -746,14 +737,13 @@ async function init() {
     pluginSources.value = (await loadPluginSources())
       .filter((p) => (p.kinds || [p.media]).includes(props.kind))
   } catch { pluginSources.value = [] }
-  const qPlug = String(route.query.plugin || '') || null
-  activePlugin.value = qPlug && pluginSources.value.some((p) => p.id === qPlug)
-    ? qPlug : null
-  const qLib = Number(route.query.lib)
-  activeLib.value = !activePlugin.value && qLib && libs.value.some((l) => l.id === qLib)
-    ? qLib : null
-  genresSel.value = String(route.query.genre || '').split(',').filter(Boolean)
-  favOnly.value = route.query.fav === '1'
+  // the filter state rides the route query (F5 and pasted links paint the
+  // same grid); sources that don't exist in this view validate away
+  const f = validFilters(route.query)
+  selLibs.value = f.libs
+  selPlugs.value = f.plugins
+  genresSel.value = f.genres
+  favOnly.value = f.fav
   // the genres have to be waited for: without their title→id map the query's
   // filter doesn't resolve and the grid would come up empty (a race we hit
   // clicking a genre from a detail)
@@ -767,10 +757,8 @@ onMounted(async () => {
   await nextTick()
   io = new IntersectionObserver((entries) => {
     if (!entries[0].isIntersecting) return
-    // the foot of the grid chains the next page of whatever is on screen:
-    // the single provider alone, or every source of the mixed grid
-    if (activePlugin.value) loadMorePlugin()
-    else loadMore()
+    // the foot of the grid chains the next page of every source in play
+    loadMore()
   }, { rootMargin: '600px 0px' })
   if (sentinel.value) io.observe(sentinel.value)
   // someone fixed the match from the detail: reload the grid
@@ -786,33 +774,76 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <!-- search box + chips of active filters -->
+    <!-- search box + «Filtros» + chips of active filters -->
     <div class="d-flex align-center flex-wrap mb-4" style="gap: 12px">
       <v-text-field v-model="q" :placeholder="t(`${K}.searchPlaceholder`)"
                     variant="outlined" density="compact" hide-details
                     prepend-inner-icon="mdi-magnify" clearable
                     style="max-width: 340px" />
+      <v-btn size="small" variant="tonal" :color="filtersOn ? 'primary' : undefined"
+             :prepend-icon="showFilters ? 'mdi-tune' : 'mdi-tune-variant'"
+             @click="showFilters = !showFilters">
+        {{ t('browse.filters') }}
+      </v-btn>
       <v-chip v-for="g in genresSel" :key="g" size="small" variant="tonal"
               closable @click:close="toggleGenre(g)">
         {{ g }}
       </v-chip>
-      <v-chip v-if="activeLib" size="small" variant="tonal" closable
-              @click:close="setLib(null)">
-        {{ libName(activeLib) }}
-      </v-chip>
-      <v-chip v-if="activePlugin" size="small" variant="tonal" color="primary" closable
-              @click:close="setLib(null)">
+      <v-chip v-for="id in selLibs" :key="`lib-${id}`" size="small" variant="tonal"
+              closable @click:close="toggleLib(id)">
         <template #prepend>
-          <SourceIcon source="plugin" :plugin-id="activeFace.pluginId"
-                      :name="activeFace.name" :size="16" />
+          <SourceIcon :source="libProv[id]" :name="libName(id)" :size="16" />
         </template>
-        {{ activeFace.name || activePlugin }}
+        {{ libName(id) }}
+      </v-chip>
+      <v-chip v-for="id in selPlugs" :key="`plug-${id}`" size="small" variant="tonal"
+              color="primary" closable @click:close="togglePlug(id)">
+        <template #prepend>
+          <SourceIcon source="plugin" :plugin-id="pluginFace(id).pluginId"
+                      :name="pluginFace(id).name" :size="16" />
+        </template>
+        {{ pluginFace(id).name || id }}
       </v-chip>
       <v-chip v-if="favOnly" size="small" variant="tonal" color="error"
               prepend-icon="mdi-heart" closable @click:close="setFav(false)">
         {{ t(`${K}.favoritesOnly`) }}
       </v-chip>
     </div>
+
+    <!-- the filter panel: invisible until the «Filtros» click (owner,
+         19-dic). Source badges are cumulative like the TV guide's; genres
+         are multi-select; favorites ride along. The state lives in the
+         route query, so F5 and pasted links paint the same grid -->
+    <v-expand-transition>
+      <v-card v-show="showFilters" variant="tonal" class="pa-4 mb-4 filter-panel">
+        <div class="filter-label mb-2">{{ t(`${K}.filterProvider`) }}</div>
+        <div class="d-flex flex-wrap mb-4 provider-badges" style="gap: 8px">
+          <v-chip v-for="l in libs" :key="l.id" size="small" color="primary"
+                  :variant="selLibs.has(l.id) ? 'flat' : 'outlined'"
+                  @click="toggleLib(l.id)">
+            <SourceIcon :source="libProv[l.id]" :name="libName(l.id)" :size="14" class="me-1" />
+            {{ l.title }}
+          </v-chip>
+          <v-chip v-for="p in pluginSources" :key="p.id" size="small" color="primary"
+                  :variant="selPlugs.has(p.id) ? 'flat' : 'outlined'"
+                  @click="togglePlug(p.id)">
+            <SourceIcon source="plugin" :plugin-id="p.pluginId" :name="p.title" :size="14" class="me-1" />
+            {{ p.title }}
+          </v-chip>
+        </div>
+        <div class="filter-label mb-2">{{ t(`${K}.filterGenre`) }}</div>
+        <div class="d-flex flex-wrap mb-1 genre-badges" style="gap: 8px">
+          <v-chip v-for="g in genreUnion" :key="g" size="small" color="secondary"
+                  :variant="genresSel.includes(g) ? 'flat' : 'outlined'"
+                  @click="toggleGenre(g)">
+            {{ g }}
+          </v-chip>
+        </div>
+        <v-checkbox :model-value="favOnly" hide-details density="compact"
+                    :label="t(`${K}.favoritesOnly`)"
+                    @update:model-value="setFav(!!$event)" />
+      </v-card>
+    </v-expand-transition>
 
     <v-progress-linear v-if="loading && !shown.length" indeterminate color="primary" />
 
@@ -906,16 +937,15 @@ onUnmounted(() => {
 
     <!-- infinite-scroll sentinel -->
     <div ref="sentinel" class="sentinel">
-      <v-progress-linear v-if="(loading || pLoadingMore) && shown.length"
-                         indeterminate color="primary" />
+      <v-progress-linear v-if="loading && shown.length" indeterminate color="primary" />
     </div>
 
-    <!-- the fallback only (no observer, or a page that failed): the house
-         scrolls by itself — «load more» is not the way (owner, 19-dic) -->
-    <div v-if="activePlugin && showFallbackButton({ more: pMore, failed: pFailed, ioOk })
-               && !loading" class="text-center mt-4">
-      <v-btn variant="tonal" color="primary" :loading="pLoadingMore"
-             @click="loadMorePlugin(false)">{{ t('browse.loadMore') }}</v-btn>
+    <!-- the fallback only (no observer, or a failed page): the house scrolls
+         by itself — «load more» is not the way (owner, 19-dic) -->
+    <div v-if="plugFallback && !loading" class="text-center mt-4">
+      <v-btn variant="tonal" color="primary" @click="retryPlugs">
+        {{ t('browse.loadMore') }}
+      </v-btn>
     </div>
 
     <!-- multiple-selection bar -->
@@ -1031,6 +1061,9 @@ onUnmounted(() => {
 .row-title { font-size: 14px; }
 .row-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
 .sentinel { height: 24px; margin-top: 12px; }
+.filter-panel { border-radius: 10px; }
+.filter-label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+                color: rgba(var(--v-theme-on-surface), 0.55); }
 .select-bar {
   position: fixed; left: 50%; transform: translate(-50%);
   bottom: 96px; z-index: 1600;

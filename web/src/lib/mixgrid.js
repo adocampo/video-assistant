@@ -48,13 +48,22 @@ export function showFallbackButton({ more, failed, ioOk }) {
   return !!more && (!ioOk || !!failed)
 }
 
-// the view's search box sweeps the plugins under the same conditions as the
-// default grid (owner, 19-dic): no provider filter of any kind active. A
-// native library or a genre is Plex's business (a plugin can't honour
-// someone else's filters), favorites are a local view, and a plugin provider
-// already answers the box on its own
-export function searchMixesPlugins({ activePlugin, activeLib, genres, favOnly }) {
-  return !activePlugin && !activeLib && !favOnly && !(genres || []).length
+// which plugin sources answer the grid or the search (owner, 19-dic): the
+// selected ones; with no source filter at all, every navigable of the type;
+// with only native libraries selected, none. A genre filter is Plex's
+// business: a plugin can't honour someone else's genres, so no plugin
+// source joins the round while one is on
+export function pluginRound(allSources, { selPlugs, selLibs, genres }) {
+  if ((genres || []).length) return []
+  const sel = selPlugs || []
+  if (sel.length) return (allSources || []).filter((s) => sel.includes(s.id))
+  return (selLibs || []).length ? [] : (allSources || [])
+}
+
+// do the native libraries play? always — unless plugin sources are selected
+// WITHOUT any native library: then the grid belongs to the plugins alone
+export function nativeInPlay({ selPlugs, selLibs }) {
+  return !(selPlugs || []).length || !!(selLibs || []).length
 }
 
 // a slow provider can't freeze the grid: the call loses at `ms` and the

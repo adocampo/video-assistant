@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { interleave, freshItems, pageMore, showFallbackButton,
-         withTimeout, searchMixesPlugins } from '../src/lib/mixgrid.js'
+         withTimeout, pluginRound, nativeInPlay } from '../src/lib/mixgrid.js'
 
 const keyOf = (it) => it.k
 
@@ -70,21 +70,29 @@ test('withTimeout: a provider that fails keeps its own error', async () => {
   await assert.rejects(withTimeout(Promise.reject(new Error('boom')), 1000), /boom/)
 })
 
-// the view's search box sweeps the plugins under the same conditions as the
-// default grid (owner, 19-dic): only with no provider filter of any kind
-test('the search box fans out to plugins with nothing filtered', () => {
-  assert.equal(searchMixesPlugins({}), true)
-  assert.equal(searchMixesPlugins({ activePlugin: null, activeLib: null,
-                                   genres: [], favOnly: false }), true)
+// the cumulative source badges decide which plugin sources answer the grid
+// or the search (owner, 19-dic): the picked ones, or all with nothing picked
+const ALL = [{ id: 'plex' }, { id: 'pluto_movies' }, { id: 'tve_docs' }]
+test('pluginRound: nothing picked means every navigable of the type', () => {
+  assert.deepEqual(pluginRound(ALL, {}), ALL)
+  assert.deepEqual(pluginRound(ALL, { selPlugs: [], selLibs: [], genres: [] }), ALL)
 })
-
-test('any provider filter keeps the search narrow', () => {
-  // a plugin provider answers the box on its own
-  assert.equal(searchMixesPlugins({ activePlugin: 'pluto_movies' }), false)
-  // a native library: plugin rows don't live in it
-  assert.equal(searchMixesPlugins({ activeLib: 3 }), false)
-  // genres are Plex's business: a plugin can't honour them
-  assert.equal(searchMixesPlugins({ genres: ['Terror'] }), false)
-  // favorites are a local view
-  assert.equal(searchMixesPlugins({ favOnly: true }), false)
+test('pluginRound: the picked sources answer alone', () => {
+  assert.deepEqual(pluginRound(ALL, { selPlugs: ['pluto_movies', 'tve_docs'] }),
+                   [{ id: 'pluto_movies' }, { id: 'tve_docs' }])
+})
+test('pluginRound: only native libraries picked means no plugin source joins',
+  () => {
+    assert.deepEqual(pluginRound(ALL, { selPlugs: [], selLibs: [3] }), [])
+  })
+test('pluginRound: a genre filter keeps the plugins out (Plex honours genres)',
+  () => {
+    assert.deepEqual(pluginRound(ALL, { selPlugs: ['pluto_movies'], genres: ['Terror'] }), [])
+    assert.deepEqual(pluginRound(ALL, { genres: ['Terror'] }), [])
+  })
+test('nativeInPlay: native libraries play unless plugins are picked alone', () => {
+  assert.equal(nativeInPlay({}), true)
+  assert.equal(nativeInPlay({ selLibs: [3] }), true)
+  assert.equal(nativeInPlay({ selPlugs: ['pluto_movies'], selLibs: [3] }), true)
+  assert.equal(nativeInPlay({ selPlugs: ['pluto_movies'] }), false)
 })

@@ -126,20 +126,30 @@ class Provider:
   fan-out en paralelo a las librerías nativas y al `browse()` de cada
   proveedor cuyo media declarado sea movie/show, intercala las filas con
   el logo de cada plugin, y el scroll infinito encadena páginas de TODAS
-  las fuentes activas. El filtro por proveedor sigue estrechando la rejilla
-  a ese proveedor solo. Quien no quiera salir, que se apague por manifest
+  las fuentes activas. El filtro de proveedor son **badges acumulativos**
+  (multi-selección, como en la guía de TV): cero seleccionados = todas las
+  fuentes (el escaparate mixto); con varios seleccionados la rejilla
+  pertenece a esos solo. Quien no quiera salir, que se apague por manifest
   (`capabilities.browse: false`, ver más abajo), no por un interruptor del
   usuario.
 * **La caja «Buscar película…/Buscar serie…» de la vista barre los plugins
   igual que la paleta Ctrl+K** (owner, 19-dic): sin filtro de proveedor,
-  cada tecla lanza `browse(q)` de los navegables del tipo **en paralelo**
+  cada búsqueda lanza `browse(q)` de los navegables del tipo **en paralelo**
   con la búsqueda nativa (`/api/search`) y las filas se tejen en la rejilla
   con el mismo abanico, timeout propio por proveedor incluido (uno lento
-  jamás congela la respuesta nativa). El scroll encadena páginas por fuente
-  también buscando, y limpiar la caja devuelve al escaparate mixto. Con un
-  proveedor filtrado la caja sigue re-consultando solo a él, y con filtro
-  de librería o de género la búsqueda se queda nativa (un plugin no puede
-  honrar filtros ajenos).
+  jamás congela la respuesta nativa). Con fuentes seleccionadas la caja
+  busca **dentro de esas fuentes** (con una sola, solo en ella). El scroll
+  encadena páginas por fuente también buscando, y limpiar la caja devuelve
+  al escaparate mixto. Todo el disparador va **debounced ~300 ms desde la
+  última tecla** (un fan-out por letra hacía daño al escribir). Con filtro
+  de género la búsqueda se queda nativa (un plugin no puede honrar filtros
+  ajenos).
+* **Los filtros de Películas/Series viven en un panel «Filtros» invisible
+  hasta el clic** (owner, 19-dic): proveedores (badges con el icono de la
+  fuente, acumulativos), géneros (badges multi-selección) y favoritos. El
+  estado viaja en la query de la ruta (`libs`, `plugins`, `genre`, `fav`),
+  así que F5 y los links pegados pintan exactamente la misma rejilla; los
+  links viejos (`lib`, `plugin`) siguen valiendo.
 
 ### Secciones de hub (la barra lateral Plugins)
 
