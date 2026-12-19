@@ -1241,17 +1241,30 @@ async def darrvod_subs_vtt(source_id: int, ctype: str, content_uuid: str,
 # A plugin resolves to {url, headers} (UA/Referer no player can set on its
 # own). The relay's token IS the credential: the /play/* go without a session
 # for the dumb LAN devices. If the origin is HLS the list is rewritten so
-# segments and keys also pass through here (same host).
+# segments and keys also pass through here; the guard (_plugin_host_ok) lets
+# through the master's domain plus whatever host the session's own playlists
+# named — a CDN split like Pluto's (master on pluto.tv, segments on
+# plutotv.net) rides, an unrelated host never does.
 
 def _plugin_host_ok(ent: dict, u: str) -> bool:
     """The relay isn't an open proxy: it only serves resources from the
-    domain (or subdomains) of the stream the plugin itself resolved."""
+    domain (or subdomains) of the stream the plugin itself resolved, plus
+    the hosts the session's own playlists named. Every playlist the relay
+    rewrites registers its URI hosts in ent["hosts"] (see _rewrite_hls):
+    Pluto's master is on ipv4.pluto.tv while its segments and AES keys live
+    on siloh-ns1.plutotv.net, and the only way that CDN enters the session
+    is through the plugin's own playlist — a host no playlist ever mentioned
+    stays a 403."""
     try:
         h1 = urlparse(ent["url"]).hostname
         h2 = urlparse(u).hostname
     except ValueError:
         return False
-    return bool(h1 and h2 and (h2 == h1 or h2.endswith("." + h1)))
+    if not h2:
+        return False
+    if h2 in ent.get("hosts", ()):
+        return True
+    return bool(h1 and (h2 == h1 or h2.endswith("." + h1)))
 
 
 def _hls_hit(line: str, idx: int, sel) -> bool:
@@ -1281,6 +1294,23 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None,
     """
     lines = text.splitlines()
     subs_off = bool(ent) and ent.get("subs") == "none"
+
+    def ride(raw: str) -> str:
+        """A URI inside this playlist → its seg-relay url. The playlist is
+        the plugin's own word (the relay only ever fetches playlists that
+        passed the guard), so the hosts its URIs name join the session's
+        allow-list: segments and keys may live on another domain than the
+        master (Pluto: ipv4.pluto.tv vs siloh-ns1.plutotv.net)."""
+        absu = urljoin(base, raw)
+        if ent is not None:
+            try:
+                h = urlparse(absu).hostname
+            except ValueError:
+                h = None
+            if h:
+                ent.setdefault("hosts", set()).add(h)
+        return _plugin_seg_url(token, absu)
+
     # first pass: does the selection actually exist? if not, we touch nothing
     hits = {"AUDIO": False, "SUBTITLES": False}
     hit_uri = {"AUDIO": False, "SUBTITLES": False}
@@ -1359,12 +1389,10 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None,
                 line = re.sub(r',(?:AUDIO|SUBTITLES)="[^"]*"', "", line)
             elif muxed_win and s.startswith("#EXT-X-STREAM-INF"):
                 line = re.sub(r',AUDIO="[^"]*"', "", line)
-            out.append(re.sub(
-                r'\bURI="([^"]+)"',
-                lambda mu: 'URI="%s"' % _plugin_seg_url(token, urljoin(base, mu.group(1))),
-                line))
+            out.append(re.sub(r'\bURI="([^"]+)"',
+                              lambda mu: 'URI="%s"' % ride(mu.group(1)), line))
         else:
-            out.append(_plugin_seg_url(token, urljoin(base, s)))
+            out.append(ride(s))
     return "\n".join(out) + "\n"
 
 

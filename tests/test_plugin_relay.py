@@ -1,5 +1,6 @@
 """El relay de plugins: pistas anunciadas, recorte del DVR y forzado de
 rendition. Todo con masters fixture (RTVE-style), sin red."""
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -450,6 +451,105 @@ def test_seg_route_serves_announced_sidecars_on_other_domains(monkeypatch):
     # same-domain urls keep working without any announcement
     same = PB._plugin_b64u("http://cdn.o/es.vtt")
     assert c.head(f"/play/plugin/{tok}/seg.vtt?u={same}").status_code == 200
+
+
+# --- Pluto-style: master and segments on different domains --------------------
+# The master is on ipv4.pluto.tv but the segments and the AES keys live on
+# siloh-ns1.plutotv.net: the resolve can't know that CDN, but the master
+# names it. Every playlist the relay rewrites registers its URI hosts in the
+# session (ent["hosts"]), so the guard lets them through — and a host no
+# playlist ever mentioned stays a 403: still not an open proxy.
+
+PLUTO_MASTER = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720
+https://siloh-ns1.plutotv.net/live/CineEstelar/index.m3u8
+"""
+
+PLUTO_MEDIA = """#EXTM3U
+#EXT-X-TARGETDURATION:5
+#EXT-X-MEDIA-SEQUENCE:1
+#EXT-X-KEY:METHOD=AES-128,URI="https://siloh-ns1.plutotv.net/live/CineEstelar/key.bin"
+#EXTINF:5.0,
+https://siloh-ns1.plutotv.net/live/CineEstelar/seg1.ts
+#EXTINF:5.0,
+https://siloh-ns1.plutotv.net/live/CineEstelar/seg2.ts
+"""
+
+
+class _FakePluto:
+    """The origin with Pluto's split: master on one domain, variant, segments
+    and key on another (siloh). Answers anything — the guard is what's under
+    test here, not the origin."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def aclose(self):
+        pass
+
+    async def get(self, url, headers=None):
+        text = PLUTO_MEDIA if "siloh" in url else PLUTO_MASTER
+        return SimpleNamespace(status_code=200, text=text, url=url)
+
+    def build_request(self, method, url, headers=None):
+        return (method, url)
+
+    async def send(self, req, stream=False):
+        class _Seg:
+            status_code = 200
+            headers: dict = {}
+
+            async def aiter_bytes(self, n):
+                yield b"\x47" * 188 * 8        # a few TS packets
+
+            async def aclose(self):
+                pass
+        return _Seg()
+
+
+def test_rewrite_registers_the_hosts_its_uris_name():
+    ent: dict = {}
+    RP._rewrite_hls(PLUTO_MASTER, "https://ipv4.pluto.tv/live/master.m3u8",
+                    "tok", ent)
+    assert ent["hosts"] == {"siloh-ns1.plutotv.net"}
+
+
+def test_host_ok_accepts_the_hosts_the_playlists_named():
+    ent = {"url": "https://ipv4.pluto.tv/live/master.m3u8",
+           "hosts": {"siloh-ns1.plutotv.net"}}
+    assert RP._plugin_host_ok(ent, "https://siloh-ns1.plutotv.net/live/seg.ts")
+    assert RP._plugin_host_ok(ent, "https://ipv4.pluto.tv/whatever")   # master's own
+    assert not RP._plugin_host_ok(ent, "https://evil.example/seg.ts")  # never named
+
+
+def test_pluto_split_domain_rides_the_relay_end_to_end(monkeypatch):
+    from fastapi.testclient import TestClient
+    from vass.server import app
+    monkeypatch.setattr(RP.httpx, "AsyncClient", _FakePluto)
+    tok = PB._plugin_token("https://ipv4.pluto.tv/live/master.m3u8", {})
+    c = TestClient(app)
+    # the master (the plugin's own url): fine before and after the fix
+    master = c.get(f"/play/plugin/{tok}")
+    assert master.status_code == 200
+    variant = [ln for ln in master.text.splitlines() if ln.startswith("/play/")][0]
+    # the variant on the other domain: a 403 before the fix (the guard didn't
+    # know siloh), served once the master's rewrite registered its host
+    media = c.get(variant)
+    assert media.status_code == 200
+    seg = [ln for ln in media.text.splitlines() if "/seg.ts" in ln][0]
+    key = re.search(r'URI="(/play/[^"]+)"', media.text).group(1)
+    r = c.get(seg)
+    assert r.status_code == 200 and len(r.content) == 188 * 8
+    assert c.get(key).status_code == 200
+    # a host that never appeared in any playlist: still a 403 (no open proxy)
+    evil = PB._plugin_b64u("https://evil.example/seg.ts")
+    assert c.get(f"/play/plugin/{tok}/seg.ts?u={evil}").status_code == 403
 
 
 # --- the same trim serves a VOD seek (va-yt 0.4.4, HLS-first) -----------------
