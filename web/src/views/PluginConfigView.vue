@@ -13,7 +13,7 @@ import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 import { primePluginIcons } from '../lib/plugins'
-import { configFields } from '../lib/plugincfg'
+import { configFields, loginSupported } from '../lib/plugincfg'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -69,7 +69,10 @@ async function loadExtras() {
   }
   if (p.router) {
     try {
-      login.value = { state: await api.get(`${p.router}/status`), busy: false, error: '' }
+      // convention: <router>/status answers, and `login: false` in it means
+      // the plugin has no session — the whole section stays hidden
+      const st = await api.get(`${p.router}/status`)
+      if (loginSupported(st)) login.value = { state: st, busy: false, error: '' }
     } catch { login.value = null }
   }
 }

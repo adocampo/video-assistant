@@ -15,3 +15,14 @@ export function configFields(schema, current = {}) {
 export function navigablePlugins(list) {
   return (list || []).filter((p) => p.navigable !== false)
 }
+
+// The <router>/status login convention (docs/plugins.md): a plugin with its
+// own router gets the «Sign in» section by convention, but a plugin WITHOUT a
+// session to log into (va-pluto: the account adds nothing here) declares
+// `login: false` in its /status and the section disappears whole — no dead
+// button dying in a bare 405 (owner capture, 20-dic). Only the literal false
+// hides: absent or true keeps the current behavior (va-tve/va-yt untouched),
+// and false rules over every other key the status carries (logged, logged_in…).
+export function loginSupported(status) {
+  return !(status && status.login === false)
+}

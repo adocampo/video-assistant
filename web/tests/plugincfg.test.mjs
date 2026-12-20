@@ -2,7 +2,7 @@
 // and the navigable filter the «add source» popup rides on.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { configFields, navigablePlugins } from '../src/lib/plugincfg.js'
+import { configFields, navigablePlugins, loginSupported } from '../src/lib/plugincfg.js'
 
 test('configFields: one field per schema key, current values in, gaps empty', () => {
   const schema = [{ key: 'user' }, { key: 'pass' }, { key: 'chans' }]
@@ -30,4 +30,30 @@ test('navigablePlugins drops only the explicit opt-out', () => {
   assert.deepEqual(navigablePlugins(list).map((p) => p.id), ['a', 'b'])
   assert.deepEqual(navigablePlugins([]), [])
   assert.deepEqual(navigablePlugins(undefined), [])
+})
+
+// The <router>/status login convention (owner capture 20-dic: va-pluto was
+// offered «Iniciar sesión» by convention and the button died in a bare 405).
+test('loginSupported: absent or true keeps the section — va-tve/va-yt untouched', () => {
+  assert.equal(loginSupported({ version: '0.6.10', logged: true, user: 'me' }), true)
+  assert.equal(loginSupported({ login: true, logged: false }), true)
+  assert.equal(loginSupported({}), true)
+  assert.equal(loginSupported(undefined), true)
+})
+
+test('loginSupported: `login: false` hides the section whole', () => {
+  assert.equal(loginSupported({ login: false }), false)
+  assert.equal(loginSupported({ login: false, version: '0.1.3' }), false)
+})
+
+test('loginSupported: false rules over every other key the status carries', () => {
+  // a status that still reports a session changes nothing: false wins
+  assert.equal(loginSupported({ login: false, logged: true, user: 'me' }), false)
+  assert.equal(loginSupported({ login: false, logged_in: true }), false)
+})
+
+test('loginSupported: only the literal false — any other value keeps the old behavior', () => {
+  assert.equal(loginSupported({ login: 0 }), true)
+  assert.equal(loginSupported({ login: 'false' }), true)
+  assert.equal(loginSupported({ login: null }), true)
 })

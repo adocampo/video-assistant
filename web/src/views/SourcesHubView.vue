@@ -9,7 +9,7 @@ import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import { primePluginIcons } from '../lib/plugins'
-import { configFields, navigablePlugins } from '../lib/plugincfg'
+import { configFields, navigablePlugins, loginSupported } from '../lib/plugincfg'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -100,9 +100,12 @@ async function toggleExpand(p) {
   }
   if (p.router) {
     // convention: a plugin with its own router that exposes <router>/status offers
-    // the session button on its source detail page (<router>/login when clicked)
+    // the session button on its source detail page (<router>/login when clicked);
+    // `login: false` in the status means the plugin has no session and the
+    // whole section stays hidden (docs/plugins.md)
     try {
-      login.value = { state: await api.get(`${p.router}/status`), busy: false, error: '' }
+      const st = await api.get(`${p.router}/status`)
+      if (loginSupported(st)) login.value = { state: st, busy: false, error: '' }
     } catch { login.value = null }
   }
 }

@@ -474,6 +474,31 @@ y responde HTML 200.
 * `dry_run:true` prueba el cable sin mutar nada: la UI nunca lo usa; es la
   puerta de las pruebas.
 
+### La sesión del servicio del plugin (`<router>/login` + `<router>/status`)
+
+Un plugin con router propio puede tener sesión en su servicio (la cuenta de
+RTVE, la de YouTube…). La SPA no pregunta a nadie: **por convención**, al
+expandir el plugin (página de ajustes del plugin o hub de fuentes) llama
+`GET <router>/status`, y al pulsar «Iniciar sesión» llama `POST <router>/login`.
+Lo que pinta la SPA lo decide la respuesta del `/status` por su clave `login`:
+
+| `login` en `/status` | Qué pinta la SPA |
+|---|---|
+| **ausente** | La sección «Iniciar sesión» de siempre, con `logged`/`user`/`login_error` tal cual — retrocompatible: va-tve y va-yt no la declaran y no cambia nada para ellas |
+| `true` | Idéntico a ausente |
+| `false` | **La sección «Iniciar sesión» se oculta entera**: el plugin declara honradamente que no hay sesión que iniciar (va-pluto 0.1.3: la cuenta solo añadiría una watchlist; la fase 2 se omitió a propósito). `login: false` **manda sobre cualquier otra clave**: aunque el `/status` traiga además `logged`/`logged_in`, la sección sigue oculta |
+
+* Solo el `false` literal oculta: cualquier otro valor (o su ausencia) deja
+  el comportamiento actual intacto. Sin banderas raras ni alias.
+* La sección, cuando existe, pinta `logged` (icono + «Sesión iniciada
+  como…»), `user` y `login_error` del `/status` como siempre; el botón
+  dispara `POST <router>/login`.
+* Un plugin que declara `login: false` debería además responder a
+  `POST /login` con **501 y el motivo**, no dejar el 405 pelado que produce
+  la ruta inexistente (captura del owner, 20-dic: «Sin sesión · Method Not
+  Allowed» en rojo — feo y mentiroso). La SPA ya no ofrece el botón, pero
+  el 501 honrado cubre a quien llame a la ruta directamente.
+
 ### Ejemplo mínimo (drop-in)
 
 `examples/vass_hola.py`, copiable tal cual a `<VASS_DATA_DIR>/plugins/`:
