@@ -12,17 +12,19 @@
 // their episodes, the source's own per-season pagination behind them); a
 // channel or a flat program keeps the 16:9 grid. Favorite and watched
 // are stored right here, in the core tables, keyed plugin:{provider}:{ref}.
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
+import { crumbs } from '../lib/toolbar'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
-import { isSeasonCard, seasonNumbers, seasonPage, episodesOfSeason, epRowFrom } from '../lib/seasons'
+import { isSeasonCard, seasonNumbers, seasonPage, episodesOfSeason, epRowFrom,
+         enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons } from '../lib/seasons'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, announceUnsubscribed } from '../lib/unsub'
 import { canMutate, mutateSectionItem, mutateMessage, houseIcon,
@@ -200,15 +202,35 @@ const epMore = computed(() => serverMore.value
 // season (va-pluto: detail(ref, page) answers the page-th season and says
 // which one it is), so expanding a season asks for its page once and banks
 // it; the first season already arrived with the card.
+// And when the source ships everything flat but the enrichment matched the
+// card to a real multi-season series (La Promesa at RTVE), the house cuts
+// the seasons itself with the TMDB plan: rows expand client-side, no page
+// to ask for because the card already answered everything.
 const seasonNums = computed(() => seasonNumbers(full.value))
+const tmdbPlan = computed(() => tmdbSeasonPlan(full.value, enrich.value))
+const seriesShape = computed(() => seasonCard.value || tmdbPlan.value.length > 0)
 const seasonOpen = ref(new Set())
 const seasonEps = ref({})     // season number → the episodes of its page
 const seasonBusy = ref(0)     // the season whose page is on its way
-const seasonRows = computed(() => seasonNums.value.map((n) => ({
-  key: `s${n}`, n, open: seasonOpen.value.has(n),
-  title: t('series.seasonN', { n }),
-})))
+const seasonRows = computed(() => seasonCard.value
+  ? seasonNums.value.map((n) => ({
+      key: `s${n}`, n, open: seasonOpen.value.has(n),
+      title: t('series.seasonN', { n }),
+    }))
+  : tmdbPlan.value.map((s) => ({
+      key: `s${s.n}`, n: s.n, open: seasonOpen.value.has(s.n),
+      title: s.title || t('series.seasonN', { n: s.n }),
+      sub: t('series.episodesN', { n: s.count }),
+      poster: s.poster,
+    })))
 const seasonEpsOf = computed(() => {
+  if (!seasonCard.value && tmdbPlan.value.length) {
+    const out = {}
+    const grouped = groupFlatBySeasons(full.value?.episodes, tmdbPlan.value)
+    for (const [n, eps] of Object.entries(grouped))
+      out[`s${n}`] = eps.map(epRowFrom)
+    return out
+  }
   const pool = [...(full.value?.episodes || []),
                 ...Object.values(seasonEps.value).flat()]
   const out = {}
@@ -225,6 +247,7 @@ async function toggleSeason(s) {
   }
   open.add(s.n)
   seasonOpen.value = open
+  if (!seasonCard.value) return        // the TMDB plan is all local already
   if (seasonEps.value[s.n] || !props.pluginId) return
   const idx = seasonPage(seasonNums.value, s.n)
   if (idx <= 0) return        // page 0 came with the card; unknown: nothing to ask
@@ -246,7 +269,10 @@ async function toggleSeason(s) {
 // the channel or the broadcast, not a title with a card of its own.
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
 const seasonCard = computed(() => isSeasonCard(full.value))
-const enrichKind = computed(() => (seasonCard.value ? 'tv' : 'movie'))
+// the shelf the card belongs to: markers, a declared season count or a
+// «series» program type all search TMDB as TV — a flat La Promesa with 6
+// seasons is a series, not the short film that shares its name (20-dic)
+const enrichKind = computed(() => enrichKindOf(d.value))
 const enrichKey = computed(() => [
   imdbId.value, d.value.title || '', d.value.year || '',
   enrichKind.value, cmeta.value ? 'chan' : '', d.value.live ? 'live' : '',
@@ -289,6 +315,33 @@ const ratingChips = computed(() => {
 })
 const recs = computed(() => enrich.value?.recommendations || [])
 
+// --- the toolbar breadcrumb (page mode): the ficha lives on a shelf -------
+// «Series → La Promesa», not «Navegar»: the route title says where the
+// link came from, the crumb says where the card is. The kind is the card's
+// own signal when it has one (seasons, markers, program type) and TMDB's
+// verdict once it matches; a channel or a live stream has no shelf and
+// keeps the route's title. Same discipline as the other views: I only
+// clear what is still mine, and late answers never write after unmount.
+const shelfKind = computed(() => {
+  if (!props.page || cmeta.value || d.value.live) return ''
+  if (enrichKindOf(d.value) === 'tv') return 'tv'
+  if (!enrich.value?.tmdb_id) return ''
+  return enrich.value.kind === 'tv' ? 'tv' : 'movie'
+})
+let myCrumbs = []
+watch(() => [shelfKind.value, String(d.value.title || '')], ([k, title]) => {
+  if (crumbs.value === myCrumbs) crumbs.value = []
+  myCrumbs = []
+  if (!k || !title) return
+  myCrumbs = [{ title: t(k === 'tv' ? 'nav.shows' : 'nav.movies'),
+                to: k === 'tv' ? '/series' : '/movies' },
+              { title }]
+  crumbs.value = myCrumbs
+}, { immediate: true })
+onUnmounted(() => {
+  if (crumbs.value === myCrumbs) crumbs.value = []
+})
+
 // --- local favorite and watched (core KV by provider+ref) ---
 const itemKey = computed(() => (props.provider && refStr.value)
   ? `plugin:${props.provider}:${refStr.value}` : '')
@@ -306,7 +359,7 @@ async function toggleFav() {
     favorites.value = favorites.value.filter((x) => x.item_key !== itemKey.value)
   } else {
     await api.post('/api/favorites', { item_key: itemKey.value,
-      kind: seasonCard.value ? 'show' : 'movie',
+      kind: seriesShape.value ? 'show' : 'movie',
       title: d.value.title || '', year: Number(d.value.year) || null,
       thumb: d.value.poster || '' }).catch(() => {})
     favorites.value = [...favorites.value, { item_key: itemKey.value, kind: 'movie' }]
@@ -316,7 +369,7 @@ async function toggleSeen() {
   if (!itemKey.value) return
   if (seenNow.value) await markUnseen(itemKey.value)
   else await markSeen({ itemKey: itemKey.value,
-                        kind: seasonCard.value ? 'show' : 'movie',
+                        kind: seriesShape.value ? 'show' : 'movie',
                         title: d.value.title || '',
                         duration: Math.round((d.value.duration_ms || 0) / 1000) })
 }
@@ -574,10 +627,10 @@ async function loadPage() {
                :summary="cmeta?.description || d.synopsis || d.description"
                :cast="cast" :has-actions="true"
                :has-media="mediaRows.length > 0 || !!imdbUrl"
-               :seasons="seasonCard ? seasonRows : []"
+               :seasons="seriesShape ? seasonRows : []"
                :eps-of="seasonEpsOf" :eps-busy="String(seasonBusy || '')"
                @season-toggle="toggleSeason"
-               :episodes="seasonCard ? [] : episodes" :ep-shown="epShown"
+               :episodes="seriesShape ? [] : episodes" :ep-shown="epShown"
                :episodes-label="cmeta ? t('channel.videos') : ''"
                :ep-more="epMore" :ep-loading="epLoading"
                :ep-failed="epFailed"

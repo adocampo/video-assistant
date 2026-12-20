@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { seasonNumbers, isSeasonCard, episodesOfSeason, seasonPage,
-         epRowFrom } from '../src/lib/seasons.js'
+         epRowFrom, enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons } from '../src/lib/seasons.js'
 
 // the va-pluto shape: the card declares the count, page 0 carries season 1
 const plutoShow = {
@@ -75,4 +75,53 @@ test('epRowFrom: the number comes out of the label; the row degrades honest', ()
   assert.equal(bare.title, 'Sueltos')
   assert.equal(bare.meta, '')
   assert.equal(bare.thumb, '')
+})
+
+// --- the TMDB-driven shelf and season plan (owner, 20-dic) ------------------
+
+// enrichKindOf: which TMDB shelf the card belongs to
+test('enrichKindOf: markers, declared seasons or a series label mean TV', () => {
+  assert.equal(enrichKindOf(plutoShow), 'tv')                 // markers
+  assert.equal(enrichKindOf({ seasons: 6, episodes: [] }), 'tv')   // declared
+  assert.equal(enrichKindOf({ program_type: 'Series Diarias' }), 'tv')
+  assert.equal(enrichKindOf({ title: 'Nosferatu' }), 'movie') // the default
+  assert.equal(enrichKindOf(null), 'movie')
+})
+
+// tmdbSeasonPlan: a flat card matched to a real multi-season series
+const promesa = {
+  title: 'La Promesa', seasons: 6,
+  episodes: Array.from({ length: 5 }, (_, i) => ({ ref: `v${i}`, title: `Episodio ${i + 1}` })),
+}
+const promesaEnrich = {
+  tmdb_id: 212907, kind: 'tv',
+  seasons: [{ season: 0, episode_count: 5 }, { season: 1, episode_count: 2 },
+            { season: 2, episode_count: 2, poster: '/t2.jpg' }],
+}
+test('tmdbSeasonPlan: the plan rides when TMDB matched a multi-season tv', () => {
+  const plan = tmdbSeasonPlan(promesa, promesaEnrich)
+  assert.deepEqual(plan.map((s) => [s.n, s.count]), [[1, 2], [2, 2]])  // specials out
+})
+test('tmdbSeasonPlan: nothing invented for a movie, a single season or markers', () => {
+  assert.deepEqual(tmdbSeasonPlan(promesa, { ...promesaEnrich, kind: 'movie' }), [])
+  assert.deepEqual(tmdbSeasonPlan(promesa, { ...promesaEnrich, seasons: [{ season: 1, episode_count: 5 }] }), [])
+  assert.deepEqual(tmdbSeasonPlan(plutoShow, promesaEnrich), [])       // markers win
+  assert.deepEqual(tmdbSeasonPlan(promesa, null), [])
+  assert.deepEqual(tmdbSeasonPlan({ ...promesa, episodes: [] }, promesaEnrich), [])
+})
+
+// groupFlatBySeasons: the flat list cut by the plan's cumulative counts
+test('groupFlatBySeasons: numbered titles cut by the plan, ascending', () => {
+  const eps = [{ title: 'Episodio 3' }, { title: 'Episodio 1' }, { title: 'Episodio 2' },
+               { title: 'Episodio 5' }, { title: 'Episodio 4' }]
+  const g = groupFlatBySeasons(eps, [{ n: 1, count: 2 }, { n: 2, count: 2 }])
+  assert.deepEqual(g[1].map((e) => e.title), ['Episodio 1', 'Episodio 2'])
+  // the last season takes everything left over (a source ahead of TMDB)
+  assert.deepEqual(g[2].map((e) => e.title), ['Episodio 3', 'Episodio 4', 'Episodio 5'])
+})
+test('groupFlatBySeasons: an unnumbered list rides reversed (newest-first source)', () => {
+  const eps = [{ title: 'Lo último' }, { title: 'Medio' }, { title: 'El piloto' }]
+  const g = groupFlatBySeasons(eps, [{ n: 1, count: 1 }, { n: 2, count: 1 }])
+  assert.deepEqual(g[1].map((e) => e.title), ['El piloto'])
+  assert.deepEqual(g[2].map((e) => e.title), ['Medio', 'Lo último'])
 })

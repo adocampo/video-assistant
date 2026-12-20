@@ -193,7 +193,11 @@ function goBack() {
 
 const providerRows = computed(() => {  const rows = []
   const l = libInfo.value
-  if (l) {
+  // the Plex row only exists when the copy really lives in Plex: a
+  // Dispatcharr virtual library has no ratingKey to point at, and the
+  // local id dressed as a plex:// uri was a lie with a «?» for a server
+  // (owner, 20-dic). The honest library:// row stays; TMDB rides below.
+  if (l && l.source_kind === 'plex') {
     rows.push({
       icon: 'mdi-plex',
       title: `Plex Media Server Library (${l.server || l.title})`,

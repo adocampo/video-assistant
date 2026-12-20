@@ -945,14 +945,26 @@ def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
     if not det:
         return None
     imdb = imdb or det.get("imdb_id") or ""
-    return {"tmdb_id": tmdb_id, "kind": kind, "imdb_id": imdb,
-            "title": det.get("title"), "year": det.get("year"),
-            "backdrop": det.get("backdrop") or "",
-            "poster": det.get("poster") or "",
-            "rating": det.get("rating"), "vote_count": det.get("vote_count"),
-            "cast": det.get("cast") or [],
-            "ratings": external_ratings(db, imdb),
-            "recommendations": recs}
+    out = {"tmdb_id": tmdb_id, "kind": kind, "imdb_id": imdb,
+           "title": det.get("title"), "year": det.get("year"),
+           "backdrop": det.get("backdrop") or "",
+           "poster": det.get("poster") or "",
+           "rating": det.get("rating"), "vote_count": det.get("vote_count"),
+           "cast": det.get("cast") or [],
+           "ratings": external_ratings(db, imdb),
+           "recommendations": recs}
+    if kind == "tv":
+        # the season structure rides too: a flat card matched to a real
+        # series (La Promesa at RTVE: 977 episodes, no markers) gets its
+        # seasons grouped by the house, following TMDB's own plan
+        out["seasons"] = [
+            {"season": s.get("season"), "title": s.get("title") or "",
+             "episode_count": s.get("episode_count") or 0,
+             "poster": s.get("poster") or "",
+             "air_date": s.get("air_date") or ""}
+            for s in (det.get("seasons") or [])
+            if (s.get("season") or 0) >= 1 and (s.get("episode_count") or 0) > 0]
+    return out
 
 
 def tv_recommendations(db, tmdb_id: int, lang: str = "en") -> list:

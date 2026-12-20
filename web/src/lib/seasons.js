@@ -7,7 +7,10 @@
 // detail(ref, page) answers the page-th season's episodes and announces
 // which one it is with `season`). A card whose episodes carry no season
 // marker (a channel, a va-tve program) stays the flat grid it always was:
-// nothing is invented, the season list only exists when the data says so.
+// nothing is invented, the season list only exists when the data says so —
+// with one exception the owner asked for (20-dic): when the TMDB enrichment
+// matches a flat card to a real multi-season series, the house cuts the
+// flat list into those seasons itself (tmdbSeasonPlan + groupFlatBySeasons).
 import { fmtDuration } from './plex.js'
 
 const seasonNum = (x) => {
@@ -40,6 +43,65 @@ export function seasonNumbers(card) {
 // flat, unpaginable list — those keep the grid they've always worn.
 export function isSeasonCard(card) {
   return seasonNumbers(card).length > 0
+}
+
+// Which TMDB shelf a card belongs to: markers, a declared season count or
+// a program type that says «series» all dress the card as TV. A flat
+// va-tve program declaring 6 seasons is a series even unmarked — the kind
+// decides what the core searches, and «La Promesa» with 6 seasons belongs
+// on TV, not next to the short film that shares its name (owner, 20-dic).
+export function enrichKindOf(card) {
+  if (!card) return 'movie'
+  if (isSeasonCard(card)) return 'tv'
+  if (Number(card.seasons) > 1) return 'tv'
+  return /serie/i.test(String(card.program_type || '')) ? 'tv' : 'movie'
+}
+
+// The TMDB season plan for a FLAT card: when the enrichment matched it to
+// a TV series with a real season structure, the house groups the episodes
+// itself (La Promesa is a 6-season series even when RTVE ships 977 rows
+// without markers). The source's own markers always win (that card pages
+// by season on its own); a card TMDB doesn't know, or knows as one season,
+// keeps the flat grid — documentary programs stay as they were.
+export function tmdbSeasonPlan(card, enrich) {
+  if (!card || card.channel_meta || isSeasonCard(card)) return []
+  if (!enrich || !enrich.tmdb_id || enrich.kind !== 'tv') return []
+  if (!(card.episodes || []).length) return []
+  const plan = (enrich.seasons || [])
+    .map((s) => ({ n: seasonNum(s.season),
+                   count: Math.floor(Number(s.episode_count) || 0),
+                   title: s.title || '', poster: s.poster || '' }))
+    .filter((s) => s.n !== null && s.n >= 1 && s.count > 0)
+    .sort((a, b) => a.n - b.n)
+  return plan.length >= 2 ? plan : []
+}
+
+const TRAIL_NUM = /(\d+)\s*$/
+
+// Cut a flat episode list into the plan: the episodes are ordered by the
+// number their title carries («Episodio 972» → 972; a list that doesn't
+// number itself rides reversed, the sources answer newest-first) and the
+// plan's cumulative counts do the cutting. What spills past the plan
+// travels with the last season: a source with more episodes than TMDB
+// knows about says so there, honestly. Each season comes out ascending.
+export function groupFlatBySeasons(episodes, plan) {
+  const eps = (episodes || []).filter(Boolean)
+  if (!plan?.length || !eps.length) return {}
+  const num = (e) => {
+    const m = TRAIL_NUM.exec(String(e.title || ''))
+    return m ? Number(m[1]) : null
+  }
+  const ordered = eps.every((e) => num(e) !== null)
+    ? [...eps].sort((a, b) => num(a) - num(b))
+    : [...eps].reverse()
+  const out = {}
+  let i = 0
+  plan.forEach((s, k) => {
+    const take = k === plan.length - 1 ? ordered.length - i : s.count
+    out[s.n] = ordered.slice(i, i + take)
+    i += take
+  })
+  return out
 }
 
 // The episodes that belong to one season: its own markers decide; a row

@@ -69,6 +69,14 @@ def tmdb(monkeypatch):
                      "original_name": "Agatha Christie's Marple",
                      "first_air_date": "2004-12-12", "poster_path": "/mm.jpg",
                      "popularity": 15.0}]}
+            if "promesa" in q:
+                # the flat-card case (La Promesa at RTVE): TMDB knows the
+                # seasons the house will cut the flat episode list with
+                return {"results": [
+                    {"id": 505, "name": "La promesa",
+                     "original_name": "La promesa",
+                     "first_air_date": "2023-01-12", "poster_path": "/lp.jpg",
+                     "popularity": 12.0}]}
             return {"results": []}
         if path == "/movie/9029":
             return {"id": 9029, "title": "Nosferatu the Vampyre",
@@ -115,6 +123,26 @@ def tmdb(monkeypatch):
             return {"results": [
                 {"id": 504, "name": "Poirot", "first_air_date": "1989-01-01",
                  "poster_path": "/po.jpg", "vote_average": 8.0}]}
+        if path == "/tv/505":
+            return {"id": 505, "name": "La promesa",
+                    "first_air_date": "2023-01-12", "genres": [],
+                    "overview": "Una venganza.", "vote_average": 8.6,
+                    "vote_count": 152, "status": "Returning Series",
+                    "imdb_id": "tt22325164", "number_of_seasons": 2,
+                    "number_of_episodes": 372,
+                    "backdrop_path": "/lpbd.jpg", "poster_path": "/lpp.jpg",
+                    "credits": {"cast": []}, "created_by": [],
+                    "origin_country": ["ES"],
+                    "seasons": [
+                        {"season_number": 0, "name": "Especiales",
+                         "episode_count": 5, "poster_path": None,
+                         "air_date": "2022-04-01"},
+                        {"season_number": 1, "name": "T1", "episode_count": 122,
+                         "poster_path": "/lp1.jpg", "air_date": "2023-01-12"},
+                        {"season_number": 2, "name": "T2", "episode_count": 250,
+                         "poster_path": "/lp2.jpg", "air_date": "2023-11-30"}]}
+        if path == "/tv/505/recommendations":
+            return {"results": []}
         if path.startswith("/find/"):
             return {"movie_results": [{"id": 9029}], "tv_results": []}
         return {"results": []}
@@ -208,3 +236,14 @@ def test_enrich_endpoint_passes_title_and_year(db, tmdb, monkeypatch):
                              user=None, db=db)
     assert out == {"tmdb_id": 1}
     assert seen["title"] == "Nosferatu" and str(seen["year"]) == "1979"
+
+
+def test_enrich_tv_carries_the_season_plan(db, tmdb):
+    # the flat-card case (La Promesa at RTVE: 977 episodes, no markers):
+    # the house cuts the seasons following this plan — specials stay out,
+    # the counts and posters ride with it
+    e = meta.enrich(db, title="La promesa", year="2023", kind="tv", lang="es")
+    assert e["tmdb_id"] == 505 and e["kind"] == "tv"
+    assert [(s["season"], s["episode_count"]) for s in e["seasons"]] == \
+        [(1, 122), (2, 250)]
+    assert e["seasons"][0]["poster"].endswith("w300/lp1.jpg")

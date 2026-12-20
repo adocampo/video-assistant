@@ -27,6 +27,12 @@ from . import config, dispatcharr, metadata
 MOVIE_KEY = "vod:movie"
 TV_KEY = "vod:tv"
 
+# the series library hands out two kinds of numeric ids and the tables
+# collide (series 15 and episode 15 are both real, and different shows):
+# a plain ratingKey is a SERIES — the grid's identity — and an episode
+# rides with an `e|` prefix so a card never guesses which table to open.
+_EP_REF = "e|"
+
 # ffprobe speaks ISO-639-2 and the SPA expects short codes to display them
 _LANG2 = {"spa": "es", "eng": "en", "fre": "fr", "fra": "fr", "ger": "de",
           "deu": "de", "ita": "it", "por": "pt", "rus": "ru", "jpn": "ja",
@@ -663,30 +669,40 @@ async def items(db: Session, lib: Library, start: int, size: int,
 async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
     src = _src_of(db, lib)
     pctype = ""
+    show: dict = {}
     if _ctype(lib) == "movie":
         d = _movie_item(await _vod_get(db, src, f"/api/vod/movies/{rk}/"), src.id)
         pctype = "movie"
-    else:
-        # the series library also receives episodes (numeric ratingKey =
-        # episode id): try by it before the series, since the ids come from
-        # different tables and collide
+    elif rk.startswith(_EP_REF):
+        # an episode ref is namespaced (see _EP_REF): the id belongs to the
+        # episodes table, never guessed against the series one
         try:
-            e = await _vod_get(db, src, f"/api/vod/episodes/{rk}/")
+            e = await _vod_get(db, src, f"/api/vod/episodes/{rk[len(_EP_REF):]}/")
         except httpx.HTTPStatusError:
-            e = None
-        if e and e.get("series"):
-            show = e["series"]
-            d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
-            pctype = "episode"
-        else:
-            d = _series_item(await _vod_get(db, src, f"/api/vod/series/{rk}/"), src.id)
+            raise ValueError(f"episode {rk[len(_EP_REF):]} not found")
+        show = e.get("series") or {}
+        if not show:
+            raise ValueError(f"episode {rk[len(_EP_REF):]} has no series")
+        d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
+        pctype = "episode"
+    else:
+        # a plain numeric ratingKey is the series: the grid's identity. The
+        # episode table used to be tried first and a colliding id dressed
+        # the card of another show (Fariña wearing Absentia, owner 20-dic)
+        try:
+            s = await _vod_get(db, src, f"/api/vod/series/{rk}/")
+        except httpx.HTTPStatusError:
+            raise ValueError(f"series {rk} not found")
+        d = _series_item(s, src.id)
+        pctype = "series"
     d["library_id"] = lib.id
     d["media"] = []
     d["guids"] = []
     # real duration and tracks, probing the proxy's stream (cached): without
     # this the X-Tream movies have no duration (the catalog doesn't bring it)
-    # and the card can't say anything about audio/subs
-    if pctype:
+    # and the card can't say anything about audio/subs. A series has no
+    # stream of its own: only leaves get probed.
+    if pctype in ("movie", "episode"):
         try:
             pr = await probe(db, src, pctype, d["_darr"]["uuid"])
         except Exception:          # noqa: BLE001 — failed probe: thin card but alive
@@ -697,6 +713,7 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
                 d["duration"] = pr["duration_s"] * 1000
     # TMDB card: poster, synopsis, genres and cast come from TMDB (the
     # provider's catalog arrives bare or lying); cached by uuid
+    m: dict | None = None
     try:
         if pctype == "episode":
             m = await enrich(db, show.get("uuid"), "series",
@@ -712,6 +729,11 @@ async def detail(db: Session, lib: Library, rk: str, lang: str) -> dict:
             merge_meta(d, m)
     except Exception:              # noqa: BLE001 — TMDB down: bare card but alive
         pass
+    # the TMDB guid rides with the card: the web's furniture (rating chips,
+    # related titles) speaks through it. An episode borrows its show's card
+    # (the router's own fallback reads the episode's uuid, which knows nothing)
+    if m and m.get("tmdb_id"):
+        d["guids"] = [f"tmdb://{m['tmdb_id']}"]
     return d
 
 
@@ -721,14 +743,34 @@ _EP_PREFIX = re.compile(r"^.*?\bS\d{1,2}\s*E\d{1,3}\s*[-–]\s*", re.IGNORECASE)
 async def resume_info(db: Session, lib: Library, rk: str) -> dict:
     """Just enough for the «Continue watching» row of a VOD copy: title,
     cover art and season/episode from the catalog id the watch key stores.
-    A single HTTP call to the catalog (the uuid is needed for the TMDB
-    card), and the card is only read from cache: no live ffprobe or TMDB,
+    One HTTP call to the catalog (the uuid is needed for the TMDB card;
+    two for a legacy episode key, which only resolves after the series
+    misses), and the card is only read from cache: no live ffprobe or TMDB,
     the row doesn't keep waiting."""
     src = _src_of(db, lib)
     if _ctype(lib) == "movie":
         d = _movie_item(await _vod_get(db, src, f"/api/vod/movies/{rk}/"), src.id)
         merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
         return d
+    if rk.startswith(_EP_REF):
+        e = await _vod_get(db, src, f"/api/vod/episodes/{rk[len(_EP_REF):]}/")
+        if e and e.get("series"):
+            show = e["series"]
+            d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
+            m = meta_get(db, show.get("uuid") or "")
+            if m and m.get("poster"):
+                d["thumb"] = m["poster"]   # the show's, like the row does with Plex
+            return d
+        raise ValueError(f"episode {rk[len(_EP_REF):]} not found")
+    # a plain key is the series (the grid's identity). Before the episode
+    # refs were namespaced a bare number could also be an episode: if the
+    # series doesn't exist, the legacy episode gets its turn
+    try:
+        d = _series_item(await _vod_get(db, src, f"/api/vod/series/{rk}/"), src.id)
+        merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
+        return d
+    except httpx.HTTPStatusError:
+        pass
     try:
         e = await _vod_get(db, src, f"/api/vod/episodes/{rk}/")
     except httpx.HTTPStatusError:
@@ -738,11 +780,9 @@ async def resume_info(db: Session, lib: Library, rk: str) -> dict:
         d = _ep_item(e, src.id, show.get("name", ""), _logo(show))
         m = meta_get(db, show.get("uuid") or "")
         if m and m.get("poster"):
-            d["thumb"] = m["poster"]   # the show's, like the row does with Plex
+            d["thumb"] = m["poster"]
         return d
-    d = _series_item(await _vod_get(db, src, f"/api/vod/series/{rk}/"), src.id)
-    merge_meta(d, meta_get(db, d["_darr"]["uuid"]))
-    return d
+    raise ValueError(f"series {rk} not found")
 
 
 def _ep_item(e: dict, src_id: int, show_title: str, poster: str) -> dict:
@@ -752,7 +792,7 @@ def _ep_item(e: dict, src_id: int, show_title: str, poster: str) -> dict:
         title = name[len(show_title) + 3:]
     still = (e.get("custom_properties") or {}).get("movie_image") or poster
     return {
-        "ratingKey": str(e["id"]), "kind": "episode", "type": "episode",
+        "ratingKey": f"{_EP_REF}{e['id']}", "kind": "episode", "type": "episode",
         "title": title or name, "summary": e.get("description") or "",
         "thumb": still,
         "parentIndex": e.get("season_number") or 1,

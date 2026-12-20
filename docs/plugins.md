@@ -419,6 +419,21 @@ async def detail(self, ref, page=0):
   de RTVE que declara `seasons` pero los sirve planos en una página— se
   queda con la rejilla 16:9 de siempre: la lista de temporadas solo existe
   cuando los datos la justifican, nunca se inventa.
+* **Temporadas bajadas de TMDB (20-dic)**: hay una segunda forma de
+  justificarlas. Si la ficha no trae marcadores pero el enriquecimiento por
+  título+año la casa contra una **serie TMDB de dos o más temporadas**, la
+  casa agrupa los episodios planos con la estructura de temporadas de TMDB
+  (póster y recuento de cada una viajan en `seasons` de `/api/tmdb/enrich`):
+  los episodios se ordenan por el número que traiga su título («Episodio
+  972» → 972; si la lista no numera, se invierte el orden newest-first del
+  proveedor) y los recuentos acumulados de TMDB hacen los cortes. El
+  excedente viaja con la última temporada. El marcador propio de la fuente
+  manda siempre sobre el plan de TMDB; una ficha que TMDB no conoce, o
+  conoce como película o de una sola temporada, conserva la rejilla — los
+  planos tipo documental siguen como estaban. El estante también sale del
+  dato: una ficha que declara `seasons > 1` o cuyo `program_type` dice
+  «serie» se enriquece como **TV**, no como película (así «La Promesa» de
+  RTVE aterriza en la serie de TMDB y no en el cortometraje homónimo).
 * **Estado al volver**: la ficha con episodios recuerda en memoria (vida de
   la página) las páginas acumuladas y el scroll; volver de un vídeo con la
   flecha del navegador pinta todo al instante sin recargar — también cuando
