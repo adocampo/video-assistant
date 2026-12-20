@@ -81,10 +81,10 @@ const { t } = useI18n()
 
 // A long description doesn't belong in the column beside the poster: past a
 // couple of paragraphs it earns the full width the layout has (under the
-// hero on the page, under the poster row in the dialog) and breathes with
-// its own line breaks. Short ones stay where they always were.
-const WIDE_SUMMARY = 300
-const wide = computed(() => (props.summary || '').length > WIDE_SUMMARY)
+// the summary always rides inside the hero (owner, 20-dic: «la descripción,
+// siempre encima»): the old rule that exiled long ones below the cast made
+// two fichas of the same kind wear two layouts, and the hero column has
+// plenty of width for them anyway.
 
 const EP_PAGE = 60
 // the client cap applies to every card: a channel keeps epShown level with
@@ -207,7 +207,7 @@ function stopTrailer() {
                 {{ g }}
               </v-chip>
             </div>
-            <p v-if="summary && !wide" class="hero-summary">{{ summary }}</p>
+            <p v-if="summary" class="hero-summary">{{ summary }}</p>
           </div>
         </div>
         <!-- the cast rides INSIDE the hero while the trailer plays (owner's
@@ -218,10 +218,6 @@ function stopTrailer() {
           <CastRow :cast="cast" :hint="title" />
         </div>
       </div>
-
-      <!-- a long description takes the page's own width: the column beside
-           the poster was never its size -->
-      <p v-if="page && wide" class="page-summary">{{ summary }}</p>
 
       <!-- page-mode sections: cast, details, extras, episodes -->
       <template v-if="page">
@@ -333,7 +329,7 @@ function stopTrailer() {
                 {{ g }}
               </v-chip>
             </div>
-            <p v-if="summary && !wide" class="text-body-2 detail-summary">{{ summary }}</p>
+            <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
             <template v-if="cast.length">
               <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
               <CastRow :cast="cast" :hint="title" class="mt-1" />
@@ -382,8 +378,6 @@ function stopTrailer() {
             </div>
           </div>
         </div>
-        <!-- the long description, full card width: same rule as the page -->
-        <p v-if="wide" class="page-summary dialog-summary">{{ summary }}</p>
       </template>
     </v-card>
   </component>
@@ -433,10 +427,6 @@ function stopTrailer() {
 .hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9;
   max-width: 760px; white-space: pre-wrap; }
-/* a description long enough to own the layout: full width, its own breaks */
-.page-summary { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55;
-  color: #c9c9c9; margin: 18px 0 0; padding: 0 2px; }
-.dialog-summary { padding: 0 24px 20px; margin-top: 4px; }
 .back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
   width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
