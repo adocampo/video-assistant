@@ -9,12 +9,15 @@
 // `muted` is the autoplay policy of the browsers (owner, 20-dic): a ficha that
 // opens by itself can only start the video EN MUDO; the overlay unmutes it.
 // enablejsapi is what lets the overlay mute/unmute through ytCommand below,
-// no API script loaded. Pure so the tests can pin the shape.
+// no API script loaded. controls=0 (owner, 20-dic: «el pause no queda
+// profesional»): YouTube's native chrome — the giant center pause included —
+// is gone; the house's own overlay (mute/fullscreen/close) is the only UI.
+// Pure so the tests can pin the shape.
 export function ytEmbed(key, muted = false) {
   if (!key) return ''
   return 'https://www.youtube-nocookie.com/embed/'
     + encodeURIComponent(key)
-    + '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1'
+    + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1'
     + (muted ? '&mute=1' : '')
 }
 

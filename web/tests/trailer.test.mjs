@@ -7,14 +7,15 @@ import assert from 'node:assert/strict'
 import { ytEmbed, ytCommand } from '../src/lib/trailer.js'
 
 // the hero player's embed (owner, 20-dic): nocookie, autoplaying from the
-// click, fullscreen-capable; enablejsapi opens the door for ytCommand
+// click, fullscreen-capable; enablejsapi opens the door for ytCommand;
+// controls=0 kills YouTube's chrome (the center pause the owner vetoed)
 test('ytEmbed: the hero player shape', () => {
   assert.equal(ytEmbed('abc123XY'),
     'https://www.youtube-nocookie.com/embed/abc123XY'
-    + '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1')
+    + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1')
   assert.equal(ytEmbed('a_b-c.d'),
     'https://www.youtube-nocookie.com/embed/a_b-c.d'
-    + '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1')
+    + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1')
   assert.equal(ytEmbed(''), '')
   assert.equal(ytEmbed(undefined), '')
   assert.equal(ytEmbed(null), '')
