@@ -37,7 +37,8 @@ class SettingsIn(BaseModel):
     epgDays: int | None = None
     epgRefreshMins: int | None = None
     movieDetail: str | None = None
-    trailerAutoplay: bool | None = None
+    # the hero mode: the four strings, or the old boolean (true → muted)
+    trailerAutoplay: str | bool | None = None
     seerrUrl: str | None = None
     seerrApiKey: str | None = None
     omdbApiKey: str | None = None

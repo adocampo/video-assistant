@@ -1,8 +1,11 @@
-"""El ajuste global `trailerAutoplay` (owner, 20-dic): la SPA lo lee en
-GET /api/settings y lo guarda con PUT — el servidor solo porta la bandera
-(off por defecto), quien la obedece es la ficha: con ON abre con el tráiler
-ya sonando, en mudo (política de autoplay de los navegadores)."""
+"""El ajuste global `trailerAutoplay` (owner, 20-dic): cuatro modos para el
+hero de las fichas — "off", "trailer_muted", "trailer_sound", "theme" — que
+la SPA lee en GET /api/settings y guarda con PUT. El servidor solo porta el
+valor; quien lo obedece es la ficha. Retrocompatible con el booleano viejo
+que viajaba por la misma clave: true → "trailer_muted" (el ON de antes),
+false → "off"."""
 import itertools
+import json
 
 import pytest
 from sqlmodel import Session
@@ -39,27 +42,46 @@ def _user(db):
     return u
 
 
-def test_trailer_autoplay_off_by_default(db):
+def test_trailer_mode_off_by_default(db):
     u = _user(db)
-    assert settings_router.get_settings(u, db)["trailerAutoplay"] is False
+    assert settings_router.get_settings(u, db)["trailerAutoplay"] == "off"
 
 
-def test_trailer_autoplay_roundtrips(db):
+def test_trailer_mode_roundtrips(db):
     u = _user(db)
-    r = settings_router.put_settings(settings_router.SettingsIn(trailerAutoplay=True), u, db)
-    assert r["trailerAutoplay"] is True
-    assert settings_router.get_settings(u, db)["trailerAutoplay"] is True
-    # and it can go back off (the toggle is a toggle)
-    r = settings_router.put_settings(settings_router.SettingsIn(trailerAutoplay=False), u, db)
-    assert r["trailerAutoplay"] is False
-    assert settings_router.get_settings(u, db)["trailerAutoplay"] is False
+    for mode in settings_mod.TRAILER_MODES:
+        r = settings_router.put_settings(
+            settings_router.SettingsIn(trailerAutoplay=mode), u, db)
+        assert r["trailerAutoplay"] == mode
+        assert settings_router.get_settings(u, db)["trailerAutoplay"] == mode
 
 
-def test_trailer_autoplay_coerced_and_untouchable_others(db):
+def test_trailer_mode_boolean_is_backward_compatible(db):
+    # the old toggle rides the same key: ON was the muted trailer, OFF nothing
     u = _user(db)
-    # saved with the type of its default: a truthy junk value becomes a bool,
+    r = settings_router.put_settings(
+        settings_router.SettingsIn(trailerAutoplay=True), u, db)
+    assert r["trailerAutoplay"] == "trailer_muted"
+    r = settings_router.put_settings(
+        settings_router.SettingsIn(trailerAutoplay=False), u, db)
+    assert r["trailerAutoplay"] == "off"
+
+
+def test_trailer_mode_junk_falls_to_default(db):
+    u = _user(db)
+    r = settings_router.put_settings(
+        settings_router.SettingsIn(trailerAutoplay="karaoke"), u, db)
+    assert r["trailerAutoplay"] == settings_mod.DEFAULTS["trailerAutoplay"]
     # and the settings that weren't sent stay exactly where they were
-    r = settings_router.put_settings(settings_router.SettingsIn(trailerAutoplay=1), u, db)
-    assert r["trailerAutoplay"] is True
     assert r["movieDetail"] == settings_mod.DEFAULTS["movieDetail"]
     assert r["pgsSubs"] == settings_mod.DEFAULTS["pgsSubs"]
+
+
+def test_trailer_mode_old_boolean_stored_is_read_as_mode(db):
+    # a KV blob saved before the four modes still carries a boolean: reading
+    # the settings migrates it on the fly, the API never answers the old shape
+    u = _user(db)
+    db.merge(KV(key=settings_mod.KEY,
+                value=json.dumps({"trailerAutoplay": True})))
+    db.commit()
+    assert settings_router.get_settings(u, db)["trailerAutoplay"] == "trailer_muted"

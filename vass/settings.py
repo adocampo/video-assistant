@@ -21,11 +21,20 @@ up if someone really looks far ahead.
 "page" (default) = full screen with the fanart in the background, like the
 series card; "popup" = the usual floating window.
 
-`trailerAutoplay` (off by default): when on, a card with an available trailer
-starts it by itself as the hero — EN MUDO, the autoplay policy of the
-browsers; the overlay unmutes it. Off, the trailer only starts on the click
-of its play button. Lives in Settings → Interface (it's pure presentation:
-the server just carries the flag, the SPA obeys it).
+`trailerAutoplay` — what a card's hero does by itself when the card opens
+(Settings → Interface, FOUR choices, off by default):
+"off" nothing (the old OFF); "trailer_muted" the trailer rolls as the hero
+EN MUDO (the old ON, the browsers' autoplay policy; the overlay unmutes);
+"trailer_sound" the trailer rolls WITH sound — opening a card is a user
+gesture, so in the SPA the browsers allow it; on a direct load/F5 they
+don't, so the card starts muted and the overlay invites to unmute (honest
+degradation); "theme" the show's theme song (the iTunes preview the core
+finds, see metadata.theme_song) plays ONCE over the static backdrop, no
+loop; without a trustworthy theme the card falls back to the muted trailer
+(the base the house chose: whoever asked for a tune shouldn't be surprised
+by a trailer blasting at full volume). The old boolean still rides the key
+for compatibility: true → "trailer_muted", false → "off". Pure
+presentation: the server just carries the value, the SPA obeys it.
 
 `seerrUrl`/`seerrApiKey`: your Overseerr/Seerr for the «request» button on
 TMDB cards (the series/movies you don't have yet). Empty = no button.
@@ -67,16 +76,28 @@ CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "teleEpgEnabled": True,
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
-            "trailerAutoplay": False,
+            "trailerAutoplay": "off",
             "seerrUrl": "", "seerrApiKey": "", "omdbApiKey": "",
             "haUrl": "", "haToken": "",
             "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,
             "junkRegex": ""}
+# the four hero modes of `trailerAutoplay` (see the module docstring)
+TRAILER_MODES = ("off", "trailer_muted", "trailer_sound", "theme")
 # margins of the numeric settings (min, max) when saving
 INT_RANGES = {"epgDays": (1, 365), "epgRefreshMins": (5, 1440)}
 # settings that must compile as a regular expression
 REGEX_KEYS = {"partRegex": "part marker", "cutRegex": "junk cut",
               "junkRegex": "extra junk"}
+
+
+def _trailer_mode(val) -> str:
+    """The hero mode, backward compatible with the old boolean flag that
+    rode this key: true → the muted trailer (the old ON), false → nothing.
+    Junk falls to the default, never to a crash."""
+    if isinstance(val, bool):
+        return "trailer_muted" if val else "off"
+    s = str(val or "").strip()
+    return s if s in TRAILER_MODES else DEFAULTS["trailerAutoplay"]
 
 _cur = dict(DEFAULTS)
 
@@ -99,6 +120,9 @@ def load(db: Session) -> dict:
             cfg.update(json.loads(r.value))
         except ValueError:
             pass
+    # the hero mode may still be stored as the old boolean (pre-20-dic):
+    # read it as a mode, so GET /api/settings always answers the new shape
+    cfg["trailerAutoplay"] = _trailer_mode(cfg.get("trailerAutoplay"))
     _cur = cfg
     _apply(cfg)
     return dict(cfg)
@@ -112,7 +136,10 @@ def save(db: Session, patch: dict) -> dict:
             # each setting is saved with the type of its default (bool, int, str…)
             default = DEFAULTS[k]
             val = patch[k]
-            if isinstance(default, bool):
+            if k == "trailerAutoplay":
+                # four modes now, with the old boolean riding the key
+                cfg[k] = _trailer_mode(val)
+            elif isinstance(default, bool):
                 cfg[k] = bool(val)
             elif isinstance(default, int):
                 try:

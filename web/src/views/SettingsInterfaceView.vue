@@ -25,20 +25,22 @@ function pickTheme(th) {
   localStorage.setItem('vass-theme', th)
 }
 
-// global trailer autoplay (owner, 20-dic): rides on /api/settings like the
-// rest of the globals — off by default; when on, a card with a trailer opens
-// with it already rolling, muted (the browsers' autoplay policy)
-const trailerAutoplay = ref(false)
-const autoplayBusy = ref(false)
+// the hero of the fichas (owner, 20-dic): four modes riding on /api/settings
+// like the rest of the globals — nothing / trailer muted (the old ON) /
+// trailer with sound / the show's theme song. The old boolean migrates
+// server-side (true → trailer_muted), and heroMode's default covers the rest.
+const heroMode = ref('off')
+const modeBusy = ref(false)
 onMounted(async () => {
   await loadSettings()
-  trailerAutoplay.value = !!gsettings.value.trailerAutoplay
+  const ta = gsettings.value.trailerAutoplay
+  heroMode.value = typeof ta === 'string' ? ta : (ta ? 'trailer_muted' : 'off')
 })
-async function toggleTrailerAutoplay() {
-  autoplayBusy.value = true
-  try { await saveSettings({ trailerAutoplay: trailerAutoplay.value }) }
-  catch { trailerAutoplay.value = !trailerAutoplay.value }
-  finally { autoplayBusy.value = false }
+async function pickMode(m) {
+  modeBusy.value = true
+  try { await saveSettings({ trailerAutoplay: m }) }
+  catch { heroMode.value = gsettings.value.trailerAutoplay || 'off' }
+  finally { modeBusy.value = false }
 }
 </script>
 
@@ -67,11 +69,22 @@ async function toggleTrailerAutoplay() {
     </SectionCard>
     <SectionCard icon="mdi-filmstrip" color="#fb8c00"
                  :title="t('interface.trailers')">
-      <SettingRow :title="t('interface.trailerAutoplay')"
-                  :desc="t('interface.trailerAutoplayDesc')">
-        <v-switch v-model="trailerAutoplay" color="primary" hide-details
-                  density="compact" :loading="autoplayBusy"
-                  @update:model-value="toggleTrailerAutoplay" />
+      <SettingRow :title="t('interface.trailerMode')" :desc="t('interface.trailerModeDesc')">
+        <v-btn-toggle v-model="heroMode" mandatory divided density="compact"
+                      :loading="modeBusy" @update:model-value="pickMode">
+          <v-btn value="off" :title="t('interface.trailerModeOff')">
+            <v-icon start>mdi-volume-off</v-icon>{{ t('interface.trailerModeOff') }}
+          </v-btn>
+          <v-btn value="trailer_muted" :title="t('interface.trailerModeMuted')">
+            <v-icon start>mdi-volume-off</v-icon>{{ t('interface.trailerModeMuted') }}
+          </v-btn>
+          <v-btn value="trailer_sound" :title="t('interface.trailerModeSound')">
+            <v-icon start>mdi-volume-high</v-icon>{{ t('interface.trailerModeSound') }}
+          </v-btn>
+          <v-btn value="theme" :title="t('interface.trailerModeTheme')">
+            <v-icon start>mdi-music-circle-outline</v-icon>{{ t('interface.trailerModeTheme') }}
+          </v-btn>
+        </v-btn-toggle>
       </SettingRow>
     </SectionCard>
   </div>

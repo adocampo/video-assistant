@@ -17,7 +17,9 @@ import TileGrid from './TileGrid.vue'
 import SeasonList from './SeasonList.vue'
 import RecGrid from './RecGrid.vue'
 import HeroTrailer from './HeroTrailer.vue'
+import HeroThemeSong from './HeroThemeSong.vue'
 import { gsettings } from '../lib/settings'
+import { heroMode, heroPlan, userActivated } from '../lib/trailer'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -29,6 +31,12 @@ const props = defineProps({
   // TMDB — page mode only; no trailer, no button (never a ghost). The static
   // backdrop returns the moment the trailer is closed.
   trailer: { type: Object, default: null },
+  // the theme song the hero can play instead (owner, 20-dic, mode "theme"):
+  // {url, title, artist} from the core's iTunes probe — page mode only.
+  // themePending says the probe is still in flight: the theme-mode card
+  // waits for the answer before falling back to the trailer (no flicker)
+  themeSong: { type: Object, default: null },
+  themePending: { type: Boolean, default: false },
   poster: String,                   // poster already resolved ('' = fallback)
   posterIcon: { type: String, default: 'mdi-filmstrip' },
   // plugin items ride 16:9 thumbnails (a YouTube square isn't a 2:3 poster);
@@ -111,40 +119,66 @@ const frameWide = computed(() => !props.posterRound
   && (posterShape.value ? posterShape.value === 'wide' : props.posterWide))
 const posterOk = computed(() => props.poster && !posterBroken.value)
 
-// --- the trailer as the hero (owner, 20-dic) ------------------------------
+// --- the hero's own start (owner, 20-dic: four modes, Settings → Interface) --
 // The play button on the hero starts the trailer INSIDE the hero (the shared
 // HeroTrailer wears it: cover across the frame, overlay controls); the
 // gradient stays over it so the title and the actions keep reading. Closing
 // returns the static backdrop. A new card always starts on its backdrop.
-// The global «trailerAutoplay» (Settings → Interface, off by default) skips
-// the click: the card opens and the trailer starts by itself — EN MUDO, the
-// autoplay policy of the browsers; the overlay unmutes it. The manual play
-// is untouched and starts with sound.
+// The global mode (gsettings.trailerAutoplay: nothing / muted trailer /
+// trailer with sound / theme song) decides what starts by itself when the
+// card opens — the decision is heroPlan's (lib/trailer, tested): the sound
+// mode degrades to muted with an unmute invite when the browsers refuse
+// audio (direct load/F5), and the theme mode falls back to the muted
+// trailer when the card has no tune. The manual play is untouched: it
+// always starts with sound.
 const trailerOn = ref(false)
 const trailerMuted = ref(false)
+const trailerInvite = ref(false)
+const themeOn = ref(false)
 let userClosed = false
 function maybeAutoplay() {
-  // the flag can arrive a beat after the trailer (both load async): the card
-  // autoplays while nobody has closed it by hand in this card
-  if (props.page && gsettings.value.trailerAutoplay && props.trailer?.key) {
-    trailerMuted.value = true
+  // the pieces arrive async (trailer, theme, the setting itself): the card
+  // autoplays while nobody has closed it by hand in this card. In theme mode
+  // the card waits for the probe to settle before choosing trailer-or-tune
+  if (!props.page || trailerOn.value || themeOn.value || userClosed) return
+  if (heroMode(gsettings.value.trailerAutoplay) === 'theme' && props.themePending) return
+  const plan = heroPlan(gsettings.value.trailerAutoplay, {
+    hasTrailer: !!props.trailer?.key,
+    hasTheme: !!props.themeSong?.url,
+    activated: userActivated(),
+  })
+  if (plan.play === 'theme') themeOn.value = true
+  else if (plan.play === 'trailer') {
+    trailerMuted.value = plan.muted
+    trailerInvite.value = !!plan.unmuteInvite
     trailerOn.value = true
   }
 }
-watch(() => [props.trailer?.key, props.title], () => {
+// a new card (the title is its identity here): back to the backdrop
+watch(() => props.title, () => {
   trailerOn.value = false
+  themeOn.value = false
   userClosed = false
   maybeAutoplay()
 }, { immediate: true })
-watch(() => gsettings.value.trailerAutoplay, (on) => {
-  if (on && !userClosed) maybeAutoplay()
+// the pieces arriving (trailer, theme, the probe settling) or the mode
+// changing while the card is open: never over what's already playing
+watch(() => [props.trailer?.key, props.themeSong?.url, props.themePending,
+             gsettings.value.trailerAutoplay], () => {
+  if (!userClosed) maybeAutoplay()
 })
 function startTrailer() {
+  themeOn.value = false          // the trailer wins the hero's speakers
   trailerMuted.value = false
+  trailerInvite.value = false
   trailerOn.value = true
 }
 function stopTrailer() {
   trailerOn.value = false
+  userClosed = true
+}
+function stopTheme() {
+  themeOn.value = false
   userClosed = true
 }
 </script>
@@ -162,9 +196,14 @@ function stopTrailer() {
         <!-- the trailer wears the backdrop's place while it plays (page mode
              only); the gradient rides over it so the hero text keeps reading -->
         <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
-                     @close="stopTrailer" />
+                     :invite="trailerInvite" @close="stopTrailer" />
         <div v-else-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
+        <!-- the theme song (mode "theme") doesn't cover the hero: the static
+             backdrop stays and the tune rides on it — overlay controls and a
+             music-note chip are all it adds -->
+        <HeroThemeSong v-if="themeOn && themeSong" :song="themeSong"
+                       @close="stopTheme" />
         <div class="back-btn" :title="t('common.back')" @click="emit('close')">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>

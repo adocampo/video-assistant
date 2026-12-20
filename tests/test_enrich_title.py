@@ -149,6 +149,9 @@ def tmdb(monkeypatch):
 
     monkeypatch.setattr(meta, "_tmdb", route)
     monkeypatch.setattr(meta, "tmdb_configured", lambda: True)
+    # the theme probe rides the enrichment now (theme_song): the suite stays
+    # offline — the iTunes answers themselves are tested in test_theme_song
+    monkeypatch.setattr(meta, "_itunes", lambda params: {"results": []})
     return calls
 
 

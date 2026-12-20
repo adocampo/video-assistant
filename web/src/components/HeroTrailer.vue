@@ -17,6 +17,10 @@ import { ytEmbed, ytCommand } from '../lib/trailer'
 const props = defineProps({
   trailer: { type: Object, required: true },   // {key, name} from TMDB
   muted: { type: Boolean, default: false },    // an autoplay start is muted
+  // the sound mode's honest degradation (owner, 20-dic): a direct load/F5
+  // can't start audio (the browsers' policy), so the card rolled muted and
+  // the overlay INVITES to unmute — the invite dies on the first unmute
+  invite: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close'])
 const { t } = useI18n()
@@ -24,11 +28,13 @@ const { t } = useI18n()
 const box = ref(null)
 const frame = ref(null)
 const isMuted = ref(props.muted)
+const invited = ref(props.invite)
 const isFull = ref(false)
 const src = computed(() => ytEmbed(props.trailer?.key, props.muted))
 
 function toggleMute() {
   isMuted.value = !isMuted.value
+  if (!isMuted.value) invited.value = false   // the invite did its job
   frame.value?.contentWindow?.postMessage(
     ytCommand(isMuted.value ? 'mute' : 'unMute'), '*')
 }
@@ -51,6 +57,11 @@ function close() {
             frameborder="0" allow="autoplay; fullscreen; picture-in-picture"
             allowfullscreen />
     <div class="tctrls">
+      <div v-if="invite && isMuted" class="tinvite" :title="t('detail.trailerUnmute')"
+           @click="toggleMute">
+        <v-icon size="16">mdi-volume-off</v-icon>
+        <span>{{ t('detail.trailerUnmuteInvite') }}</span>
+      </div>
       <div class="tctrl" :title="isMuted ? t('detail.trailerUnmute') : t('detail.trailerMute')"
            @click="toggleMute">
         <v-icon size="20">{{ isMuted ? 'mdi-volume-off' : 'mdi-volume-high' }}</v-icon>
@@ -86,7 +97,19 @@ function close() {
 .hero-trailer:fullscreen iframe { top: 0; left: 0; transform: none;
   width: 100%; height: 100%; }
 .tctrls { position: absolute; top: 14px; right: 14px; z-index: 3;
-  display: flex; gap: 8px; }
+  display: flex; align-items: center; gap: 8px; }
+/* the sound mode's unmute invite (F5 degradation): a quiet pulsing chip that
+   says «there IS sound, this is the browser» — gone on the first unmute */
+.tinvite { display: flex; align-items: center; gap: 6px; height: 38px;
+  padding: 0 14px; border-radius: 19px; cursor: pointer;
+  background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 12.5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  animation: tinvite-pulse 1.6s ease-in-out infinite; }
+.tinvite:hover { background: rgba(3, 169, 244, 0.85); animation: none; }
+@keyframes tinvite-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(3, 169, 244, 0.55); }
+  50% { box-shadow: 0 0 0 7px rgba(3, 169, 244, 0); }
+}
 .tctrl { width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;

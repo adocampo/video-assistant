@@ -952,7 +952,12 @@ def enrich(db, imdb: str = "", tmdb_id: int = 0, kind: str = "",
            "rating": det.get("rating"), "vote_count": det.get("vote_count"),
            "cast": det.get("cast") or [],
            "ratings": external_ratings(db, imdb),
-           "recommendations": recs}
+           "recommendations": recs,
+           # the tune the hero can wear (mode "theme"): the card asks for it
+           # with the rest of the enrichment, so the SPA never hunts iTunes —
+           # {} when nothing trustworthy matches (see theme_song)
+           "theme_song": theme_song(db, det.get("title") or title,
+                                    det.get("year") or year, kind)}
     if kind == "tv":
         # the season structure rides too: a flat card matched to a real
         # series (La Promesa at RTVE: 977 episodes, no markers) gets its
@@ -1014,37 +1019,179 @@ def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
 _TRAILER_TTL = 86400   # a trailer gets published after the announcement; a day is plenty
 
 
-def pick_trailer(videos: list) -> dict:
-    """The one video of a TMDB list worth playing: YouTube only, and the
-    preference is the house's — official Trailer, any Trailer, official
-    Teaser, any Teaser, and only then whatever YouTube brought. '' when
-    there's nothing YouTube to play. Pure: the endpoint and the tests share it."""
+def pick_trailer(videos: list, lang: str = "en") -> dict:
+    """The one video of a TMDB list worth playing: YouTube only. The owner's
+    order (20-dic): the trailer should speak the interface language when it
+    can — official Trailer in the interface language first, then English,
+    then any language (official wins inside each step, the house's old
+    rule); Teaser before nothing, same three steps; and only then whatever
+    YouTube brought. Videos without a language (TMDB sometimes omits it)
+    live in the 'any language' step, so the old answers survive intact.
+    Pure: the endpoint and the tests share it."""
     yt = [v for v in (videos or [])
           if isinstance(v, dict) and v.get("site") == "YouTube" and v.get("key")]
-    for ok in (lambda v: v.get("type") == "Trailer" and v.get("official"),
-               lambda v: v.get("type") == "Trailer",
-               lambda v: v.get("type") == "Teaser" and v.get("official"),
-               lambda v: v.get("type") == "Teaser"):
-        for v in yt:
-            if ok(v):
+    want = (lang or "en")[:2].lower() or "en"
+
+    def vlang(v):
+        return (v.get("iso_639_1") or "").lower()[:2]
+
+    def official_first(vs):
+        return sorted(vs, key=lambda v: not v.get("official"))
+
+    for type_ in ("Trailer", "Teaser"):
+        typed = [v for v in yt if v.get("type") == type_]
+        for step in (official_first([v for v in typed
+                                     if vlang(v) == want and v.get("official")]),
+                     official_first([v for v in typed if vlang(v) == "en"]),
+                     official_first(typed)):
+            if step:
+                v = step[0]
                 return {"yt": v["key"], "name": v.get("name") or ""}
     if yt:
         return {"yt": yt[0]["key"], "name": yt[0].get("name") or ""}
     return {}
 
 
-def tmdb_trailer(db, kind: str, tmdb_id: int) -> dict:
-    """The title's trailer on YouTube ({yt, name}, or {} when TMDB has none).
-    Cached a day: the answer barely changes and the card asks on every visit."""
+def tmdb_trailer(db, kind: str, tmdb_id: int, lang: str = "en") -> dict:
+    """The title's trailer on YouTube ({yt, name}, or {} when TMDB has none),
+    chosen for the interface language (see pick_trailer). Cached a day PER
+    LANGUAGE, and what gets cached is the CANDIDATE LIST, never one
+    language's answer: asking the same card twice is one TMDB round, and two
+    interface languages can never poison each other.
+
+    The live probe (20-dic, Abominable 431580) says TMDB /videos FILTERS by
+    `language` — its default is en, so a Spanish trailer is invisible to an
+    English call and the old single "en" fetch could never pick it. The
+    candidates are therefore the merge of the interface language and
+    English, the two languages the house's order cares about; a trailer in
+    a third language rides along when it happens to be the interface's."""
     if kind not in ("movie", "tv") or not tmdb_configured():
         return {}
-    ck = f"tmdb:trailer:{kind}:{tmdb_id}"
+    want = (lang or "en")[:2].lower() or "en"
+    ck = f"tmdb:trailer:v3:{kind}:{tmdb_id}:{want}"
     hit = _cache_get(db, ck)
     if hit is not None and _time.time() - (hit.get("ts") or 0) < _TRAILER_TTL:
-        return {k: v for k, v in hit.items() if k != "ts"}
-    d = _tmdb(f"/{kind}/{tmdb_id}/videos", {}, "en")   # video names aren't localized
-    out = pick_trailer(d.get("results") or [])
-    _cache_put(db, ck, {**out, "ts": _time.time()} if out else {"ts": _time.time()})
+        vids = hit.get("videos") or []
+    else:
+        vids = _trailer_candidates(db, kind, tmdb_id, want)
+        _cache_put(db, ck, {"videos": vids, "ts": _time.time()})
+    return pick_trailer(vids, want)
+
+
+def _trailer_candidates(db, kind: str, tmdb_id: int, want: str) -> list:
+    """The videos pick_trailer gets to choose from: TMDB's /videos for the
+    interface language plus the ones for English, merged and deduped by key
+    (video names aren't localized, so one call per language is enough).
+    The interface call dying doesn't kill the card — English alone is the
+    old answer; only when nothing came back and a call did fail does the
+    error ride on (the endpoint turns it into a 502, nothing gets cached)."""
+    langs = ["en"] if want == "en" else [want, "en"]
+    vids, seen, errs = [], set(), []
+    for lg in langs:
+        try:
+            d = _tmdb(f"/{kind}/{tmdb_id}/videos", {}, lg)
+        except Exception as e:
+            errs.append(e)
+            continue
+        for v in d.get("results") or []:
+            if isinstance(v, dict) and v.get("key") and v["key"] not in seen:
+                seen.add(v["key"])
+                vids.append({k: v.get(k) for k in ("key", "name", "type",
+                                                   "official", "site",
+                                                   "iso_639_1")})
+    if errs and not vids:
+        raise errs[0]
+    return vids
+
+
+# ── theme songs (the hero can wear the show's tune instead of a trailer) ─────
+#
+# The owner asked (20-dic) for the iTunes Search API's tvThemeSong /
+# movieThemeSong media. The live probe before wiring says otherwise: the
+# public endpoint REJECTS both values (`Invalid value(s) for key(s):
+# [mediaType]`) — they belonged to the retired Search Partner API
+# (search.apple.com/wea, connection dead). The closest the public API allows
+# is a music search with the title, and the house accepts a result only when
+# the track's name IS the title and the release wears a soundtrack signal
+# (soundtrack, music from, original score, banda sonora…). Precise over
+# eager: a wrong tune is worse than no tune — Melendi's «La promesa» is not
+# the theme of La Promesa, and Parliament's «The Big Bang Theory» is not the
+# theme of The Big Bang Theory. When nothing passes, the card has no theme
+# and the hero falls back to the trailer (the SPA's job, mode "theme").
+
+_ITUNES_URL = "https://itunes.apple.com/search"
+_THEME_TTL = 30 * 86400        # a found tune doesn't change by the week
+_THEME_MISS_TTL = 7 * 86400    # a miss gets one more chance weekly
+_THEME_SIGNAL = re.compile(
+    r"music from|soundtrack|banda sonora|pista sonora|tema (?:de|principal)"
+    r"|main title|theme (?:from|song|for)|original (?:series |film )?score",
+    re.I)
+
+
+def _itunes(params: dict) -> dict:
+    """One iTunes Search call. No retries: it's a decoration asked beside
+    the trailer, and a slow or dead iTunes must never hold a card hostage —
+    the caller treats any exception as 'no theme' and doesn't cache it."""
+    q = urllib.parse.urlencode(params)
+    req = urllib.request.Request(f"{_ITUNES_URL}?{q}",
+                                 headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+
+
+def pick_theme_song(title: str, results: list, year=None) -> dict:
+    """The one result of an iTunes search worth playing as the theme: the
+    track's normalized name IS the title (no covers-with-the-same-name from
+    nowhere), the release carries a soundtrack signal, and it has a preview
+    to play. The year PREFERS, never vetoes: official scores often arrive a
+    beat after the show. Pure: the endpoint and the tests share it."""
+    want = _norm(title)
+    if not want:
+        return {}
+    y = str(year or "")[:4]
+    cands = []
+    for r in results or []:
+        if not isinstance(r, dict) or not r.get("previewUrl"):
+            continue
+        if _norm(r.get("trackName") or "") != want:
+            continue
+        text = f"{r.get('collectionName') or ''} {r.get('trackName') or ''}"
+        if not _THEME_SIGNAL.search(text):
+            continue
+        ry = str(r.get("releaseDate") or "")[:4]
+        score = 1 if (y.isdigit() and ry == y) else 0
+        cands.append((score, ry, r))
+    if not cands:
+        return {}
+    cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    r = cands[0][2]
+    return {"url": r["previewUrl"],
+            "title": r.get("trackName") or title,
+            "artist": r.get("artistName") or ""}
+
+
+def theme_song(db, title: str, year=None, kind: str = "") -> dict:
+    """iTunes' 30-second preview of a title's theme song: {url, title,
+    artist}, or {} when nothing trustworthy matches (movies almost never
+    do — the hero then behaves as its base mode). Cached in KV, the NEGATIVE
+    too, like the TMDB enrichment: a miss isn't re-probed on every visit,
+    and an iTunes down doesn't poison the cache (the error is never stored)."""
+    if not (title or "").strip():
+        return {}
+    kind = kind if kind in ("movie", "tv") else ""
+    ck = f"itunes:song:v1:{kind}:{_norm(title)}:{str(year or '')[:4]}"
+    hit = _cache_get(db, ck)
+    if hit is not None:
+        ttl = _THEME_TTL if hit.get("hit") else _THEME_MISS_TTL
+        if _time.time() - (hit.get("ts") or 0) < ttl:
+            return hit.get("hit") or {}
+    try:
+        d = _itunes({"term": title, "media": "music",
+                     "entity": "musicTrack", "limit": 25})
+    except Exception:
+        return {}                    # iTunes down: don't cache the error
+    out = pick_theme_song(title, d.get("results") or [], year)
+    _cache_put(db, ck, {"hit": out or None, "ts": _time.time()})
     return out
 
 

@@ -26,3 +26,43 @@ export function ytEmbed(key, muted = false) {
 export function ytCommand(func, ...args) {
   return JSON.stringify({ event: 'command', func, args })
 }
+
+// ── the hero's four modes (Settings → Interface, owner, 20-dic) ──────────────
+// The old boolean toggle died into a choice: nothing / trailer muted (the old
+// ON) / trailer WITH sound / the show's theme song. The value rides the same
+// `trailerAutoplay` key of /api/settings; the server already migrates the
+// old boolean, but heroMode stays backward-compatible all the same.
+
+export const HERO_MODES = ['off', 'trailer_muted', 'trailer_sound', 'theme']
+
+export function heroMode(raw) {
+  if (raw === true) return 'trailer_muted'   // the old ON was the muted trailer
+  if (raw === false || raw == null) return 'off'
+  return HERO_MODES.includes(raw) ? raw : 'off'
+}
+
+// Has the page had a user gesture? The browsers only let audio out after one
+// (sticky activation): a card opened by a click on its tile may start with
+// sound; a direct load/F5 may not — Chrome wouldn't even roll an unmuted
+// embed, so the honest start there is muted with an unmute invite. Browsers
+// without the API are treated as activated (they're old enough that the
+// policy itself is laxer; the worst case is the embed staying paused).
+export function userActivated() {
+  return !!navigator.userActivation?.hasBeenActive
+}
+
+// What the hero does when a card opens, decided from the mode and what the
+// card has (pure: the two hero wearers — DetailShell and the TMDB card —
+// share one brain, and the tests nail it). 'theme' without a song falls
+// back to the MUTED trailer (the base the house chose: whoever asked for a
+// tune shouldn't be surprised by a trailer blasting at full volume); no
+// trailer either, nothing starts. The manual play button is none of this
+// business: it always starts with sound.
+export function heroPlan(mode, { hasTrailer, hasTheme, activated }) {
+  const m = heroMode(mode)
+  if (m === 'theme' && hasTheme) return { play: 'theme' }
+  if (m === 'off' || !hasTrailer) return { play: 'none' }
+  if (m === 'trailer_sound')
+    return { play: 'trailer', muted: !activated, unmuteInvite: !activated }
+  return { play: 'trailer', muted: true, unmuteInvite: false }
+}

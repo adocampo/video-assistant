@@ -338,7 +338,13 @@
     "trailerFull": "Watch full screen",
     "trailerStop": "Close the trailer",
     "trailerMute": "Mute the trailer",
-    "trailerUnmute": "Unmute the trailer"
+    "trailerUnmute": "Unmute the trailer",
+    "trailerUnmuteInvite": "No sound — click to unmute",
+    "themeSong": "Theme song",
+    "themeMute": "Mute the theme song",
+    "themeUnmute": "Unmute the theme song",
+    "themeStop": "Stop the theme song",
+    "themeBlocked": "Click to play the theme song"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",
@@ -971,7 +977,11 @@
     "languageDesc": "Language of the whole interface",
     "themeDesc": "Dark by default; light for bright rooms",
     "trailers": "Trailers",
-    "trailerAutoplay": "Play trailers automatically on the cards",
-    "trailerAutoplayDesc": "A card with an available trailer opens with it already rolling, MUTED (the browsers' autoplay policy); the overlay mutes or removes it. With the setting OFF the trailer only starts on its button, with sound."
+    "trailerMode": "Card hero autoplay",
+    "trailerModeDesc": "Nothing: the hero stays on its backdrop. Muted: the card opens with the trailer already rolling, without sound (the browsers' autoplay policy). With sound: the same with volume — after a click the browsers allow it; on a direct load/F5 the card starts muted and the overlay invites to unmute. Theme song: the show's tune plays once over the backdrop (iTunes); without a trustworthy theme the card falls back to the muted trailer. The trailer is picked in the interface language when TMDB has it (English fallback); the manual play button always starts with sound.",
+    "trailerModeOff": "Nothing",
+    "trailerModeMuted": "Muted",
+    "trailerModeSound": "With sound",
+    "trailerModeTheme": "Theme song"
   }
 }

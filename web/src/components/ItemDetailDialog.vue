@@ -512,8 +512,14 @@ const movieTmdbId = computed(() => {
 // --- trailer in the hero (page mode): a Plex movie carries its own TMDB id,
 // so the trailer comes from the same endpoint the TMDB card uses. TMDB has
 // none → no button on the hero, never a ghost one.
+// The theme song rides with it (mode "theme"): the core's guarded iTunes
+// probe, {} when nothing trustworthy matches. Its own gen: a slow iTunes
+// must never hold the trailer's answer hostage.
 const trailer = ref(null)
+const themeSong = ref(null)
+const themePending = ref(false)
 let trailerGen = 0
+let themeGen = 0
 const trailerTmdb = computed(() => {
   if (!props.page || !props.open) return null
   if (head()?.kind !== 'movie' || !movieTmdbId.value) return null
@@ -523,9 +529,20 @@ watch(trailerTmdb, async (id) => {
   const gen = ++trailerGen
   trailer.value = null
   if (!id) return
-  const r = await api.get(`/api/tmdb/movie/${id}/trailer`).catch(() => null)
+  const r = await api.get(`/api/tmdb/movie/${id}/trailer`,
+                          { lang: locale.value }).catch(() => null)
   if (gen !== trailerGen) return
   trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
+}, { immediate: true })
+watch(trailerTmdb, async (id) => {
+  const gen = ++themeGen
+  themeSong.value = null
+  themePending.value = !!id
+  if (!id) return
+  const r = await api.get(`/api/tmdb/movie/${id}/theme`).catch(() => null)
+  if (gen !== themeGen) return
+  themeSong.value = r?.url ? { url: r.url, title: r.title || '', artist: r.artist || '' } : null
+  themePending.value = false
 }, { immediate: true })
 watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   recs.value = []
@@ -661,6 +678,7 @@ const titleChips = computed(() => {
                :can-back="stack.length > 1"
                :hero-bg="heroBg" :poster="posterSrc" :title="head().title"
                :trailer="trailer"
+               :theme-song="themeSong" :theme-pending="themePending"
                :provider="prov" :title-chips="titleChips" :meta-line="metaLine"
                :genres="head().genre || []" :summary="head().summary"
                :cast="castList"

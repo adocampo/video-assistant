@@ -406,17 +406,41 @@ def tmdb_movie_recs(tmdb_id: int, lang: str = "en",
 
 
 @router.get("/tmdb/{kind}/{tmdb_id}/trailer")
-def tmdb_trailer_ep(kind: str, tmdb_id: int,
+def tmdb_trailer_ep(kind: str, tmdb_id: int, lang: str = "en",
                     user: User = Depends(require_user),
                     db: Session = Depends(get_session)):
-    """The title's trailer on YouTube ({yt, name} or {}): the SPA offers the
-    Trailer button only when a plugin declares it resolves `yt:` refs, so the
-    answer here is content, not capability — who plays it is the plugin's."""
+    """The title's trailer on YouTube ({yt, name} or {}), chosen for the
+    interface language (lang: the SPA sends its locale): official Trailer in
+    that language → English → any language, official first inside each step.
+    The candidates are cached once, not per language: asking the same card
+    in two languages is one TMDB call."""
     _require_tmdb()
     if kind not in ("movie", "tv"):
         raise HTTPException(400, "invalid kind")
     try:
-        return metadata.tmdb_trailer(db, kind, tmdb_id)
+        return metadata.tmdb_trailer(db, kind, tmdb_id, lang)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
+
+
+@router.get("/tmdb/{kind}/{tmdb_id}/theme")
+def tmdb_theme_ep(kind: str, tmdb_id: int, lang: str = "en",
+                  user: User = Depends(require_user),
+                  db: Session = Depends(get_session)):
+    """The title's theme song on iTunes ({url, title, artist} or {}): the
+    hero's music mode asks for it next to the trailer. The title and year
+    come from the TMDB card (cached), so the probe matches what the card
+    shows; the answer is cached in KV, negative included (see
+    metadata.theme_song — the public API has no tvThemeSong, so the match
+    is the guarded music search). {} is an ordinary answer, not an error."""
+    _require_tmdb()
+    if kind not in ("movie", "tv"):
+        raise HTTPException(400, "invalid kind")
+    try:
+        det = (metadata.tv_details(db, tmdb_id, lang) if kind == "tv"
+               else metadata.movie_details(db, tmdb_id, lang)) or {}
+        return metadata.theme_song(db, det.get("title") or "",
+                                   det.get("year"), kind) or {}
     except Exception as e:
         raise HTTPException(502, f"TMDB didn't respond: {e}")
 

@@ -338,7 +338,13 @@
     "trailerFull": "Ver a pantalla completa",
     "trailerStop": "Cerrar el tráiler",
     "trailerMute": "Silenciar el tráiler",
-    "trailerUnmute": "Quitar el silencio al tráiler"
+    "trailerUnmute": "Quitar el silencio al tráiler",
+    "trailerUnmuteInvite": "Sin sonido — pulsa para activarlo",
+    "themeSong": "Sintonía",
+    "themeMute": "Silenciar la sintonía",
+    "themeUnmute": "Quitar el silencio a la sintonía",
+    "themeStop": "Parar la sintonía",
+    "themeBlocked": "Pulsa para oír la sintonía"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",
@@ -971,7 +977,11 @@
     "languageDesc": "Idioma de toda la interfaz",
     "themeDesc": "Oscuro por defecto; claro para habitaciones luminosas",
     "trailers": "Tráileres",
-    "trailerAutoplay": "Reproducir tráiler automáticamente en las fichas",
-    "trailerAutoplayDesc": "Al abrir una ficha con tráiler disponible arranca solo y EN MUDO (política de los navegadores); el overlay lo silencia o lo quita. Con el ajuste OFF el tráiler solo suena al pulsar su botón, con volumen."
+    "trailerMode": "Autoplay del hero en las fichas",
+    "trailerModeDesc": "Nada: el hero se queda en su backdrop. En mudo: la ficha abre con el tráiler ya rodando, sin sonido (política de los navegadores). Con sonido: igual pero con volumen — tras un clic los navegadores lo permiten; en carga directa/F5 la ficha arranca en mudo y el overlay invita a quitar el silencio. Sintonía: suena la sintonía de la serie una vez sobre el backdrop (iTunes); sin una sintonía de fiar la ficha cae al tráiler en mudo. El tráiler se elige en el idioma de la interfaz cuando TMDB lo tiene (inglés de reserva); el botón manual del tráiler arranca siempre con sonido.",
+    "trailerModeOff": "Nada",
+    "trailerModeMuted": "En mudo",
+    "trailerModeSound": "Con sonido",
+    "trailerModeTheme": "Sintonía"
   }
 }

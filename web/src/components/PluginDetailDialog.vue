@@ -307,10 +307,12 @@ const enrichKey = computed(() => [
   enrichKind.value, cmeta.value ? 'chan' : '', d.value.live ? 'live' : '',
 ].join('|'))
 let enrichGen = 0
+const enrichPending = ref(false)
 watch(enrichKey, async () => {
   const gen = ++enrichGen
   enrich.value = null
-  if (cmeta.value || d.value.live) return
+  if (cmeta.value || d.value.live) { enrichPending.value = false; return }
+  enrichPending.value = true
   const lang = locale.value
   const id = imdbId.value
   const r = id
@@ -322,6 +324,7 @@ watch(enrichKey, async () => {
         : null)
   if (gen !== enrichGen) return    // the user moved on: this answer is stale
   enrich.value = r && r.tmdb_id ? r : null
+  enrichPending.value = false
 }, { immediate: true })
 const ratingChips = computed(() => {
   const e = enrich.value
@@ -360,10 +363,19 @@ watch(trailerFor, async (k) => {
   trailer.value = null
   if (!k) return
   const [kind, id] = k.split(':')
-  const r = await api.get(`/api/tmdb/${kind}/${id}/trailer`).catch(() => null)
+  const r = await api.get(`/api/tmdb/${kind}/${id}/trailer`,
+                          { lang: locale.value }).catch(() => null)
   if (gen !== trailerGen) return
   trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
 }, { immediate: true })
+
+// the theme song rides with the enrichment (mode "theme"): the core probed
+// iTunes with the matched title and answers {} when nothing trustworthy
+// matched — the hero then behaves as its base mode
+const themeSong = computed(() => {
+  const s = enrich.value?.theme_song
+  return s?.url ? { url: s.url, title: s.title || '', artist: s.artist || '' } : null
+})
 
 // --- the toolbar breadcrumb (page mode): the ficha lives on a shelf -------
 // «Series → La Promesa», not «Navegar»: the route title says where the
@@ -669,6 +681,7 @@ async function loadPage() {
                :page="page" :open="open" :loading="loading"
                :hero-bg="d.backdrop || enrich?.backdrop || d.poster || ''"
                :trailer="trailer"
+               :theme-song="themeSong" :theme-pending="enrichPending"
                :poster="cmeta?.avatar || d.poster || enrich?.poster || ''"
                poster-icon="mdi-puzzle-outline" poster-wide
                :poster-round="!!cmeta"

@@ -63,9 +63,25 @@ watch(tmdbId, async (id) => {
   const gen = ++trailerGen
   trailer.value = null
   if (!id) return
-  const r = await api.get(`/api/tmdb/tv/${id}/trailer`).catch(() => null)
+  const r = await api.get(`/api/tmdb/tv/${id}/trailer`,
+                          { lang: locale.value }).catch(() => null)
   if (gen !== trailerGen) return
   trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
+}, { immediate: true })
+// the theme song rides with the trailer (mode "theme"): the core's guarded
+// iTunes probe, {} when nothing trustworthy matches
+const themeSong = ref(null)
+const themePending = ref(false)
+let themeGen = 0
+watch(tmdbId, async (id) => {
+  const gen = ++themeGen
+  themeSong.value = null
+  themePending.value = !!id
+  if (!id) return
+  const r = await api.get(`/api/tmdb/tv/${id}/theme`).catch(() => null)
+  if (gen !== themeGen) return
+  themeSong.value = r?.url ? { url: r.url, title: r.title || '', artist: r.artist || '' } : null
+  themePending.value = false
 }, { immediate: true })
 
 const heroBg = computed(() => {
@@ -608,6 +624,7 @@ const recRows = computed(() => recs.value.map((r) => ({
                page :open="true" :loading="loading"
                :hero-bg="heroBg" :poster="poster" poster-icon="mdi-television-classic"
                :trailer="trailer"
+               :theme-song="themeSong" :theme-pending="themePending"
                :title="show.title" :provider="libInfo?.source_kind || 'other'"
                :title-chips="titleChips" :meta-line="metaLine"
                :genres="genres" :summary="show.summary || tmdb?.overview"

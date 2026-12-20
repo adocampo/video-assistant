@@ -17,6 +17,8 @@ import BrandIcon from '../components/BrandIcon.vue'
 import ChannelPlayButton from '../components/ChannelPlayButton.vue'
 import CastRow from '../components/CastRow.vue'
 import HeroTrailer from '../components/HeroTrailer.vue'
+import HeroThemeSong from '../components/HeroThemeSong.vue'
+import { heroMode, heroPlan, userActivated } from '../lib/trailer'
 
 const props = defineProps({
   kind: String,               // 'movie' | 'tv'; without props the params rule
@@ -66,36 +68,57 @@ const recsIn = ref({})         // tmdb_id → copy in library
 // Trailer: TMDB publishes the YouTube id and it plays RIGHT HERE, as the
 // hero — the same header behavior as every other ficha (owner, 20-dic: the
 // send-to-another-screen route is gone; the request button is untouched).
-// No trailer, no button (never a ghost). The global «trailerAutoplay» opens
-// the card with the trailer already rolling, EN MUDO (browsers' policy);
-// the overlay unmutes it.
+// No trailer, no button (never a ghost). The global mode (the four choices
+// of trailerAutoplay, Settings → Interface) decides what starts by itself
+// when the card opens — the same heroPlan the DetailShell wears, so Plex,
+// plugins and this card obey it identically. The theme song rides with the
+// trailer call (the core's guarded iTunes probe, {} when nothing matches).
 const trailer = ref(null)        // {key, name} | null
+const themeSong = ref(null)      // {url, title, artist} | null
+const themePending = ref(false)
 const trailerOn = ref(false)
 const trailerMuted = ref(false)
+const trailerInvite = ref(false)
+const themeOn = ref(false)
 let userClosed = false
 function maybeAutoplay() {
-  // the flag can arrive a beat after the trailer (both load async): the card
-  // autoplays while nobody has closed it by hand in this card
-  if (gsettings.value.trailerAutoplay && trailer.value?.key) {
-    trailerMuted.value = true
+  if (trailerOn.value || themeOn.value || userClosed) return
+  if (heroMode(gsettings.value.trailerAutoplay) === 'theme' && themePending.value) return
+  const plan = heroPlan(gsettings.value.trailerAutoplay, {
+    hasTrailer: !!trailer.value?.key,
+    hasTheme: !!themeSong.value?.url,
+    activated: userActivated(),
+  })
+  if (plan.play === 'theme') themeOn.value = true
+  else if (plan.play === 'trailer') {
+    trailerMuted.value = plan.muted
+    trailerInvite.value = !!plan.unmuteInvite
     trailerOn.value = true
   }
 }
 function startTrailer() {
+  themeOn.value = false          // the trailer wins the hero's speakers
   trailerMuted.value = false
+  trailerInvite.value = false
   trailerOn.value = true
 }
 function stopTrailer() {
   trailerOn.value = false
   userClosed = true
 }
-watch(() => trailer.value?.key, () => {
+function stopTheme() {
+  themeOn.value = false
+  userClosed = true
+}
+watch(() => [kind.value, tmdbId.value], () => {
   trailerOn.value = false
+  themeOn.value = false
   userClosed = false
   maybeAutoplay()
 })
-watch(() => gsettings.value.trailerAutoplay, (on) => {
-  if (on && !userClosed) maybeAutoplay()
+watch(() => [trailer.value?.key, themeSong.value?.url, themePending.value,
+             gsettings.value.trailerAutoplay], () => {
+  if (!userClosed) maybeAutoplay()
 })
 
 const isTv = computed(() => kind.value === 'tv')
@@ -288,12 +311,25 @@ async function load() {
   trailer.value = null
   // the trailer rides whenever TMDB has one: it plays in this card's own
   // hero (the 20-dic unification), so no plugin has to declare anything and
-  // it doesn't wait for the rest of the detail to arrive
-  api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/trailer`)
+  // it doesn't wait for the rest of the detail to arrive. The language of
+  // the interface picks it (official in the locale → English → any).
+  api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/trailer`, { lang: locale.value })
     .then((tr) => {
       if (!disposed) trailer.value = tr?.yt ? { key: tr.yt, name: tr.name || '' } : null
     })
     .catch(() => {})
+  // the theme song rides with it (mode "theme"): the core's guarded iTunes
+  // probe, {} when nothing trustworthy matches
+  themeSong.value = null
+  themePending.value = true
+  api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/theme`)
+    .then((th) => {
+      if (disposed) return
+      themeSong.value = th?.url
+        ? { url: th.url, title: th.title || '', artist: th.artist || '' } : null
+      themePending.value = false
+    })
+    .catch(() => { if (!disposed) themePending.value = false })
   const lang = locale.value
   try {
     const path = isTv.value ? `/api/tmdb/tv/${tmdbId.value}`
@@ -417,8 +453,12 @@ function goGenre(g) {
         <!-- the trailer wears the backdrop's place while it plays, same as
              every other ficha's hero; the gradient rides over it -->
         <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
-                     @close="stopTrailer" />
+                     :invite="trailerInvite" @close="stopTrailer" />
         <div class="hero-fade" />
+        <!-- the theme song (mode "theme"): the backdrop stays, the tune rides
+             on it — overlay controls and a music-note chip -->
+        <HeroThemeSong v-if="themeOn && themeSong" :song="themeSong"
+                       @close="stopTheme" />
         <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
