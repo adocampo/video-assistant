@@ -15,6 +15,10 @@ defineProps({
   // season key → [{ key, num, title, thumb, meta, summary, seen, pct }]
   epsOf: { type: Object, default: () => ({}) },
   epsBusy: { type: String, default: '' },   // the season whose page is coming
+  // the series' own art (poster → backdrop, resolved by the caller): a
+  // season without its own poster wears it instead of the empty frame
+  // (owner, 20-dic — no white holes, no TV placeholder while art exists)
+  fallback: { type: String, default: '' },
 })
 const emit = defineEmits(['toggle', 'open', 'episode'])
 const { t } = useI18n()
@@ -32,7 +36,8 @@ const fell = (k) => { if (!broken.value.has(k)) broken.value = new Set([...broke
         <div class="season-cover" :class="{ 'missing-cover': s.missing }"
              :title="s.missing ? '' : t('series.viewSeason')"
              @click.stop="!s.missing && emit('open', s)">
-          <img v-if="s.poster && !broken.has('s' + s.key)" :src="s.poster"
+          <img v-if="(s.poster || fallback) && !broken.has('s' + s.key)"
+               :src="s.poster || fallback"
                loading="lazy" :alt="s.title" @error="fell('s' + s.key)" />
           <div v-else class="poster-fallback"><v-icon size="22">mdi-television-classic</v-icon></div>
         </div>

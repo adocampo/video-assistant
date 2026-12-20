@@ -314,6 +314,13 @@ async function loadShowcase(gen) {
       items.value = []
       total.value = 0
     }
+  } else {
+    // the grid belongs to the picked plugins alone: the rows of the round
+    // that just died (natives, or providers the owner just unchecked) must
+    // NOT survive under the new badge — the owner's 20-dic bug: Clan picked,
+    // the grid still mixed all of Plex under the filled badge
+    items.value = []
+    total.value = 0
   }
   if (roundPlugs.value.length) weavePluginPages(startPluginFan(roundPlugs.value), gen)
 }
@@ -343,6 +350,11 @@ async function loadSearch(gen) {
       items.value = []
       total.value = 0
     }
+  } else {
+    // same rule as the showcase: with only plugins picked, the old rows
+    // (natives or other providers) don't get to stay in the results
+    items.value = []
+    total.value = 0
   }
   // native paints first (it's fast and its answer is complete); the
   // plugin pages join when they land, each on its own timeout
@@ -833,7 +845,10 @@ onUnmounted(() => {
         </div>
         <div class="filter-label mb-2">{{ t(`${K}.filterGenre`) }}</div>
         <div class="d-flex flex-wrap mb-1 genre-badges" style="gap: 8px">
-          <v-chip v-for="g in genreUnion" :key="g" size="small" color="secondary"
+          <!-- the same at-a-glance state as the TV guide's badges (owner,
+               20-dic): picked = solid blue, free = outline — providers and
+               genres wear one criterion, not two palettes -->
+          <v-chip v-for="g in genreUnion" :key="g" size="small" color="primary"
                   :variant="genresSel.includes(g) ? 'flat' : 'outlined'"
                   @click="toggleGenre(g)">
             {{ g }}

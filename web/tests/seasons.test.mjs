@@ -5,7 +5,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { seasonNumbers, isSeasonCard, episodesOfSeason, seasonPage,
-         epRowFrom, enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons } from '../src/lib/seasons.js'
+         epRowFrom, enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons,
+         singleSeasonOf } from '../src/lib/seasons.js'
 
 // the va-pluto shape: the card declares the count, page 0 carries season 1
 const plutoShow = {
@@ -80,10 +81,14 @@ test('epRowFrom: the number comes out of the label; the row degrades honest', ()
 // --- the TMDB-driven shelf and season plan (owner, 20-dic) ------------------
 
 // enrichKindOf: which TMDB shelf the card belongs to
-test('enrichKindOf: markers, declared seasons or a series label mean TV', () => {
+test('enrichKindOf: markers, declared seasons, a series label or episodes mean TV', () => {
   assert.equal(enrichKindOf(plutoShow), 'tv')                 // markers
   assert.equal(enrichKindOf({ seasons: 6, episodes: [] }), 'tv')   // declared
   assert.equal(enrichKindOf({ program_type: 'Series Diarias' }), 'tv')
+  // the one-template rule (20-dic): a card that arrives with episodes is a
+  // series whatever its label — «Orilla Sur» (Informativos, 15 eps) is TV
+  assert.equal(enrichKindOf({ program_type: 'Informativos Noticias',
+                              episodes: [{ ref: 'a' }] }), 'tv')
   assert.equal(enrichKindOf({ title: 'Nosferatu' }), 'movie') // the default
   assert.equal(enrichKindOf(null), 'movie')
 })
@@ -124,4 +129,22 @@ test('groupFlatBySeasons: an unnumbered list rides reversed (newest-first source
   const g = groupFlatBySeasons(eps, [{ n: 1, count: 1 }, { n: 2, count: 1 }])
   assert.deepEqual(g[1].map((e) => e.title), ['El piloto'])
   assert.deepEqual(g[2].map((e) => e.title), ['Medio', 'Lo último'])
+})
+
+// singleSeasonOf: the one-template rule (owner, 20-dic) — a flat card TMDB
+// doesn't know doesn't get the old flat dump: its episodes ride one
+// «Única temporada» row that expands like any other
+test('singleSeasonOf: a flat episode card without a plan gets one season', () => {
+  const orilla = { title: 'Orilla Sur', program_type: 'Informativos Noticias',
+                   seasons: 0, episodes: [{ ref: 'a' }, { ref: 'b' }] }
+  assert.equal(singleSeasonOf(orilla, null), true)          // no TMDB at all
+  assert.equal(singleSeasonOf(orilla, { tmdb_id: 1, kind: 'movie' }), true)
+  // markers or a real TMDB plan already dress the card: no single season
+  assert.equal(singleSeasonOf(plutoShow, null), false)
+  assert.equal(singleSeasonOf(promesa, promesaEnrich), false)
+  // channels and live streams keep their grid: not a series without markers
+  assert.equal(singleSeasonOf({ ...orilla, channel_meta: { handle: '@x' } }, null), false)
+  assert.equal(singleSeasonOf({ ...orilla, live: true }, null), false)
+  // no episodes, no season row: a movie card stays a movie card
+  assert.equal(singleSeasonOf({ title: 'Nosferatu' }, null), false)
 })

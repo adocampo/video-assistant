@@ -248,6 +248,7 @@
     "missingOf": "{have} of {total} seasons in your library",
     "requestSeason": "Request this season in Seerr",
     "seasonN": "Season {n}",
+    "singleSeason": "Single season",
     "episodesN": "{n} episode | {n} episodes",
     "seasonsN": "{n} season | {n} seasons",
     "related": "Related series",

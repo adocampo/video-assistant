@@ -45,15 +45,20 @@ export function isSeasonCard(card) {
   return seasonNumbers(card).length > 0
 }
 
-// Which TMDB shelf a card belongs to: markers, a declared season count or
-// a program type that says «series» all dress the card as TV. A flat
-// va-tve program declaring 6 seasons is a series even unmarked — the kind
-// decides what the core searches, and «La Promesa» with 6 seasons belongs
-// on TV, not next to the short film that shares its name (owner, 20-dic).
+// Which TMDB shelf a card belongs to: markers, a declared season count, a
+// program type that says «series», or episodes themselves all dress the card
+// as TV. A flat va-tve program declaring 6 seasons is a series even unmarked
+// — the kind decides what the core searches, and «La Promesa» with 6 seasons
+// belongs on TV, not next to the short film that shares its name (owner,
+// 20-dic). And since the 20-dic one-template rule, a card that arrives WITH
+// episodes is a series whatever its label says: «Orilla Sur» (an
+// «Informativos» with 15 episodes) belongs on the TV shelf, not next to
+// whatever movie shares its name.
 export function enrichKindOf(card) {
   if (!card) return 'movie'
   if (isSeasonCard(card)) return 'tv'
   if (Number(card.seasons) > 1) return 'tv'
+  if ((card.episodes || []).length) return 'tv'
   return /serie/i.test(String(card.program_type || '')) ? 'tv' : 'movie'
 }
 
@@ -74,6 +79,20 @@ export function tmdbSeasonPlan(card, enrich) {
     .filter((s) => s.n !== null && s.n >= 1 && s.count > 0)
     .sort((a, b) => a.n - b.n)
   return plan.length >= 2 ? plan : []
+}
+
+// The one-template rule (owner, 20-dic): every card with episodes wears the
+// series shape. A card with its own markers wears its seasons; a flat card
+// TMDB matched to a real series wears TMDB's plan; a flat card TMDB doesn't
+// know (Orilla Sur: 15 episodes, no TMDB card at all) doesn't get the old
+// flat dump — its episodes ride ONE «Única temporada» row that expands like
+// any other. Channels and live streams stay out: their subject is the
+// channel or the broadcast, not a series without season markers.
+export function singleSeasonOf(card, enrich) {
+  if (!card || card.channel_meta || card.live) return false
+  if (isSeasonCard(card)) return false
+  if (tmdbSeasonPlan(card, enrich).length) return false
+  return (card.episodes || []).length > 0
 }
 
 const TRAIL_NUM = /(\d+)\s*$/

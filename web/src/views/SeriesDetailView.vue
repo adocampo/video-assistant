@@ -599,6 +599,7 @@ const recRows = computed(() => recs.value.map((r) => ({
                :cast="tmdb?.cast || []" :has-actions="true"
                :seasons="seasonRowsShell" :eps-of="epsOfShell"
                :eps-busy="epBusy" :seasons-sub="seasonsSub"
+               :seasons-fallback="poster || heroBg"
                :recs="recRows" :recs-title="t('detail.similarSeries')"
                :recs-sub="recs.length ? t('series.relatedFrom') : ''"
                :recs-owned-label="t('series.inLibrary')"

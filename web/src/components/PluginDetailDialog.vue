@@ -24,7 +24,7 @@ import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
 import { isSeasonCard, seasonNumbers, seasonPage, episodesOfSeason, epRowFrom,
-         enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons } from '../lib/seasons'
+         enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons, singleSeasonOf } from '../lib/seasons'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, announceUnsubscribed } from '../lib/unsub'
 import { canMutate, mutateSectionItem, mutateMessage, houseIcon,
@@ -128,7 +128,7 @@ const cast = computed(() => {
                                                : { name: (x?.name || '').trim() }))
     .filter((x) => x.name).slice(0, 12)
 })
-const genres = computed(() => (d.value.genres || []).filter(Boolean))
+const genres = computed(() => [...new Set((d.value.genres || []).filter(Boolean))])
 const metaLine = computed(() => {
   // a channel names itself with its handle and its counts
   if (cmeta.value) {
@@ -208,22 +208,43 @@ const epMore = computed(() => serverMore.value
 // to ask for because the card already answered everything.
 const seasonNums = computed(() => seasonNumbers(full.value))
 const tmdbPlan = computed(() => tmdbSeasonPlan(full.value, enrich.value))
-const seriesShape = computed(() => seasonCard.value || tmdbPlan.value.length > 0)
+// the one-template rule (owner, 20-dic): a flat card TMDB doesn't know
+// (Orilla Sur) doesn't get the old flat dump — its episodes ride one
+// «Única temporada» row that expands like any other
+const singleSeason = computed(() => singleSeasonOf(d.value, enrich.value))
+const seriesShape = computed(() => seasonCard.value || tmdbPlan.value.length > 0
+  || singleSeason.value)
+// the card's raw episodes (the season rows normalize them themselves)
+const rawEps = computed(() => [...(full.value?.episodes || []), ...extraEps.value])
 const seasonOpen = ref(new Set())
 const seasonEps = ref({})     // season number → the episodes of its page
 const seasonBusy = ref(0)     // the season whose page is on its way
+// the covers' fallback (owner, 20-dic): a season without its own poster
+// wears the series' art — poster first, backdrop after; the icon is only
+// the last resort of a card with no art at all
+const seriesArt = computed(() => d.value.poster || enrich.value?.poster
+  || d.value.backdrop || enrich.value?.backdrop || '')
 const seasonRows = computed(() => seasonCard.value
   ? seasonNums.value.map((n) => ({
       key: `s${n}`, n, open: seasonOpen.value.has(n),
       title: t('series.seasonN', { n }),
     }))
-  : tmdbPlan.value.map((s) => ({
-      key: `s${s.n}`, n: s.n, open: seasonOpen.value.has(s.n),
-      title: s.title || t('series.seasonN', { n: s.n }),
-      sub: t('series.episodesN', { n: s.count }),
-      poster: s.poster,
-    })))
+  : tmdbPlan.value.length
+    ? tmdbPlan.value.map((s) => ({
+        key: `s${s.n}`, n: s.n, open: seasonOpen.value.has(s.n),
+        title: s.title || t('series.seasonN', { n: s.n }),
+        sub: t('series.episodesN', { n: s.count }),
+        poster: s.poster,
+      }))
+    : singleSeason.value
+      ? [{ key: 's1', n: 1, open: seasonOpen.value.has(1),
+           title: t('series.singleSeason'),
+           sub: t('series.episodesN', { n: rawEps.value.length }) }]
+      : [])
 const seasonEpsOf = computed(() => {
+  if (singleSeason.value)
+    return { s1: rawEps.value
+      .slice(0, epShown.value || rawEps.value.length).map(epRowFrom) }
   if (!seasonCard.value && tmdbPlan.value.length) {
     const out = {}
     const grouped = groupFlatBySeasons(full.value?.episodes, tmdbPlan.value)
@@ -238,6 +259,14 @@ const seasonEpsOf = computed(() => {
     out[s.key] = episodesOfSeason(pool, s.n).map(epRowFrom)
   return out
 })
+// the single season walked client-side (a program that answered everything
+// at once) or by the card's own pages when it still promises more
+const singleMore = computed(() => singleSeason.value
+  && (serverMore.value || epShown.value < rawEps.value.length))
+function showMoreEps() {
+  if (serverMore.value) loadPage()
+  else epShown.value += 60
+}
 async function toggleSeason(s) {
   const open = new Set(seasonOpen.value)
   if (open.has(s.n)) {
@@ -628,6 +657,7 @@ async function loadPage() {
                :cast="cast" :has-actions="true"
                :has-media="mediaRows.length > 0 || !!imdbUrl"
                :seasons="seriesShape ? seasonRows : []"
+               :seasons-fallback="seriesArt"
                :eps-of="seasonEpsOf" :eps-busy="String(seasonBusy || '')"
                @season-toggle="toggleSeason"
                :episodes="seriesShape ? [] : episodes" :ep-shown="epShown"
@@ -702,6 +732,17 @@ async function loadPage() {
            class="text-decoration-none">
           <v-icon size="13" class="mr-1">mdi-imdb</v-icon>IMDb
         </a>
+      </div>
+    </template>
+    <!-- the single season walked in place: «mostrar más» for a card that
+         answered everything at once, the card's own next page when it still
+         promises more (the flat grid's pagination, worn inside the row) -->
+    <template #season-foot="{ season }">
+      <div v-if="singleMore && season.key === 's1'" class="text-center mt-1">
+        <v-btn size="small" variant="tonal" color="primary"
+               :loading="epLoading" @click="showMoreEps">
+          {{ t('browse.loadMore') }}
+        </v-btn>
       </div>
     </template>
   </DetailShell>

@@ -57,6 +57,11 @@ const props = defineProps({
   epsBusy: { type: String, default: '' },
   seasonsLabel: { type: String, default: '' },
   seasonsSub: { type: String, default: '' },
+  // the season covers' fallback (owner, 20-dic): a season without its own
+  // poster wears the series' art — the caller hands the chain already
+  // resolved (series poster → backdrop); the icon is only for a card with
+  // no art at all
+  seasonsFallback: { type: String, default: '' },
   // the «similares» section: TMDB related, dressed once for every source
   recs: { type: Array, default: () => [] },
   recsTitle: { type: String, default: '' },
@@ -85,7 +90,19 @@ const shownEps = computed(() => (props.epShown
 
 // broken poster: the fallback is decided by the shell, and forgotten on item change
 const posterBroken = ref(false)
-watch(() => props.poster, () => { posterBroken.value = false })
+// the poster frame follows the art's real shape (owner, 20-dic): a vertical
+// program poster never rides the 16:9 frame («recortado/tumbado»), and a 16:9
+// thumbnail never gets squeezed into a 2:3 one. The prop is the guess before
+// the pixels arrive; the pixels win.
+const posterShape = ref('')   // '' unknown | 'tall' | 'wide'
+watch(() => props.poster, () => { posterBroken.value = false; posterShape.value = '' })
+function onPosterLoad(e) {
+  const img = e.target
+  if (img?.naturalWidth > 0 && img?.naturalHeight > 0)
+    posterShape.value = img.naturalWidth >= img.naturalHeight ? 'wide' : 'tall'
+}
+const frameWide = computed(() => !props.posterRound
+  && (posterShape.value ? posterShape.value === 'wide' : props.posterWide))
 const posterOk = computed(() => props.poster && !posterBroken.value)
 </script>
 
@@ -105,9 +122,9 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
         <div class="hero-body">
-          <div class="hero-poster" :class="{ wide: posterWide, round: posterRound }">
+          <div class="hero-poster" :class="{ wide: frameWide, round: posterRound }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
-                 @error="posterBroken = true" />
+                 @load="onPosterLoad" @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
           </div>
           <div class="hero-info">
@@ -164,6 +181,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
             <div class="section-head">{{ seasonsLabel || t('detail.seasons') }}</div>
             <div v-if="seasonsSub" class="section-sub">{{ seasonsSub }}</div>
             <SeasonList :seasons="seasons" :eps-of="epsOf" :eps-busy="epsBusy"
+                        :fallback="seasonsFallback"
                         @toggle="emit('season-toggle', $event)"
                         @open="emit('season-open', $event)"
                         @episode="(e, s) => emit('episode', e, s)">
@@ -223,9 +241,9 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
           </v-btn>
         </div>
         <div class="detail-body">
-          <div class="detail-poster" :class="{ wide: posterWide, round: posterRound }">
+          <div class="detail-poster" :class="{ wide: frameWide, round: posterRound }">
             <img v-if="posterOk" :src="poster" loading="lazy" :alt="title"
-                 @error="posterBroken = true" />
+                 @load="onPosterLoad" @error="posterBroken = true" />
             <div v-else class="poster-fallback"><v-icon size="40">{{ posterIcon }}</v-icon></div>
           </div>
           <div class="detail-info">
@@ -269,6 +287,7 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
               <div class="section-head">{{ seasonsLabel || t('detail.seasons') }}</div>
               <div v-if="seasonsSub" class="section-sub">{{ seasonsSub }}</div>
               <SeasonList :seasons="seasons" :eps-of="epsOf" :eps-busy="epsBusy"
+                          :fallback="seasonsFallback"
                           @toggle="emit('season-toggle', $event)"
                           @open="emit('season-open', $event)"
                           @episode="(e, s) => emit('episode', e, s)">

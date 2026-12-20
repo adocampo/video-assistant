@@ -248,6 +248,7 @@
     "missingOf": "{have} de {total} temporadas en tu biblioteca",
     "requestSeason": "Pedir esta temporada en Seerr",
     "seasonN": "Temporada {n}",
+    "singleSeason": "Única temporada",
     "episodesN": "{n} episodio | {n} episodios",
     "seasonsN": "{n} temporada | {n} temporadas",
     "related": "Series relacionadas",
