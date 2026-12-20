@@ -406,6 +406,19 @@ async def detail(self, ref, page=0):
   llega vacía es el fin del canal: el cargador se para aunque `episodes_more`
   siga prometiendo — no se martillea al proveedor. Quien no pagina nunca ve
   `page`.
+* **Temporadas (plantilla de serie, 19-dic)**: el contrato no cambia — la
+  ficha pinta la **lista de temporadas expandible** sola, sin campos nuevos,
+  cuando los episodios traen marcador de temporada: cada fila con `season`
+  (y opcionalmente `episode`) basta, y `seasons: N` en la ficha rellena las
+  que aún no han llegado. La paginación se lee entonces **por temporadas**:
+  al expandir la temporada nº *k* el core pide `page = i` siendo *i* su
+  índice entre las temporadas anunciadas en orden (página 0 = la primera);
+  si la respuesta anuncia su `season`, el core la acoge aunque el índice
+  no cuadre (va-pluto pagina así: `page` indexa su lista de temporadas).
+  Una ficha cuyos episodios **no** traen marcador —un canal, un programa
+  de RTVE que declara `seasons` pero los sirve planos en una página— se
+  queda con la rejilla 16:9 de siempre: la lista de temporadas solo existe
+  cuando los datos la justifican, nunca se inventa.
 * **Estado al volver**: la ficha con episodios recuerda en memoria (vida de
   la página) las páginas acumuladas y el scroll; volver de un vídeo con la
   flecha del navegador pinta todo al instante sin recargar — también cuando

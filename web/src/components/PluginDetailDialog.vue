@@ -3,8 +3,14 @@
 // as the Plex/Dispatcharr/file detail pages, without a style clone. The
 // provider's detail() already brings the standard shape (title/year/synopsis/
 // cast 'A | B'/audio[]/subtitles[]/episodes[]…): here it is normalized and
-// little more. With IMDb on the detail, TMDB (enrich endpoint) finishes the
-// job: ratings, cast with photos and related titles. Favorite and watched
+// little more. TMDB finishes the job (enrich endpoint): with IMDb on the
+// detail it's the anchor, and a card that ships no external id at all
+// (va-pluto's detail, say) is resolved by title + year — the core dresses
+// every card: backdrop, cast with photos, related titles, exactly like a
+// Plex one, and the plugin never has to know. A card whose episodes carry
+// season markers wears the series shape (season rows that expand into
+// their episodes, the source's own per-season pagination behind them); a
+// channel or a flat program keeps the 16:9 grid. Favorite and watched
 // are stored right here, in the core tables, keyed plugin:{provider}:{ref}.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -16,6 +22,7 @@ import { channelMeta, compactCount } from '../lib/channel'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
+import { isSeasonCard, seasonNumbers, seasonPage, episodesOfSeason, epRowFrom } from '../lib/seasons'
 import { canUnsubscribe, unsubscribeChannel, unsubMessage,
          invalidateSections, announceUnsubscribed } from '../lib/unsub'
 import { canMutate, mutateSectionItem, mutateMessage, houseIcon,
@@ -27,7 +34,6 @@ import { seenFor, markSeen, markUnseen, loadWatch,
 import DetailShell from './DetailShell.vue'
 import PlayButton from './PlayButton.vue'
 import BrandIcon from './BrandIcon.vue'
-import RecGrid from './RecGrid.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -188,14 +194,79 @@ const episodes = computed(() => [...(full.value?.episodes || []), ...extraEps.va
 const epMore = computed(() => serverMore.value
   && epShown.value >= episodes.value.length)
 
-// --- what TMDB finishes via IMDb: ratings, cast with photos, recs ---
+// --- the series shape: season rows that expand into their episodes -------
+// The contract didn't change (episodes[] + episodes_more): the house read
+// the season markers and dresses the list as seasons. The source pages BY
+// season (va-pluto: detail(ref, page) answers the page-th season and says
+// which one it is), so expanding a season asks for its page once and banks
+// it; the first season already arrived with the card.
+const seasonNums = computed(() => seasonNumbers(full.value))
+const seasonOpen = ref(new Set())
+const seasonEps = ref({})     // season number → the episodes of its page
+const seasonBusy = ref(0)     // the season whose page is on its way
+const seasonRows = computed(() => seasonNums.value.map((n) => ({
+  key: `s${n}`, n, open: seasonOpen.value.has(n),
+  title: t('series.seasonN', { n }),
+})))
+const seasonEpsOf = computed(() => {
+  const pool = [...(full.value?.episodes || []),
+                ...Object.values(seasonEps.value).flat()]
+  const out = {}
+  for (const s of seasonRows.value)
+    out[s.key] = episodesOfSeason(pool, s.n).map(epRowFrom)
+  return out
+})
+async function toggleSeason(s) {
+  const open = new Set(seasonOpen.value)
+  if (open.has(s.n)) {
+    open.delete(s.n)
+    seasonOpen.value = open
+    return
+  }
+  open.add(s.n)
+  seasonOpen.value = open
+  if (seasonEps.value[s.n] || !props.pluginId) return
+  const idx = seasonPage(seasonNums.value, s.n)
+  if (idx <= 0) return        // page 0 came with the card; unknown: nothing to ask
+  seasonBusy.value = s.n
+  try {
+    const more = await api.get(`/api/plugins/${props.pluginId}/detail`,
+      { provider: props.provider, ref: refStr.value, page: idx })
+    seasonEps.value = { ...seasonEps.value, [s.n]: more?.episodes || [] }
+    storeCard()
+  } catch { /* the row stays honest: the next click tries again */ }
+  finally { seasonBusy.value = 0 }
+}
+
+// --- what TMDB finishes: ratings, cast with photos, backdrop, recs ------
+// IMDb is the anchor when the source publishes one. A card that ships no
+// external id at all (va-pluto's detail, say) is resolved by title + year
+// against TMDB — the core's job, the plugin never learns it exists. A
+// channel card and a live stream don't get dressed up: their subject is
+// the channel or the broadcast, not a title with a card of its own.
 const imdbId = computed(() => String(full.value?.imdb || props.item?.imdb || ''))
-watch(imdbId, async (id) => {
+const seasonCard = computed(() => isSeasonCard(full.value))
+const enrichKind = computed(() => (seasonCard.value ? 'tv' : 'movie'))
+const enrichKey = computed(() => [
+  imdbId.value, d.value.title || '', d.value.year || '',
+  enrichKind.value, cmeta.value ? 'chan' : '', d.value.live ? 'live' : '',
+].join('|'))
+let enrichGen = 0
+watch(enrichKey, async () => {
+  const gen = ++enrichGen
   enrich.value = null
-  if (!id) return
-  enrich.value = await api.get('/api/tmdb/enrich', { imdb: id, lang: locale.value })
-    .catch(() => null)
-    .then((r) => (r && r.tmdb_id ? r : null))
+  if (cmeta.value || d.value.live) return
+  const lang = locale.value
+  const id = imdbId.value
+  const r = id
+    ? await api.get('/api/tmdb/enrich', { imdb: id, lang }).catch(() => null)
+    : (d.value.title
+        ? await api.get('/api/tmdb/enrich', {
+            title: String(d.value.title), year: String(d.value.year || ''),
+            kind: enrichKind.value, lang }).catch(() => null)
+        : null)
+  if (gen !== enrichGen) return    // the user moved on: this answer is stale
+  enrich.value = r && r.tmdb_id ? r : null
 }, { immediate: true })
 const ratingChips = computed(() => {
   const e = enrich.value
@@ -234,7 +305,8 @@ async function toggleFav() {
       .catch(() => {})
     favorites.value = favorites.value.filter((x) => x.item_key !== itemKey.value)
   } else {
-    await api.post('/api/favorites', { item_key: itemKey.value, kind: 'movie',
+    await api.post('/api/favorites', { item_key: itemKey.value,
+      kind: seasonCard.value ? 'show' : 'movie',
       title: d.value.title || '', year: Number(d.value.year) || null,
       thumb: d.value.poster || '' }).catch(() => {})
     favorites.value = [...favorites.value, { item_key: itemKey.value, kind: 'movie' }]
@@ -243,7 +315,8 @@ async function toggleFav() {
 async function toggleSeen() {
   if (!itemKey.value) return
   if (seenNow.value) await markUnseen(itemKey.value)
-  else await markSeen({ itemKey: itemKey.value, kind: 'movie',
+  else await markSeen({ itemKey: itemKey.value,
+                        kind: seasonCard.value ? 'show' : 'movie',
                         title: d.value.title || '',
                         duration: Math.round((d.value.duration_ms || 0) / 1000) })
 }
@@ -265,6 +338,8 @@ function storeCard() {
     channelCache.put(shownKey, { detail: full.value, extraEps: extraEps.value,
                                  epPages: epPages.value,
                                  serverMore: serverMore.value,
+                                 seasonEps: seasonEps.value,
+                                 seasonOpen: [...seasonOpen.value],
                                  scroll: window.scrollY })
 }
 function bankScroll() {
@@ -313,6 +388,9 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
   epPages.value = 0
   epFailed.value = false
   serverMore.value = false
+  seasonOpen.value = new Set()
+  seasonEps.value = {}
+  seasonBusy.value = 0
   if (!props.pluginId) return
   const hit = props.page ? channelCache.get(key) : null
   if (hit) {
@@ -321,6 +399,8 @@ watch(() => [props.open, props.item, props.refStr], async ([on]) => {
     extraEps.value = hit.data.extraEps
     epPages.value = hit.data.epPages
     serverMore.value = hit.data.serverMore
+    seasonEps.value = hit.data.seasonEps || {}
+    seasonOpen.value = new Set(hit.data.seasonOpen || [])
     epShown.value = (hit.data.detail.episodes?.length || 0)
       + hit.data.extraEps.length
     pickTracks()
@@ -484,8 +564,8 @@ async function loadPage() {
 <template>
   <DetailShell v-if="item || full"
                :page="page" :open="open" :loading="loading"
-               :hero-bg="d.backdrop || d.poster || ''"
-               :poster="cmeta?.avatar || d.poster || ''"
+               :hero-bg="d.backdrop || enrich?.backdrop || d.poster || ''"
+               :poster="cmeta?.avatar || d.poster || enrich?.poster || ''"
                poster-icon="mdi-puzzle-outline" poster-wide
                :poster-round="!!cmeta"
                :title="d.title" :meta-line="metaLine" :title-chips="titleChips"
@@ -494,10 +574,17 @@ async function loadPage() {
                :summary="cmeta?.description || d.synopsis || d.description"
                :cast="cast" :has-actions="true"
                :has-media="mediaRows.length > 0 || !!imdbUrl"
-               :episodes="episodes" :ep-shown="epShown"
+               :seasons="seasonCard ? seasonRows : []"
+               :eps-of="seasonEpsOf" :eps-busy="String(seasonBusy || '')"
+               @season-toggle="toggleSeason"
+               :episodes="seasonCard ? [] : episodes" :ep-shown="epShown"
                :episodes-label="cmeta ? t('channel.videos') : ''"
                :ep-more="epMore" :ep-loading="epLoading"
                :ep-failed="epFailed"
+               :recs="recs"
+               :recs-title="enrich?.kind === 'tv' ? t('detail.similarSeries') : t('detail.similarMovies')"
+               :recs-sub="recs.length ? t('series.relatedFrom') : ''"
+               @open-rec="router.push(`/tmdb/${enrich?.kind || 'movie'}/${$event.tmdb_id}`)"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"
                @channel="openChannel"
@@ -562,14 +649,6 @@ async function loadPage() {
            class="text-decoration-none">
           <v-icon size="13" class="mr-1">mdi-imdb</v-icon>IMDb
         </a>
-      </div>
-    </template>
-    <template #after>
-      <div v-if="recs.length" class="page-body rec-section">
-        <div class="section-head">{{ t('tmdbd.related') }}</div>
-        <div class="section-sub">{{ t('series.relatedFrom') }}</div>
-        <RecGrid :items="recs"
-                 @open="router.push(`/tmdb/${enrich?.kind || 'movie'}/${$event.tmdb_id}`)" />
       </div>
     </template>
   </DetailShell>

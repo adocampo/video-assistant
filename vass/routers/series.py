@@ -423,16 +423,20 @@ def tmdb_trailer_ep(kind: str, tmdb_id: int,
 
 @router.get("/tmdb/enrich")
 def tmdb_enrich(imdb: str = "", tmdb: int = 0, kind: str = "", lang: str = "en",
+                title: str = "", year: str = "",
                 user: User = Depends(require_user),
                 db: Session = Depends(get_session)):
     """Everything TMDB can give for a card of another origin (plugins):
     from the detail()'s IMDb the TMDB is resolved and it brings rating,
-    cast with photos, external ratings and related. Empty if TMDB isn't
-    configured or the id doesn't match."""
+    cast with photos, external ratings, backdrop and related. A card that
+    ships no external id at all (va-pluto's detail, say) is resolved by
+    title + year with the palette's similarity rules — the core dresses
+    every card, the plugin never has to know. Empty if TMDB isn't
+    configured or nothing matches."""
     _require_tmdb()
     try:
         return metadata.enrich(db, imdb=imdb, tmdb_id=tmdb, kind=kind,
-                                lang=lang) or {}
+                                lang=lang, title=title, year=year) or {}
     except Exception as e:
         raise HTTPException(502, f"TMDB didn't respond: {e}")
 
