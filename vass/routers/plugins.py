@@ -34,23 +34,31 @@ async def search(q: str, limit: int = 20, user: User = Depends(require_user)):
 
 @api.get("/browse/{provider}")
 async def browse_provider(provider: str, q: str = "", limit: int = 60,
-                          offset: int = 0, user: User = Depends(require_user)):
+                          offset: int = 0, genre: str = "",
+                          user: User = Depends(require_user)):
     """Grid of a navigable provider (those implementing `browse`): Browse
     treats them as one more source, with its optional filter. Offset paging
     (contract browse(query, limit, offset=0)): `more` says whether another
     page is worth waiting for — full page and paging provider; old plugins
     without offset always return their single page with more=false.
     A plugin that declared `capabilities.browse: false` isn't a navigable
-    source: 404, whatever its providers implement underneath."""
+    source: 404, whatever its providers implement underneath.
+    `genre` is the optional genre filter (contract genre keyword): when the
+    provider declares it the core passes it through and answers
+    `genre_filtered: true` — the rows are the provider's own promise. When it
+    doesn't, the rows come unfiltered and `genre_filtered: false` says the
+    SPA must do the cutting itself (rows without genre data don't survive)."""
     lim, off = max(1, min(limit, 100)), max(0, offset)
+    g = genre.strip()
     if registry.owner_of(provider) and not registry.navigable(provider):
         raise HTTPException(404, f"provider {provider} is not a navigable source")
     try:
-        items = await registry.browse(provider, q.strip() or None, lim, off)
+        items = await registry.browse(provider, q.strip() or None, lim, off, g)
     except LookupError as e:
         raise HTTPException(404, str(e))
     return {"items": items, "offset": off, "limit": lim,
-            "more": len(items) == lim and registry.browse_pages(provider)}
+            "more": len(items) == lim and registry.browse_pages(provider),
+            "genre_filtered": bool(g) and registry.browse_honors_genre(provider)}
 
 
 @api.post("/{plugin_id}/providers/{provider}/enable")

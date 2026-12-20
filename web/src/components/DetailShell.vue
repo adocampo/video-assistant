@@ -16,6 +16,7 @@ import CastRow from './CastRow.vue'
 import TileGrid from './TileGrid.vue'
 import SeasonList from './SeasonList.vue'
 import RecGrid from './RecGrid.vue'
+import { ytEmbed } from '../lib/trailer'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -23,6 +24,10 @@ const props = defineProps({
   loading: Boolean,
   canBack: Boolean,                 // back button in the dialog header
   heroBg: String,                   // fanart/backdrop already resolved ('' = none)
+  // the trailer the hero plays in place (owner, 20-dic): {key, name} from
+  // TMDB — page mode only; no trailer, no button (never a ghost). The static
+  // backdrop returns the moment the trailer is closed.
+  trailer: { type: Object, default: null },
   poster: String,                   // poster already resolved ('' = fallback)
   posterIcon: { type: String, default: 'mdi-filmstrip' },
   // plugin items ride 16:9 thumbnails (a YouTube square isn't a 2:3 poster);
@@ -104,6 +109,24 @@ function onPosterLoad(e) {
 const frameWide = computed(() => !props.posterRound
   && (posterShape.value ? posterShape.value === 'wide' : props.posterWide))
 const posterOk = computed(() => props.poster && !posterBroken.value)
+
+// --- the trailer as the hero (owner, 20-dic) ------------------------------
+// The play button on the hero starts the trailer INSIDE the hero: the video
+// takes the backdrop's place, the gradient stays over it so the title and
+// the actions keep reading. Fullscreen from here; closing returns the static
+// backdrop. A new card always starts on its backdrop, never mid-trailer.
+const trailerOn = ref(false)
+const trailerBox = ref(null)
+const trailerSrc = computed(() => ytEmbed(props.trailer?.key))
+watch(() => [props.trailer?.key, props.title], () => { trailerOn.value = false })
+function startTrailer() { trailerOn.value = true }
+function stopTrailer() {
+  trailerOn.value = false
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+}
+function trailerFullscreen() {
+  trailerBox.value?.requestFullscreen?.().catch(() => {})
+}
 </script>
 
 <template>
@@ -116,10 +139,25 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
 
       <!-- ══ page mode: full-width hero (modeled on the series detail page) ══ -->
       <div v-if="page" class="hero">
-        <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
+        <!-- the trailer wears the backdrop's place while it plays (page mode
+             only); the gradient rides over it so the hero text keeps reading -->
+        <div v-if="trailerOn" ref="trailerBox" class="hero-trailer">
+          <iframe :src="trailerSrc" :title="trailer?.name || t('detail.trailer')"
+                  frameborder="0" allow="autoplay; fullscreen; picture-in-picture"
+                  allowfullscreen />
+        </div>
+        <div v-else-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
         <div class="back-btn" :title="t('common.back')" @click="emit('close')">
           <v-icon size="22">mdi-arrow-left</v-icon>
+        </div>
+        <div v-if="trailerOn" class="trailer-ctrls">
+          <div class="tctrl" :title="t('detail.trailerFull')" @click="trailerFullscreen">
+            <v-icon size="20">mdi-fullscreen</v-icon>
+          </div>
+          <div class="tctrl" :title="t('detail.trailerStop')" @click="stopTrailer">
+            <v-icon size="20">mdi-close</v-icon>
+          </div>
         </div>
         <div class="hero-body">
           <div class="hero-poster" :class="{ wide: frameWide, round: posterRound }">
@@ -144,7 +182,15 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
                  @click="emit('channel')">{{ metaChannel.name }}</a>
             </div>
             <slot name="ratings" />
-            <div v-if="hasActions" class="hero-actions"><slot name="actions" :page="true" /></div>
+            <div v-if="hasActions || (trailer && !trailerOn)" class="hero-actions">
+              <!-- the trailer's own play: a click and the hero becomes the
+                   screen; no trailer announced, no button (no ghost) -->
+              <button v-if="trailer && !trailerOn" class="trailer-play"
+                      :title="t('detail.trailer')" @click="startTrailer">
+                <v-icon size="22">mdi-play</v-icon>
+              </button>
+              <slot name="actions" :page="true" />
+            </div>
             <div v-if="genres.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in genres" :key="g" size="small" variant="tonal"
                       :class="genreAction && 'genre-chip'" :title="g"
@@ -340,9 +386,25 @@ const posterOk = computed(() => props.poster && !posterBroken.value)
   background: rgb(var(--v-theme-surface)); min-height: 280px; }
 .hero-bg { position: absolute; inset: 0;
   background-size: cover; background-position: center 20%; }
-.hero-fade { position: absolute; inset: 0;
+.hero-fade { position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
     rgba(24, 24, 24, 0.82) 70%, #181818 100%); }
+/* the trailer in the hero's place: same frame, same gradient over it; the
+   fade is pointer-events:none so the player's own controls stay clickable */
+.hero-trailer { position: absolute; inset: 0; background: #000; }
+.hero-trailer iframe { width: 100%; height: 100%; border: 0; display: block; }
+.trailer-ctrls { position: absolute; top: 14px; right: 14px; z-index: 3;
+  display: flex; gap: 8px; }
+.tctrl { width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.tctrl:hover { background: rgba(0, 0, 0, 0.8); }
+.trailer-play { flex: none; width: 46px; height: 46px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.45); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.35); transition: background 0.15s; }
+.trailer-play:hover { background: rgba(3, 169, 244, 0.85); }
 .hero-body { position: relative; display: flex; gap: 26px;
   align-items: flex-end; padding: 28px; }
 .hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;

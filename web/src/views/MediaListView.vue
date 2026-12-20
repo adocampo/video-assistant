@@ -12,6 +12,7 @@ import { loadPluginSources } from '../lib/plugins'
 import { fichaQuery } from '../lib/pluginficha'
 import { interleave, freshItems, pageMore, showFallbackButton, withTimeout,
          pluginRound, nativeInPlay } from '../lib/mixgrid'
+import { filterRows } from '../lib/genres'
 import { parseFilterQuery, buildFilterQuery } from '../lib/filters'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
@@ -100,10 +101,10 @@ const filtersOn = computed(() =>
   selLibs.value.size > 0 || selPlugs.value.size > 0
   || genresSel.value.length > 0 || favOnly.value)
 // the plugin sources answering this round (pure rule in mixgrid): the ones
-// picked, or every navigable of the type with nothing picked; none while a
-// genre filter is on (a plugin can't honour someone else's genres)
+// picked, or every navigable of the type with nothing picked; a genre filter
+// doesn't bench them — their rows are cut by the genre field they carry
 const roundPlugs = computed(() => pluginRound(pluginSources.value, {
-  selPlugs: [...selPlugs.value], selLibs: [...selLibs.value], genres: genresSel.value,
+  selPlugs: [...selPlugs.value], selLibs: [...selLibs.value],
 }))
 const nativePlay = computed(() => nativeInPlay({
   selPlugs: [...selPlugs.value], selLibs: [...selLibs.value],
@@ -299,8 +300,9 @@ async function load() {
 // the showcase: native pages + the plugin round woven in. With no source
 // picked the grid mixes everything (owner, 19-dic: a navigable source shows
 // up without the user activating it); with sources picked the grid belongs
-// to those sources alone. A genre filter is Plex's business: with one on,
-// the grid stays native (a plugin can't honour someone else's genres)
+// to those sources alone. A genre filter filters the plugins too (owner,
+// 20-dic): their rows arrive and the house cuts them by the genre field they
+// carry — a row without genre data doesn't enter (better out than lying)
 async function loadShowcase(gen) {
   if (nativePlay.value) {
     try {
@@ -341,8 +343,9 @@ async function loadSearch(gen) {
       if (gen !== loadGen) return
       let out = d.items.filter((i) => i.kind === props.kind)
       if (selLibs.value.size) out = out.filter((i) => selLibs.value.has(i.library_id))
-      if (genresSel.value.length)
-        out = out.filter((i) => genresSel.value.every((g) => (i.genre || []).includes(g)))
+      // the same normalized cut as the plugin rows: «Acción» also fits a row
+      // tagged «Acción y Aventura» (lib/genres)
+      out = filterRows(out, genresSel.value)
       items.value = sortItems(out)
       total.value = items.value.length
     } catch {
@@ -362,8 +365,13 @@ async function loadSearch(gen) {
 }
 
 function pluginBrowse(pid, offset, limit = 100) {
+  // a single genre rides to the source (contract genre keyword): providers
+  // that declare it filter at home and answer genre_filtered; the rest get
+  // their rows cut client-side (lib/genres). Multiple genres are AND — the
+  // source contract is one name, so the cut stays in the house
+  const g = genresSel.value.length === 1 ? genresSel.value[0] : ''
   return api.get(`/api/plugins/browse/${encodeURIComponent(pid)}`,
-    { q: q.value.trim(), limit, offset })
+    { q: q.value.trim(), limit, offset, genre: g })
 }
 const wrapPlugin = (it, pid) => ({
   ...it, _plugin: pid, thumb: it.poster, duration: it.duration_ms || 0,
@@ -393,7 +401,8 @@ function pump(gen) {
 // chains from them even if this round ends up orphan
 function startPluginFan(srcs) {
   if (!srcs.length) return null
-  for (const s of srcs) plug.value[s.id] = { fetched: 0, more: false, failed: false }
+  for (const s of srcs)
+    plug.value[s.id] = { fetched: 0, more: false, failed: false, trusted: false }
   return Promise.all(srcs.map((s) =>
     withTimeout(pluginBrowse(s.id, 0, PAGE), PLUGIN_TIMEOUT)
       .then((d) => ({ id: s.id, d }))
@@ -417,7 +426,11 @@ async function weavePluginPages(jobs, gen, needle = '') {
     const got = r.d.items || []
     st.fetched = got.length
     st.more = pageMore(r.d, got.length)
-    batches.push(freshItems(items.value, got, pluginKey(r.id))
+    // the provider filtered at the source (genre_filtered): its word is the
+    // truth; otherwise the house cuts the rows by their genre field
+    st.trusted = !!r.d.genre_filtered
+    const kept = filterRows(got, genresSel.value, st.trusted)
+    batches.push(freshItems(items.value, kept, pluginKey(r.id))
       .map((it) => wrapPlugin(it, r.id)))
   }
   if (batches.length) items.value = [...items.value, ...interleave(batches)]
@@ -488,7 +501,9 @@ async function loadMore(plugins = true) {
         const got = r.d.items || []
         st.fetched += got.length
         st.more = pageMore(r.d, got.length)
-        batches.push(freshItems(items.value, got, pluginKey(r.pid))
+        if (r.d.genre_filtered !== undefined) st.trusted = !!r.d.genre_filtered
+        const kept = filterRows(got, genresSel.value, st.trusted)
+        batches.push(freshItems(items.value, kept, pluginKey(r.pid))
           .map((it) => wrapPlugin(it, r.pid)))
       }
     }

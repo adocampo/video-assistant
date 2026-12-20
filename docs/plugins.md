@@ -90,6 +90,18 @@ TMDB) solo cuando hay algún proveedor instalado y activo que declare `yt:`,
 y lo reproduce como un item de plugin corriente (`GET /api/tmdb/{kind}/{id}/trailer`
 da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
 
+Otra cosa es el **tráiler dentro de la propia ficha** (owner, 20-dic): en
+pantalla completa, la ficha de CUALQUIER fuente lleva un botón de play sobre
+el hero y el tráiler se reproduce ahí mismo, como header (con el gradiente
+del backdrop encima, botón de pantalla completa y vuelta al backdrop estático
+al cerrarlo). La fuente es TMDB: una peli Plex usa su propio id TMDB, y las
+de plugin (Pluto, Runtime, RTVE…) el que casa el enriquecimiento por
+título+año — mismo endpoint `{kind}/{id}/trailer`, sin pasar por proveedor
+alguno: no necesita declarante `yt:`. Sin tráiler en TMDB no hay botón
+(nunca uno fantasma). La declaración `yt:` sigue mandando sobre el botón que
+envía el tráiler a un aparato; la orden de voz vive en HA y no depende de
+esto.
+
 ### Fuentes navegables (`browse`) — el paginado lo pone la casa
 
 Un proveedor puede añadir un tercer método opcional: el catálogo navegable.
@@ -99,12 +111,26 @@ y la rejilla por defecto) y el contrato es una ventana sobre una lista:
 ```python
 class Provider:
     async def browse(self, query: str | None, limit: int,
-                     offset: int = 0) -> list[dict]: ...
+                     offset: int = 0, genre: str | None = None) -> list[dict]: ...
 ```
 
 * El `offset` es **opcional y se detecta por firma** (igual que en `section`):
   un proveedor que no lo acepta sigue funcionando, pero su primera página es
   la única que hay.
+* El `genre` es **opcional y se detecta por firma** (owner, 20-dic — el mismo
+  patrón del offset: keyword con defecto, `genre=None` o `**kwargs`): un
+  proveedor que lo declara **filtra en origen** — recibe el nombre del género
+  pedido y debe responder solo con filas de ese género, casando con sus
+  propios nombres (la casa no impone vocabulario). El endpoint responde
+  `genre_filtered: true` cuando el proveedor declaró el parámetro Y se pidió
+  género: esa promesa es la verdad de la fuente y la casa la acata tal cual.
+  Quien no lo declara **no se queda fuera**: sus filas siguen entrando y la
+  casa las corta por el campo de género que traigan (`genres`/`genre`/
+  `category`, casados por normalizado — «Acción» también es «Acción y
+  aventuras» o «Action»). Y la norma de honestidad: **una fila sin ningún
+  dato de género no entra en una rejilla filtrada por género** — mejor fuera
+  que mentir; solo la palabra del proveedor que filtra en origen la salva.
+  Un proveedor que no pueda filtrar de verdad no debe declarar el parámetro.
 * El core responde `GET /api/plugins/browse/{provider}?q=&limit=&offset=`
   con `{items, offset, limit, more}`: `more` vale true solo con página llena
   **y** proveedor que pagina — la SPA no adivina nada.
@@ -117,6 +143,17 @@ class Provider:
   proveedor que no pagina (`more: false`) no llega a ofrecer botón: no hay
   segunda página que encadenar. Ningún futuro plugin tiene que lidiar con
   el paginado: es responsabilidad del core, no del proveedor.
+* **Los badges de género filtran TAMBIÉN a los plugins** (owner, 20-dic): con
+  un género elegido la rejilla sigue siendo mixta — nativas filtradas por Plex
+  más las filas de cada navegable que casen con ese género. El casado es por
+  normalizado, token a token, con tablas de traducción (la casa casa «Acción»
+  con «Acción y aventuras», «Action» y «Aventura» con «Aventuras», «Terror»
+  con «Horror»…): si las filas traen `genres`/`genre`/`category`, la casa
+  corta por ahí al pintar; si el proveedor declaró el `genre` del contrato,
+  filtra en origen y su palabra manda. Una fila sin dato de género **no
+  entra** en la rejilla filtrada (mejor fuera que mentir), así que una fuente
+  muda de género simplemente no aporta nada mientras el filtro esté puesto.
+  Sin género elegido, el escaparate mixto queda intacto.
 * **Ritmo honesto**: una página vacía termina el apartado aunque `more` siga
   prometiendo (una promesa mentirosa no puede significar martillear al
   plugin), y cada proveedor de terceros corre con timeout propio para que
@@ -142,8 +179,8 @@ class Provider:
   encadena páginas por fuente también buscando, y limpiar la caja devuelve
   al escaparate mixto. Todo el disparador va **debounced ~300 ms desde la
   última tecla** (un fan-out por letra hacía daño al escribir). Con filtro
-  de género la búsqueda se queda nativa (un plugin no puede honrar filtros
-  ajenos).
+  de género la caja busca en las mismas fuentes filtradas: las filas del
+  proveedor pasan por el mismo corte de género que la rejilla (arriba).
 * **Los filtros de Películas/Series viven en un panel «Filtros» invisible
   hasta el clic** (owner, 19-dic): proveedores (badges con el icono de la
   fuente, acumulativos), géneros (badges multi-selección) y favoritos. El
@@ -625,7 +662,7 @@ Reinicio de VASS y `GET /api/plugins` lo lista con su estado. Para quitarlo,
 |---|---|---|
 | GET | `/api/plugins` | usuario: estado de todos los plugins |
 | GET | `/api/plugins/search?q=` | usuario: fan-out de búsqueda |
-| GET | `/api/plugins/browse/{provider}?q=&limit=&offset=` | usuario: rejilla navegable de un proveedor (ventana `{items, offset, limit, more}`) |
+| GET | `/api/plugins/browse/{provider}?q=&limit=&offset=&genre=` | usuario: rejilla navegable de un proveedor (ventana `{items, offset, limit, more, genre_filtered}`) |
 | GET | `/api/plugins/{id}/resolve?provider=&ref=` | usuario: resolver un `ref` |
 | GET | `/api/plugins/{id}/sections?provider=` | usuario: apartados del hub del plugin |
 | GET | `/api/plugins/{id}/section?provider=&id=&limit=&offset=` | usuario: items de un apartado |

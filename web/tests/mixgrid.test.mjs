@@ -85,10 +85,13 @@ test('pluginRound: only native libraries picked means no plugin source joins',
   () => {
     assert.deepEqual(pluginRound(ALL, { selPlugs: [], selLibs: [3] }), [])
   })
-test('pluginRound: a genre filter keeps the plugins out (Plex honours genres)',
+test('pluginRound: a genre filter does NOT bench the plugins (owner, 20-dic): the badges filter them too',
   () => {
-    assert.deepEqual(pluginRound(ALL, { selPlugs: ['pluto_movies'], genres: ['Terror'] }), [])
-    assert.deepEqual(pluginRound(ALL, { genres: ['Terror'] }), [])
+    assert.deepEqual(pluginRound(ALL, { selPlugs: ['pluto_movies'], genres: ['Terror'] }),
+                     [{ id: 'pluto_movies' }])
+    assert.deepEqual(pluginRound(ALL, { genres: ['Terror'] }), ALL)
+    // only native libraries picked: still no plugin source (source rule, not genre)
+    assert.deepEqual(pluginRound(ALL, { selLibs: [3], genres: ['Terror'] }), [])
   })
 test('nativeInPlay: native libraries play unless plugins are picked alone', () => {
   assert.equal(nativeInPlay({}), true)

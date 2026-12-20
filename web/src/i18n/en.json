@@ -333,7 +333,10 @@
     "fixDone": "Metadata updated",
     "fixCleared": "Back to automatic match",
     "similarMovies": "Similar movies",
-    "similarSeries": "Similar series"
+    "similarSeries": "Similar series",
+    "trailer": "Trailer",
+    "trailerFull": "Watch full screen",
+    "trailerStop": "Close the trailer"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",

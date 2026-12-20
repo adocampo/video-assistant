@@ -3,7 +3,7 @@
 // providers don't count, and no name is ever consulted.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ytRefProvider } from '../src/lib/trailer.js'
+import { ytRefProvider, ytEmbed } from '../src/lib/trailer.js'
 
 const plugin = (id, over = {}) => ({
   id, state: 'ok', providers_detail: [], ...over,
@@ -41,4 +41,18 @@ test('dead plugins and switched-off providers do not count', () => {
       prov('yt3', { ref_prefixes: ['yt:'], enabled: false })] }),
   ]
   assert.equal(ytRefProvider(list), null)
+})
+
+// the hero player's embed (owner, 20-dic): the trailer plays INSIDE the
+// ficha's hero — nocookie, autoplaying from the click, fullscreen-capable
+test('ytEmbed: the hero player shape', () => {
+  assert.equal(ytEmbed('abc123XY'),
+    'https://www.youtube-nocookie.com/embed/abc123XY'
+    + '?autoplay=1&rel=0&modestbranding=1&playsinline=1')
+  assert.equal(ytEmbed('a_b-c.d'),
+    'https://www.youtube-nocookie.com/embed/a_b-c.d'
+    + '?autoplay=1&rel=0&modestbranding=1&playsinline=1')
+  assert.equal(ytEmbed(''), '')
+  assert.equal(ytEmbed(undefined), '')
+  assert.equal(ytEmbed(null), '')
 })

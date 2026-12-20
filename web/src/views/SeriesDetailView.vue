@@ -54,6 +54,20 @@ const tmdbId = computed(() => {
   return g ? Number(g.slice(7)) : null
 })
 
+// --- trailer in the hero: a Plex series carries its own TMDB id, so the
+// trailer comes from the same endpoint the TMDB card uses (owner, 20-dic).
+// TMDB has none → no button on the hero.
+const trailer = ref(null)
+let trailerGen = 0
+watch(tmdbId, async (id) => {
+  const gen = ++trailerGen
+  trailer.value = null
+  if (!id) return
+  const r = await api.get(`/api/tmdb/tv/${id}/trailer`).catch(() => null)
+  if (gen !== trailerGen) return
+  trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
+}, { immediate: true })
+
 const heroBg = computed(() => {
   if (show.value?.art) return imgUrl(libId.value, show.value.art)
   if (tmdb.value?.backdrop) return tmdb.value.backdrop
@@ -593,6 +607,7 @@ const recRows = computed(() => recs.value.map((r) => ({
   <DetailShell v-if="show"
                page :open="true" :loading="loading"
                :hero-bg="heroBg" :poster="poster" poster-icon="mdi-television-classic"
+               :trailer="trailer"
                :title="show.title" :provider="libInfo?.source_kind || 'other'"
                :title-chips="titleChips" :meta-line="metaLine"
                :genres="genres" :summary="show.summary || tmdb?.overview"

@@ -344,6 +344,27 @@ const ratingChips = computed(() => {
 })
 const recs = computed(() => enrich.value?.recommendations || [])
 
+// --- trailer in the hero: whenever TMDB matches the card (by IMDb or by
+// title+year), its trailer plays in the hero for ANY source — Pluto, Runtime
+// and RTVE dress theirs exactly like a Plex one (owner, 20-dic). Channel
+// cards and live streams have no trailer to play; no match, no button.
+const trailer = ref(null)
+let trailerGen = 0
+const trailerFor = computed(() => {
+  if (!props.page || cmeta.value || d.value.live) return ''
+  const e = enrich.value
+  return e?.tmdb_id ? `${e.kind || 'movie'}:${e.tmdb_id}` : ''
+})
+watch(trailerFor, async (k) => {
+  const gen = ++trailerGen
+  trailer.value = null
+  if (!k) return
+  const [kind, id] = k.split(':')
+  const r = await api.get(`/api/tmdb/${kind}/${id}/trailer`).catch(() => null)
+  if (gen !== trailerGen) return
+  trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
+}, { immediate: true })
+
 // --- the toolbar breadcrumb (page mode): the ficha lives on a shelf -------
 // «Series → La Promesa», not «Navegar»: the route title says where the
 // link came from, the crumb says where the card is. The kind is the card's
@@ -647,6 +668,7 @@ async function loadPage() {
   <DetailShell v-if="item || full"
                :page="page" :open="open" :loading="loading"
                :hero-bg="d.backdrop || enrich?.backdrop || d.poster || ''"
+               :trailer="trailer"
                :poster="cmeta?.avatar || d.poster || enrich?.poster || ''"
                poster-icon="mdi-puzzle-outline" poster-wide
                :poster-round="!!cmeta"

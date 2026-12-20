@@ -174,6 +174,25 @@ def _accepts_offset(fn) -> bool:
                for p in params[2:])
 
 
+def _accepts_genre(fn) -> bool:
+    """Does the provider's browse() accept a `genre` keyword? The contract is
+    browse(query, limit, offset=0, genre=None): a provider that declares it
+    filters at the source and the core trusts its answer (genre_filtered).
+    Old plugins —no genre in the signature— keep working untouched: the house
+    then filters their rows by the genre field the items carry (docs/plugins.md).
+    Keyword with default, detected by signature like the offset."""
+    if not callable(fn):
+        return False
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return True
+    p = params.get("genre")
+    return bool(p) and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD)
+
+
 def _accepts_page(fn) -> bool:
     """Does the provider's detail() accept a second argument (page)? Old
     plugins —detail(ref)— keep working: their card is one page and the SPA
@@ -675,8 +694,19 @@ class Registry:
                 return _accepts_offset(getattr(entry[0], "browse", None))
         return False
 
+    def browse_honors_genre(self, provider_id: str) -> bool:
+        """Does the provider's browse() take the optional `genre` keyword
+        (filter at the source)? The browse endpoint reports it as
+        `genre_filtered` so the SPA knows whether to trust the rows or filter
+        them itself by the genre field they carry."""
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if entry:
+                return _accepts_genre(getattr(entry[0], "browse", None))
+        return False
+
     async def browse(self, provider_id: str, query: str | None,
-                     limit: int, offset: int = 0) -> list[dict]:
+                     limit: int, offset: int = 0, genre: str = "") -> list[dict]:
         if provider_id in _providers_off():
             raise LookupError(f"provider {provider_id} is turned off")
         for info in self.plugins.values():
@@ -692,9 +722,13 @@ class Registry:
                 # the provider doesn't paginate: past the first page there's
                 # nothing to give it (better empty than repeating the same page)
                 return []
+            gkwd = bool(genre) and _accepts_genre(fn)
 
             async def go():
-                return await fn(query, limit, offset) if paged else await fn(query, limit)
+                args = [query, limit] + ([offset] if paged else [])
+                if gkwd:
+                    return await fn(*args, genre=genre)
+                return await fn(*args)
 
             r = await self.call(info, go(), fallback=None, timeout=timeout)
             if r is None:

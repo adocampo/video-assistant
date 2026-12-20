@@ -509,6 +509,24 @@ const movieTmdbId = computed(() => {
   const g = (head()?.guids || []).find((x) => x.startsWith('tmdb://'))
   return g ? Number(g.slice(7)) : null
 })
+// --- trailer in the hero (page mode): a Plex movie carries its own TMDB id,
+// so the trailer comes from the same endpoint the TMDB card uses. TMDB has
+// none → no button on the hero, never a ghost one.
+const trailer = ref(null)
+let trailerGen = 0
+const trailerTmdb = computed(() => {
+  if (!props.page || !props.open) return null
+  if (head()?.kind !== 'movie' || !movieTmdbId.value) return null
+  return movieTmdbId.value
+})
+watch(trailerTmdb, async (id) => {
+  const gen = ++trailerGen
+  trailer.value = null
+  if (!id) return
+  const r = await api.get(`/api/tmdb/movie/${id}/trailer`).catch(() => null)
+  if (gen !== trailerGen) return
+  trailer.value = r?.yt ? { key: r.yt, name: r.name || '' } : null
+}, { immediate: true })
 watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   recs.value = []
   recsIn.value = {}
@@ -642,6 +660,7 @@ const titleChips = computed(() => {
                :page="page" :open="open" :loading="loading"
                :can-back="stack.length > 1"
                :hero-bg="heroBg" :poster="posterSrc" :title="head().title"
+               :trailer="trailer"
                :provider="prov" :title-chips="titleChips" :meta-line="metaLine"
                :genres="head().genre || []" :summary="head().summary"
                :cast="castList"

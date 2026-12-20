@@ -333,7 +333,10 @@
     "fixDone": "Metadatos actualizados",
     "fixCleared": "Vuelta a la coincidencia automática",
     "similarMovies": "Películas similares",
-    "similarSeries": "Series similares"
+    "similarSeries": "Series similares",
+    "trailer": "Tráiler",
+    "trailerFull": "Ver a pantalla completa",
+    "trailerStop": "Cerrar el tráiler"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",

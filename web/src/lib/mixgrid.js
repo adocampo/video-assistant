@@ -50,11 +50,11 @@ export function showFallbackButton({ more, failed, ioOk }) {
 
 // which plugin sources answer the grid or the search (owner, 19-dic): the
 // selected ones; with no source filter at all, every navigable of the type;
-// with only native libraries selected, none. A genre filter is Plex's
-// business: a plugin can't honour someone else's genres, so no plugin
-// source joins the round while one is on
-export function pluginRound(allSources, { selPlugs, selLibs, genres }) {
-  if ((genres || []).length) return []
+// with only native libraries selected, none. A genre filter does NOT bench
+// the plugins (owner, 20-dic: the badges filter them too): their rows join
+// and the house cuts them by the genre field they carry (lib/genres) — a
+// source whose rows say nothing about genre simply contributes nothing
+export function pluginRound(allSources, { selPlugs, selLibs }) {
   const sel = selPlugs || []
   if (sel.length) return (allSources || []).filter((s) => sel.includes(s.id))
   return (selLibs || []).length ? [] : (allSources || [])
