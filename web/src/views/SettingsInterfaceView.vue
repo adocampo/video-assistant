@@ -1,9 +1,10 @@
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
 import { setLocale } from '../i18n'
 import { crumbs } from '../lib/toolbar'
+import { gsettings, loadSettings, saveSettings } from '../lib/settings'
 import SectionCard from '../components/SectionCard.vue'
 import SettingRow from '../components/SettingRow.vue'
 
@@ -22,6 +23,22 @@ function pickTheme(th) {
   themeName.value = th
   theme.global.name.value = th
   localStorage.setItem('vass-theme', th)
+}
+
+// global trailer autoplay (owner, 20-dic): rides on /api/settings like the
+// rest of the globals — off by default; when on, a card with a trailer opens
+// with it already rolling, muted (the browsers' autoplay policy)
+const trailerAutoplay = ref(false)
+const autoplayBusy = ref(false)
+onMounted(async () => {
+  await loadSettings()
+  trailerAutoplay.value = !!gsettings.value.trailerAutoplay
+})
+async function toggleTrailerAutoplay() {
+  autoplayBusy.value = true
+  try { await saveSettings({ trailerAutoplay: trailerAutoplay.value }) }
+  catch { trailerAutoplay.value = !trailerAutoplay.value }
+  finally { autoplayBusy.value = false }
 }
 </script>
 
@@ -46,6 +63,15 @@ function pickTheme(th) {
             <v-icon start>mdi-weather-sunny</v-icon>{{ t('common.light') }}
           </v-btn>
         </v-btn-toggle>
+      </SettingRow>
+    </SectionCard>
+    <SectionCard icon="mdi-filmstrip" color="#fb8c00"
+                 :title="t('interface.trailers')">
+      <SettingRow :title="t('interface.trailerAutoplay')"
+                  :desc="t('interface.trailerAutoplayDesc')">
+        <v-switch v-model="trailerAutoplay" color="primary" hide-details
+                  density="compact" :loading="autoplayBusy"
+                  @update:model-value="toggleTrailerAutoplay" />
       </SettingRow>
     </SectionCard>
   </div>

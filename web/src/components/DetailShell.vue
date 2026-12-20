@@ -16,7 +16,8 @@ import CastRow from './CastRow.vue'
 import TileGrid from './TileGrid.vue'
 import SeasonList from './SeasonList.vue'
 import RecGrid from './RecGrid.vue'
-import { ytEmbed } from '../lib/trailer'
+import HeroTrailer from './HeroTrailer.vue'
+import { gsettings } from '../lib/settings'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -111,21 +112,40 @@ const frameWide = computed(() => !props.posterRound
 const posterOk = computed(() => props.poster && !posterBroken.value)
 
 // --- the trailer as the hero (owner, 20-dic) ------------------------------
-// The play button on the hero starts the trailer INSIDE the hero: the video
-// takes the backdrop's place, the gradient stays over it so the title and
-// the actions keep reading. Fullscreen from here; closing returns the static
-// backdrop. A new card always starts on its backdrop, never mid-trailer.
+// The play button on the hero starts the trailer INSIDE the hero (the shared
+// HeroTrailer wears it: cover across the frame, overlay controls); the
+// gradient stays over it so the title and the actions keep reading. Closing
+// returns the static backdrop. A new card always starts on its backdrop.
+// The global «trailerAutoplay» (Settings → Interface, off by default) skips
+// the click: the card opens and the trailer starts by itself — EN MUDO, the
+// autoplay policy of the browsers; the overlay unmutes it. The manual play
+// is untouched and starts with sound.
 const trailerOn = ref(false)
-const trailerBox = ref(null)
-const trailerSrc = computed(() => ytEmbed(props.trailer?.key))
-watch(() => [props.trailer?.key, props.title], () => { trailerOn.value = false })
-function startTrailer() { trailerOn.value = true }
+const trailerMuted = ref(false)
+let userClosed = false
+function maybeAutoplay() {
+  // the flag can arrive a beat after the trailer (both load async): the card
+  // autoplays while nobody has closed it by hand in this card
+  if (props.page && gsettings.value.trailerAutoplay && props.trailer?.key) {
+    trailerMuted.value = true
+    trailerOn.value = true
+  }
+}
+watch(() => [props.trailer?.key, props.title], () => {
+  trailerOn.value = false
+  userClosed = false
+  maybeAutoplay()
+}, { immediate: true })
+watch(() => gsettings.value.trailerAutoplay, (on) => {
+  if (on && !userClosed) maybeAutoplay()
+})
+function startTrailer() {
+  trailerMuted.value = false
+  trailerOn.value = true
+}
 function stopTrailer() {
   trailerOn.value = false
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
-}
-function trailerFullscreen() {
-  trailerBox.value?.requestFullscreen?.().catch(() => {})
+  userClosed = true
 }
 </script>
 
@@ -141,23 +161,12 @@ function trailerFullscreen() {
       <div v-if="page" class="hero">
         <!-- the trailer wears the backdrop's place while it plays (page mode
              only); the gradient rides over it so the hero text keeps reading -->
-        <div v-if="trailerOn" ref="trailerBox" class="hero-trailer">
-          <iframe :src="trailerSrc" :title="trailer?.name || t('detail.trailer')"
-                  frameborder="0" allow="autoplay; fullscreen; picture-in-picture"
-                  allowfullscreen />
-        </div>
+        <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
+                     @close="stopTrailer" />
         <div v-else-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
         <div class="back-btn" :title="t('common.back')" @click="emit('close')">
           <v-icon size="22">mdi-arrow-left</v-icon>
-        </div>
-        <div v-if="trailerOn" class="trailer-ctrls">
-          <div class="tctrl" :title="t('detail.trailerFull')" @click="trailerFullscreen">
-            <v-icon size="20">mdi-fullscreen</v-icon>
-          </div>
-          <div class="tctrl" :title="t('detail.trailerStop')" @click="stopTrailer">
-            <v-icon size="20">mdi-close</v-icon>
-          </div>
         </div>
         <div class="hero-body">
           <div class="hero-poster" :class="{ wide: frameWide, round: posterRound }">
@@ -389,17 +398,9 @@ function trailerFullscreen() {
 .hero-fade { position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
     rgba(24, 24, 24, 0.82) 70%, #181818 100%); }
-/* the trailer in the hero's place: same frame, same gradient over it; the
-   fade is pointer-events:none so the player's own controls stay clickable */
-.hero-trailer { position: absolute; inset: 0; background: #000; }
-.hero-trailer iframe { width: 100%; height: 100%; border: 0; display: block; }
-.trailer-ctrls { position: absolute; top: 14px; right: 14px; z-index: 3;
-  display: flex; gap: 8px; }
-.tctrl { width: 38px; height: 38px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.18); transition: background 0.15s; }
-.tctrl:hover { background: rgba(0, 0, 0, 0.8); }
+/* the trailer in the hero's place lives in HeroTrailer (shared with the TMDB
+   card): same frame, same gradient over it — the fade is pointer-events:none
+   so the player's own controls stay clickable */
 .trailer-play { flex: none; width: 46px; height: 46px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, 0.45); color: #fff; cursor: pointer;

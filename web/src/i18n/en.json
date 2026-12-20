@@ -336,7 +336,9 @@
     "similarSeries": "Similar series",
     "trailer": "Trailer",
     "trailerFull": "Watch full screen",
-    "trailerStop": "Close the trailer"
+    "trailerStop": "Close the trailer",
+    "trailerMute": "Mute the trailer",
+    "trailerUnmute": "Unmute the trailer"
   },
   "airing": {
     "notFound": "This broadcast is no longer in the stored guide.",
@@ -967,6 +969,9 @@
   "interface": {
     "appearance": "Appearance",
     "languageDesc": "Language of the whole interface",
-    "themeDesc": "Dark by default; light for bright rooms"
+    "themeDesc": "Dark by default; light for bright rooms",
+    "trailers": "Trailers",
+    "trailerAutoplay": "Play trailers automatically on the cards",
+    "trailerAutoplayDesc": "A card with an available trailer opens with it already rolling, MUTED (the browsers' autoplay policy); the overlay mutes or removes it. With the setting OFF the trailer only starts on its button, with sound."
   }
 }

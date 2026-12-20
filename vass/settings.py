@@ -21,6 +21,12 @@ up if someone really looks far ahead.
 "page" (default) = full screen with the fanart in the background, like the
 series card; "popup" = the usual floating window.
 
+`trailerAutoplay` (off by default): when on, a card with an available trailer
+starts it by itself as the hero — EN MUDO, the autoplay policy of the
+browsers; the overlay unmutes it. Off, the trailer only starts on the click
+of its play button. Lives in Settings → Interface (it's pure presentation:
+the server just carries the flag, the SPA obeys it).
+
 `seerrUrl`/`seerrApiKey`: your Overseerr/Seerr for the «request» button on
 TMDB cards (the series/movies you don't have yet). Empty = no button.
 
@@ -61,6 +67,7 @@ CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
             "teleEpgEnabled": True,
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
+            "trailerAutoplay": False,
             "seerrUrl": "", "seerrApiKey": "", "omdbApiKey": "",
             "haUrl": "", "haToken": "",
             "partRegex": PART_RX_DEFAULT, "cutRegex": CUT_RX_DEFAULT,

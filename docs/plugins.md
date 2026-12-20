@@ -85,22 +85,30 @@ class YoutubeProvider:
 ```
 
 El core usa la declaración para entregarle refs externos sin conocer ninguna
-marca: la ficha TMDB ofrece el botón **Trailer** (el `yt:<id>` que publica
-TMDB) solo cuando hay algún proveedor instalado y activo que declare `yt:`,
-y lo reproduce como un item de plugin corriente (`GET /api/tmdb/{kind}/{id}/trailer`
-da `{yt, name}`). Sin declarante, el botón sencillamente no existe.
+marca: un `ref` con prefijo declarado se enruta a su proveedor sin más
+conocimiento de marcas. La ficha ya NO usa la declaración para el tráiler
+(owner, 20-dic): el tráiler suena dentro de la propia ficha para todo el
+mundo, sin pasar por proveedor alguno (ver abajo), y el botón que lo enviaba
+a otro aparato murió unificado con ese comportamiento. `GET
+/api/tmdb/{kind}/{id}/trailer` sigue dando `{yt, name}` para quien lo
+necesite.
 
-Otra cosa es el **tráiler dentro de la propia ficha** (owner, 20-dic): en
-pantalla completa, la ficha de CUALQUIER fuente lleva un botón de play sobre
-el hero y el tráiler se reproduce ahí mismo, como header (con el gradiente
-del backdrop encima, botón de pantalla completa y vuelta al backdrop estático
-al cerrarlo). La fuente es TMDB: una peli Plex usa su propio id TMDB, y las
-de plugin (Pluto, Runtime, RTVE…) el que casa el enriquecimiento por
-título+año — mismo endpoint `{kind}/{id}/trailer`, sin pasar por proveedor
-alguno: no necesita declarante `yt:`. Sin tráiler en TMDB no hay botón
-(nunca uno fantasma). La declaración `yt:` sigue mandando sobre el botón que
-envía el tráiler a un aparato; la orden de voz vive en HA y no depende de
-esto.
+**El tráiler dentro de la propia ficha** (owner, 20-dic): en pantalla
+completa, la ficha de CUALQUIER fuente (Plex, plugin, y la ficha TMDB de lo
+que aún no tienes — la de «Pedir») lleva el tráiler como header: botón de
+play sobre el hero y el vídeo a sangre en todo el hero (recortando lo que
+toque, como el backdrop), con el gradiente encima para que el texto siga
+legible. La fuente es TMDB: una peli Plex usa su propio id TMDB, las de
+plugin (Pluto, Runtime, RTVE…) el que casa el enriquecimiento por
+título+año, y la ficha TMDB el suyo — mismo endpoint `{kind}/{id}/trailer`,
+sin declarante `yt:` ni pantalla aparte. La pantalla completa del tráiler
+usa el ajuste natural del reproductor (proporción correcta, sin estirar).
+Ajuste global nuevo en Settings → Interface, `trailerAutoplay` (off por
+defecto, viaja en `/api/settings`): con ON la ficha abre con el tráiler ya
+sonando **en mudo** (política de autoplay de los navegadores) y el overlay
+lo silencia/quita; con OFF solo arranca al pulsar su botón, con volumen.
+Sin tráiler en TMDB no hay botón (nunca uno fantasma). La orden de voz vive
+en HA y no depende de nada de esto.
 
 ### Fuentes navegables (`browse`) — el paginado lo pone la casa
 

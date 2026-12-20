@@ -13,11 +13,10 @@ import { api } from '../lib/api'
 import { gsettings } from '../lib/settings'
 import { toolbarTitle, toolbarIcon, crumbs } from '../lib/toolbar'
 import { useSeriesState } from '../lib/libstate'
-import { ytRefProvider } from '../lib/trailer'
-import { playPluginItem } from '../lib/players'
 import BrandIcon from '../components/BrandIcon.vue'
 import ChannelPlayButton from '../components/ChannelPlayButton.vue'
 import CastRow from '../components/CastRow.vue'
+import HeroTrailer from '../components/HeroTrailer.vue'
 
 const props = defineProps({
   kind: String,               // 'movie' | 'tv'; without props the params rule
@@ -64,27 +63,40 @@ function frameClass(id) {
 const recs = ref([])           // related titles (TMDB)
 const recsIn = ref({})         // tmdb_id → copy in library
 
-// Trailer: TMDB publishes the YouTube id; the button exists only when some
-// installed provider DECLARES it resolves `yt:` refs (ref_prefixes — the
-// core never knows the brand). Without that declaration there is no button,
-// and without a trailer TMDB says nothing either.
-const ytProv = ref(null)       // {provider, pluginId} | null
-const trailer = ref(null)      // {yt, name} | null
-const trailerBusy = ref(false)
-async function playTrailer() {
-  if (!trailer.value?.yt || !ytProv.value) return
-  trailerBusy.value = true
-  try {
-    await playPluginItem(ytProv.value.provider, {
-      ref: `yt:${trailer.value.yt}`,
-      title: trailer.value.name || `${d.value?.title || ''} — ${t('tmdbd.trailer')}`,
-      poster: d.value?.backdrop || d.value?.poster || '',
-    })
-  } catch (err) {
-    window.dispatchEvent(new CustomEvent('vass:toast',
-      { detail: err.message || String(err) }))
-  } finally { trailerBusy.value = false }
+// Trailer: TMDB publishes the YouTube id and it plays RIGHT HERE, as the
+// hero — the same header behavior as every other ficha (owner, 20-dic: the
+// send-to-another-screen route is gone; the request button is untouched).
+// No trailer, no button (never a ghost). The global «trailerAutoplay» opens
+// the card with the trailer already rolling, EN MUDO (browsers' policy);
+// the overlay unmutes it.
+const trailer = ref(null)        // {key, name} | null
+const trailerOn = ref(false)
+const trailerMuted = ref(false)
+let userClosed = false
+function maybeAutoplay() {
+  // the flag can arrive a beat after the trailer (both load async): the card
+  // autoplays while nobody has closed it by hand in this card
+  if (gsettings.value.trailerAutoplay && trailer.value?.key) {
+    trailerMuted.value = true
+    trailerOn.value = true
+  }
 }
+function startTrailer() {
+  trailerMuted.value = false
+  trailerOn.value = true
+}
+function stopTrailer() {
+  trailerOn.value = false
+  userClosed = true
+}
+watch(() => trailer.value?.key, () => {
+  trailerOn.value = false
+  userClosed = false
+  maybeAutoplay()
+})
+watch(() => gsettings.value.trailerAutoplay, (on) => {
+  if (on && !userClosed) maybeAutoplay()
+})
 
 const isTv = computed(() => kind.value === 'tv')
 // title and icon from the first frame: the meta of the /tmdb/… route says
@@ -273,13 +285,20 @@ async function load() {
   libSeasons.value = null
   recs.value = []
   recsIn.value = {}
-  ytProv.value = null
   trailer.value = null
+  // the trailer rides whenever TMDB has one: it plays in this card's own
+  // hero (the 20-dic unification), so no plugin has to declare anything and
+  // it doesn't wait for the rest of the detail to arrive
+  api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/trailer`)
+    .then((tr) => {
+      if (!disposed) trailer.value = tr?.yt ? { key: tr.yt, name: tr.name || '' } : null
+    })
+    .catch(() => {})
   const lang = locale.value
   try {
     const path = isTv.value ? `/api/tmdb/tv/${tmdbId.value}`
                             : `/api/tmdb/movie/${tmdbId.value}`
-    const [det, rat, libs, se, rec, plugs] = await Promise.all([
+    const [det, rat, libs, se, rec] = await Promise.all([
       api.get(path, { lang }),
       api.get(`/api/tmdb/ratings/${kind.value}/${tmdbId.value}`,
               { lang }).catch(() => ({})),
@@ -290,7 +309,6 @@ async function load() {
               { kind: kind.value, tmdb_id: tmdbId.value }).catch(() => ({})),
       api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/recommendations`,
               { lang }).catch(() => []),
-      api.get('/api/plugins').catch(() => []),
     ])
     if (!det) throw new Error('empty detail')   // 200 with an empty body: it's
     d.value = det                              // not a "does not exist", it's a failure
@@ -298,13 +316,6 @@ async function load() {
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
     recs.value = rec || []
-    // the Trailer joins when it arrives, and only if somebody can play it:
-    // no `yt:` declarer (va-yt not installed) → no question to TMDB, no button
-    ytProv.value = ytRefProvider(plugs)
-    if (ytProv.value)
-      api.get(`/api/tmdb/${kind.value}/${tmdbId.value}/trailer`)
-        .then((tr) => { if (!disposed) trailer.value = tr?.yt ? tr : null })
-        .catch(() => {})
     loadLibSeasons()
     if (isTv.value) libState.check([[tmdbId.value, inLib.value?.seasons]])
     if (recs.value.length)   // which of the related ones you already have (green band)
@@ -403,6 +414,10 @@ function goGenre(g) {
     <template v-if="d">
       <div class="hero">
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
+        <!-- the trailer wears the backdrop's place while it plays, same as
+             every other ficha's hero; the gradient rides over it -->
+        <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
+                     @close="stopTrailer" />
         <div class="hero-fade" />
         <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
           <v-icon size="22">mdi-arrow-left</v-icon>
@@ -500,12 +515,13 @@ function goGenre(g) {
                   <span class="hero-note">{{ t('tmdbd.seerrNotConfigured') }}</span>
                 </template>
               </template>
-              <!-- trailer: rides whenever TMDB has one and a plugin declared
-                   it resolves yt: — ownership doesn't matter, a teaser is
-                   always watchable and it's not a library item -->
-              <v-btn v-if="trailer?.yt" variant="tonal" color="primary"
-                     prepend-icon="mdi-filmstrip" :loading="trailerBusy"
-                     :title="trailer.name" @click="playTrailer">
+              <!-- trailer: rides whenever TMDB has one — it plays right here,
+                   as this card's hero (the same header behavior as every other
+                   ficha); ownership doesn't matter, a teaser is always watchable
+                   and it's not a library item -->
+              <v-btn v-if="trailer && !trailerOn" variant="tonal" color="primary"
+                     prepend-icon="mdi-filmstrip" :title="trailer.name"
+                     @click="startTrailer">
                 {{ t('tmdbd.trailer') }}
               </v-btn>
             </div>
@@ -650,7 +666,7 @@ function goGenre(g) {
 }
 .hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center 20%; }
 .hero-fade {
-  position: absolute; inset: 0;
+  position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgba(24, 24, 24, 0.35) 0%,
     rgba(24, 24, 24, 0.82) 70%, #181818 100%);
 }

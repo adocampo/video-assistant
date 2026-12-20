@@ -336,7 +336,9 @@
     "similarSeries": "Series similares",
     "trailer": "Tráiler",
     "trailerFull": "Ver a pantalla completa",
-    "trailerStop": "Cerrar el tráiler"
+    "trailerStop": "Cerrar el tráiler",
+    "trailerMute": "Silenciar el tráiler",
+    "trailerUnmute": "Quitar el silencio al tráiler"
   },
   "airing": {
     "notFound": "Esta emisión ya no está en la guía almacenada.",
@@ -967,6 +969,9 @@
   "interface": {
     "appearance": "Apariencia",
     "languageDesc": "Idioma de toda la interfaz",
-    "themeDesc": "Oscuro por defecto; claro para habitaciones luminosas"
+    "themeDesc": "Oscuro por defecto; claro para habitaciones luminosas",
+    "trailers": "Tráileres",
+    "trailerAutoplay": "Reproducir tráiler automáticamente en las fichas",
+    "trailerAutoplayDesc": "Al abrir una ficha con tráiler disponible arranca solo y EN MUDO (política de los navegadores); el overlay lo silencia o lo quita. Con el ajuste OFF el tráiler solo suena al pulsar su botón, con volumen."
   }
 }
