@@ -210,6 +210,13 @@ function stopTrailer() {
             <p v-if="summary && !wide" class="hero-summary">{{ summary }}</p>
           </div>
         </div>
+        <!-- the cast rides INSIDE the hero while the trailer plays (owner's
+             proof, 20-dic): the video wears this space too, the fade keeps
+             the faces readable; the section below steps aside -->
+        <div v-if="trailerOn && cast.length" class="hero-cast">
+          <div class="section-head">{{ t('detail.cast') }}</div>
+          <CastRow :cast="cast" :hint="title" />
+        </div>
       </div>
 
       <!-- a long description takes the page's own width: the column beside
@@ -218,7 +225,7 @@ function stopTrailer() {
 
       <!-- page-mode sections: cast, details, extras, episodes -->
       <template v-if="page">
-        <template v-if="cast.length">
+        <template v-if="cast.length && !trailerOn">
           <div class="section-head">{{ t('detail.cast') }}</div>
           <CastRow :cast="cast" :hint="title" />
         </template>
@@ -408,6 +415,9 @@ function stopTrailer() {
 .trailer-play:hover { background: rgba(3, 169, 244, 0.85); }
 .hero-body { position: relative; display: flex; gap: 26px;
   align-items: flex-end; padding: 28px; }
+/* the cast inside the hero while the trailer wears it: same left gutter as
+   the hero body, sitting over the video under the fade */
+.hero-cast { position: relative; padding: 0 28px 26px; }
 .hero-poster { flex: none; width: 170px; aspect-ratio: 2 / 3;
   border-radius: 10px; overflow: hidden; background: rgb(var(--v-theme-background));
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }

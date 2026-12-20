@@ -72,8 +72,12 @@ function close() {
    sit letterboxed like a box inside the box: dead) */
 .hero-trailer { position: absolute; inset: 0; overflow: hidden;
   background: #000; container-type: size; }
+/* pointer-events:none (owner, 20-dic: «se sigue viendo el pause»): even with
+   controls=0 a click on the embed toggles playback and YouTube flashes its
+   center pause — the house overlay is the ONLY surface that takes clicks */
 .hero-trailer iframe { position: absolute; top: 50%; left: 50%;
   transform: translate(-50%, -50%); border: 0; display: block;
+  pointer-events: none;
   width: max(100cqw, calc(100cqh * 16 / 9));
   height: max(100cqh, calc(100cqw * 9 / 16)); }
 /* fullscreen: the plain fit every player wears — the whole screen, the video
