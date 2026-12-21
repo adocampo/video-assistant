@@ -77,6 +77,85 @@ def test_pick_videos_without_language_keep_the_old_answer():
     assert M.pick_trailer([vid("t1"), vid("ot", official=True)], "es")["yt"] == "ot"
 
 
+# ---- la sonda de reproducibilidad (owner, 21-dic) ----------------------------
+#
+# El tráiler elegido puede ser un muro: YouTube lo lista en TMDB pero solo
+# lo reproduce para adultos con sesión («Madrid, 1987», movie 84308, key
+# 9SlxD4ZOXxc: «Este contenido tiene restricción de edad»). oEmbed no lo ve
+# (200); lo ve la página watch: "playabilityStatus":{"status":"..."} — solo
+# OK vale. Un fallo de red NO es veredicto (None): no envenena la caché.
+
+def watch_page(status):
+    """Una página watch simulada con el playabilityStatus que toque (la
+    forma real va dentro de ytInitialPlayerResponse, con espacios)."""
+    return (b'<!DOCTYPE html><html><script>var ytInitialPlayerResponse='
+            b'{"playabilityStatus":{"status":"' + status.encode() +
+            b'","reason":""}};</script></html>')
+
+
+def test_probe_reads_the_watch_page(monkeypatch):
+    for status, want in (("OK", True), ("LOGIN_REQUIRED", False),
+                         ("AGE_CHECK_REQUIRED", False), ("UNPLAYABLE", False),
+                         ("ERROR", False)):
+        monkeypatch.setattr(M, "_yt_watch_page", lambda k, s=status: watch_page(s))
+        assert M._yt_playable("k") is want
+
+
+def test_probe_network_or_shape_failure_is_no_verdict(monkeypatch):
+    def dead(key):
+        raise OSError("youtube grumpy")
+
+    monkeypatch.setattr(M, "_yt_watch_page", dead)
+    assert M._yt_playable("k") is None          # sin veredicto: no veneno
+    monkeypatch.setattr(M, "_yt_watch_page", lambda k: b"<html>cambio de forma</html>")
+    assert M._yt_playable("k") is None
+
+
+def test_pick_playable_walks_the_order(monkeypatch):
+    # el escalón del idioma está bloqueado, el inglés pasa: el inglés gana
+    probes = []
+
+    def probe(key):
+        probes.append(key)
+        return {"es_of": False, "en_of": True}[key]
+
+    monkeypatch.setattr(M, "_yt_playable", probe)
+    vids = [vid("es_of", official=True, lang="es"),
+            vid("en_of", official=True, lang="en")]
+    assert M.pick_playable_trailer(vids, "es")["yt"] == "en_of"
+    assert probes == ["es_of", "en_of"]         # una sonda por key, en orden
+
+
+def test_pick_playable_all_walls_is_no_trailer(monkeypatch):
+    monkeypatch.setattr(M, "_yt_playable", lambda k: False)
+    vids = [vid("a"), vid("b")]
+    assert M.pick_playable_trailer(vids) == {}
+
+
+def test_pick_playable_network_hiccup_keeps_the_old_answer(monkeypatch):
+    # sin red no hay veredicto: el primer candidato (la respuesta vieja) se
+    # queda como último recurso — YouTube gruñón no deja la ficha sin tráiler
+    answers = {"a": None, "b": None}
+    monkeypatch.setattr(M, "_yt_playable", lambda k: answers[k])
+    vids = [vid("a"), vid("b")]
+    assert M.pick_playable_trailer(vids)["yt"] == "a"
+    # pero un OK confirmado manda sobre un "no sé" previo
+    answers["b"] = True
+    assert M.pick_playable_trailer(vids)["yt"] == "b"
+
+
+def test_trailer_order_is_picks_steps_in_order():
+    # la pureza del orden: idioma oficial → inglés → cualquier → teaser → resto,
+    # sin repetir keys; pick_trailer es su primer paso
+    vids = [vid("te", "Teaser", lang="en"), vid("es_no", lang="es"),
+            vid("en_of", official=True, lang="en"), vid("clip", "Clip")]
+    order = [c["yt"] for c in M.trailer_order(vids, "es")]
+    assert order == ["en_of", "es_no", "te", "clip"]
+    assert M.pick_trailer(vids, "es")["yt"] == order[0]
+    assert M.trailer_order([]) == []
+    assert M.trailer_order([vid("v", site="Vimeo")]) == []
+
+
 # ---- el endpoint -------------------------------------------------------------
 
 @pytest.fixture()
@@ -90,6 +169,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(M, "tmdb_configured", lambda: True)
     monkeypatch.setattr(M, "_tmdb", fake_tmdb)
+    monkeypatch.setattr(M, "_yt_playable", lambda key: True)
     app = FastAPI()
     app.include_router(SR.router)
     app.dependency_overrides[require_user] = lambda: None
@@ -131,6 +211,7 @@ def test_trailer_cache_expires(monkeypatch):
     from vass.db import engine, KV
     init_db()
     monkeypatch.setattr(M, "tmdb_configured", lambda: True)
+    monkeypatch.setattr(M, "_yt_playable", lambda key: True)
     calls = []
     monkeypatch.setattr(M, "_tmdb", lambda *a, **k: (
         calls.append(1) or {"results": [vid("nuevo")]}))
@@ -139,9 +220,10 @@ def test_trailer_cache_expires(monkeypatch):
         assert M.tmdb_trailer(db, "movie", 999)["yt"] == "nuevo"
         assert len(calls) == 1
         # envejecemos la marca: la siguiente visita vuelve a TMDB
-        r = db.get(KV, "tmdb:trailer:v3:movie:999:en")
+        r = db.get(KV, "tmdb:trailer:v4:movie:999:en")
         import json
         r.value = json.dumps({"videos": [vid("viejo")],
+                              "chosen": {"yt": "viejo", "name": "Trailer viejo"},
                               "ts": time.time() - M._TRAILER_TTL - 1})
         db.commit()
         assert M.tmdb_trailer(db, "movie", 999)["yt"] == "nuevo"
@@ -163,6 +245,7 @@ def test_trailer_endpoint_language(monkeypatch):
         return {"results": [vid("eng", official=True, lang="en")]}
 
     monkeypatch.setattr(M, "_tmdb", by_lang)
+    monkeypatch.setattr(M, "_yt_playable", lambda key: True)
     app = FastAPI()
     app.include_router(SR.router)
     app.dependency_overrides[require_user] = lambda: None
@@ -196,6 +279,7 @@ def test_trailer_endpoint_without_local_trailer_falls_to_english(monkeypatch):
         return {"results": [vid("eng", official=True, lang="en")]}
 
     monkeypatch.setattr(M, "_tmdb", english_only)
+    monkeypatch.setattr(M, "_yt_playable", lambda key: True)
     app = FastAPI()
     app.include_router(SR.router)
     app.dependency_overrides[require_user] = lambda: None
@@ -216,6 +300,7 @@ def test_trailer_endpoint_interface_call_failing_is_survivable(monkeypatch):
         return {"results": [vid("eng", official=True, lang="en")]}
 
     monkeypatch.setattr(M, "_tmdb", es_dead)
+    monkeypatch.setattr(M, "_yt_playable", lambda key: True)
     app = FastAPI()
     app.include_router(SR.router)
     app.dependency_overrides[require_user] = lambda: None
@@ -227,3 +312,57 @@ def test_trailer_endpoint_interface_call_failing_is_survivable(monkeypatch):
 def test_trailer_endpoint_bad_kind(client):
     c, _ = client
     assert c.get("/api/tmdb/people/550/trailer").status_code == 400
+
+
+# ---- el muro de edad, de punta a punta (owner, 21-dic: «Madrid, 1987») --------
+
+def test_trailer_endpoint_wall_gives_no_trailer_and_caches_it(monkeypatch):
+    # el caso vivo: TMDB solo lista el tráiler restringido → la ficha se
+    # queda sin tráiler (backdrop estático, sin botón roto) y la respuesta
+    # se cachea: ni TMDB ni la sonda se repiten en cada visita
+    init_db()
+    monkeypatch.setattr(M, "tmdb_configured", lambda: True)
+    monkeypatch.setattr(M, "_tmdb", lambda *a, **k: {
+        "results": [vid("9SlxD4ZOXxc", official=True, name="Tráiler")]})
+    probes = []
+
+    def wall(key):
+        probes.append(key)
+        return False                      # LOGIN_REQUIRED en la vida real
+
+    monkeypatch.setattr(M, "_yt_playable", wall)
+    app = FastAPI()
+    app.include_router(SR.router)
+    app.dependency_overrides[require_user] = lambda: None
+    c = TestClient(app)
+    assert c.get("/api/tmdb/movie/84308/trailer").json() == {}
+    assert c.get("/api/tmdb/movie/84308/trailer").json() == {}
+    assert probes == ["9SlxD4ZOXxc"]       # una sonda por key, no por visita
+
+
+def test_trailer_endpoint_probe_choice_is_cached(monkeypatch):
+    # la elección sonda-da se cachea JUNTO con los candidatos: la segunda
+    # visita del día no paga ni TMDB ni YouTube
+    init_db()
+    monkeypatch.setattr(M, "tmdb_configured", lambda: True)
+    monkeypatch.setattr(M, "_tmdb", lambda *a, **k: {
+        "results": [vid("muro", official=True), vid("bueno")]})
+    tmdb_calls, probes = [], []
+
+    def counting_tmdb(*a, **k):
+        tmdb_calls.append(1)
+        return {"results": [vid("muro", official=True), vid("bueno")]}
+
+    def probe(key):
+        probes.append(key)
+        return key == "bueno"
+
+    monkeypatch.setattr(M, "_tmdb", counting_tmdb)
+    monkeypatch.setattr(M, "_yt_playable", probe)
+    app = FastAPI()
+    app.include_router(SR.router)
+    app.dependency_overrides[require_user] = lambda: None
+    c = TestClient(app)
+    assert c.get("/api/tmdb/movie/84309/trailer").json()["yt"] == "bueno"
+    assert c.get("/api/tmdb/movie/84309/trailer").json()["yt"] == "bueno"
+    assert len(tmdb_calls) == 1 and probes == ["muro", "bueno"]

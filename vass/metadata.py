@@ -1019,14 +1019,16 @@ def movie_recommendations(db, tmdb_id: int, lang: str = "en") -> list:
 _TRAILER_TTL = 86400   # a trailer gets published after the announcement; a day is plenty
 
 
-def pick_trailer(videos: list, lang: str = "en") -> dict:
-    """The one video of a TMDB list worth playing: YouTube only. The owner's
-    order (20-dic): the trailer should speak the interface language when it
-    can — official Trailer in the interface language first, then English,
-    then any language (official wins inside each step, the house's old
-    rule); Teaser before nothing, same three steps; and only then whatever
-    YouTube brought. Videos without a language (TMDB sometimes omits it)
-    live in the 'any language' step, so the old answers survive intact.
+def trailer_order(videos: list, lang: str = "en") -> list:
+    """Every YouTube video of a TMDB list worth playing, in the house's
+    priority order (YouTube only). The owner's order (20-dic): the trailer
+    should speak the interface language when it can — official Trailer in
+    the interface language first, then English, then any language (official
+    wins inside each step, the house's old rule); Teaser before nothing,
+    same three steps; and only then whatever YouTube brought. Videos without
+    a language (TMDB sometimes omits it) live in the 'any language' step, so
+    the old answers survive intact. The order is what the playability probe
+    walks (see tmdb_trailer); pick_trailer is its first step.
     Pure: the endpoint and the tests share it."""
     yt = [v for v in (videos or [])
           if isinstance(v, dict) and v.get("site") == "YouTube" and v.get("key")]
@@ -1038,26 +1040,101 @@ def pick_trailer(videos: list, lang: str = "en") -> dict:
     def official_first(vs):
         return sorted(vs, key=lambda v: not v.get("official"))
 
+    out, seen = [], set()
+
+    def take(vs):
+        for v in vs:
+            if v["key"] not in seen:
+                seen.add(v["key"])
+                out.append({"yt": v["key"], "name": v.get("name") or ""})
+
     for type_ in ("Trailer", "Teaser"):
         typed = [v for v in yt if v.get("type") == type_]
         for step in (official_first([v for v in typed
                                      if vlang(v) == want and v.get("official")]),
                      official_first([v for v in typed if vlang(v) == "en"]),
                      official_first(typed)):
-            if step:
-                v = step[0]
-                return {"yt": v["key"], "name": v.get("name") or ""}
-    if yt:
-        return {"yt": yt[0]["key"], "name": yt[0].get("name") or ""}
-    return {}
+            take(step)
+    take(yt)
+    return out
+
+
+def pick_trailer(videos: list, lang: str = "en") -> dict:
+    """The first candidate of trailer_order — the old answer, kept pure and
+    tested on its own; tmdb_trailer walks the whole order through the probe."""
+    order = trailer_order(videos, lang)
+    return order[0] if order else {}
+
+
+# ── the playability probe (age-restricted trailers are a dead button) ────────
+#
+# Live probe (21-dic, «Madrid, 1987» = movie 84308, key 9SlxD4ZOXxc): TMDB
+# happily lists a trailer YouTube only plays for logged-in adults — the
+# embed shows the «Este contenido tiene restricción de edad» wall. oEmbed
+# does NOT see it (200 for the restricted key too). What does see it is the
+# watch page itself: GET /watch?v=KEY with a browser User-Agent (~98 KB,
+# gzipped) carries "playabilityStatus":{"status":"..."} — OK for everyone,
+# LOGIN_REQUIRED / AGE_CHECK_REQUIRED / UNPLAYABLE / ERROR for the walls.
+# The probe is a decoration: a short timeout, and a network hiccup is NOT a
+# verdict (None) — the caller keeps such keys as a last resort so YouTube
+# being grumpy never caches a card into "no trailer".
+
+_YT_WATCH = "https://www.youtube.com/watch?v={}"
+_YT_PROBE_TIMEOUT = 6
+_YT_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+_PLAYABILITY = re.compile(rb'"playabilityStatus":\s*\{\s*"status":\s*"([A-Z_]+)"')
+
+
+def _yt_watch_page(key: str) -> bytes:
+    req = urllib.request.Request(
+        _YT_WATCH.format(key),
+        headers={"User-Agent": _YT_BROWSER_UA, "Accept-Language": "en",
+                 "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=_YT_PROBE_TIMEOUT) as r:
+        raw = r.read()
+    if raw[:2] == b"\x1f\x8b":          # gzip magic: YouTube gzips the page
+        import gzip
+        raw = gzip.decompress(raw)
+    return raw
+
+
+def _yt_playable(key: str):
+    """True (status OK) / False (a wall: login, age, unplayable, error) /
+    None (couldn't ask: network, timeout, or a page shape we don't read —
+    never guess, never poison)."""
+    try:
+        raw = _yt_watch_page(key)
+    except Exception:
+        return None
+    m = _PLAYABILITY.search(raw)
+    return m.group(1) == b"OK" if m else None
+
+
+def pick_playable_trailer(videos: list, lang: str = "en") -> dict:
+    """The trailer to publish: the first candidate of trailer_order YouTube
+    lets anyone play. A None probe (couldn't ask) doesn't kill the key — the
+    first of those is the fallback, the old answer, so a grumpy YouTube
+    never poisons the cache into "no trailer"; only walls do. Pure except
+    for the probe itself, which the tests fake."""
+    fallback = None
+    for cand in trailer_order(videos, lang):
+        ok = _yt_playable(cand["yt"])
+        if ok is True:
+            return cand
+        if ok is None and fallback is None:
+            fallback = cand
+    return fallback or {}
 
 
 def tmdb_trailer(db, kind: str, tmdb_id: int, lang: str = "en") -> dict:
-    """The title's trailer on YouTube ({yt, name}, or {} when TMDB has none),
-    chosen for the interface language (see pick_trailer). Cached a day PER
-    LANGUAGE, and what gets cached is the CANDIDATE LIST, never one
-    language's answer: asking the same card twice is one TMDB round, and two
-    interface languages can never poison each other.
+    """The title's trailer on YouTube ({yt, name}, or {} when TMDB has none
+    or every candidate is a wall), chosen for the interface language and
+    PROBED for playability (see pick_playable_trailer): an age-restricted
+    trailer is a broken button, and the card is better without one. Cached a
+    day PER LANGUAGE, and what gets cached is the ANSWER with its candidates:
+    the probe runs once per key per day, asking the same card twice is one
+    TMDB round, and two interface languages can never poison each other.
 
     The live probe (20-dic, Abominable 431580) says TMDB /videos FILTERS by
     `language` — its default is en, so a Spanish trailer is invisible to an
@@ -1068,14 +1145,16 @@ def tmdb_trailer(db, kind: str, tmdb_id: int, lang: str = "en") -> dict:
     if kind not in ("movie", "tv") or not tmdb_configured():
         return {}
     want = (lang or "en")[:2].lower() or "en"
-    ck = f"tmdb:trailer:v3:{kind}:{tmdb_id}:{want}"
+    # v4: the entry now carries the probed CHOICE, not just the candidates
+    ck = f"tmdb:trailer:v4:{kind}:{tmdb_id}:{want}"
     hit = _cache_get(db, ck)
     if hit is not None and _time.time() - (hit.get("ts") or 0) < _TRAILER_TTL:
-        vids = hit.get("videos") or []
-    else:
-        vids = _trailer_candidates(db, kind, tmdb_id, want)
-        _cache_put(db, ck, {"videos": vids, "ts": _time.time()})
-    return pick_trailer(vids, want)
+        return hit.get("chosen") or {}
+    vids = _trailer_candidates(db, kind, tmdb_id, want)
+    chosen = pick_playable_trailer(vids, want)
+    _cache_put(db, ck, {"videos": vids, "chosen": chosen or None,
+                        "ts": _time.time()})
+    return chosen
 
 
 def _trailer_candidates(db, kind: str, tmdb_id: int, want: str) -> list:
@@ -1111,13 +1190,20 @@ def _trailer_candidates(db, kind: str, tmdb_id: int, want: str) -> list:
 # public endpoint REJECTS both values (`Invalid value(s) for key(s):
 # [mediaType]`) — they belonged to the retired Search Partner API
 # (search.apple.com/wea, connection dead). The closest the public API allows
-# is a music search with the title, and the house accepts a result only when
-# the track's name IS the title and the release wears a soundtrack signal
-# (soundtrack, music from, original score, banda sonora…). Precise over
-# eager: a wrong tune is worse than no tune — Melendi's «La promesa» is not
-# the theme of La Promesa, and Parliament's «The Big Bang Theory» is not the
-# theme of The Big Bang Theory. When nothing passes, the card has no theme
-# and the hero falls back to the trailer (the SPA's job, mode "theme").
+# is a music search with the title. The first rule (20-dic) demanded the
+# track's name BE the title, and that was too tight: official themes don't
+# wear the title bare (21-dic, Doctor Who — verified live) — the real
+# releases are «Doctor Who (Opening Theme)» on Doctor Who: Ghost Light
+# (Original Television Soundtrack) and «Doctor Who (Original Theme from the
+# TV Series...)» by the BBC Radiophonic Workshop. The house now compares
+# the track name
+# WITHOUT its noise (parentheticals/brackets and « - Theme»-style tails)
+# against the title, and the soundtrack/theme signal in the track or the
+# album still does the cover-filtering (Giuseppe Ottaviani, Nerf Herder,
+# Parry Gripp stay out). Precise over eager: a wrong tune is worse than no
+# tune — Melendi's «La promesa» is not the theme of La Promesa. When nothing
+# passes, the card has no theme and the hero falls back to the trailer (the
+# SPA's job, mode "theme").
 
 _ITUNES_URL = "https://itunes.apple.com/search"
 _THEME_TTL = 30 * 86400        # a found tune doesn't change by the week
@@ -1126,6 +1212,12 @@ _THEME_SIGNAL = re.compile(
     r"music from|soundtrack|banda sonora|pista sonora|tema (?:de|principal)"
     r"|main title|theme (?:from|song|for)|original (?:series |film )?score",
     re.I)
+# the noise an official theme wears in its name: « (…)» / « […]» groups and
+# « - Theme» / « - Opening Theme» / « - Main Title»-style tails
+_THEME_NOISE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_THEME_TAIL = re.compile(
+    r"\s*[-–—]\s*(?:the\s+|official\s+)?(?:main\s+|opening\s+|title\s+)*"
+    r"(?:theme|main\s+title)\b.*$", re.I)
 
 
 def _itunes(params: dict) -> dict:
@@ -1139,12 +1231,23 @@ def _itunes(params: dict) -> dict:
         return json.load(r)
 
 
+def _track_core(name: str) -> str:
+    """A track name with its theme noise stripped: parenthetical/bracketed
+    groups and « - Theme»-style tails. «Doctor Who (Opening Theme)» and
+    «Doctor Who - Opening Theme» both come out as plain «Doctor Who»."""
+    s = _THEME_NOISE.sub(" ", name or "")
+    return _THEME_TAIL.sub("", s).strip()
+
+
 def pick_theme_song(title: str, results: list, year=None) -> dict:
     """The one result of an iTunes search worth playing as the theme: the
-    track's normalized name IS the title (no covers-with-the-same-name from
-    nowhere), the release carries a soundtrack signal, and it has a preview
-    to play. The year PREFERS, never vetoes: official scores often arrive a
-    beat after the show. Pure: the endpoint and the tests share it."""
+    track's name IS the title once its theme noise is stripped (covers with
+    the same name from nowhere still need the signal below to get in), the
+    release carries a soundtrack signal in the track or the album, and it
+    has a preview to play. Ranking (21-dic): an album whose normalized name
+    STARTS with the title (the official score) beats a year match, which
+    beats recency — the year PREFERS, never vetoes: official scores often
+    arrive a beat after the show. Pure: the endpoint and the tests share it."""
     want = _norm(title)
     if not want:
         return {}
@@ -1153,18 +1256,20 @@ def pick_theme_song(title: str, results: list, year=None) -> dict:
     for r in results or []:
         if not isinstance(r, dict) or not r.get("previewUrl"):
             continue
-        if _norm(r.get("trackName") or "") != want:
+        if _norm(_track_core(r.get("trackName") or "")) != want:
             continue
         text = f"{r.get('collectionName') or ''} {r.get('trackName') or ''}"
         if not _THEME_SIGNAL.search(text):
             continue
+        album_official = 1 if _norm(r.get("collectionName") or ""
+                                   ).startswith(want) else 0
         ry = str(r.get("releaseDate") or "")[:4]
-        score = 1 if (y.isdigit() and ry == y) else 0
-        cands.append((score, ry, r))
+        year_match = 1 if (y.isdigit() and ry == y) else 0
+        cands.append((album_official, year_match, ry, r))
     if not cands:
         return {}
-    cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    r = cands[0][2]
+    cands.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    r = cands[0][3]
     return {"url": r["previewUrl"],
             "title": r.get("trackName") or title,
             "artist": r.get("artistName") or ""}
@@ -1175,11 +1280,14 @@ def theme_song(db, title: str, year=None, kind: str = "") -> dict:
     artist}, or {} when nothing trustworthy matches (movies almost never
     do — the hero then behaves as its base mode). Cached in KV, the NEGATIVE
     too, like the TMDB enrichment: a miss isn't re-probed on every visit,
-    and an iTunes down doesn't poison the cache (the error is never stored)."""
+    and an iTunes down doesn't poison the cache (the error is never stored).
+    v2: the matching rule was relaxed (see pick_theme_song) — the old week-
+    long negatives would otherwise keep saying "no" to titles the new rule
+    now answers."""
     if not (title or "").strip():
         return {}
     kind = kind if kind in ("movie", "tv") else ""
-    ck = f"itunes:song:v1:{kind}:{_norm(title)}:{str(year or '')[:4]}"
+    ck = f"itunes:song:v2:{kind}:{_norm(title)}:{str(year or '')[:4]}"
     hit = _cache_get(db, ck)
     if hit is not None:
         ttl = _THEME_TTL if hit.get("hit") else _THEME_MISS_TTL

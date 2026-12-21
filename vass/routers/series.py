@@ -411,9 +411,13 @@ def tmdb_trailer_ep(kind: str, tmdb_id: int, lang: str = "en",
                     db: Session = Depends(get_session)):
     """The title's trailer on YouTube ({yt, name} or {}), chosen for the
     interface language (lang: the SPA sends its locale): official Trailer in
-    that language → English → any language, official first inside each step.
-    The candidates are cached once, not per language: asking the same card
-    in two languages is one TMDB call."""
+    that language → English → any language, official first inside each step,
+    Teaser after — and each candidate is PROBED on YouTube's watch page: an
+    age-restricted trailer is the «restricción de edad» wall, so the first
+    candidate anyone can play wins and a card with only walls has no trailer
+    at all (no broken button). The candidates and the probed answer are
+    cached once, not per language: asking the same card twice is one TMDB
+    call and one probe per key."""
     _require_tmdb()
     if kind not in ("movie", "tv"):
         raise HTTPException(400, "invalid kind")

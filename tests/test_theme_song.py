@@ -72,6 +72,62 @@ def test_pick_year_prefers_never_vetoes():
     assert M.pick_theme_song("Dark", []) == {}
 
 
+# ---- las pistas oficiales no llevan el título desnudo (owner, 21-dic) ---------
+#
+# Doctor Who era el caso vivo: la regla vieja (trackName == título exacto)
+# descartaba las pistas reales. Formas verificadas en vivo contra el iTunes
+# Search español: «Doctor Who (Opening Theme)» del álbum Doctor Who: Ghost
+# Light (Original Television Soundtrack) y «Doctor Who (Original Theme from
+# the TV Series...)» de la BBC Radiophonic Workshop.
+
+def test_pick_strips_parenthetical_theme_noise():
+    res = [track("Doctor Who (Opening Theme)",
+                 "Doctor Who: Ghost Light (Original Television Soundtrack)",
+                 "Mark Ayres", "2024")]
+    out = M.pick_theme_song("Doctor Who", res, "2005")
+    assert out["artist"] == "Mark Ayres"
+    # la forma de la Radiophonic: el sufijo va dentro del paréntesis y la
+    # señal la lleva el propio nombre del tema («Theme from»)
+    res = [track("Doctor Who (Original Theme from the TV Series...)",
+                 "Doctor Who at the BBC Radiophonic Workshop",
+                 "BBC Radiophonic Workshop", "2011")]
+    out = M.pick_theme_song("Doctor Who", res, "2005")
+    assert out["artist"] == "BBC Radiophonic Workshop"
+
+
+def test_pick_strips_dash_theme_tails():
+    res = [track("Doctor Who - Opening Theme",
+                 "Doctor Who (Original Television Soundtrack)",
+                 "Delia Derbyshire", "1999")]
+    assert M.pick_theme_song("Doctor Who", res)["artist"] == "Delia Derbyshire"
+    res = [track("Doctor Who — Main Title", "Doctor Who (Original Series Score)",
+                 "Segun Akinola", "2018")]
+    assert M.pick_theme_song("Doctor Who", res)["artist"] == "Segun Akinola"
+
+
+def test_pick_relaxed_rule_still_rejects_covers():
+    # la señal sigue siendo el aduano: una versión sin pinta de banda sonora
+    # no pasa aunque el nombre desnudo coincida (Giuseppe Ottaviani, Nerf
+    # Herder, Parry Gripp viven todos de esto)
+    res = [track("Doctor Who (Opening Theme)", "Trance Nation 2019",
+                 "Giuseppe Ottaviani", "2019"),
+           track("Doctor Who", "Nerf Herder", "Nerf Herder", "1996")]
+    assert M.pick_theme_song("Doctor Who", res, "2005") == {}
+
+
+def test_pick_official_album_beats_year_match():
+    # el orden de puntuación (21-dic): álbum que EMPIEZA por el título
+    # (banda sonora oficial) > año coincide > resto
+    res = [track("Gargoyles", "The Gargoyles Album (Soundtrack)",
+                 "Los de gira", "2016"),
+           track("Gargoyles (Opening Theme)",
+                 "Gargoyles (Original Television Soundtrack)",
+                 "Mark Mancina", "2005")]
+    # la segunda no coincide de año con la ficha (2016), pero su álbum es
+    # la banda sonora: gana
+    assert M.pick_theme_song("Gargoyles", res, "2016")["artist"] == "Mark Mancina"
+
+
 # ---- el endpoint con caché -----------------------------------------------------
 
 @pytest.fixture()
@@ -157,7 +213,7 @@ def test_theme_cache_expires(monkeypatch):
         assert M.theme_song(db, "Caduca", "2020", "tv")["url"]
         assert len(calls) == 1
         # envejecemos la marca: la siguiente visita vuelve a iTunes
-        r = db.get(KV, "itunes:song:v1:tv:caduca:2020")
+        r = db.get(KV, "itunes:song:v2:tv:caduca:2020")
         r.value = json.dumps({"hit": {"url": "viejísima", "title": "x",
                                       "artist": "y"},
                               "ts": time.time() - M._THEME_TTL - 1})

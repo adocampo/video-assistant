@@ -232,10 +232,12 @@ function stopTheme() {
             <slot name="ratings" />
             <div v-if="hasActions || (trailer && !trailerOn)" class="hero-actions">
               <!-- the trailer's own play: a click and the hero becomes the
-                   screen; no trailer announced, no button (no ghost) -->
+                   screen; no trailer announced, no button (no ghost). The
+                   icon is a film reel (Plex-style, owner 21-dic), not a
+                   bare play triangle: it says cinema, not «play this file» -->
               <button v-if="trailer && !trailerOn" class="trailer-play"
                       :title="t('detail.trailer')" @click="startTrailer">
-                <v-icon size="22">mdi-play</v-icon>
+                <v-icon size="22">mdi-movie-roll</v-icon>
               </button>
               <slot name="actions" :page="true" />
             </div>
