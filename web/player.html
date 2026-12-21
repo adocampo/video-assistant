@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Embedded player page (experimental): deliberately tiny. No Vue, no
+     Vuetify, no SPA router, no catalog, no external fonts. Just a video,
+     Shaka and the few controls the Echo Show bench needs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Video Assistant — player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee;
+               font: 16px/1.4 system-ui, sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .overlay { position: fixed; left: 0; right: 0; text-align: center;
+             text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #title { top: 4%; font-size: 1.1rem; opacity: .85; }
+  #status { top: 12%; font-size: 1.3rem; }
+  #err { top: 12%; font-size: 1.15rem; color: #ff8a80; max-width: 90%;
+         margin: 0 auto; }
+  #tap, #close { position: fixed; pointer-events: auto; border: 0;
+                 border-radius: 999px; background: rgba(20,20,20,.82);
+                 color: #fff; font: inherit; }
+  #tap { left: 50%; top: 50%; transform: translate(-50%,-50%);
+         padding: 18px 34px; font-size: 1.2rem; }
+  #close { right: 14px; top: 14px; width: 52px; height: 52px;
+           font-size: 1.4rem; line-height: 1; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline></video>
+  <div id="title" class="overlay"></div>
+  <div id="status" class="overlay">Loading…</div>
+  <div id="err" class="overlay" hidden></div>
+  <button id="tap" hidden>Tap to play</button>
+  <button id="close" aria-label="Close">&#10005;</button>
+</div>
+<script type="module" src="/src/embedded/player.js"></script>
+</body>
+</html>

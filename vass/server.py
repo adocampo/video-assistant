@@ -29,6 +29,7 @@ from .routers import settings as settings_router
 from .routers import sources as sources_router
 from .routers import system as system_router
 from .routers import watch as watch_router
+from .routers import webplayer as webplayer_router
 from .transcode import core
 from .transcode import router as transcode_router
 
@@ -118,6 +119,8 @@ def create_app() -> FastAPI:
     app.include_router(settings_router.router)
     app.include_router(system_router.router)
     app.include_router(transcode_router.router)
+    # reserved /player prefix: registered before the SPA catch-all below
+    app.include_router(webplayer_router.router)
 
     @app.get("/api/health")
     def api_health():

@@ -34,6 +34,11 @@ HA_TOKEN = os.environ.get("VASS_HA_TOKEN", "")
 # Allow a valid HA PAT to create a VASS user if it doesn't exist?
 HA_ALLOW_NEW = os.environ.get("VASS_HA_ALLOW_NEW", "true").lower() in ("1", "true", "yes")
 
+# experimental: the lightweight web player page (/player/*) for the TECHO5
+# Echo Show bench (see COORDINATION-techo5-webplayer.md). Off by default:
+# the reserved /player routes answer 404 instead of falling into the SPA.
+WEBPLAYER_ENABLED = os.environ.get("VASS_WEBPLAYER_ENABLED", "").lower() in ("1", "true", "yes")
+
 # --- sessions ---
 SESSION_COOKIE = "vass_session"
 SESSION_DAYS = int(os.environ.get("VASS_SESSION_DAYS", "30"))

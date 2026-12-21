@@ -94,6 +94,7 @@ VASS_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
 | `VASS_PUBLIC_URL` | base URL the **devices** use to reach VASS (streams, picker). Only needed when it differs from the host you browse with |
 | `VASS_HA_URL` + `VASS_HA_TOKEN` | Home Assistant URL + a long-lived access token: enables HA login, player discovery and launching |
 | `SUBCACHE` | subtitle extraction cache directory |
+| `VASS_WEBPLAYER_ENABLED` | experimental: serves the lightweight web player pages under `/player/*` (demo page for the TECHO5 Echo bench). Off by default: the routes 404 |
 
 ### First steps
 
