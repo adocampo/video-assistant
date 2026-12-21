@@ -661,6 +661,21 @@ def _plugin_seg_url(token: str, abs_url: str) -> str:
     return f"/play/plugin/{token}/seg.{ext}?u={_plugin_b64u(abs_url)}"
 
 
+def drm_of(r: dict) -> dict | None:
+    """The DRM a plugin's resolve declares (phase-3 contract, docs/plugins.md):
+    `license_url` + `keySystem` together mean the stream can't be played
+    without a CDM — Widevine in the browser, with the license negotiated
+    through our relay (the licensor demands the resolve's headers, which
+    never leave this server). Only when both are present and the license is
+    a real URL: a half declaration is a plugin bug, not a contract, and we
+    won't send a player down the DRM road on a maybe."""
+    lic = str(r.get("license_url") or "").strip()
+    ks = str(r.get("keySystem") or "").strip()
+    if not lic.startswith(("http://", "https://")) or not ks:
+        return None
+    return {"keySystem": ks, "license_url": lic}
+
+
 def sidecar_via_relay(token: str, url: str) -> str:
     """An absolute sidecar url the browser must fetch (a plugin's VTT): ride
     it through the relay — same origin as the stream, the plugin's headers
@@ -925,6 +940,10 @@ async def announced_card(provider: str, ref: str) -> dict:
     # the file facts ride the same card: «Detalles del archivo» reads them
     if isinstance(r.get("file"), dict) and r["file"]:
         card["file"] = r["file"]
+    # a DRM stream declares itself on the card (phase-3 contract): the ficha
+    # and any picker know only the Web player can digest it
+    if drm_of(r):
+        card["drm"] = drm_of(r)["keySystem"]
     if len(_card_cache) > 256:
         _card_cache.clear()
     _card_cache[key] = (_t.monotonic(), card)
@@ -986,6 +1005,9 @@ async def announced_extra(provider: str, ref: str) -> dict:
                                   or "").strip()
     if isinstance(r.get("file"), dict) and r["file"]:
         out["file"] = r["file"]
+    d = drm_of(r)
+    if d:
+        out["drm"] = d["keySystem"]
     if len(_qual_cache) > 256:
         _qual_cache.clear()
     _qual_cache[key] = (_t.monotonic(), out)
@@ -1070,6 +1092,17 @@ async def _resolve_plugin(request, target: dict, player: Player,
     if not url.startswith(("http://", "https://")):
         raise HTTPException(502, "the plugin didn't return a playable URL")
 
+    # DRM (phase 3): the resolve declared a licensor → only the Web player
+    # can play this (Shaka + Widevine through our license relay). Plex,
+    # Dispatcharr and the dumb devices can't negotiate a license: honesty
+    # over a dead stream — the message says who can.
+    drm = drm_of(r)
+    if drm and player.kind != "browser":
+        raise HTTPException(
+            400, f"this content is DRM ({drm['keySystem']}): only the Web "
+                 "player can play it — Plex, Dispatcharr and the devices "
+                 "without Widevine can't negotiate a license")
+
     # the resolution chosen on the card: it rides back to the plugin as
     # ?q=<height> on the master URL (the plugin's contract for lifting the
     # ladder's entry point — see docs/plugins.md). Only when the resolve
@@ -1093,8 +1126,14 @@ async def _resolve_plugin(request, target: dict, player: Player,
     tok = _plugin_token(url, r.get("headers") or {},
                         _pick(audio), _pick(subs))
     ent = _plugin_tokens[tok]
+    if drm:
+        # the license relay reads these off the session: the licensor's URL
+        # and its headers live here, never in the browser
+        ent["license_url"] = drm["license_url"]
+        ent["key_system"] = drm["keySystem"]
     base = stream_base(player, request)
     is_hls = urlparse(url).path.lower().endswith(".m3u8")
+    is_mpd = urlparse(url).path.lower().endswith(".mpd")
     extra: dict = {}
     title, thumb, dur = _announced_meta(r, target, ref)
     announced = _announced_tracks(r)
@@ -1131,11 +1170,13 @@ async def _resolve_plugin(request, target: dict, player: Player,
                     dur = info["dvr"]
             else:
                 extra["dvr_seconds"] = info["dvr"]
-    elif announced:
+    elif announced and not is_mpd:
         # a VOD file (the plugin's own relay): the resolve's announcement is
         # all we have, and it's enough for the popup — sidecar subs mount in
         # the browser, and a relaunch with the new pick rides back to the
-        # plugin's resolve with the choice in the token
+        # plugin's resolve with the choice in the token. Not on DASH: there
+        # the manifest itself announces the tracks and Shaka reads them —
+        # the relay can't switch renditions, so no selectors to paint
         ent["tracks"] = announced
         extra["tracks"] = announced
     # a sidecar VTT the browser must fetch: ride it through the relay (same
@@ -1185,7 +1226,16 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # perfectly: we serve it the copy-remuxed stream (see serve_plugin_mp4)
         stream = f"{base}/play/plugin/{tok}/mp4"
     else:
-        stream = f"{base}/play/plugin/{tok}{'?fmt=m3u8' if is_hls else ''}"
+        # the format track tells the SPA which engine to mount without
+        # looking inside the relay: hls.js for m3u8, Shaka for mpd (DRM)
+        fmt = "m3u8" if is_hls else ("mpd" if is_mpd else "")
+        stream = f"{base}/play/plugin/{tok}{f'?fmt={fmt}' if fmt else ''}"
+    if drm:
+        # what the web player needs to mount Shaka: the key system and the
+        # license endpoint — which is OUR relay, never the licensor: the
+        # browser must never talk cross-origin with the DRM tokens
+        extra["drm"] = {"keySystem": drm["keySystem"],
+                        "license": f"{base}/play/plugin/{tok}/license"}
     return {"url": stream,
             "title": title,
             "via": "plugin",
@@ -1431,7 +1481,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
         out["start"] = int(start)
     elif first.get("start"):
         out["start"] = int(first["start"])
-    for k in ("tracks", "dvr_seconds", "startTrimmed"):
+    for k in ("tracks", "dvr_seconds", "startTrimmed", "drm"):
         if first.get(k):
             out[k] = first[k]
     br = next((r for m, r in resolved if m.kind == "browser"), None)
@@ -1536,7 +1586,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
     elif r.get("start"):
         # a plugin VOD file carries its start back: the web seeks there
         out["start"] = int(r["start"])
-    for k in ("tracks", "dvr_seconds", "startTrimmed"):
+    for k in ("tracks", "dvr_seconds", "startTrimmed", "drm"):
         if r.get(k):
             out[k] = r[k]
     if r.get("browser"):

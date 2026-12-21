@@ -443,6 +443,7 @@
     "expand": "Fullscreen",
     "collapse": "Exit fullscreen",
     "playError": "playback error",
+    "drmNoCdm": "this browser has no Widevine (CDM unavailable)",
     "play": "Play",
     "pause": "Pause",
     "resume": "Resume",

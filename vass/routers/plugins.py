@@ -103,7 +103,8 @@ async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
         # A card that already announces everything pays no extraction at all.
         if isinstance(card, dict) and (not card.get("qualities")
                                        or not card.get("channel_ref")
-                                       or not card.get("file")):
+                                       or not card.get("file")
+                                       or not card.get("drm")):
             extra = await playback.announced_extra(provider, ref)
             if not card.get("qualities") and extra.get("qualities"):
                 card["qualities"] = extra["qualities"]
@@ -113,6 +114,8 @@ async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
                     card["channel_name"] = extra["channel_name"]
             if extra.get("file") and not card.get("file"):
                 card["file"] = extra["file"]
+            if extra.get("drm") and not card.get("drm"):
+                card["drm"] = extra["drm"]
         # the resume point of this very video rides too: VA's ledger merged
         # over whatever the card announced — the ficha resumes from there
         # (the same dual source the section grid wears)

@@ -1471,6 +1471,58 @@ async def _plugin_m3u8(url: str, headers: dict, token: str,
                     headers={"Cache-Control": "no-cache"})
 
 
+def _mpd_inject_base(text: str, base: str) -> str:
+    """MPD → the same MPD with a <BaseURL> as the first child of <MPD>: every
+    relative reference (SegmentTemplate media/initialization, the BaseURLs
+    below) then resolves against the origin's own manifest URL — the final
+    one, redirects included. Shaka therefore asks for origin-absolute URLs,
+    and the web player's request filter routes them back through our seg
+    relay: the browser never talks to the DRM CDN cross-origin, and ours is
+    the first BaseURL at the MPD level so the origin's own (if any) loses."""
+    base = base.replace("&", "&amp;")   # the only escape a URL needs in XML text
+    m = re.search(r"<MPD\b[^>]*?>", text)
+    if not m or m.group(0).endswith("/>"):
+        return text
+    return text[:m.end()] + f"<BaseURL>{base}</BaseURL>" + text[m.end():]
+
+
+async def _plugin_mpd(url: str, headers: dict, token: str,
+                      ent: dict | None = None) -> Response:
+    """DASH manifest fetched and served whole: unlike HLS there's nothing to
+    rewrite per-URI (the templates carry $Number$ placeholders Shaka expands
+    client-side) — the trick is the injected BaseURL above, plus registering
+    every host the manifest names in the session's allow-list: a DASH CDN
+    split (manifest here, segments there) rides because the manifest itself
+    named it, exactly like a playlist's URIs do for HLS."""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),
+                                 follow_redirects=True) as client:
+        try:
+            r = await client.get(url, headers=headers)
+        except httpx.HTTPError:
+            raise HTTPException(502, "the plugin's origin didn't respond")
+        if r.status_code != 200:
+            raise HTTPException(502, f"the plugin's origin responded {r.status_code}")
+    text = r.text
+    if ent is not None:
+        # the hosts the stream itself named join the session's allow-list:
+        # every absolute URL in the manifest, plus the final URL after
+        # redirects — the manifest's host and the serving CDN are often
+        # different houses (Movistar: emisiondof6.com → cdn.telefonica.com),
+        # and Shaka will ask for segments where the redirect actually landed
+        named = [str(r.url)]
+        named += [m.group(0) for m in re.finditer(r"https?://[^\s\"'<>]+", text)]
+        for raw in named:
+            try:
+                h = urlparse(raw).hostname
+            except ValueError:
+                continue
+            if h:
+                ent.setdefault("hosts", set()).add(h)
+    return Response(_mpd_inject_base(text, str(r.url)),
+                    media_type="application/dash+xml",
+                    headers={"Cache-Control": "no-cache"})
+
+
 def _stream_ctype(url: str) -> str:
     """MIME by extension for the HEAD probes: Media Assistant and DLNA
     decide with that whether they even bother asking for the URL."""
@@ -1478,7 +1530,9 @@ def _stream_ctype(url: str) -> str:
     return {"m3u8": "application/vnd.apple.mpegurl", "mp3": "audio/mpeg",
             "m4a": "audio/mp4", "aac": "audio/aac", "ogg": "audio/ogg",
             "mp4": "video/mp4", "mkv": "video/x-matroska",
-            "ts": "video/mp2t", "vtt": "text/vtt"}.get(ext, "application/octet-stream")
+            "ts": "video/mp2t", "vtt": "text/vtt",
+            "mpd": "application/dash+xml", "m4s": "video/mp4",
+            "ttml": "application/ttml+xml"}.get(ext, "application/octet-stream")
 
 
 @router.api_route("/play/plugin/{token}", methods=["GET", "HEAD"])
@@ -1500,6 +1554,10 @@ async def serve_plugin(token: str, request: Request, oven: str = "",
         # forced) instead of the trimmed-to-the-pick one the devices see
         return await _plugin_m3u8(url, ent["headers"], token, ent,
                                   full=bool(oven))
+    if urlparse(url).path.lower().endswith(".mpd"):
+        # DASH (DRM plugins): served with the origin's BaseURL injected so
+        # Shaka's expanded requests come back through our seg relay
+        return await _plugin_mpd(url, ent["headers"], token, ent)
     # start= on the relay URL (resume, hot swap, the seek's relaunch): the
     # plugin's own relay cuts there — va-yt's media.mp4 honors it (ffmpeg
     # -ss before -i, verified 2026-12-15), so dumb devices keep their position
@@ -1530,7 +1588,43 @@ async def serve_plugin_seg(token: str, request: Request, ext: str = "", u: str =
     # resolve against our relay URL and get lost
     if urlparse(target).path.lower().endswith(".m3u8"):
         return await _plugin_m3u8(target, ent["headers"], token, ent)
+    # a live DASH refresh (the manifest's own <Location>) rides the same seg
+    # relay once the filter has rewritten it: it needs the BaseURL injection
+    # too, or its relative references would resolve against our URL
+    if urlparse(target).path.lower().endswith(".mpd"):
+        return await _plugin_mpd(target, ent["headers"], token, ent)
     return await _plugin_pipe(target, ent["headers"], request)
+
+
+@router.post("/play/plugin/{token}/license")
+async def serve_plugin_license(token: str, request: Request):
+    """Widevine license relay (phase-3 DRM): the CDM's binary request rides
+    to the plugin's licensor with the resolve's headers (nv-authorizations
+    for Movistar, whatever the next plugin declares) — the tokens never
+    leave this server and Shaka only ever talks to us, same origin, no CORS.
+    The licensor answers licenses as bytes and refusals as JSON with its own
+    status: both pass through untouched so the player's error is the
+    origin's honest one, not ours dressed up."""
+    ent = playback.plugin_relay(token)
+    if not ent:
+        raise HTTPException(404, "plugin session expired: hit play again")
+    lic = str(ent.get("license_url") or "")
+    if not lic.startswith(("http://", "https://")):
+        raise HTTPException(404, "this stream has no license server")
+    body = await request.body()
+    if len(body) > 1 << 20:      # a license request is a few KB; junk is junk
+        raise HTTPException(413, "license request too large")
+    h = dict(ent.get("headers") or {})
+    h["Content-Type"] = request.headers.get("content-type") or "application/octet-stream"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0),
+                                 follow_redirects=True) as client:
+        try:
+            r = await client.post(lic, content=body, headers=h)
+        except httpx.HTTPError:
+            raise HTTPException(502, "the license server didn't respond")
+    return Response(content=r.content, status_code=r.status_code,
+                    media_type=r.headers.get("content-type")
+                    or "application/octet-stream")
 
 
 @router.api_route("/play/plugin/{token}/mp4", methods=["GET", "HEAD"])

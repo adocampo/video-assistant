@@ -164,15 +164,15 @@ def test_detail_keeps_the_plugin_own_ladder(monkeypatch):
 
 
 def test_detail_with_all_announcements_pays_no_resolve(monkeypatch):
-    # una ficha que ya anuncia escalera, canal Y archivo no paga extracción:
-    # las tres extras del resolve están cubiertas, nada que injertar
+    # una ficha que ya anuncia escalera, canal, archivo Y DRM no paga
+    # extracción: las cuatro extras del resolve están cubiertas, nada que injertar
     class FullLadder(CardQualityProvider):
         id = "full"
 
         async def detail(self, ref):
             return {"title": "T", "qualities": [{"q": 1080}],
                     "channel_ref": "ch:propio", "channel_name": "El suyo",
-                    "file": {"container": "mp4"}}
+                    "file": {"container": "mp4"}, "drm": "com.widevine.alpha"}
     prov = FullLadder()
     reg, _ = make_reg(prov)
     c = client_for(reg, monkeypatch)
@@ -180,6 +180,7 @@ def test_detail_with_all_announcements_pays_no_resolve(monkeypatch):
     assert card["qualities"] == [{"q": 1080}]
     assert card["channel_ref"] == "ch:propio"
     assert card["file"] == {"container": "mp4"}
+    assert card["drm"] == "com.widevine.alpha"
     assert prov.resolves == 0
 
 

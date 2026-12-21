@@ -1,0 +1,52 @@
+// El enrutado DRM (fase 3): la forma de las urls del relay de segmentos y la
+// declaración del play. Las mismas constantes que el core (_plugin_b64u): si
+// aquí cambia algo, el relay deja de reconocer el `u=`.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { b64u, segRelayUrl, routeToRelay, relayTokenOf, drmFromPlay }
+  from '../src/lib/drm.js'
+
+test('relayTokenOf: el token dentro de nuestras urls de relay', () => {
+  assert.equal(relayTokenOf('/play/plugin/AbC?fmt=mpd'), 'AbC')
+  assert.equal(relayTokenOf('http://h:8099/play/plugin/XyZ/license'), 'XyZ')
+  assert.equal(relayTokenOf('http://h/files/1/v.mkv'), '')
+  assert.equal(relayTokenOf(''), '')
+})
+
+test('b64u: base64url sin relleno, byte a byte como el core', () => {
+  // vector calcuado con vass.playback._plugin_b64u
+  assert.equal(b64u('https://vod.example.com/v/v1-180648-i-1.m4s'),
+               'aHR0cHM6Ly92b2QuZXhhbXBsZS5jb20vdi92MS0xODA2NDgtaS0xLm00cw')
+  assert.equal(b64u('https://o/a/b'), 'aHR0cHM6Ly9vL2EvYg')
+  assert.ok(!b64u('x').includes('='))
+})
+
+test('segRelayUrl: la ruta del relay con la extensión del recurso', () => {
+  const u = 'https://vod.example.com/v/v1-180648-i-1.m4s'
+  assert.equal(segRelayUrl('tok', u), `/play/plugin/tok/seg.m4s?u=${b64u(u)}`)
+  // query y fragment no cuentan para la extensión; sin extensión o rara → bin
+  assert.ok(segRelayUrl('t', 'https://o/a.m4s?tok=1').startsWith('/play/plugin/t/seg.m4s'))
+  assert.ok(segRelayUrl('t', 'https://o/a.m4s#f').startsWith('/play/plugin/t/seg.m4s'))
+  assert.ok(segRelayUrl('t', 'https://o/init').startsWith('/play/plugin/t/seg.bin'))
+  assert.ok(segRelayUrl('t', 'https://o/a.verylongext').startsWith('/play/plugin/t/seg.bin'))
+})
+
+test('routeToRelay: lo nuestro intacto, lo del origen pasa por el relay', () => {
+  const origin = 'https://vod.example.com/v/v1-1.m4s'
+  assert.equal(routeToRelay(origin, 'tok'), segRelayUrl('tok', origin))
+  // la url del manifest ya es nuestra (relativa o misma origem): intacta
+  assert.equal(routeToRelay('/play/plugin/tok?fmt=mpd', 'tok'), '/play/plugin/tok?fmt=mpd')
+  assert.equal(routeToRelay('blob:https://x/y', 'tok'), 'blob:https://x/y')
+  // sin token no hay relay que valga
+  assert.equal(routeToRelay(origin, ''), origin)
+})
+
+test('drmFromPlay: la declaración del play → lo que Shaka necesita', () => {
+  const r = { drm: { keySystem: 'com.widevine.alpha', license: 'http://v/play/plugin/t/license' } }
+  assert.deepEqual(drmFromPlay(r), { keySystem: 'com.widevine.alpha',
+                                     license: 'http://v/play/plugin/t/license' })
+  assert.equal(drmFromPlay({}), null)
+  assert.equal(drmFromPlay({ drm: { keySystem: 'com.widevine.alpha' } }), null)
+  assert.equal(drmFromPlay({ drm: { license: 'http://l' } }), null)
+  assert.equal(drmFromPlay(null), null)
+})

@@ -2,6 +2,7 @@
 import { reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { playWeb, stopWeb, setSubTrack, webPlayer } from './webplayer'
+import { drmFromPlay } from './drm'
 import { browserCaps } from './caps'
 import { i18n } from '../i18n'
 import { reportWatch, resumeAt } from './watch'
@@ -181,9 +182,10 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   if (playerId !== playCtx.playerId) playCtx.group = []   // changing target ungroups
   if (r.browser) {
     // startTrimmed: the relay already cut the HLS (DVR «from the beginning»):
-    // the stream starts at the requested point, the <video> must not seek
+    // the stream starts at the requested point, the <video> must not seek.
+    // drm: the resolve declared a licensor — the web player mounts Shaka
     playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0,
-            !!r.startTrimmed)
+            !!r.startTrimmed, drmFromPlay(r))
     // the chosen subtitle may ride a sidecar VTT — the plugin's announcement
     // (the relay already routed it through itself) or the Dispatcharr
     // recipe: it mounts over the stream that just started

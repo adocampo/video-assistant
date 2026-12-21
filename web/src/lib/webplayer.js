@@ -6,6 +6,7 @@ import { reactive } from 'vue'
 import mpegts from 'mpegts.js'
 import Hls from 'hls.js'
 import { api } from './api'
+import { relayTokenOf, routeToRelay } from './drm'
 
 export const webPlayer = reactive({
   active: false,       // something is loaded (the bar is shown)
@@ -19,11 +20,13 @@ export const webPlayer = reactive({
   volume: Number(localStorage.getItem('vass-webvolume') ?? 0.8),
   muted: false,
   error: '',
+  drm: false,          // Shaka is driving (Widevine): the bar wears the chip
 })
 
 let video = null
 let tsPlayer = null    // mpegts.js instance when we are in TS mode
 let hlsPlayer = null   // hls.js instance when the stream is M3U8 (plugins)
+let shakaPlayer = null // shaka instance when the stream is DRM (DASH+Widevine)
 let cacheTimer = null  // background remux polling
 let startAt = 0        // seconds of footage where the live stream starts
 let liveStream = false // live stream (proxy or normalized file): seek = relaunch
@@ -85,6 +88,56 @@ function destroyHls() {
   if (!hlsPlayer) return
   try { hlsPlayer.destroy() } catch { /* already dead */ }
   hlsPlayer = null
+}
+
+function destroyShaka() {
+  if (!shakaPlayer) return
+  const p = shakaPlayer
+  shakaPlayer = null
+  try { p.destroy().catch(() => { /* already dead */ }) } catch { /* already dead */ }
+}
+
+// DRM (Widevine) through Shaka: the manifest is our relay's (the core served
+// it with the origin's BaseURL injected) and the request filter routes every
+// other request — manifests refreshes and expanded segments alike — through
+// the seg relay. The license already points at our license relay (servers
+// below): the plugin's headers (x-tcdn-token, nv-authorizations) are added
+// there, server-side, so the browser never sees the DRM tokens and never
+// talks cross-origin. Shaka is imported dynamically: only DRM streams pay
+// its weight, the rest of the plugins never touch it.
+async function createShaka(url, drm) {
+  webPlayer.drm = true
+  const token = relayTokenOf(url)
+  let me = null
+  try {
+    const shaka = (await import('shaka-player')).default
+    if (!shaka.Player.isBrowserSupported()) {
+      webPlayer.error = 'drm'
+      return
+    }
+    me = new shaka.Player(video)
+    shakaPlayer = me
+    me.configure({ drm: { servers: { [drm.keySystem]: drm.license } } })
+    me.getNetworkingEngine().registerRequestFilter((type, request) => {
+      // the license rides the relay already (servers above); manifests and
+      // segments get routed here once Shaka has expanded their templates
+      if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return
+      request.uris = request.uris.map((u) => routeToRelay(u, token))
+    })
+    me.addEventListener('error', (e) => {
+      if (me !== shakaPlayer) return   // a stale player aborted by a new play
+      const code = e?.detail?.code
+      console.error('[vass] shaka error', code, e?.detail?.message || '')
+      // 6001/6002: this browser has no Widevine (headless chromium, some
+      // Linux builds): say exactly that instead of a generic failure
+      webPlayer.error = code === 6001 || code === 6002 ? 'drm-cdm' : 'drm'
+    })
+    await me.load(url)
+    video.play().catch(() => { /* autoplay blocked: the user presses play */ })
+  } catch (e) {
+    console.error('[vass] shaka failed to mount', e)
+    if (me === shakaPlayer) webPlayer.error = 'drm'
+  }
 }
 
 // Plugin HLS (RTVE and friends): hls.js except on Safari, which handles it
@@ -278,7 +331,7 @@ function createTs(url, autoplay = true) {
 }
 
 export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0,
-                        preCut = false) {
+                        preCut = false, drm = null) {
   stopWeb()
   webPlayer.active = true
   webPlayer.title = title
@@ -316,7 +369,9 @@ export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0,
   if (!video) return
   const isTs = via === 'proxy' || via === 'darr'
   const isHls = src.includes('.m3u8') || src.includes('fmt=m3u8')
-  if (isTs && mpegts.isSupported()) {
+  if (drm) {
+    createShaka(src, drm)
+  } else if (isTs && mpegts.isSupported()) {
     createTs(src)
   } else if (isHls) {
     createHls(src)
@@ -348,6 +403,7 @@ export function stopWeb() {
   clearTimeout(seekT)
   destroyTs()
   destroyHls()
+  destroyShaka()
   stopCacheWatch()
   setSubTrack('')
   if (video) { video.removeAttribute('src'); video.load() }
@@ -361,6 +417,7 @@ export function stopWeb() {
   webPlayer.url = ''
   webPlayer.error = ''
   webPlayer.seekable = false
+  webPlayer.drm = false
 }
 
 export function togglePlay() {

@@ -566,8 +566,11 @@ onUnmounted(() => {
             </div>
             <div v-if="active" class="wp-sub">
               <span v-if="isWeb" class="wp-chip">{{ viaLabel }}</span>
-              <span v-else class="wp-chip wp-player">{{ shownSub }}</span>
-              <span v-if="isWeb && webPlayer.error" class="wp-err">{{ t('play.playError') }}</span>
+              <span v-if="isWeb && webPlayer.drm" class="wp-chip" title="Widevine">DRM</span>
+              <span v-if="!isWeb" class="wp-chip wp-player">{{ shownSub }}</span>
+              <span v-if="isWeb && webPlayer.error" class="wp-err">
+                {{ webPlayer.error === 'drm-cdm' ? t('play.drmNoCdm') : t('play.playError') }}
+              </span>
               <span v-else-if="playCtx.subtitle" class="wp-sec text-truncate">
                 {{ playCtx.subtitle }}
               </span>
