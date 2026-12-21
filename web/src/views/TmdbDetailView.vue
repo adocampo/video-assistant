@@ -18,7 +18,7 @@ import ChannelPlayButton from '../components/ChannelPlayButton.vue'
 import CastRow from '../components/CastRow.vue'
 import HeroTrailer from '../components/HeroTrailer.vue'
 import HeroThemeSong from '../components/HeroThemeSong.vue'
-import { heroMode, heroPlan, userActivated } from '../lib/trailer'
+import { heroAuto, heroPlan, userActivated } from '../lib/trailer'
 
 const props = defineProps({
   kind: String,               // 'movie' | 'tv'; without props the params rule
@@ -68,10 +68,12 @@ const recsIn = ref({})         // tmdb_id → copy in library
 // Trailer: TMDB publishes the YouTube id and it plays RIGHT HERE, as the
 // hero — the same header behavior as every other ficha (owner, 20-dic: the
 // send-to-another-screen route is gone; the request button is untouched).
-// No trailer, no button (never a ghost). The global mode (the four choices
-// of trailerAutoplay, Settings → Interface) decides what starts by itself
-// when the card opens — the same heroPlan the DetailShell wears, so Plex,
-// plugins and this card obey it identically. The theme song rides with the
+// No trailer, no button (never a ghost). The global switches (heroAuto +
+// the per-source sound + the fallback, Settings → Interface) decide what
+// starts by itself when the card opens — the same heroPlan the DetailShell
+// wears, so Plex, plugins and this card obey them identically (owner,
+// 21-dic: this card wears the SAME hero buttons as the others: reel +
+// music note, no old blue Trailer action). The theme song rides with the
 // trailer call (the core's guarded iTunes probe, {} when nothing matches).
 const trailer = ref(null)        // {key, name} | null
 const themeSong = ref(null)      // {url, title, artist} | null
@@ -80,19 +82,38 @@ const trailerOn = ref(false)
 const trailerMuted = ref(false)
 const trailerInvite = ref(false)
 const themeOn = ref(false)
-let userClosed = false
+const themeMuted = ref(false)
+const themeInvite = ref(false)
+// the remount keys: closing and letting the default replay in the same tick
+// keeps the flag at true, so the player must be forced to start fresh (a new
+// key remounts it: a new audio element, a new embed — no paused ghost)
+const trailerSeq = ref(0)
+const themeSeq = ref(0)
+function heroCfg() {
+  return {
+    heroAuto: gsettings.value.heroAuto,
+    heroTrailerSound: !!gsettings.value.heroTrailerSound,
+    heroThemeSound: !!gsettings.value.heroThemeSound,
+    heroFallback: !!gsettings.value.heroFallback,
+  }
+}
 function maybeAutoplay() {
-  if (trailerOn.value || themeOn.value || userClosed) return
-  if (heroMode(gsettings.value.trailerAutoplay) === 'theme' && themePending.value) return
-  const plan = heroPlan(gsettings.value.trailerAutoplay, {
+  if (trailerOn.value || themeOn.value) return
+  if (heroAuto(gsettings.value.heroAuto) === 'theme' && themePending.value) return
+  const plan = heroPlan(heroCfg(), {
     hasTrailer: !!trailer.value?.key,
     hasTheme: !!themeSong.value?.url,
     activated: userActivated(),
   })
-  if (plan.play === 'theme') themeOn.value = true
-  else if (plan.play === 'trailer') {
+  if (plan.play === 'theme') {
+    themeMuted.value = plan.muted
+    themeInvite.value = !!plan.unmuteInvite
+    themeSeq.value++
+    themeOn.value = true
+  } else if (plan.play === 'trailer') {
     trailerMuted.value = plan.muted
     trailerInvite.value = !!plan.unmuteInvite
+    trailerSeq.value++
     trailerOn.value = true
   }
 }
@@ -100,26 +121,36 @@ function startTrailer() {
   themeOn.value = false          // the trailer wins the hero's speakers
   trailerMuted.value = false
   trailerInvite.value = false
+  trailerSeq.value++
   trailerOn.value = true
+}
+function startTheme() {
+  trailerOn.value = false        // the tune wins the hero's speakers
+  themeMuted.value = false       // a manual press always speaks
+  themeInvite.value = false
+  themeSeq.value++
+  themeOn.value = true
 }
 function stopTrailer() {
   trailerOn.value = false
-  userClosed = true
+  maybeAutoplay()                // back to the default state per the setting
 }
 function stopTheme() {
   themeOn.value = false
-  userClosed = true
+  maybeAutoplay()                // back to the default state per the setting
+}
+function themeEnded() {
+  themeOn.value = false          // the tune had its say: quiet backdrop, no replay
 }
 watch(() => [kind.value, tmdbId.value], () => {
   trailerOn.value = false
   themeOn.value = false
-  userClosed = false
   maybeAutoplay()
 })
 watch(() => [trailer.value?.key, themeSong.value?.url, themePending.value,
-             gsettings.value.trailerAutoplay], () => {
-  if (!userClosed) maybeAutoplay()
-})
+             gsettings.value.heroAuto, gsettings.value.heroTrailerSound,
+             gsettings.value.heroThemeSound, gsettings.value.heroFallback],
+  () => maybeAutoplay())
 
 const isTv = computed(() => kind.value === 'tv')
 // title and icon from the first frame: the meta of the /tmdb/… route says
@@ -452,13 +483,15 @@ function goGenre(g) {
         <div v-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <!-- the trailer wears the backdrop's place while it plays, same as
              every other ficha's hero; the gradient rides over it -->
-        <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
+        <HeroTrailer v-if="trailerOn" :key="'t' + trailerSeq" :trailer="trailer"
+                     :muted="trailerMuted"
                      :invite="trailerInvite" @close="stopTrailer" />
         <div class="hero-fade" />
-        <!-- the theme song (mode "theme"): the backdrop stays, the tune rides
-             on it — overlay controls and a music-note chip -->
-        <HeroThemeSong v-if="themeOn && themeSong" :song="themeSong"
-                       @close="stopTheme" />
+        <!-- the theme song (heroAuto 'theme'): the backdrop stays, the tune
+             rides on it — overlay controls and a music-note chip -->
+        <HeroThemeSong v-if="themeOn && themeSong" :key="'h' + themeSeq" :song="themeSong"
+                       :muted="themeMuted" :invite="themeInvite"
+                       @close="stopTheme" @ended="themeEnded" />
         <div class="back-btn" :title="t('tmdbd.back')" @click="goBack">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
@@ -518,6 +551,19 @@ function goGenre(g) {
               </a>
             </div>
             <div class="hero-actions">
+              <!-- the hero's own buttons, the SAME ones every other ficha
+                   wears (owner, 21-dic: the old blue Trailer action is dead —
+                   this card is no special case): the reel rolls the trailer
+                   in place, the music note plays the tune. No trailer, no
+                   reel; no tune, no note (never a ghost) -->
+              <button v-if="trailer && !trailerOn" class="trailer-play"
+                      :title="t('detail.trailer')" @click="startTrailer">
+                <v-icon size="22">mdi-movie-roll</v-icon>
+              </button>
+              <button v-if="themeSong && !themeOn" class="trailer-play theme-play"
+                      :title="t('detail.themePlay')" @click="startTheme">
+                <v-icon size="22">mdi-music-note</v-icon>
+              </button>
               <v-btn v-if="inLibHere" color="primary" variant="flat"
                      prepend-icon="mdi-play" @click="openInLibrary">
                 {{ t(isTv ? 'tmdbd.openInLibrary' : 'tmdbd.play') }}
@@ -555,15 +601,6 @@ function goGenre(g) {
                   <span class="hero-note">{{ t('tmdbd.seerrNotConfigured') }}</span>
                 </template>
               </template>
-              <!-- trailer: rides whenever TMDB has one — it plays right here,
-                   as this card's hero (the same header behavior as every other
-                   ficha); ownership doesn't matter, a teaser is always watchable
-                   and it's not a library item -->
-              <v-btn v-if="trailer && !trailerOn" variant="tonal" color="primary"
-                     prepend-icon="mdi-filmstrip" :title="trailer.name"
-                     @click="startTrailer">
-                {{ t('tmdbd.trailer') }}
-              </v-btn>
             </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
@@ -759,6 +796,13 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
 .hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+/* the hero's round buttons (reel + music note): the same circle the other
+   fichas wear (DetailShell) — this card follows the unified treatment */
+.trailer-play { flex: none; width: 46px; height: 46px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.45); color: #fff; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.35); transition: background 0.15s; }
+.trailer-play:hover { background: rgba(3, 169, 244, 0.85); }
 .hero-note { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
 .back-btn {
   position: absolute; top: 14px; left: 14px; z-index: 3;

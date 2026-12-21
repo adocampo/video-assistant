@@ -37,7 +37,13 @@ class SettingsIn(BaseModel):
     epgDays: int | None = None
     epgRefreshMins: int | None = None
     movieDetail: str | None = None
-    # the hero mode: the four strings, or the old boolean (true → muted)
+    # the hero switches (owner, 21-dic): what autoplays + per-source sound +
+    # fallback. The old trailerAutoplay (four modes, or the boolean before
+    # them) still rides for old clients: the server migrates it to the switches
+    heroAuto: str | None = None
+    heroTrailerSound: bool | None = None
+    heroThemeSound: bool | None = None
+    heroFallback: bool | None = None
     trailerAutoplay: str | bool | None = None
     seerrUrl: str | None = None
     seerrApiKey: str | None = None

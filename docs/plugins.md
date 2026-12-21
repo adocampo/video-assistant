@@ -103,12 +103,20 @@ plugin (Pluto, Runtime, RTVE…) el que casa el enriquecimiento por
 título+año, y la ficha TMDB el suyo — mismo endpoint `{kind}/{id}/trailer`,
 sin declarante `yt:` ni pantalla aparte. La pantalla completa del tráiler
 usa el ajuste natural del reproductor (proporción correcta, sin estirar).
-Ajuste global nuevo en Settings → Interface, `trailerAutoplay` (off por
-defecto, viaja en `/api/settings`): con ON la ficha abre con el tráiler ya
-sonando **en mudo** (política de autoplay de los navegadores) y el overlay
-lo silencia/quita; con OFF solo arranca al pulsar su botón, con volumen.
-Sin tráiler en TMDB no hay botón (nunca uno fantasma). La orden de voz vive
-en HA y no depende de nada de esto.
+Y desde el 21-dic hay **interruptores globales** en Settings → Interface
+(viajan en `/api/settings`), independientes y mutuamente excluyentes:
+`heroAuto` (`"off"` | `"trailer"` | `"theme"`: qué se autoreproduce al abrir
+la ficha; `off` = solo fanart), `heroTrailerSound` / `heroThemeSound` (el
+tráiler / la sintonía arrancan con sonido cuando intervienen por su cuenta,
+rebote incluido; tras un clic los navegadores lo permiten, en carga
+directa/F5 arrancan en mudo con invitación), y `heroFallback` (si lo
+preferido no está, se intenta EL OTRO con sus propios ajustes; apagado, el
+hero se queda en el fanart). El viejo `trailerAutoplay` (los cuatro modos, y
+el booleano anterior) sigue aceptándose en POST y se migra solo al leer. Sin
+tráiler en TMDB no hay botón de tráiler, y sin sintonía no hay botón musical
+(nunca uno fantasma). Al cerrar lo que suene, el hero vuelve a su estado por
+defecto según el ajuste — jamás se queda vacío. La orden de voz vive en HA y
+no depende de nada de esto.
 
 ### Fuentes navegables (`browse`) — el paginado lo pone la casa
 

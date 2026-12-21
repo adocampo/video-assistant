@@ -19,7 +19,7 @@ import RecGrid from './RecGrid.vue'
 import HeroTrailer from './HeroTrailer.vue'
 import HeroThemeSong from './HeroThemeSong.vue'
 import { gsettings } from '../lib/settings'
-import { heroMode, heroPlan, userActivated } from '../lib/trailer'
+import { heroAuto, heroPlan, userActivated } from '../lib/trailer'
 
 const props = defineProps({
   page: Boolean,                    // full-screen (route) or dialog
@@ -31,10 +31,10 @@ const props = defineProps({
   // TMDB — page mode only; no trailer, no button (never a ghost). The static
   // backdrop returns the moment the trailer is closed.
   trailer: { type: Object, default: null },
-  // the theme song the hero can play instead (owner, 20-dic, mode "theme"):
+  // the theme song the hero can play instead (owner, 20-dic, heroAuto 'theme'):
   // {url, title, artist} from the core's iTunes probe — page mode only.
-  // themePending says the probe is still in flight: the theme-mode card
-  // waits for the answer before falling back to the trailer (no flicker)
+  // themePending says the probe is still in flight: a theme-autoplay card
+  // waits for the answer before falling back (no flicker)
   themeSong: { type: Object, default: null },
   themePending: { type: Boolean, default: false },
   poster: String,                   // poster already resolved ('' = fallback)
@@ -119,38 +119,62 @@ const frameWide = computed(() => !props.posterRound
   && (posterShape.value ? posterShape.value === 'wide' : props.posterWide))
 const posterOk = computed(() => props.poster && !posterBroken.value)
 
-// --- the hero's own start (owner, 20-dic: four modes, Settings → Interface) --
+// --- the hero's own start (owner, 21-dic: independent switches, Settings → Interface) --
 // The play button on the hero starts the trailer INSIDE the hero (the shared
 // HeroTrailer wears it: cover across the frame, overlay controls); the
-// gradient stays over it so the title and the actions keep reading. Closing
-// returns the static backdrop. A new card always starts on its backdrop.
-// The global mode (gsettings.trailerAutoplay: nothing / muted trailer /
-// trailer with sound / theme song) decides what starts by itself when the
-// card opens — the decision is heroPlan's (lib/trailer, tested): the sound
-// mode degrades to muted with an unmute invite when the browsers refuse
-// audio (direct load/F5), and the theme mode falls back to the muted
-// trailer when the card has no tune. The manual play is untouched: it
-// always starts with sound.
+// gradient stays over it so the title and the actions keep reading. The
+// music-note button plays the theme song over the backdrop.
+// The global switches (gsettings.heroAuto + the per-source sound + the
+// fallback) decide what starts by itself when the card opens — the decision
+// is heroPlan's (lib/trailer, tested): sound degrades to muted with an
+// unmute invite when the browsers refuse audio (direct load/F5), and a
+// missing preferred thing falls to the other source when the fallback is
+// on. The manual buttons are untouched: they always start with sound.
+// Closing what plays returns the hero to its DEFAULT state per the setting
+// (owner, 21-dic: «me irá a la opción por defecto y no se perderá la
+// opción»): if the setting autoplays something and it's there, it plays
+// again; if not, the fanart with its buttons — never a naked hero. The
+// tune's natural end is not a close: it had its say and leaves it quiet.
 const trailerOn = ref(false)
 const trailerMuted = ref(false)
 const trailerInvite = ref(false)
 const themeOn = ref(false)
-let userClosed = false
+const themeMuted = ref(false)
+const themeInvite = ref(false)
+// the remount keys: closing and letting the default replay in the same tick
+// keeps the flag at true, so the player must be forced to start fresh (a new
+// key remounts it: a new audio element, a new embed — no paused ghost)
+const trailerSeq = ref(0)
+const themeSeq = ref(0)
+function heroCfg() {
+  return {
+    heroAuto: gsettings.value.heroAuto,
+    heroTrailerSound: !!gsettings.value.heroTrailerSound,
+    heroThemeSound: !!gsettings.value.heroThemeSound,
+    heroFallback: !!gsettings.value.heroFallback,
+  }
+}
 function maybeAutoplay() {
   // the pieces arrive async (trailer, theme, the setting itself): the card
-  // autoplays while nobody has closed it by hand in this card. In theme mode
-  // the card waits for the probe to settle before choosing trailer-or-tune
-  if (!props.page || trailerOn.value || themeOn.value || userClosed) return
-  if (heroMode(gsettings.value.trailerAutoplay) === 'theme' && props.themePending) return
-  const plan = heroPlan(gsettings.value.trailerAutoplay, {
+  // autoplays whatever the switches say, never over what's already playing.
+  // In theme mode the card waits for the probe to settle before choosing
+  // trailer-or-tune (no flicker)
+  if (!props.page || trailerOn.value || themeOn.value) return
+  if (heroAuto(gsettings.value.heroAuto) === 'theme' && props.themePending) return
+  const plan = heroPlan(heroCfg(), {
     hasTrailer: !!props.trailer?.key,
     hasTheme: !!props.themeSong?.url,
     activated: userActivated(),
   })
-  if (plan.play === 'theme') themeOn.value = true
-  else if (plan.play === 'trailer') {
+  if (plan.play === 'theme') {
+    themeMuted.value = plan.muted
+    themeInvite.value = !!plan.unmuteInvite
+    themeSeq.value++
+    themeOn.value = true
+  } else if (plan.play === 'trailer') {
     trailerMuted.value = plan.muted
     trailerInvite.value = !!plan.unmuteInvite
+    trailerSeq.value++
     trailerOn.value = true
   }
 }
@@ -158,28 +182,38 @@ function maybeAutoplay() {
 watch(() => props.title, () => {
   trailerOn.value = false
   themeOn.value = false
-  userClosed = false
   maybeAutoplay()
 }, { immediate: true })
-// the pieces arriving (trailer, theme, the probe settling) or the mode
+// the pieces arriving (trailer, theme, the probe settling) or the switches
 // changing while the card is open: never over what's already playing
 watch(() => [props.trailer?.key, props.themeSong?.url, props.themePending,
-             gsettings.value.trailerAutoplay], () => {
-  if (!userClosed) maybeAutoplay()
-})
+             gsettings.value.heroAuto, gsettings.value.heroTrailerSound,
+             gsettings.value.heroThemeSound, gsettings.value.heroFallback],
+  () => maybeAutoplay())
 function startTrailer() {
   themeOn.value = false          // the trailer wins the hero's speakers
   trailerMuted.value = false
   trailerInvite.value = false
+  trailerSeq.value++
   trailerOn.value = true
+}
+function startTheme() {
+  trailerOn.value = false        // the tune wins the hero's speakers
+  themeMuted.value = false       // a manual press always speaks
+  themeInvite.value = false
+  themeSeq.value++
+  themeOn.value = true
 }
 function stopTrailer() {
   trailerOn.value = false
-  userClosed = true
+  maybeAutoplay()                // back to the default state per the setting
 }
 function stopTheme() {
   themeOn.value = false
-  userClosed = true
+  maybeAutoplay()                // back to the default state per the setting
+}
+function themeEnded() {
+  themeOn.value = false          // the tune had its say: quiet backdrop, no replay
 }
 </script>
 
@@ -195,15 +229,17 @@ function stopTheme() {
       <div v-if="page" class="hero">
         <!-- the trailer wears the backdrop's place while it plays (page mode
              only); the gradient rides over it so the hero text keeps reading -->
-        <HeroTrailer v-if="trailerOn" :trailer="trailer" :muted="trailerMuted"
+        <HeroTrailer v-if="trailerOn" :key="'t' + trailerSeq" :trailer="trailer"
+                     :muted="trailerMuted"
                      :invite="trailerInvite" @close="stopTrailer" />
         <div v-else-if="heroBg" class="hero-bg" :style="{ backgroundImage: `url(${heroBg})` }" />
         <div class="hero-fade" />
-        <!-- the theme song (mode "theme") doesn't cover the hero: the static
-             backdrop stays and the tune rides on it — overlay controls and a
-             music-note chip are all it adds -->
-        <HeroThemeSong v-if="themeOn && themeSong" :song="themeSong"
-                       @close="stopTheme" />
+        <!-- the theme song (heroAuto 'theme') doesn't cover the hero: the
+             static backdrop stays and the tune rides on it — overlay controls
+             and a music-note chip are all it adds -->
+        <HeroThemeSong v-if="themeOn && themeSong" :key="'h' + themeSeq" :song="themeSong"
+                       :muted="themeMuted" :invite="themeInvite"
+                       @close="stopTheme" @ended="themeEnded" />
         <div class="back-btn" :title="t('common.back')" @click="emit('close')">
           <v-icon size="22">mdi-arrow-left</v-icon>
         </div>
@@ -230,7 +266,8 @@ function stopTheme() {
                  @click="emit('channel')">{{ metaChannel.name }}</a>
             </div>
             <slot name="ratings" />
-            <div v-if="hasActions || (trailer && !trailerOn)" class="hero-actions">
+            <div v-if="hasActions || (trailer && !trailerOn) || (themeSong && !themeOn)"
+                 class="hero-actions">
               <!-- the trailer's own play: a click and the hero becomes the
                    screen; no trailer announced, no button (no ghost). The
                    icon is a film reel (Plex-style, owner 21-dic), not a
@@ -238,6 +275,13 @@ function stopTheme() {
               <button v-if="trailer && !trailerOn" class="trailer-play"
                       :title="t('detail.trailer')" @click="startTrailer">
                 <v-icon size="22">mdi-movie-roll</v-icon>
+              </button>
+              <!-- the tune's own play (owner, 21-dic: the hero always keeps
+                   an action — never a naked backdrop): a music note, same
+                   circle as the reel -->
+              <button v-if="themeSong && !themeOn" class="trailer-play theme-play"
+                      :title="t('detail.themePlay')" @click="startTheme">
+                <v-icon size="22">mdi-music-note</v-icon>
               </button>
               <slot name="actions" :page="true" />
             </div>

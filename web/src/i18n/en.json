@@ -341,6 +341,7 @@
     "trailerUnmute": "Unmute the trailer",
     "trailerUnmuteInvite": "No sound — click to unmute",
     "themeSong": "Theme song",
+    "themePlay": "Play the theme song",
     "themeMute": "Mute the theme song",
     "themeUnmute": "Unmute the theme song",
     "themeStop": "Stop the theme song",
@@ -933,7 +934,6 @@
       "producing": "In production"
     },
     "runtimeMin": "{n} min",
-    "trailer": "Trailer",
     "votesN": "{n} votes",
     "openInLibrary": "Open in your library",
     "play": "Play",
@@ -977,11 +977,15 @@
     "languageDesc": "Language of the whole interface",
     "themeDesc": "Dark by default; light for bright rooms",
     "trailers": "Trailers",
-    "trailerMode": "Card hero autoplay",
-    "trailerModeDesc": "Nothing: the hero stays on its backdrop. Muted: the card opens with the trailer already rolling, without sound (the browsers' autoplay policy). With sound: the same with volume — after a click the browsers allow it; on a direct load/F5 the card starts muted and the overlay invites to unmute. Theme song: the show's tune plays once over the backdrop (iTunes); without a trustworthy theme the card falls back to the muted trailer. The trailer is picked in the interface language when TMDB has it (English fallback); the manual play button always starts with sound.",
-    "trailerModeOff": "Nothing",
-    "trailerModeMuted": "Muted",
-    "trailerModeSound": "With sound",
-    "trailerModeTheme": "Theme song"
+    "heroTrailer": "Autoplay the trailer",
+    "heroTrailerDesc": "When a card opens, the trailer rolls by itself across the hero. Mutually exclusive with the theme song: turning one switch on turns the other off. The trailer is picked in the interface language when TMDB has it (English fallback).",
+    "heroTrailerSound": "With sound",
+    "heroTrailerSoundDesc": "The trailer starts with volume whenever it intervenes on its own (fallback included). After a click the browsers allow it; on a direct load/F5 it starts muted and the overlay invites to unmute.",
+    "heroTheme": "Autoplay the theme song",
+    "heroThemeDesc": "When a card opens, the show's theme song plays once over the backdrop (iTunes). Mutually exclusive with the trailer: turning this on turns the other off.",
+    "heroThemeSound": "With sound",
+    "heroThemeSoundDesc": "The tune starts with volume whenever it intervenes on its own (fallback included): opening a card is a user gesture, so the browsers allow it; on a direct load/F5 it starts muted with an invite to hear it.",
+    "heroFallback": "If the preferred is missing, use the other",
+    "heroFallbackDesc": "When what you asked for isn't available the hero tries THE OTHER one with its own settings: tune asked for without a tune → the trailer with the trailer's settings; trailer asked for without a trailer → the tune if there is one. Off, the hero stays on the fanart."
   }
 }

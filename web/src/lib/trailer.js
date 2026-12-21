@@ -27,18 +27,24 @@ export function ytCommand(func, ...args) {
   return JSON.stringify({ event: 'command', func, args })
 }
 
-// ── the hero's four modes (Settings → Interface, owner, 20-dic) ──────────────
-// The old boolean toggle died into a choice: nothing / trailer muted (the old
-// ON) / trailer WITH sound / the show's theme song. The value rides the same
-// `trailerAutoplay` key of /api/settings; the server already migrates the
-// old boolean, but heroMode stays backward-compatible all the same.
+// ── the hero's autoplay: independent switches (Settings → Interface, owner, 21-dic)
+// The four-mode choice died into switches riding /api/settings:
+//   heroAuto: 'off' | 'trailer' | 'theme' — what starts by itself when a
+//     card opens ('off' = fanart only, and the universal answer when the
+//     preferred thing is missing and there's no fallback);
+//   heroTrailerSound / heroThemeSound: the trailer / the tune start WITH
+//     sound whenever they intervene on their own (autoplay included,
+//     fallback included);
+//   heroFallback: when the preferred is missing, try THE OTHER one with its
+//     own settings.
+// The server migrates the old `trailerAutoplay` (boolean or four modes),
+// so the SPA only ever sees the new shape.
 
-export const HERO_MODES = ['off', 'trailer_muted', 'trailer_sound', 'theme']
+export const HERO_AUTOS = ['off', 'trailer', 'theme']
 
-export function heroMode(raw) {
-  if (raw === true) return 'trailer_muted'   // the old ON was the muted trailer
-  if (raw === false || raw == null) return 'off'
-  return HERO_MODES.includes(raw) ? raw : 'off'
+export function heroAuto(raw) {
+  const s = String(raw ?? 'off').trim()
+  return HERO_AUTOS.includes(s) ? s : 'off'
 }
 
 // Has the page had a user gesture? The browsers only let audio out after one
@@ -51,18 +57,27 @@ export function userActivated() {
   return !!navigator.userActivation?.hasBeenActive
 }
 
-// What the hero does when a card opens, decided from the mode and what the
-// card has (pure: the two hero wearers — DetailShell and the TMDB card —
-// share one brain, and the tests nail it). 'theme' without a song falls
-// back to the MUTED trailer (the base the house chose: whoever asked for a
-// tune shouldn't be surprised by a trailer blasting at full volume); no
-// trailer either, nothing starts. The manual play button is none of this
-// business: it always starts with sound.
-export function heroPlan(mode, { hasTrailer, hasTheme, activated }) {
-  const m = heroMode(mode)
-  if (m === 'theme' && hasTheme) return { play: 'theme' }
-  if (m === 'off' || !hasTrailer) return { play: 'none' }
-  if (m === 'trailer_sound')
-    return { play: 'trailer', muted: !activated, unmuteInvite: !activated }
-  return { play: 'trailer', muted: true, unmuteInvite: false }
+// What the hero does when a card opens, decided from the switches and what
+// the card has (pure: the two hero wearers — DetailShell and the TMDB card —
+// share one brain, and the tests nail it). The preferred thing missing:
+// with the fallback on, THE OTHER one steps in with its own settings (tune
+// asked for, no tune → the trailer with the trailer's switches; trailer
+// asked for, no trailer → the tune if there is one); with it off, fanart.
+// Sound follows each source's own switch, but the browsers only let audio
+// out after a gesture: without one the honest start is muted WITH an unmute
+// invite (after a click it speaks, after F5 it whispers). The manual play
+// button is none of this business: it always starts with sound.
+export function heroPlan(cfg, { hasTrailer, hasTheme, activated }) {
+  const auto = heroAuto(cfg?.heroAuto)
+  let pick = null
+  if (auto === 'trailer' && hasTrailer) pick = 'trailer'
+  else if (auto === 'theme' && hasTheme) pick = 'theme'
+  else if (auto !== 'off' && cfg?.heroFallback)
+    pick = auto === 'theme' && hasTrailer ? 'trailer'
+         : auto === 'trailer' && hasTheme ? 'theme' : null
+  if (!pick) return { play: 'none' }
+  const sound = pick === 'theme' ? !!cfg.heroThemeSound : !!cfg.heroTrailerSound
+  return { play: pick,
+           muted: !sound || !activated,
+           unmuteInvite: sound && !activated }
 }

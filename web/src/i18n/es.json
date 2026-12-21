@@ -341,6 +341,7 @@
     "trailerUnmute": "Quitar el silencio al tráiler",
     "trailerUnmuteInvite": "Sin sonido — pulsa para activarlo",
     "themeSong": "Sintonía",
+    "themePlay": "Poner la sintonía",
     "themeMute": "Silenciar la sintonía",
     "themeUnmute": "Quitar el silencio a la sintonía",
     "themeStop": "Parar la sintonía",
@@ -933,7 +934,6 @@
       "producing": "En producción"
     },
     "runtimeMin": "{n} min",
-    "trailer": "Tráiler",
     "votesN": "{n} votos",
     "openInLibrary": "Abrir en tu biblioteca",
     "play": "Reproducir",
@@ -977,11 +977,15 @@
     "languageDesc": "Idioma de toda la interfaz",
     "themeDesc": "Oscuro por defecto; claro para habitaciones luminosas",
     "trailers": "Tráileres",
-    "trailerMode": "Autoplay del hero en las fichas",
-    "trailerModeDesc": "Nada: el hero se queda en su backdrop. En mudo: la ficha abre con el tráiler ya rodando, sin sonido (política de los navegadores). Con sonido: igual pero con volumen — tras un clic los navegadores lo permiten; en carga directa/F5 la ficha arranca en mudo y el overlay invita a quitar el silencio. Sintonía: suena la sintonía de la serie una vez sobre el backdrop (iTunes); sin una sintonía de fiar la ficha cae al tráiler en mudo. El tráiler se elige en el idioma de la interfaz cuando TMDB lo tiene (inglés de reserva); el botón manual del tráiler arranca siempre con sonido.",
-    "trailerModeOff": "Nada",
-    "trailerModeMuted": "En mudo",
-    "trailerModeSound": "Con sonido",
-    "trailerModeTheme": "Sintonía"
+    "heroTrailer": "Autoreproducir el tráiler",
+    "heroTrailerDesc": "Al abrir una ficha, el tráiler rueda solo en el hero. Excluyente con la sintonía: al activar uno se apaga el otro. El tráiler se elige en el idioma de la interfaz cuando TMDB lo tiene (inglés de reserva).",
+    "heroTrailerSound": "Con sonido",
+    "heroTrailerSoundDesc": "El tráiler arranca con volumen siempre que interviene por su cuenta (también de rebote). Tras un clic los navegadores lo permiten; en carga directa/F5 arranca en mudo y el overlay invita a quitar el silencio.",
+    "heroTheme": "Autoreproducir la sintonía",
+    "heroThemeDesc": "Al abrir la ficha, suena la sintonía de la serie una vez sobre el backdrop (iTunes). Excluyente con el tráiler: al activar esta se apaga el otro.",
+    "heroThemeSound": "Con sonido",
+    "heroThemeSoundDesc": "La sintonía arranca con volumen siempre que interviene por su cuenta (también de rebote): abrir la ficha es un gesto del usuario y el navegador lo permite; en carga directa/F5 arranca en mudo con una invitación a oírla.",
+    "heroFallback": "Si falta lo preferido, usar el otro",
+    "heroFallbackDesc": "Cuando lo que pediste no está disponible, el hero intenta EL OTRO con sus propios ajustes: sintonía pedida sin sintonía → el tráiler con los del tráiler; tráiler pedido sin tráiler → la sintonía si la hay. Apagado, el hero se queda en el fanart."
   }
 }
