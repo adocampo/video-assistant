@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, playOn, playerIcon, groupInfo, playCtx } from '../lib/players'
+import { destinosDisponibles } from '../lib/destinos'
 import { langName } from '../lib/langs'
 import { fileKey, resumeAt, isWatched, progressPct, markSeen, markUnseen, fmtResume, loadWatch } from '../lib/watch'
 import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, sharedRun } from '../lib/tasks'
@@ -121,6 +122,9 @@ const groupTarget = computed(() => {
   const extra = (playCtx.group || []).length
   return extra ? { primary, label: `${primary.name} +${extra}` } : null
 })
+// the central filter (§V4.2): loose files carry no DRM knowledge, so every
+// destination stays selectable and the backend keeps the last word
+const destinos = computed(() => destinosDisponibles(players.value, null))
 
 // Leaves the subs cached before playing: extraction is a full read of the
 // file (a long minute over the network), so we show progress and wait.
@@ -310,11 +314,12 @@ refreshPlayers()
                            icon="mdi-chevron-down" />
                   </template>
                   <v-list density="compact" min-width="200" class="py-1">
-                    <v-list-item v-for="p in players" :key="p.id"
-                                 :prepend-icon="playerIcon(p)"
-                                 @click="playOnPlayer(p)">
-                      <v-list-item-title>{{ p.name }}</v-list-item-title>
-                      <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                    <v-list-item v-for="d in destinos" :key="d.p.id"
+                                 :prepend-icon="playerIcon(d.p)"
+                                 :disabled="!d.ok"
+                                 @click="d.ok && playOnPlayer(d.p)">
+                      <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+                      <v-list-item-subtitle>{{ d.p.profile }}</v-list-item-subtitle>
                     </v-list-item>
                   </v-list>
                 </v-menu>
@@ -328,11 +333,12 @@ refreshPlayers()
                   </v-btn>
                 </template>
                 <v-list density="compact" min-width="200" class="py-1">
-                  <v-list-item v-for="p in players" :key="p.id"
-                               :prepend-icon="playerIcon(p)"
-                               @click="playOnPlayer(p)">
-                    <v-list-item-title>{{ p.name }}</v-list-item-title>
-                    <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+                  <v-list-item v-for="d in destinos" :key="d.p.id"
+                               :prepend-icon="playerIcon(d.p)"
+                               :disabled="!d.ok"
+                               @click="d.ok && playOnPlayer(d.p)">
+                    <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+                    <v-list-item-subtitle>{{ d.p.profile }}</v-list-item-subtitle>
                   </v-list-item>
                 </v-list>
               </v-menu>

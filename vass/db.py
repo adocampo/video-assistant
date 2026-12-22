@@ -56,6 +56,7 @@ def _migrate() -> None:
         "ALTER TABLE playback_sessions ADD COLUMN audio TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN subs TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN source TEXT DEFAULT ''",
+        "ALTER TABLE web_launches ADD COLUMN watch_kind TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -276,6 +277,9 @@ class WebLaunch(SQLModel, table=True):
     item_ref: str = ""                          # f"{kind}:{target}" as play() got it
     item_key: str = ""                          # reserved for the V4 session link
     title: str = ""                             # what the target announced (no secrets)
+    # the card's watch kind (movie | episode) the play request carried: the
+    # V4 session is born with it, so the history's badge is honest (V4)
+    watch_kind: str = ""
     # idempotency key of the logical Firefox request: repeating the request
     # returns the same order instead of doubling it
     request_id: str = Field(default="", index=True)

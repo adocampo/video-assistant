@@ -171,32 +171,36 @@ def record_eme_test(db, player_id: int, key_systems) -> None:
 
 
 def _eme_state(db, player_id: int, now: datetime):
-    """(key_systems, ok, reason) of the last EME test VA recorded for this
-    Show. Only a system that actually passed the test on that Echo is ever
-    announced; a record older than EME_MAX_AGE_S is stale → unknown."""
+    """(key_systems, ok, reason, code) of the last EME test VA recorded for
+    this Show. Only a system that actually passed the test on that Echo is
+    ever announced; a record older than EME_MAX_AGE_S is stale → unknown."""
     rec = _eme_record(db, player_id)
     if not rec:
         return [], False, ("no Widevine EME test recorded for this Show yet "
-                           "(the add-on and renderer are there)")
+                           "(the add-on and renderer are there)"), "no_eme_test"
     try:
         seen = datetime.fromisoformat(str(rec.get("checked_at") or ""))
     except (TypeError, ValueError):
-        return [], False, "the recorded EME test is malformed"
+        return [], False, "the recorded EME test is malformed", "eme_malformed"
     if seen.tzinfo is None:
         seen = seen.replace(tzinfo=timezone.utc)
     if (now - seen).total_seconds() > EME_MAX_AGE_S:
-        return [], False, "the last EME test is too old — re-run it"
+        return [], False, "the last EME test is too old — re-run it", "eme_stale"
     systems = [str(k) for k in (rec.get("key_systems") or []) if k]
     if not systems:
-        return [], False, "the recorded EME test named no key system"
-    return systems, True, ""
+        return [], False, "the recorded EME test named no key system", "eme_no_system"
+    return systems, True, "", ""
 
 
 # --- the summary (§V3.2) -----------------------------------------------------
 
-def _summary(enabled, installed, ready, systems, reason, checked):
+def _summary(enabled, installed, ready, systems, reason, checked, code=""):
     return {"enabled": enabled, "installed": installed, "ready": ready,
-            "key_systems": systems, "reason": reason, "checked_at": checked}
+            "key_systems": systems, "reason": reason, "checked_at": checked,
+            # a stable code beside the prose reason: the SPA translates it
+            # (players.webplayer.reasons.*) instead of pasting English into
+            # a Spanish UI; the prose stays as the fallback for old clients
+            "reason_code": code}
 
 
 def basic(p) -> dict:
@@ -207,7 +211,8 @@ def basic(p) -> dict:
     enabled = bool(config.WEBPLAYER_ENABLED and p.kind == "techo5"
                    and cfg.get("webplayer") is True)
     return _summary(enabled, False, False, [],
-                    "availability is checked by GET /api/players", None)
+                    "availability is checked by GET /api/players", None,
+                    "config_only")
 
 
 def availability(db, p, now: datetime | None = None) -> dict:
@@ -221,24 +226,27 @@ def availability(db, p, now: datetime | None = None) -> dict:
 
     if p.kind != "techo5":
         return _summary(enabled, False, False, [],
-                        "the webplayer only runs on a TECHO5 Show", None)
+                        "the webplayer only runs on a TECHO5 Show", None,
+                        "not_techo5")
 
     checked = _checked_iso()
     states = _raw["states"]
     if states is None:
         return _summary(enabled, False, False, [],
-                        "Home Assistant has not been read yet", checked)
+                        "Home Assistant has not been read yet", checked,
+                        "no_ha_read")
 
     slug = _slug(p)
     if not slug:
         return _summary(enabled, False, False, [],
                         "no play_service to match the add-on to this Show",
-                        checked)
+                        checked, "no_door")
 
     sensors = _find_sensors(slug, states)
     if not sensors:
         return _summary(enabled, False, False, [],
-                        "webplayer add-on not detected on this Show", checked)
+                        "webplayer add-on not detected on this Show", checked,
+                        "no_addon")
 
     # The add-on is installed (its sensors exist). From here on, what blocks
     # «ready» is reported in priority order, so the reason is the first thing
@@ -246,27 +254,30 @@ def availability(db, p, now: datetime | None = None) -> dict:
     if _is_stale(now):
         return _summary(enabled, True, False, [],
                         "Home Assistant is unreachable — the last read is "
-                        "stale, availability unknown", checked)
+                        "stale, availability unknown", checked,
+                        "stale_read")
 
     avail = sensors.get("available")
     if avail is None:
         return _summary(enabled, True, False, [],
                         "the add-on does not report renderer availability "
-                        "(needs 0.2.0)", checked)
+                        "(needs 0.2.0)", checked, "no_available_sensor")
     st = str(avail.get("state") or "")
     if st in ("unavailable", "unknown"):
         return _summary(enabled, True, False, [],
                         "the renderer availability is unknown (stale "
-                        "reading)", checked)
+                        "reading)", checked, "renderer_unknown")
     if st != "on":
         return _summary(enabled, True, False, [],
-                        "the renderer is not reachable", checked)
+                        "the renderer is not reachable", checked,
+                        "renderer_down")
 
     # Renderer up: the EME proof (signal 3) decides commercial readiness.
-    systems, eme_ok, eme_reason = _eme_state(db, p.id, now)
+    systems, eme_ok, eme_reason, eme_code = _eme_state(db, p.id, now)
     if not eme_ok:
-        return _summary(enabled, True, False, [], eme_reason, checked)
-    return _summary(enabled, True, True, systems, "", checked)
+        return _summary(enabled, True, False, [], eme_reason, checked,
+                        eme_code)
+    return _summary(enabled, True, True, systems, "", checked, "")
 
 
 # --- the routing decision (§V3.5) -------------------------------------------

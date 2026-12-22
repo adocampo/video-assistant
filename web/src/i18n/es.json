@@ -415,6 +415,19 @@
     "subUnknown": "Subtítulo (sin idioma)",
     "started": "Reproduciendo «{title}» en {player}",
     "webplayerOpening": "Abriendo «{title}» en {player} — la pantalla lo mostrará",
+    "webplayerFailed": "El lanzamiento en {player} falló: {error}",
+    "controlFailed": "El control falló: {errors}",
+    "webplayerState": {
+      "opening": "Abriendo…",
+      "authorizing": "Esperando aprobación",
+      "loading": "Cargando…",
+      "playing": "Reproduciendo",
+      "paused": "Pausado",
+      "stopping": "Parando…"
+    },
+    "approvePlaceholder": "Código",
+    "approveTitle": "Teclea el código que muestra la pantalla",
+    "approve": "Aprobar esta pantalla",
     "subsPending": "Preparando los subtítulos — esta reproducción irá sin ellos; la próxima ya estarán listos",
     "subsPreparing": "Preparando los subtítulos… {pct}%",
     "subsPreparingOf": "Subtítulos de «{title}»… {pct}%",
@@ -497,6 +510,27 @@
     "haOk": "Conectado como {as}.",
     "haFail": "Fallo de conexión: {error}",
     "tvQuality": "Calidad de la TV en directo",
+    "webplayer": {
+      "notOptedIn": "Web Player no activado en esta pantalla",
+      "readyLine": "Web Player listo · {systems}",
+      "unknown": "Disponibilidad del Web Player desconocida",
+      "reasons": {
+        "config_only": "Disponibilidad comprobada al abrir la lista",
+        "not_techo5": "El Web Player solo funciona en un TECHO5 Show",
+        "no_ha_read": "Home Assistant todavía no se ha leído",
+        "no_door": "Sin action de reproducción para emparejar el add-on",
+        "no_addon": "Add-on del webplayer no detectado en esta pantalla",
+        "stale_read": "Home Assistant inaccesible: disponibilidad desconocida",
+        "no_available_sensor": "El add-on no reporta disponibilidad del renderer (necesita 0.2.0)",
+        "renderer_unknown": "Disponibilidad del renderer desconocida (lectura antigua)",
+        "renderer_down": "El renderer no es accesible",
+        "no_eme_test": "Falta la prueba EME de Widevine en esta pantalla",
+        "eme_malformed": "La prueba EME grabada está mal formada",
+        "eme_stale": "La última prueba EME es demasiado antigua: repítela",
+        "eme_no_system": "La prueba EME no nombró ningún key system",
+        "unavailable": "Web Player no disponible en esta pantalla"
+      }
+    },
     "q": {
       "original": "Original",
       "smooth": "Suave",

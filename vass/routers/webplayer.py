@@ -1,32 +1,42 @@
-"""Lightweight web player pages (experimental, TECHO5 Echo Show bench).
+"""Web player pages and the V4 launch flow.
 
-V1 is a single development page: ``/player/demo`` plays a public Widevine
-sample with the same configuration the techo5-webplayer renderer uses in
-its own demo. V2 adds the per-launch shells: ``/player/r/{launch_id}``
-answers with a public shell that shows the order's state and NOTHING else —
-no title, no reference, no manifest, no license (the launch_id identifies
-the order, it never grants access). The claim/approve/start flow that
-turns the shell into the real player page arrives with the next increment.
+Two families of routes live here:
 
-The whole ``/player`` prefix is reserved: with ``VASS_WEBPLAYER_ENABLED``
-off (the default) every route under it answers 404 — the SPA catch-all
-must never swallow it into ``index.html`` with a 200.
+1. The reserved ``/player`` pages (experimental, TECHO5 Echo Show bench).
+   ``/player/demo`` plays the public Widevine sample; ``/player/r/{launch_id}``
+   serves the SAME built player page, which — from V4 on — is the real launch
+   page: it claims the order, shows the approval code, waits for the owner,
+   fetches the playback description and reports frames. The launch_id
+   identifies the order, it never grants access (the claim token does, and
+   only for that order). With ``VASS_WEBPLAYER_ENABLED`` off (the default)
+   every route under ``/player`` answers 404 — the SPA catch-all must never
+   swallow it into ``index.html`` with a 200.
 
-The demo page is built by Vite (entry ``web/player.html`` →
-``vass/static/player.html``) and served here with no-store/no-referrer and
-a CSP narrowed to what the player actually needs: own scripts, own styles
-(inline), manifests and licenses over https, media through MSE blobs.
+2. The flow API (``/api/webplayer/{launch_id}/…``, V4): claim, state,
+   approve, start, events, end, eme. The page (the Echo's browser) has no
+   VASS session: its credential is the claim token, valid for one order.
+   ``approve`` is the one signed-in route — the order's user confirms the
+   screen with the code it shows. Timing follows §5 of the common contract
+   (30 s open, 120 s approve, 45 s first frame, 10 s heartbeat, 40 s expiry);
+   the server's clock is the only clock that counts.
+
+The whole ``/player`` prefix is reserved: the demo page is built by Vite
+(entry ``web/player.html`` → ``vass/static/player.html``) and served here
+with no-store/no-referrer and a CSP narrowed to what the player actually
+needs: own scripts, own styles (inline), manifests and licenses over https,
+media through MSE blobs.
 """
-import html
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
-
-from .. import config, webplayer
-from ..db import WebLaunch, engine
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlmodel import Session
+
+from .. import config, webplayer, webplayer_flow
+from ..auth import require_user
+from ..db import User, engine
 
 router = APIRouter(tags=["webplayer"])
 
@@ -44,51 +54,8 @@ PAGE_HEADERS = {
     ),
 }
 
-# order states → what the shell reads while the order is live. Later phases
-# (authorizing/loading/playing/paused) arrive with the events flow; they are
-# listed so the shell never shows a state it cannot name.
-_SHELL_STATES = {
-    "opening": ("Opening", "The screen is opening this launch."),
-    "authorizing": ("Waiting for approval", "Confirm the launch on the signed-in screen."),
-    "loading": ("Loading", "The player is loading the content."),
-    "playing": ("Playing", ""),
-    "paused": ("Paused", ""),
-    "stopping": ("Closing", "The launch is closing."),
-}
-
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-
-_SHELL_CSS = """
-  html, body { margin: 0; height: 100%; background: #000; color: #eee;
-               font: 16px/1.5 system-ui, sans-serif; }
-  main { position: fixed; inset: 0; display: flex; flex-direction: column;
-         align-items: center; justify-content: center; text-align: center;
-         padding: 0 1.5rem; box-sizing: border-box; }
-  h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .5rem; }
-  p { opacity: .75; margin: 0; max-width: 30rem; }
-  footer { position: fixed; bottom: 1rem; left: 0; right: 0; text-align: center;
-           opacity: .4; font-size: .75rem; }
-"""
-
-
-def _shell(title: str, detail: str, launch_id: str) -> HTMLResponse:
-    """The public shell: state and nothing else. Everything dynamic is
-    escaped; the only ids that reach it are validated UUIDs (the route
-    404s anything else before the lookup)."""
-    body = (
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n"
-        "<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1,"
-        " viewport-fit=cover\">\n"
-        "<title>Video Assistant — launch</title>\n"
-        f"<style>{_SHELL_CSS}</style>\n</head>\n<body>\n<main>\n"
-        f"<h1>{html.escape(title)}</h1>\n"
-        + (f"<p>{html.escape(detail)}</p>\n" if detail else "")
-        + f"<footer>launch {html.escape(launch_id)}</footer>\n"
-        "</main>\n</body>\n</html>\n"
-    )
-    return HTMLResponse(body, headers=PAGE_HEADERS)
 
 
 def _enabled() -> None:
@@ -107,34 +74,134 @@ def demo_page():
 
 @router.get("/player/r/{launch_id}", include_in_schema=False)
 def launch_page(launch_id: str):
-    """The per-launch shell (V2): a public page with the order's state and
-    no content data. An expired or finished order gets its final message;
-    an id that was never an order 404s (the SPA must not answer it either)."""
+    """The per-launch page (V4): the same built player page as the demo —
+    its script claims the order, shows the approval code and plays once the
+    owner approves. The route itself carries NO order data (an id that was
+    never an order is answered by the page's own claim/state calls, not by
+    the HTML). An id that is not a UUID was never an order: 404 (the SPA
+    must not answer it either)."""
     _enabled()
     if not _UUID_RE.match(launch_id):
         raise HTTPException(404)
-    with Session(engine) as db:
-        order = db.get(WebLaunch, launch_id)
-        if order and order.state in webplayer.ACTIVE_STATES:
-            # lazy expiry: a passed deadline is a final message, not a live
-            # order (the sweep never replays, only retires)
-            webplayer.sweep(db, order.player_id)
-            order = db.get(WebLaunch, launch_id)
-    if not order:
-        raise HTTPException(404, "unknown launch")
-    if order.state in webplayer.TERMINAL_STATES:
-        if order.state == "error" and order.error and order.error != "expired":
-            detail = f"This launch is no longer active ({order.error})."
-        elif order.error == "expired":
-            detail = "This launch has expired."
-        else:
-            detail = "This launch has finished."
-        return _shell("No longer active", detail, launch_id)
-    title, detail = _SHELL_STATES.get(order.state, ("Opening", ""))
-    return _shell(title, detail, launch_id)
+    if not PLAYER_HTML.is_file():
+        raise HTTPException(503, "player page not built (npm --prefix web run build)")
+    return FileResponse(PLAYER_HTML, media_type="text/html", headers=PAGE_HEADERS)
 
 
 @router.get("/player/{rest:path}", include_in_schema=False)
 def reserved(rest: str):
     # shield the prefix from the SPA catch-all, flag on or off
     raise HTTPException(404)
+
+
+# --- the flow API (V4) --------------------------------------------------------
+# The page's credential is the claim token (one per order, born with the
+# challenge). These routes are unauthenticated by design: the Echo's browser
+# has no VASS session, and the launch_id + token grant nothing but this
+# order's own flow — no media, no other order, no account. ``approve`` is
+# the exception: it is the signed-in UI confirming the physical screen.
+
+class ApproveIn(BaseModel):
+    code: str = ""
+
+
+class StartIn(BaseModel):
+    token: str = ""
+
+
+class EventsIn(BaseModel):
+    token: str = ""
+    state: str = ""
+    seq: int = 0
+    position: float = 0
+    duration: float = 0
+    error: str = ""
+
+
+class EndIn(BaseModel):
+    token: str = ""
+
+
+class EmeIn(BaseModel):
+    token: str = ""
+    key_systems: list[str] = []
+
+
+def _lid(launch_id: str) -> str:
+    """The flow routes only ever see UUID-shaped ids (the page's URL is the
+    exact three-segment path); anything else 404s before the DB."""
+    if not _UUID_RE.match(launch_id):
+        raise HTTPException(404)
+    return launch_id
+
+
+@router.post("/api/webplayer/{launch_id}/claim")
+def flow_claim(launch_id: str):
+    """The screen opens the challenge: the code it shows and the token that
+    signs its further calls. Only while the order is `opening`."""
+    _enabled()
+    with Session(engine) as db:
+        return webplayer_flow.claim(db, _lid(launch_id))
+
+
+@router.get("/api/webplayer/{launch_id}/state")
+def flow_state(launch_id: str):
+    """The order's public state (no content data): what the page polls while
+    waiting for the approval, and what shows the final message when the order
+    is terminal."""
+    _enabled()
+    with Session(engine) as db:
+        return webplayer_flow.state(db, _lid(launch_id))
+
+
+@router.post("/api/webplayer/{launch_id}/approve")
+def flow_approve(launch_id: str, payload: ApproveIn,
+                 user: User = Depends(require_user)):
+    """The order's user approves the instance that claimed, with the code the
+    screen shows. Another user is refused (403); a wrong code (400). Only
+    then does the flow resolve the content."""
+    _enabled()
+    with Session(engine) as db:
+        return webplayer_flow.approve(db, _lid(launch_id), user.id,
+                                      payload.code)
+
+
+@router.post("/api/webplayer/{launch_id}/start")
+async def flow_start(launch_id: str, payload: StartIn):
+    """The approved screen fetches the playback description — exactly one
+    emission is opened here, and a repeat returns the same description."""
+    _enabled()
+    with Session(engine) as db:
+        return await webplayer_flow.start(db, _lid(launch_id), payload.token)
+
+
+@router.post("/api/webplayer/{launch_id}/events")
+async def flow_events(launch_id: str, payload: EventsIn):
+    """One telemetry beat (sequence, state, position, duration): the first
+    `playing` opens the single session; every beat renews the report
+    deadline. Old sequences are refused."""
+    _enabled()
+    body = payload.model_dump()
+    token = body.pop("token")
+    with Session(engine) as db:
+        return await webplayer_flow.events(db, _lid(launch_id), token, body)
+
+
+@router.post("/api/webplayer/{launch_id}/end")
+async def flow_end(launch_id: str, payload: EndIn):
+    """Idempotent close from the screen (its claim token). A terminal order
+    is an honest no-op."""
+    _enabled()
+    with Session(engine) as db:
+        return await webplayer_flow.end(db, _lid(launch_id),
+                                        token=payload.token)
+
+
+@router.post("/api/webplayer/{launch_id}/eme")
+def flow_eme(launch_id: str, payload: EmeIn):
+    """Seal the Widevine proof (V3's signal 3) from a real launch: the page
+    played protected content with that key system on this very Echo."""
+    _enabled()
+    with Session(engine) as db:
+        return webplayer_flow.eme_test(db, _lid(launch_id), payload.token,
+                                       payload.key_systems)

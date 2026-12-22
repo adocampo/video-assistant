@@ -13,11 +13,10 @@ refuses it as a «stale order» (W4) and VA's `finish` never fires a control
 for an already-terminal order.
 
 What is NOT here yet (later increments, per the coordination doc): the
-claim/approve/start/events/end flow that lets the screen fetch the
-playback description (V2 authorization), the per-player availability
-snapshot and the `available`-sensor version gate (V3), and the individual
-provider release hooked into `finish` (V5). Orders therefore stay in
-`opening` until they are stopped or their deadline expires.
+individual provider release hooked into `finish` (V5). The claim/approve/
+start/events/end flow that lets the screen fetch the playback description
+lives in `webplayer_flow` (V4); orders advance through it, and the session
+is born with the first reported frames.
 """
 import json
 import logging
@@ -186,7 +185,11 @@ def sweep(db: Session, player_id: int | None = None) -> int:
     """Expire orders past their phase deadline (V2 §2: a restart recovers or
     expires the order — it never replays it). The opening timer only bites
     while the order is still opening; phases that advance renew
-    `expires_at` with their own deadline. Returns how many were expired."""
+    `expires_at` with their own deadline. Returns how many were expired.
+    An expired order that already opened a session closes it too (V4): the
+    report deadline is the backstop that retires a page which disappeared —
+    the playback is reported stopped even if the provider's release is still
+    pending (§V4.5)."""
     q = select(WebLaunch).where(WebLaunch.state.in_(ACTIVE_STATES))
     if player_id is not None:
         q = q.where(WebLaunch.player_id == player_id)
@@ -198,9 +201,28 @@ def sweep(db: Session, player_id: int | None = None) -> int:
             o.error = "expired"
             db.add(o)
             n += 1
+            close_order_session(db, o, "stopped")
     if n:
         db.commit()
     return n
+
+
+def close_order_session(db: Session, o: WebLaunch, final: str) -> None:
+    """Close the order's playback session (and keep its position pointed for
+    the watch state). Idempotent: an already-closed session is left alone.
+    Lazy import: watch pulls playback at tick time, and playback pulls
+    webplayer — the cycle must stay at call time, never at module load."""
+    if not o.session_id:
+        return
+    from . import watch
+    from .db import PlaybackSession
+    s = db.get(PlaybackSession, o.session_id)
+    if not s or s.state != "playing":
+        return
+    watch.persist_session(db, s, s.position_s)
+    s.state = final
+    db.add(s)
+    db.commit()
 
 
 def order_json(o: WebLaunch, player) -> dict:
@@ -214,7 +236,7 @@ def order_json(o: WebLaunch, player) -> dict:
 
 
 async def create_order(db: Session, user_id: int, player, target: dict,
-                       request_id: str = "") -> dict:
+                       request_id: str = "", watch_kind: str = "") -> dict:
     """Create the pending order and reserve the destination, then send the
     play through HA. The reservation is durable BEFORE the network call, so
     a crash in between leaves a recoverable order instead of a ghost; an HA
@@ -242,6 +264,7 @@ async def create_order(db: Session, user_id: int, player, target: dict,
     o = WebLaunch(launch_id=launch_id, user_id=user_id, player_id=player.id,
                   item_ref=f"{target.get('kind')}:{target}",
                   title=str(target.get("title") or ""), request_id=rid,
+                  watch_kind=str(watch_kind or ""),
                   state="opening",
                   expires_at=utcnow() + timedelta(seconds=OPEN_TIMEOUT_S))
     db.add(o)
@@ -265,8 +288,11 @@ async def finish(db: Session, launch_id: str, reason: str = "user") -> dict:
     and never touches another order (only one order per destination is live
     at a time). The screen failing must not keep the order open: VA closes
     its side, says so in the log, and the physical stop still works on the
-    device. The individual provider release hooks in here in V5 — until
-    then no playback is ever opened, so the release stays not_opened."""
+    device. The order's session closes with it (position kept for the watch
+    state), and the flow's transient state burns — a closed order never keeps
+    a live credential. The individual provider release hooks in here in V5 —
+    until then the release stays `active`/`not_opened` and the playback is
+    still reported stopped (§V4.5)."""
     o = db.get(WebLaunch, launch_id)
     if not o:
         raise HTTPException(404, "unknown launch")
@@ -276,14 +302,26 @@ async def finish(db: Session, launch_id: str, reason: str = "user") -> dict:
     o.state = "stopping"                     # blocks new starts of this order
     db.add(o)
     db.commit()
+    control_error = ""
     if player:
         try:
             await send_stop(player, launch_id)
         except Exception as e:
+            # §V4.4: a failed control leaves a VISIBLE error — VA closes its
+            # side anyway (the screen failing must not keep the order open),
+            # the reason travels with the answer, and the page's telemetry
+            # (or the report deadline) is what finally retires it.
+            control_error = str(e)[:200]
             log.warning("webplayer: stop for %s failed (%s): closing VA's "
                         "side anyway", launch_id, e)
     o.state = "stopped"
     db.add(o)
     db.commit()
+    close_order_session(db, o, "stopped")
+    from . import webplayer_flow
+    webplayer_flow.drop_flow(db, launch_id)
     log.info("webplayer: order %s finished (%s)", launch_id, reason)
-    return {"ok": True, "launch_id": launch_id, "state": "stopped"}
+    out = {"ok": True, "launch_id": launch_id, "state": "stopped"}
+    if control_error:
+        out["control_error"] = control_error
+    return out

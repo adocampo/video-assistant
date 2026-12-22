@@ -4,13 +4,27 @@
 // the chevron picks the screen; without a group, pick the screen on play
 // (MA-style). Emits play(player) and that's it: the detail page knows how
 // to play.
+// `item`: the item about to play, when the caller knows it (a plugin card
+// carries `drm` when the provider announced protection). The central filter
+// (§V4.2) withholds a destination only when it KNOWS the content is protected
+// and the destination cannot take it — the backend stays the authority.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { players, playerIcon, groupInfo, playCtx } from '../lib/players'
+import { destinosDisponibles } from '../lib/destinos'
 
-defineProps({ playing: Boolean })
+const props = defineProps({ playing: Boolean, item: { type: Object, default: null } })
 const emit = defineEmits(['play'])
 const { t } = useI18n()
+
+const destinos = computed(() => destinosDisponibles(players.value, props.item))
+
+// why a destination is withheld, in the app's language (the backend's stable
+// reason code, never embedded prose)
+function reasonOf(d) {
+  if (d.ok || !d.code) return ''
+  return t(`players.webplayer.reasons.${d.code}`)
+}
 
 const groupTarget = computed(() => {
   const { primary } = groupInfo()
@@ -40,11 +54,13 @@ const groupTarget = computed(() => {
                  icon="mdi-chevron-down" />
         </template>
         <v-list density="compact" min-width="200" class="py-1">
-          <v-list-item v-for="p in players" :key="p.id"
-                       :prepend-icon="playerIcon(p)"
-                       @click="emit('play', p)">
-            <v-list-item-title>{{ p.name }}</v-list-item-title>
-            <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+          <v-list-item v-for="d in destinos" :key="d.p.id"
+                       :prepend-icon="playerIcon(d.p)"
+                       :disabled="!d.ok"
+                       :title="d.ok ? '' : reasonOf(d)"
+                       @click="d.ok && emit('play', d.p)">
+            <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+            <v-list-item-subtitle>{{ d.ok ? d.p.profile : reasonOf(d) }}</v-list-item-subtitle>
           </v-list-item>
         </v-list>
       </v-menu>
@@ -58,11 +74,13 @@ const groupTarget = computed(() => {
         </v-btn>
       </template>
       <v-list density="compact" min-width="200" class="py-1">
-        <v-list-item v-for="p in players" :key="p.id"
-                     :prepend-icon="playerIcon(p)"
-                     @click="emit('play', p)">
-          <v-list-item-title>{{ p.name }}</v-list-item-title>
-          <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+        <v-list-item v-for="d in destinos" :key="d.p.id"
+                     :prepend-icon="playerIcon(d.p)"
+                     :disabled="!d.ok"
+                     :title="d.ok ? '' : reasonOf(d)"
+                     @click="d.ok && emit('play', d.p)">
+          <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+          <v-list-item-subtitle>{{ d.ok ? d.p.profile : reasonOf(d) }}</v-list-item-subtitle>
         </v-list-item>
       </v-list>
     </v-menu>

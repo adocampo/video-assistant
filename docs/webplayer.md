@@ -1,10 +1,11 @@
-# Web Player (TECHO5 Echo Show) — órdenes V2
+# Web Player (TECHO5 Echo Show) — órdenes V2 · flujo V4
 
 Página ligera de reproducción bajo el prefijo reservado `/player`
 (experimental, `VASS_WEBPLAYER_ENABLED`, apagado por defecto). El contrato
 completo vive en `../techo5-va-webplayer/COORDINATION-va-webplayer.md`
 (validado por las carriles VA y W); este fichero documenta lo que
-implementa VA en el incremento V2: **el flujo de órdenes**.
+implementa VA: **el flujo de órdenes** (V2) y **el flujo de lanzamiento
+claim/aprove/start/events/end** (V4).
 
 ## El flujo (V2)
 
@@ -129,14 +130,104 @@ prueba sellada.
 
 ### Lo que NO trae este incremento (incrementos siguientes)
 
-- claim/approve/start/events/end (el flujo que deja a la pantalla pedir la
-  descripción de reproducción y avanzar los estados) — V4.
 - La resolución individual del provider enganchada a `finish` — V5.
-- El merge del estado de orden en `now_playing` — V4.
+- Búsqueda de posición remota en sesiones web (en V4 el `seek` remoto está
+  deshabilitado: la implementación externa podría parar y relanzar el medio,
+  ocupando otra plaza) — fase posterior, sobre la instancia actual y solo
+  para VOD compatible.
 
-Hasta que llegue el flujo de eventos, las órdenes viven en `opening`
-hasta que se detienen o vence su plazo; la-release del provider queda
-`not_opened`.
+## El flujo de lanzamiento (V4)
+
+Desde V4, `/player/r/<launch_id>` sirve la **misma página construida** que
+el demo (su script elige modo por la ruta), y es la página de lanzamiento
+real: reclama la orden, muestra el código de aprobación, espera al
+propietario, pide la descripción de reproducción y reporta fotogramas.
+`launch_id` identifica la orden pero nunca da acceso: la credencial de la
+página es el **token de reclamación**, válido para una sola orden.
+
+### La API del flujo (`/api/webplayer/<launch_id>/…`)
+
+- **`claim`** (la pantalla): la orden debe estar viva y en `opening`. Abre
+  el desafío: devuelve el `code` (6 dígitos que la pantalla muestra) y el
+  `token` que firmará sus llamadas. Nada más: sin título, sin referencia.
+  Límite de intentos (`MAX_CLAIMS`): una reclamación consumida o una orden
+  terminal ya no dan desafío.
+- **`approve`** (firmado, solo el usuario de la orden): el propietario
+  teclea el código que muestra la pantalla. Otro usuario → 403; código
+  erróneo → 400 (no quema el desafío, pero repetir demasiadas veces
+  (`MAX_CODE_TRIES`) cierra la puerta con `error`). Aprobado → `loading`
+  con plazo de 45 s al primer fotograma.
+- **`state`** (público): el estado público de la orden — lo que la página
+  sondea mientras espera. Nunca lleva datos de contenido.
+- **`start`** (token): la pantalla autorizada pide la descripción. VA
+  resuelve el objetivo **una sola vez** (el provider abre exactamente una
+  emisión, `release: active`), repunta cada URL al origen de lanzamiento
+  confiado y la devuelve. Repetir `/start` devuelve la misma descripción
+  (nunca una segunda reproducción). Resuelve con una **vista de navegador**
+  del destino (la página del Echo ES la superficie Web), así que la puerta
+  DRM y las URLs de relay se comportan igual que en la SPA.
+- **`events`** (token): un pulso de telemetría (secuencia, estado,
+  posición, duración). Secuencias viejas se rechazan (un evento tardío
+  nunca reescribe la historia). **El reloj del servidor es el único reloj**:
+  los timestamps del cliente nunca se confían, así que un reloj adelantado
+  no estira plazos. El primer pulso `playing` (fotogramas presentados) abre
+  la sesión única; cada pulso renueva el plazo de 40 s.
+- **`end`** (token o usuario de la orden): cierre idempotente. Una orden
+  terminal es un no-op honesto.
+- **`eme`** (token): sella la prueba Widevine (señal 3 de V3) desde un
+  lanzamiento REAL: la página reprodujo contenido protegido con ese key
+  system en este Echo. Solo se graban key systems sensatos.
+
+### Tiempos (§5, los mismos valores que prueban las carriles W)
+
+30 s para abrir, 120 s para aprobar, 45 s al primer fotograma tras aprobar,
+un pulso cada 10 s (aunque esté pausado) y 40 s sin pulsos = caducada.
+
+### La sesión única en el primer fotograma (§V4.3)
+
+El primer pulso `playing` (fotogramas presentados creciendo en el vídeo
+visible — `requestVideoFrameCallback` si está disponible, alternativa
+verificable si no) crea **una** `PlaybackSession` con el `player_id` del
+Echo, el usuario original, la referencia y los metadatos. `stream_url`
+queda vacío (los enlaces privados nunca viajan al historial). Solo se
+superede la sesión previa **deste** destino; los demás no se tocan. Una
+orden web viva es dueña de la pantalla: `now_playing` pinta el estado de la
+orden (no el `video_state=idle` del nativo), y la reconciliación de
+`watch.tick` no cierra una sesión web que funciona.
+
+### Cierre fiable y caducidad (§V4.5)
+
+La página reporta `waiting`/`paused`/`ended`/`error` explícitos y una
+señal de vida. Si desaparece, usa parada explícita cuando sea posible
+(`pagehide` + `sendBeacon`) con **caducidad como respaldo**: `pagehide` o
+`sendBeacon` solos nunca garantizan entrega, así que el plazo de 40 s sin
+pulsos es lo que retira una página que desapareció — y la reproducción se
+informa detenida aunque la liberación del provider siga pendiente (V5).
+
+### La UI de la aplicación (§V4.2)
+
+- **Filtro central de destinos** (`web/src/lib/destinos.js`): una sola
+  función reutilizada por todos los selectores (PlayButton,
+  ChannelPlayButton, TVGuideView, GuideProgramDetail, SeriesDetailView,
+  FileDetailDialog…). Regla honesta: el DRM se filtra solo cuando se
+  **conoce** (el campo `drm` de la tarjeta del plugin, un keySystem); DRM
+  desconocido → el backend decide (sigue siendo la autoridad). Un Show sin
+  webplayer listo retiene contenido protegido **con su motivo**.
+- **Motivos en PlayersView**: el resumen `webplayer` trae `reason_code`
+  (código estable) que la SPA traduce (`players.webplayer.reasons.*`) en
+  vez de pegar inglés en una UI española.
+- **Estado en PlayerBar**: una orden web viva es dueña de la barra — su
+  estado (abriendo, esperando aprobación, cargando) se pinta aunque no haya
+  fotogramas aún. Cuando la orden espera aprobación, la barra lleva el
+  campo del código: el propietario aprueba la pantalla física ahí mismo.
+- **Errores de control visibles** (§V4.4): un stop/pause/resume fallido
+  viaja con `control_error`/`errors` en la respuesta y la UI lo muestra.
+  El estado se confirma con telemetría.
+- **Orden pendiente en Firefox** (§V4.1): `playOnInner` guarda el id de la
+  orden remota y vigila su estado; al cambiar de destino, una orden que
+  nunca llegó a sus primeros fotogramas se cierra con su stop con alcance
+  (una que ya reproduce sigue, intacta). Sin secretos en `playCtx`,
+  localStorage, depuración ni watch.
 
 ## Activar un destino
 

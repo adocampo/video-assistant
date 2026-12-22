@@ -188,6 +188,59 @@ function requestId() {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+// --- the pending remote order (§V4.1) ----------------------------------------
+// This tab launched a webplayer order on another screen. Its record (launch
+// id + destination + state) is kept honest by polling the order's PUBLIC
+// state — no content data rides it — and an order that never reached its
+// first frames and gets abandoned is closed with its scoped stop (W4: the
+// command carries the order's id; a stale/unknown one is refused there).
+
+// close an abandoned pre-play order. An order already PLAYING is a
+// playback like any other destination's: it is left alone (§V4.3). A
+// failure here is not fatal: the order expires on its own (§5 deadlines).
+function closePendingOrder() {
+  const w = playCtx.webplayer
+  if (!w || !w.launchId || !w.playerId) return
+  if (w.state === 'playing' || w.state === 'paused') return
+  api.post('/api/play/stop', { player_id: w.playerId,
+                               launch_id: w.launchId }).catch(() => {})
+}
+
+// keep the record honest while the order lives: poll its state (opening →
+// authorizing → loading → playing/paused → terminal). On a terminal state
+// the record is cleared, and an error keeps its reason visible (§V4.4).
+let orderTimer = null
+const ORDER_TERMINAL = ['stopped', 'error']
+function startOrderWatch() {
+  if (orderTimer) return
+  orderTimer = setInterval(async () => {
+    const w = playCtx.webplayer
+    if (!w || !w.launchId) { stopOrderWatch(); return }
+    let s
+    try { s = await api.get(`/api/webplayer/${w.launchId}/state`) }
+    catch { return }   // network loss: the order's own deadlines are the backstop
+    if (s.state === w.state) return
+    w.state = s.state
+    if (ORDER_TERMINAL.includes(s.state)) {
+      if (s.state === 'error' && s.error) {
+        window.dispatchEvent(new CustomEvent('vass:toast', {
+          detail: i18n.global.t('play.webplayerFailed',
+                                { player: playerName(w.playerId),
+                                  error: s.error }),
+        }))
+      }
+      playCtx.webplayer = null
+      stopOrderWatch()
+    }
+  }, 5000)
+}
+function stopOrderWatch() {
+  if (orderTimer) { clearInterval(orderTimer); orderTimer = null }
+}
+function playerName(id) {
+  return players.value.find((x) => x.id === id)?.name || `#${id}`
+}
+
 async function playOnInner(playerId, target, audio, subs, meta, start) {
   const r = await api.post('/api/play',
     { player_id: playerId, target, audio, subs, caps: browserCaps(),
@@ -205,15 +258,24 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
     // recipe: it mounts over the stream that just started
     const s = (r.tracks?.subs || []).find((x) => String(x.index) === String(subs))
     setSubTrack(s?.vtt || meta.subsVtt || '')
+    // this tab moved to its own web player: an order that never reached its
+    // first frames on ANOTHER destination is abandoned — close it with its
+    // scoped stop. One already playing keeps playing (§V4.3).
+    closePendingOrder()
     playCtx.webplayer = null
   }
   else if (r.via === 'webplayer') {
-    // remote order (V2): the Echo opens VA's launch page — this tab must
+    // remote order (V2/V4): the Echo opens VA's launch page — this tab must
     // not mount Shaka nor declare playing. The response only arrives on a
     // SUCCESSFUL launch: a failed one throws before here, so a previous
-    // playback is never cut by an error of the launch itself
+    // playback is never cut by an error of the launch itself. The order's
+    // id and destination are kept (no secrets: a launch_id identifies, it
+    // never grants) so the bar can show «opening»/«approving» and the
+    // pending-order watch can keep the record honest (§V4.1).
     stopWeb()
-    playCtx.webplayer = { launchId: r.launch_id, state: r.state || 'opening' }
+    playCtx.webplayer = { launchId: r.launch_id, playerId,
+                          state: r.state || 'opening' }
+    startOrderWatch()
     window.dispatchEvent(new CustomEvent('vass:toast', {
       detail: i18n.global.t('play.webplayerOpening',
                             { title: r.title || '', player: r.player }),
@@ -221,7 +283,12 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
   }
   else {
     // switching to an external player for this tab's video: a pending
-    // webplayer order of this tab is stale — the tab no longer owns it
+    // webplayer order that never reached its first frames is abandoned —
+    // close it with its scoped stop (W4: the command carries the order's
+    // id, so a stale/unknown order is refused there, never guessed here).
+    // An order already PLAYING is a playback like any other destination's:
+    // it keeps playing, untouched (§V4.3).
+    closePendingOrder()
     stopWeb()
     playCtx.webplayer = null
   }
@@ -391,13 +458,32 @@ export function setActivePlayer(id) {
   saveCtx()
 }
 
+// A failed control leaves a visible error (§V4.4): the state is confirmed
+// by telemetry (the next poll / the order's own deadlines), but the user
+// hears NOW that the screen didn't take the command.
+function controlErrors(r) {
+  const errs = []
+  if (r?.control_error) errs.push(String(r.control_error))
+  for (const e of (r?.errors || [])) errs.push(String(e))
+  return errs
+}
+function toastControlErrors(r) {
+  const errs = controlErrors(r)
+  if (!errs.length) return
+  window.dispatchEvent(new CustomEvent('vass:toast', {
+    detail: i18n.global.t('play.controlFailed', { errors: errs.join('; ') }),
+  }))
+}
+
 export async function stopOn(playerId) {
   const p = players.value.find((x) => x.id === playerId)
   if (p?.kind === 'browser') stopWeb()
   markControlled(playerId, 'idle')
   try {
-    return await api.post('/api/play/stop',
+    const r = await api.post('/api/play/stop',
       { player_id: playerId, members: withMembers(playerId) })
+    toastControlErrors(r)
+    return r
   } finally { refreshNow() }
 }
 
@@ -427,16 +513,20 @@ function markControlled(playerId, state) {
 export async function pauseOn(playerId) {
   markControlled(playerId, 'paused')
   try {
-    return await api.post('/api/play/pause',
+    const r = await api.post('/api/play/pause',
       { player_id: playerId, members: withMembers(playerId) })
+    toastControlErrors(r)
+    return r
   } finally { refreshNow() }
 }
 
 export async function resumeOn(playerId) {
   markControlled(playerId, 'playing')
   try {
-    return await api.post('/api/play/resume',
+    const r = await api.post('/api/play/resume',
       { player_id: playerId, members: withMembers(playerId) })
+    toastControlErrors(r)
+    return r
   } finally { refreshNow() }
 }
 

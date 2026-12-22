@@ -11,6 +11,7 @@ import { toolbarMenu } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { loadPluginSources, parseRtveDate, pluginIcon } from '../lib/plugins'
 import { playPluginItem, players, playerIcon, refreshPlayers } from '../lib/players'
+import { destinosDisponibles } from '../lib/destinos'
 import ChannelDetailDialog from '../components/ChannelDetailDialog.vue'
 import GuideProgramDetail from '../components/GuideProgramDetail.vue'
 import SourceIcon from '../components/SourceIcon.vue'
@@ -172,6 +173,10 @@ function openChannel(c) {
 const pick = ref(null)
 const playMsg = ref('')
 const picking = ref(false)
+// the central filter (§V4.2) on the item about to play: when the guide item
+// carries DRM knowledge, a Show without a ready webplayer is withheld
+const destinos = computed(() => destinosDisponibles(players.value,
+                                                     pick.value?.item || null))
 async function playPicked(p) {
   picking.value = true
   playMsg.value = ''
@@ -484,11 +489,13 @@ onUnmounted(() => {
           <div class="text-caption text-medium-emphasis px-4 pb-1">
             {{ t('play.playOn') }}
           </div>
-          <v-list-item v-for="p in players" :key="p.id"
-                       :prepend-icon="playerIcon(p)" :disabled="picking"
-                       @click="playPicked(p)">
-            <v-list-item-title>{{ p.name }}</v-list-item-title>
-            <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+          <v-list-item v-for="d in destinos" :key="d.p.id"
+                       :prepend-icon="playerIcon(d.p)" :disabled="picking || !d.ok"
+                       :title="d.ok ? '' : t(`players.webplayer.reasons.${d.code}`)"
+                       @click="d.ok && playPicked(d.p)">
+            <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+            <v-list-item-subtitle>{{ d.ok ? d.p.profile
+              : t(`players.webplayer.reasons.${d.code}`) }}</v-list-item-subtitle>
           </v-list-item>
           <div v-if="!players.length" class="text-body-2 text-medium-emphasis px-4 py-2">
             {{ t('play.noPlayers') }}
