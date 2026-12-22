@@ -45,8 +45,14 @@ do_start() {
     return 0
   fi
   mkdir -p "$(dirname "$LOG")"
+  # --proxy-headers: behind NPM (va.docampo.net) uvicorn sees plain http and
+  # would mint http:// stream urls — mixed content the browser blocks on the
+  # https page. Trusting the proxy's X-Forwarded-* (nginx-proxy-manager sends
+  # X-Forwarded-Proto: $scheme) makes request.base_url the real origin.
   setsid nohup .venv/bin/python -m uvicorn vass.server:app \
-    --host 0.0.0.0 --port "$PORT" > "$LOG" 2>&1 < /dev/null &
+    --host 0.0.0.0 --port "$PORT" \
+    --proxy-headers --forwarded-allow-ips=192.168.1.100 \
+    > "$LOG" 2>&1 < /dev/null &
   if wait_up; then
     echo "Arrancado (PID $(running_pid)) → $URL"
     echo "Logs: $LOG"
