@@ -414,6 +414,7 @@
     "subPgsNote": "Subtítulo de imagen (PGS): VASS lo quema directamente desde el fichero al transcodificar — misma sincronización que mpv/Plex, sin extracción previa",
     "subUnknown": "Subtítulo (sin idioma)",
     "started": "Reproduciendo «{title}» en {player}",
+    "webplayerOpening": "Abriendo «{title}» en {player} — la pantalla lo mostrará",
     "subsPending": "Preparando los subtítulos — esta reproducción irá sin ellos; la próxima ya estarán listos",
     "subsPreparing": "Preparando los subtítulos… {pct}%",
     "subsPreparingOf": "Subtítulos de «{title}»… {pct}%",

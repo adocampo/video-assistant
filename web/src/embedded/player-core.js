@@ -49,6 +49,17 @@ export function describeError(err) {
            text: `Playback failed${code ? ` (code ${code})` : ''}` }
 }
 
+// The demo asset carries WebVTT subtitles (en, el, fr, pt-BR): pick the
+// English ones right after load, exactly like the renderer demo does (W
+// commit c5962ef). Shaka 5 has no text-visibility API: a selected text
+// track is the rendered one, and selectTextTrack is a no-op when the
+// content has no such track — pages without subtitles are unaffected.
+export function selectDemoSubtitles(player) {
+  const tracks = player.getTextTracks() || []
+  const en = tracks.find((t) => (t.language || '').startsWith('en'))
+  if (en) player.selectTextTrack(en)
+}
+
 // Where the page plays: /player/demo is the only page V1 ships.
 // /player/r/{id} arrives with V2; anything else is not ours to play.
 export function pageMode(pathname) {

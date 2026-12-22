@@ -22,6 +22,11 @@ export const playCtx = reactive(JSON.parse(localStorage.getItem('vass-playctx') 
 if (playCtx.meta === undefined) playCtx.meta = null
 if (playCtx.itemKey === undefined) playCtx.itemKey = ''
 if (playCtx.watchKind === undefined) playCtx.watchKind = ''
+// the pending webplayer order this tab launched (V2): {launchId, state} or
+// null — the Echo is opening the order, this tab must not mount Shaka for
+// it. V3/V4 consume it (stop scoping, now_playing merge); until then it is
+// this tab's record of the order, kept honest on every switch.
+if (playCtx.webplayer === undefined) playCtx.webplayer = null
 // plugin HLS extras the play response carried: what the stream announces
 // (tracks for the selectors), its rewind window and where we launched
 if (playCtx.tracks === undefined) playCtx.tracks = null
@@ -174,11 +179,20 @@ export async function playOn(playerId, target, audio = '', subs = '', meta = {},
   }
 }
 
+// idempotency key of the logical request (§5): a repeat of the same
+// gesture returns the same webplayer order instead of doubling it. Each
+// play gesture is a new logical request (a new key).
+function requestId() {
+  return globalThis.crypto?.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
 async function playOnInner(playerId, target, audio, subs, meta, start) {
   const r = await api.post('/api/play',
     { player_id: playerId, target, audio, subs, caps: browserCaps(),
       members: withMembers(playerId), start: Math.round(start || 0),
-      watch_kind: meta.watchKind || '' })
+      watch_kind: meta.watchKind || '', request_id: requestId() })
   if (playerId !== playCtx.playerId) playCtx.group = []   // changing target ungroups
   if (r.browser) {
     // startTrimmed: the relay already cut the HLS (DVR «from the beginning»):
@@ -191,8 +205,26 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
     // recipe: it mounts over the stream that just started
     const s = (r.tracks?.subs || []).find((x) => String(x.index) === String(subs))
     setSubTrack(s?.vtt || meta.subsVtt || '')
+    playCtx.webplayer = null
   }
-  else stopWeb()   // switching to an external player for this tab's video
+  else if (r.via === 'webplayer') {
+    // remote order (V2): the Echo opens VA's launch page — this tab must
+    // not mount Shaka nor declare playing. The response only arrives on a
+    // SUCCESSFUL launch: a failed one throws before here, so a previous
+    // playback is never cut by an error of the launch itself
+    stopWeb()
+    playCtx.webplayer = { launchId: r.launch_id, state: r.state || 'opening' }
+    window.dispatchEvent(new CustomEvent('vass:toast', {
+      detail: i18n.global.t('play.webplayerOpening',
+                            { title: r.title || '', player: r.player }),
+    }))
+  }
+  else {
+    // switching to an external player for this tab's video: a pending
+    // webplayer order of this tab is stale — the tab no longer owns it
+    stopWeb()
+    playCtx.webplayer = null
+  }
   playCtx.target = target
   playCtx.audio = audio
   playCtx.subs = subs
@@ -256,9 +288,13 @@ export async function playPluginItem(provider, item, opts = {}) {
                  thumb: item.poster || '' }
   const r = await playOn(p.id, target, opts.audio || '', opts.subs || '',
                          meta, Math.max(0, Math.round(opts.start || 0)))
-  window.dispatchEvent(new CustomEvent('vass:toast', {
-    detail: i18n.global.t('play.started', { title: r.title, player: r.player }),
-  }))
+  if (r.via !== 'webplayer') {
+    // a webplayer order is «opening» on the Echo, not «playing» here:
+    // playOnInner already announced it with its own toast
+    window.dispatchEvent(new CustomEvent('vass:toast', {
+      detail: i18n.global.t('play.started', { title: r.title, player: r.player }),
+    }))
+  }
   return r
 }
 

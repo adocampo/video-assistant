@@ -21,8 +21,8 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
-from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch
-from .db import Library, PlaybackSession, Player, Source, utcnow
+from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch, webplayer
+from .db import Library, PlaybackSession, Player, Source, WebLaunch, utcnow
 
 log = logging.getLogger("vass.playback")
 
@@ -1500,14 +1500,53 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
     return out
 
 
+async def _webplayer_play(db: Session, user_id: int, player: Player,
+                           target: dict, request_id: str) -> dict:
+    """Create the order and answer Firefox with the opening receipt (§5.2):
+    browser:false, via:"webplayer", launch_id, state:"opening" — and no
+    media. On success the destination is committed to the order, so its
+    previous native playback is superseded (marked stopped, like every
+    other launch). A failed launch never gets here: its error path leaves
+    every existing session untouched — an error before the launch is
+    confirmed must not cut a playback that was already running."""
+    out = await webplayer.create_order(db, user_id, player, target, request_id)
+    for old in db.exec(select(PlaybackSession).where(
+            PlaybackSession.player_id == player.id,
+            PlaybackSession.state == "playing")).all():
+        old.state = "stopped"
+        db.add(old)
+    db.commit()
+    return out
+
+
 async def play(db: Session, request, user_id: int, player_id: int,
                target: dict, audio: str = "", subs: str = "",
                caps: dict | None = None, members: list[int] | None = None,
-               start: int = 0, watch_kind: str = "") -> dict:
+               start: int = 0, watch_kind: str = "", request_id: str = "") -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "player not found")
     targets = targets_of(db, player, members)
+    # --- webplayer orders (V2): protected plugin content goes to an Echo
+    # through an order, never through resolve (which reserves a seat) nor
+    # through the native launch (§0.3, §5). The classification is the
+    # provider's side-effect-free declaration — a provider that doesn't
+    # declare its DRM keeps the legacy road exactly as it was. Groups never
+    # fan protected content out: the whole group is rejected before
+    # launching any member (§5 table).
+    if config.WEBPLAYER_ENABLED and target.get("kind") == "plugin" \
+            and any(m.kind != "browser" for m in targets):
+        req = await webplayer.requirements_of(target)
+        if req and req.get("key_system"):
+            non_browser = [m for m in targets if m.kind != "browser"]
+            if len(targets) > 1:
+                raise HTTPException(400, "protected content plays on a "
+                                        "single screen: a group can't fan "
+                                        "it out to the Web Player")
+            if webplayer.order_route(non_browser[0]):
+                return await _webplayer_play(db, user_id, non_browser[0],
+                                              target, request_id)
+            # not opted in: fall through — _resolve_plugin gives the honest 400
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,
                                  target, audio, subs, caps, start, watch_kind)
@@ -1598,11 +1637,34 @@ async def play(db: Session, request, user_id: int, player_id: int,
     return out
 
 
-async def stop(db: Session, player_id: int, members: list[int] | None = None) -> dict:
+async def stop(db: Session, player_id: int, members: list[int] | None = None,
+               launch_id: str = "") -> dict:
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "player not found")
+    # an explicit launch_id stops exactly that order (W4 §11.1): an unknown
+    # one is a 404, one belonging to another destination is a stale order —
+    # it never fires a control, so the live session stays untouched. The
+    # native stop_video never applies to a webplayer screen.
+    lid = str(launch_id or "").strip()
+    if lid:
+        o = db.get(WebLaunch, lid)
+        if not o:
+            raise HTTPException(404, "unknown launch")
+        if o.player_id != player_id:
+            raise HTTPException(409, "stale order: that launch belongs to "
+                                    "another destination")
+        await webplayer.finish(db, lid)
+        return {"ok": True, "player": player.name, "launch_id": lid}
     members = targets_of(db, player, members)
+    # a live webplayer order on a member closes through the add-on, scoped
+    # to its launch_id (VA knows the id: it created the order)
+    web_done: set[int] = set()
+    for m in members:
+        o = webplayer.live_order(db, m.id)
+        if o:
+            await webplayer.finish(db, o.launch_id)
+            web_done.add(m.id)
     if ha.ha_url() and ha.ha_token():
         async def one(m: Player):
             cfg = players.config_of(m)
@@ -1624,8 +1686,9 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None) ->
                                       "media_player", "media_stop",
                                       {"entity_id": cfg["media_player_entity"]})
         stoppables = [m for m in members
-                      if players.config_of(m).get("stop_service")
-                      or players.config_of(m).get("media_player_entity")]
+                      if m.id not in web_done
+                      and (players.config_of(m).get("stop_service")
+                           or players.config_of(m).get("media_player_entity"))]
         outs = await asyncio.gather(*(one(m) for m in stoppables),
                                     return_exceptions=True)
         bad = [o for o in outs if isinstance(o, ha.HAError)]
@@ -1652,7 +1715,8 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
         raise HTTPException(404, "player not found")
     targets = [m for m in targets_of(db, player, members)
                if players.config_of(m).get(key)
-               or players.config_of(m).get("media_player_entity")]
+               or players.config_of(m).get("media_player_entity")
+               or webplayer.live_order(db, m.id)]
     if not targets:
         raise HTTPException(400, f"{player.name} doesn't support {verb}")
     if not (ha.ha_url() and ha.ha_token()):
@@ -1664,6 +1728,13 @@ async def _transport(db: Session, player_id: int, key: str, verb: str,
 
     async def one(m: Player):
         cfg = players.config_of(m)
+        o = webplayer.live_order(db, m.id)
+        if o:
+            # a webplayer session pauses on the add-on, scoped to the order:
+            # the firmware's pause_video would target the native player,
+            # never the browser page
+            await webplayer.send_transport(m, verb, o.launch_id)
+            return
         if cfg.get(key):
             domain, service = _split_service(cfg[key])
             await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service, {})

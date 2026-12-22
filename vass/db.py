@@ -252,6 +252,47 @@ class PlaybackSession(SQLModel, table=True):
     subs: str = ""
 
 
+class WebLaunch(SQLModel, table=True):
+    """A webplayer order (V2): one Firefox request → one Echo screen.
+
+    Deliberately separate from PlaybackSession: the order exists before
+    there is any playback (the session is only created when the first
+    frames are reported, V4), and its lifecycle is the order's, not the
+    history's. The launch_id identifies the order — it never grants access
+    (identity is verified per launch, V2+). Secrets never ride here: the
+    error column keeps a sanitized reason, and provider responses are never
+    stored in full.
+
+    States (§5 of the common contract): opening → authorizing → loading →
+    playing ↔ paused → stopping → stopped; error keeps the reason. Only one
+    order per destination is live at a time (opening and stopping included),
+    so a late control for an old order is always recognisable as stale.
+    """
+    __tablename__ = "web_launches"
+
+    launch_id: str = Field(primary_key=True)   # UUID v4, public
+    user_id: int = Field(index=True)
+    player_id: int = Field(index=True)         # the destination (the Echo)
+    item_ref: str = ""                          # f"{kind}:{target}" as play() got it
+    item_key: str = ""                          # reserved for the V4 session link
+    title: str = ""                             # what the target announced (no secrets)
+    # idempotency key of the logical Firefox request: repeating the request
+    # returns the same order instead of doubling it
+    request_id: str = Field(default="", index=True)
+    state: str = Field(default="opening", index=True)
+    error: str = ""                             # sanitized reason when state == "error"
+    # provider release, tracked separately from the order states (§5):
+    # not_opened | active | pending | released | unknown
+    release: str = "not_opened"
+    created_at: datetime = Field(default_factory=utcnow)
+    # deadline of the current phase: an opening order expires OPEN_TIMEOUT_S
+    # after creation; later phases (V4 events) renew it with their own. The
+    # sweep expires what passed its deadline — it never replays it.
+    expires_at: datetime | None = None
+    last_report: datetime | None = None         # last events beat (V4)
+    session_id: int | None = None               # PlaybackSession once frames flow (V4)
+
+
 class WatchState(SQLModel, table=True):
     """Watch state per user and item (watched, half-watched, where).
 

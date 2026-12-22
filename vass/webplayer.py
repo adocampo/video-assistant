@@ -1,0 +1,289 @@
+"""V2: webplayer orders — Firefox asks, the Echo opens, VA orchestrates.
+
+Contract (§5/§11 of ../techo5-va-webplayer/COORDINATION-va-webplayer.md,
+validated with the W lane): the order carries a public `launch_id` (UUID v4)
+that identifies it but never grants access; the Echo is commanded through the
+generic add-on door (`esphome.<slug>_addon_command`, addon `techo5-webplayer`)
+with `args` as a JSON string; the play URL is born from a trusted HTTPS
+origin — never from the request's Host, never from media or license URLs.
+
+Only one order per destination is live at a time (opening and stopping
+included), so a late or foreign control is always recognisable: the add-on
+refuses it as a «stale order» (W4) and VA's `finish` never fires a control
+for an already-terminal order.
+
+What is NOT here yet (later increments, per the coordination doc): the
+claim/approve/start/events/end flow that lets the screen fetch the
+playback description (V2 authorization), the per-player availability
+snapshot and the `available`-sensor version gate (V3), and the individual
+provider release hooked into `finish` (V5). Orders therefore stay in
+`opening` until they are stopped or their deadline expires.
+"""
+import json
+import logging
+import uuid
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from fastapi import HTTPException
+from sqlmodel import Session, select
+
+from . import config, ha, players
+from .db import Player, WebLaunch, utcnow
+
+log = logging.getLogger("vass.webplayer")
+
+WEBPLAYER_ADDON = "techo5-webplayer"
+
+# §5 initial values — proposed, configurable, tested with a simulated clock.
+# Only the opening deadline bites in this increment: nothing advances an
+# order past `opening` until the events flow arrives (V4), and later phases
+# renew `expires_at` with their own deadline when they do.
+OPEN_TIMEOUT_S = 30        # open the page
+AUTH_TIMEOUT_S = 120       # approve an interactive challenge
+FIRST_FRAME_TIMEOUT_S = 45 # first frame after authorization
+REPORT_EVERY_S = 10        # heartbeat while alive
+REPORT_TIMEOUT_S = 40      # expire without reports
+
+# §5 states. Live = the destination is committed to the order (a second
+# order gets 409 busy); terminal = the destination is free again.
+ACTIVE_STATES = ("opening", "authorizing", "loading", "playing",
+                 "paused", "stopping")
+TERMINAL_STATES = ("stopped", "error")
+
+
+# --- the trusted origin -------------------------------------------------------
+
+def launch_origin() -> str | None:
+    """Trusted HTTPS origin for launch URLs (V3 §7). VASS_WEBPLAYER_ORIGIN
+    wins; otherwise VASS_PUBLIC_URL only when that one is already HTTPS — a
+    plain-HTTP public URL never qualifies (the Echo must not open a page
+    over plain HTTP). A value that isn't a clean HTTPS origin is rejected,
+    not sanitized: a launch on the wrong origin is worse than no launch.
+    Never derived from the request's Host."""
+    raw = (config.WEBPLAYER_ORIGIN or "").strip()
+    if not raw:
+        raw = (config.PUBLIC_URL or "").strip()
+    if not raw:
+        return None
+    p = urlparse(raw)
+    if (p.scheme == "https" and p.netloc and not p.path.strip("/")
+            and not p.query and not p.fragment and not p.username):
+        return raw.rstrip("/")
+    log.warning("webplayer: ignoring untrusted origin %r "
+                "(need a clean HTTPS origin, e.g. https://va.example.org)", raw)
+    return None
+
+
+def launch_url(launch_id: str) -> str:
+    """The exact three-segment path the add-on extracts the order id from
+    (§11.1): no query, no fragment, nothing else."""
+    origin = launch_origin()
+    if not origin:
+        raise HTTPException(503, "no trusted HTTPS origin for webplayer "
+                            "launches: set VASS_WEBPLAYER_ORIGIN to an HTTPS "
+                            "origin (a plain-HTTP VASS_PUBLIC_URL doesn't "
+                            "qualify)")
+    return f"{origin}/player/r/{launch_id}"
+
+
+# --- the destination ----------------------------------------------------------
+
+def order_route(m) -> bool:
+    """May this destination take a webplayer order? The per-destination
+    opt-in (V3 §1), off by default, techo5 only. The flag key lives in
+    config_json and discovery never touches it (it is not a _DISC_KEYS key,
+    so a HA rename doesn't erase it)."""
+    return (config.WEBPLAYER_ENABLED and m.kind == "techo5"
+            and players.config_of(m).get("webplayer") is True)
+
+
+def addon_door(m) -> str:
+    """The destination's generic addon_command action: the same slug its
+    play_video carries (vasspick._slug's rule). Raises when the player has
+    no play_service to derive it from — checked BEFORE reserving an order,
+    so a misconfigured destination fails without leaving a reservation."""
+    ps = str(players.config_of(m).get("play_service") or "")
+    if not (ps.startswith("esphome.") and ps.endswith("_play_video")):
+        raise HTTPException(400, f"{m.name} has no add-on door: without a "
+                            "play_service there is no slug to command the "
+                            "webplayer add-on through")
+    return f"esphome.{ps.split('.')[1][:-len('_play_video')]}_addon_command"
+
+
+# --- the add-on channel -------------------------------------------------------
+
+async def send_command(m, command: str, args: dict | None = None) -> None:
+    """One command to the techo5-webplayer add-on through the generic door.
+    `args` rides as a JSON string — the add-on's contract (§5)."""
+    domain, service = addon_door(m).split(".", 1)
+    await ha.call_service(ha.ha_url(), ha.ha_token(), domain, service,
+                          {"addon": WEBPLAYER_ADDON, "command": command,
+                           "args": json.dumps(args or {})})
+
+
+async def send_play(m, url: str) -> None:
+    await send_command(m, "play", {"url": url})
+
+
+async def send_stop(m, launch_id: str = "") -> None:
+    """Scoped stop when the order's id is known (W4 §11.1): a late or
+    foreign stop is refused as a «stale order» and the live session is never
+    touched. Without an id (or an add-on too old to know it) the stop closes
+    whatever session is open — the physical-stop semantics. An add-on that
+    doesn't know launch_id yet refuses the scoped form: degrade to the
+    unscoped stop rather than fail the close."""
+    args = {"launch_id": launch_id} if launch_id else {}
+    try:
+        await send_command(m, "stop", args)
+    except ha.HAError:
+        if not launch_id:
+            raise
+        log.warning("webplayer: %s refused the scoped stop, retrying unscoped",
+                    m.name)
+        await send_command(m, "stop", {})
+
+
+async def send_transport(m, verb: str, launch_id: str = "") -> None:
+    """pause/resume on the add-on, scoped to the order when the id is known
+    (a stale control is refused and the live session untouched). The
+    firmware's pause_video would target the native player, never the browser
+    page: a webplayer session pauses here or not at all."""
+    args = {"launch_id": launch_id} if launch_id else {}
+    await send_command(m, verb, args)
+
+
+# --- classification (side-effect free) ---------------------------------------
+
+async def requirements_of(target: dict) -> dict | None:
+    """What playing this target needs, declared side-effect-free (V3 §4):
+    the provider's `playback_requirements(ref)` through the registry's
+    isolation (timeout, circuit breaker). None when the provider doesn't
+    declare it — absence of metadata preserves the legacy behavior, and the
+    core never infers DRM from target hints or client capabilities."""
+    from .plugins import registry
+    provider = str(target.get("provider") or "")
+    ref = str(target.get("ref") or "")
+    if not provider or not ref:
+        return None
+    try:
+        return await registry.playback_requirements(provider, ref)
+    except Exception:                    # a broken provider adds nothing
+        return None                      # (and never blocks the legacy road)
+
+
+# --- orders -------------------------------------------------------------------
+
+def live_order(db: Session, player_id: int) -> WebLaunch | None:
+    """The destination's live order, if any (opening and stopping included:
+    one order per destination at a time)."""
+    return db.exec(select(WebLaunch).where(
+        WebLaunch.player_id == player_id,
+        WebLaunch.state.in_(ACTIVE_STATES))).first()
+
+
+def sweep(db: Session, player_id: int | None = None) -> int:
+    """Expire orders past their phase deadline (V2 §2: a restart recovers or
+    expires the order — it never replays it). The opening timer only bites
+    while the order is still opening; phases that advance renew
+    `expires_at` with their own deadline. Returns how many were expired."""
+    q = select(WebLaunch).where(WebLaunch.state.in_(ACTIVE_STATES))
+    if player_id is not None:
+        q = q.where(WebLaunch.player_id == player_id)
+    now = utcnow()
+    n = 0
+    for o in db.exec(q).all():
+        if o.expires_at and o.expires_at < now:
+            o.state = "error"
+            o.error = "expired"
+            db.add(o)
+            n += 1
+    if n:
+        db.commit()
+    return n
+
+
+def order_json(o: WebLaunch, player) -> dict:
+    """The order as Firefox receives it (§5.2): browser:false, via,
+    launch_id, state — and never the media (no url, no drm, no tracks)."""
+    return {"ok": True, "browser": False, "via": "webplayer",
+            "launch_id": o.launch_id, "state": o.state,
+            "title": o.title,
+            "player": player.name if player else f"#{o.player_id}",
+            "item_key": o.item_key}
+
+
+async def create_order(db: Session, user_id: int, player, target: dict,
+                       request_id: str = "") -> dict:
+    """Create the pending order and reserve the destination, then send the
+    play through HA. The reservation is durable BEFORE the network call, so
+    a crash in between leaves a recoverable order instead of a ghost; an HA
+    failure releases the reservation (the order goes terminal) and leaves
+    any existing playback untouched."""
+    sweep(db, player.id)                     # expired orders free the player
+    rid = str(request_id or "").strip()
+    if rid:
+        prev = db.exec(select(WebLaunch).where(
+            WebLaunch.request_id == rid)
+            .order_by(WebLaunch.created_at.desc())).first()
+        if prev:
+            # the same logical request already happened: the same order,
+            # whatever its state (idempotency, §5)
+            return order_json(prev, db.get(Player, prev.player_id))
+    busy = live_order(db, player.id)
+    if busy:
+        raise HTTPException(409, f"{player.name} already has a webplayer "
+                            f"order ({busy.launch_id}, {busy.state}); stop "
+                            "it before launching another")
+    # fail before reserving if the destination can't be commanded
+    addon_door(player)
+    launch_id = str(uuid.uuid4())
+    url = launch_url(launch_id)              # 503 without a trusted origin
+    o = WebLaunch(launch_id=launch_id, user_id=user_id, player_id=player.id,
+                  item_ref=f"{target.get('kind')}:{target}",
+                  title=str(target.get("title") or ""), request_id=rid,
+                  state="opening",
+                  expires_at=utcnow() + timedelta(seconds=OPEN_TIMEOUT_S))
+    db.add(o)
+    db.commit()
+    try:
+        await send_play(player, url)
+    except Exception as e:                   # HA error or timeout (§5):
+        o.state = "error"                    # release the reservation,
+        o.error = f"launch failed: {e}"[:200]  # keep a sanitized reason
+        db.add(o)
+        db.commit()
+        raise HTTPException(502, f"the webplayer add-on didn't accept the "
+                            f"order: {e}")
+    return order_json(o, player)
+
+
+async def finish(db: Session, launch_id: str, reason: str = "user") -> dict:
+    """The centralized close of an order (V5 §1): idempotent, tolerant of
+    concurrent calls, no global lock held over the network. A late finish of
+    an already-terminal order is an honest no-op — it never fires a control
+    and never touches another order (only one order per destination is live
+    at a time). The screen failing must not keep the order open: VA closes
+    its side, says so in the log, and the physical stop still works on the
+    device. The individual provider release hooks in here in V5 — until
+    then no playback is ever opened, so the release stays not_opened."""
+    o = db.get(WebLaunch, launch_id)
+    if not o:
+        raise HTTPException(404, "unknown launch")
+    if o.state in TERMINAL_STATES:
+        return {"ok": True, "launch_id": launch_id, "state": o.state}
+    player = db.get(Player, o.player_id)
+    o.state = "stopping"                     # blocks new starts of this order
+    db.add(o)
+    db.commit()
+    if player:
+        try:
+            await send_stop(player, launch_id)
+        except Exception as e:
+            log.warning("webplayer: stop for %s failed (%s): closing VA's "
+                        "side anyway", launch_id, e)
+    o.state = "stopped"
+    db.add(o)
+    db.commit()
+    log.info("webplayer: order %s finished (%s)", launch_id, reason)
+    return {"ok": True, "launch_id": launch_id, "state": "stopped"}

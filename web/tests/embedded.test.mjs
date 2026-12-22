@@ -3,7 +3,7 @@
 // los mensajes honestos para cada fallo. Sin DOM ni Shaka: node la prueba tal.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEMO, demoConfig, describeError, pageMode }
+import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles }
   from '../src/embedded/player-core.js'
 
 test('DEMO: la muestra pública exacta del renderer demo (angel-one + proxy.uat)', () => {
@@ -63,4 +63,42 @@ test('pageMode: solo /player/demo es demo; /player/r/{id} es launch', () => {
   assert.equal(pageMode('/player/r/a/b'), 'unknown')
   assert.equal(pageMode('/player/anything'), 'unknown')
   assert.equal(pageMode('/movies'), 'unknown')
+})
+
+// The demo asset carries WebVTT subtitles (en, el, fr, pt-BR): the page
+// picks the English ones right after load, like the renderer demo does
+// (W commit c5962ef). Shaka 5 has no text-visibility API: a selected text
+// track is the rendered one.
+function fakePlayer(tracks) {
+  return {
+    tracks,
+    selected: null,
+    getTextTracks() { return this.tracks },
+    selectTextTrack(t) { this.selected = t },
+  }
+}
+
+test('selectDemoSubtitles: picks the English track after load', () => {
+  const en = { language: 'en' }
+  const p = fakePlayer([{ language: 'es' }, en, { language: 'fr' }])
+  selectDemoSubtitles(p)
+  assert.equal(p.selected, en)
+})
+
+test('selectDemoSubtitles: en-US and friends count as English', () => {
+  const en = { language: 'en-US' }
+  const p = fakePlayer([{ language: 'es' }, en])
+  selectDemoSubtitles(p)
+  assert.equal(p.selected, en)
+})
+
+test('selectDemoSubtitles: no English track is a no-op (pages without subs unaffected)', () => {
+  const p = fakePlayer([{ language: 'es' }, { language: 'fr' }])
+  selectDemoSubtitles(p)
+  assert.equal(p.selected, null)
+})
+
+test('selectDemoSubtitles: a broken/absent track list never throws', () => {
+  const p = { getTextTracks() { return undefined }, selectTextTrack() { throw new Error('nope') } }
+  selectDemoSubtitles(p)   // must not raise
 })

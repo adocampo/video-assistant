@@ -55,9 +55,13 @@ async def lifespan(app: FastAPI):
     remuxcache.cleanup_parts()
     from sqlmodel import Session
     from . import players as players_mod
+    from . import webplayer as webplayer_mod
     with Session(engine) as db:
         players_mod.seed_builtin(db)
         settings_mod.load(db)
+        # a restart expires stale webplayer orders — it never replays them
+        # (V2 §2); the destinations come back free
+        webplayer_mod.sweep(db)
     # early warning: without a service URL and PAT, sending to HA players
     # is dead (better to see it in the log than discover it mid-movie)
     if not (ha_mod.ha_url() and ha_mod.ha_token()):
