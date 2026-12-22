@@ -96,6 +96,11 @@ class PlayerPatch(BaseModel):
     # touch HA.
     name: str | None = None
     services: dict[str, str] | None = None
+    # per-destination webplayer opt-in (V3 §1): off by default, techo5 only.
+    # It lives in config_json like the rest of the device settings, and
+    # discovery never touches it (it is not a _DISC_KEYS key), so an HA
+    # rename doesn't erase it.
+    webplayer: bool | None = None
 
 
 # keys of the «services» dict → config_json field; the service ones accept
@@ -145,6 +150,13 @@ def patch_player(player_id: int, payload: PlayerPatch,
             cfg["darr_norm"] = players_mod.clean_darr_norm(payload.darr_norm)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    if payload.webplayer is not None:
+        # the option only means something on a Show: setting it anywhere
+        # else would be a dead switch pretending to work
+        if p.kind != "techo5":
+            raise HTTPException(400, "the webplayer option only applies to "
+                                    "TECHO5 Show players")
+        cfg["webplayer"] = bool(payload.webplayer)
     if payload.members is not None:
         if p.kind != "group":
             raise HTTPException(400, "only groups have members")
@@ -215,6 +227,9 @@ class PlayIn(BaseModel):
                             # players that must play at the same time
     start: int = 0          # resume from this second (0 = from scratch)
     watch_kind: str = ""    # movie | episode (for the badge)
+    request_id: str = ""    # idempotency key of the logical request (§5):
+                            # repeating it returns the same webplayer order
+                            # instead of doubling it
 
 
 @api.post("/play")
@@ -233,12 +248,14 @@ async def play(payload: PlayIn, request: Request,
                                payload.target, payload.audio, payload.subs,
                                payload.caps or None, payload.members,
                                start=max(0, int(payload.start or 0)),
-                               watch_kind=payload.watch_kind)
+                               watch_kind=payload.watch_kind,
+                               request_id=payload.request_id)
 
 
 class StopIn(BaseModel):
     player_id: int
     members: list[int] = []   # same: joint command to several at once
+    launch_id: str = ""       # stop exactly this webplayer order (W4 §11.1)
 
 
 @api.post("/debug/webplayer")
@@ -253,7 +270,8 @@ async def debug_webplayer(payload: dict, user: User = Depends(require_user)):
 @api.post("/play/stop")
 async def stop(payload: StopIn, user: User = Depends(require_user),
                db: Session = Depends(get_session)):
-    return await playback.stop(db, payload.player_id, payload.members)
+    return await playback.stop(db, payload.player_id, payload.members,
+                               launch_id=payload.launch_id)
 
 
 @api.post("/play/pause")

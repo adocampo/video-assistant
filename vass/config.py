@@ -39,6 +39,14 @@ HA_ALLOW_NEW = os.environ.get("VASS_HA_ALLOW_NEW", "true").lower() in ("1", "tru
 # the reserved /player routes answer 404 instead of falling into the SPA.
 WEBPLAYER_ENABLED = os.environ.get("VASS_WEBPLAYER_ENABLED", "").lower() in ("1", "true", "yes")
 
+# HTTPS origin the Echo opens for webplayer launches (V2): an exact origin
+# (scheme, host, port if any, no trailing slash, no path). The launch URL
+# is born from here — never from a client-supplied Host, and never from a
+# plain-HTTP PUBLIC_URL. Empty falls back to PUBLIC_URL only when that one
+# is already HTTPS; a value that isn't a clean HTTPS origin is rejected at
+# use time (launches refuse rather than open an untrusted origin).
+WEBPLAYER_ORIGIN = os.environ.get("VASS_WEBPLAYER_ORIGIN", "").rstrip("/")
+
 # --- sessions ---
 SESSION_COOKIE = "vass_session"
 SESSION_DAYS = int(os.environ.get("VASS_SESSION_DAYS", "30"))

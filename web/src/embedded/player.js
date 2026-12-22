@@ -3,7 +3,7 @@
 // It owns exactly one Shaka instance and must be able to release it (and
 // its listeners) even if the load never finished.
 import shaka from 'shaka-player'
-import { DEMO, demoConfig, describeError, pageMode } from './player-core.js'
+import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles } from './player-core.js'
 
 const video = document.getElementById('video')
 const titleEl = document.getElementById('title')
@@ -66,6 +66,7 @@ async function start() {
     await player.attach(video)
     player.configure(demoConfig(window.innerWidth))
     await player.load(DEMO.mpd)
+    selectDemoSubtitles(player)
     await tryPlay()
   } catch (e) {
     if (player === null) return // already torn down by close

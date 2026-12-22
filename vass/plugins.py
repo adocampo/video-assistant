@@ -612,6 +612,31 @@ class Registry:
             return r
         raise LookupError(f"unknown provider: {provider_id}")
 
+    async def playback_requirements(self, provider_id: str, ref: str) -> dict | None:
+        """Side-effect-free description of what playing `ref` needs (V3 §4,
+        the P contract): e.g. {"key_system": "com.widevine.alpha"} when the
+        content is DRM. A provider that doesn't declare it answers None —
+        absence of metadata preserves the legacy behavior, so the core never
+        invents DRM from target hints or client capabilities. A broken
+        provider contributes nothing (None) and never blocks: the call goes
+        through the same dispatcher isolation as every other one."""
+        if provider_id in _providers_off():
+            return None
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "playback_requirements", None)
+            if not callable(fn):
+                return None               # not declared: legacy behavior
+
+            async def go(prov=prov, fn=fn):
+                return await fn(ref)
+
+            return await self.call(info, go(), fallback=None, timeout=timeout)
+        return None                       # unknown provider: resolve will 404
+
     async def detail(self, provider_id: str, ref: str, page: int = 0) -> dict:
         """Card of an item (metadata + tracks), if the provider has one.
         `page` is the second page of a paging card (contract:
