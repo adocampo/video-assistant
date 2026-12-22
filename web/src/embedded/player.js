@@ -18,6 +18,7 @@ import {
   launchIdOf, flowPaths, createFlowState, beat, frameInfo, grewFrames,
   HEARTBEAT_MS, APPROVE_POLL_MS,
 } from './player-core.js'
+import { attachSegFilter, relayTokenOf } from '../lib/drm'
 
 const video = document.getElementById('video')
 const titleEl = document.getElementById('title')
@@ -227,6 +228,13 @@ async function mountLaunch(launchId, paths) {
     shaka.polyfill.installAll()
     player = new shaka.Player()
     await player.attach(video)
+    // the relayed manifest carries the origin's BaseURL: expanded segments
+    // are origin-absolute URIs and this filter sends them back through the
+    // seg relay (the SPA does the same in webplayer.js's createShaka — the
+    // embedded page had no filter at all, and the browser hit the DRM CDN
+    // directly, cross-origin and header-less: the silent stall of the live
+    // V4 test). The token rides the manifest URL itself.
+    attachSegFilter(player, shaka, relayTokenOf(desc.url))
     if (desc.drm && desc.drm.keySystem) {
       player.configure({
         drm: { servers: { [desc.drm.keySystem]: desc.drm.license } },

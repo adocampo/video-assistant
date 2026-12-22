@@ -49,6 +49,21 @@ export function routeToRelay(uri, token) {
   return segRelayUrl(token, uri)
 }
 
+// Registers the request filter on a Shaka player's networking engine. The
+// embedded launch page had no filter at all — live bug caught by the V4
+// test: the relayed manifest carries the origin's BaseURL, so expanded
+// segments are origin-absolute URIs and, unrouted, the browser hits the DRM
+// CDN cross-origin with no token headers → silent stall (manifest 200,
+// license 200, zero segments). Licenses pass untouched (their URL already
+// points at our license relay); everything else routes through the seg
+// relay. Same hook the SPA registers in webplayer.js's createShaka.
+export function attachSegFilter(player, shaka, token) {
+  player.getNetworkingEngine().registerRequestFilter((type, request) => {
+    if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return
+    request.uris = request.uris.map((u) => routeToRelay(u, token))
+  })
+}
+
 // The play response's DRM announcement → what Shaka needs (null when the
 // item isn't DRM: every Shaka branch sits behind this check, so plugins
 // without DRM never touch it).

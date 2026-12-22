@@ -3,7 +3,8 @@
 // aquí cambia algo, el relay deja de reconocer el `u=`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { b64u, segRelayUrl, routeToRelay, relayTokenOf, drmFromPlay }
+import { b64u, segRelayUrl, routeToRelay, relayTokenOf, drmFromPlay,
+         attachSegFilter }
   from '../src/lib/drm.js'
 
 test('relayTokenOf: el token dentro de nuestras urls de relay', () => {
@@ -49,4 +50,44 @@ test('drmFromPlay: la declaración del play → lo que Shaka necesita', () => {
   assert.equal(drmFromPlay({ drm: { keySystem: 'com.widevine.alpha' } }), null)
   assert.equal(drmFromPlay({ drm: { license: 'http://l' } }), null)
   assert.equal(drmFromPlay(null), null)
+})
+
+// Shaka's networking engine, stubbed: the fake player records the hook. The
+// real constants don't matter — the hook only compares against LICENSE.
+const FAKE_SHAKA = {
+  net: { NetworkingEngine: { RequestType: { STREAM: 1, SEGMENT: 3, LICENSE: 4 } } },
+}
+
+function fakePlayer() {
+  let hook = null
+  return {
+    hook: () => hook,
+    getNetworkingEngine: () => ({
+      registerRequestFilter: (f) => { hook = f },
+    }),
+  }
+}
+
+// El bug en vivo de la página embebida: sin filtro, el navegador iba directo
+// al CDN DRM (cross-origin, sin cabeceras) y los segmentos nunca llegaban —
+// «Loading» eterno con manifest y license en 200.
+test('attachSegFilter: segmentos y manifiestos al relay, licencias intactas', () => {
+  const p = fakePlayer()
+  attachSegFilter(p, FAKE_SHAKA, 'tok')
+  assert.ok(p.hook(), 'the hook must be registered')
+  const origin = 'https://vod.example.com/v/v1-180648-i-1.m4s'
+  const seg = { uris: [origin] }
+  p.hook()(FAKE_SHAKA.net.NetworkingEngine.RequestType.SEGMENT, seg)
+  assert.deepEqual(seg.uris, [segRelayUrl('tok', origin)])
+  const lic = { uris: ['https://v/play/plugin/tok/license'] }
+  p.hook()(FAKE_SHAKA.net.NetworkingEngine.RequestType.LICENSE, lic)
+  assert.deepEqual(lic.uris, ['https://v/play/plugin/tok/license'])
+})
+
+test('attachSegFilter: sin token del relay no se reescribe nada', () => {
+  const p = fakePlayer()
+  attachSegFilter(p, FAKE_SHAKA, '')
+  const req = { uris: ['https://vod.example.com/v/v1.m4s'] }
+  p.hook()(FAKE_SHAKA.net.NetworkingEngine.RequestType.SEGMENT, req)
+  assert.deepEqual(req.uris, ['https://vod.example.com/v/v1.m4s'])
 })
