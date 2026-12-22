@@ -16,6 +16,7 @@ import { imgUrl, fmtDuration } from '../lib/plex'
 import {
   webPlayer, attachVideo, togglePlay, seekTo, setVolume, toggleMute, stopWeb,
 } from '../lib/webplayer'
+import { wpOrderWebplayer } from '../lib/wporder'
 import VolumePopup from './VolumePopup.vue'
 import PlayersPopup from './PlayersPopup.vue'
 import GroupPopup from './GroupPopup.vue'
@@ -65,13 +66,16 @@ const wpOrder = computed(() => {
   const es = nowPlaying.value.filter((n) => n.webplayer && n.kind !== 'browser')
   if (es.length) {
     const mine = es.filter((n) => ids.includes(n.id))
-    return (mine.length ? mine : es)[0]
+    const src = (mine.length ? mine : es)[0]
+    // the server's merge speaks snake_case (launch_id): normalize at the
+    // entry so the approval URL never sees undefined (live-test bug)
+    return { ...src, webplayer: wpOrderWebplayer(src.webplayer) }
   }
   const w = playCtx.webplayer
   if (w && w.launchId) {
     const p = players.value.find((x) => x.id === playCtx.playerId)
     return { id: playCtx.playerId, kind: p?.kind || '', name: p?.name || '',
-             webplayer: w, playing: false, paused: false }
+             webplayer: wpOrderWebplayer(w), playing: false, paused: false }
   }
   return null
 })
