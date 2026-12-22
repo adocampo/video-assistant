@@ -27,6 +27,7 @@ from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
 from ..playback import (_plugin_b64u, _plugin_seg_url,  # noqa: F401  (the relay's URL shape lives in the core now)
                         _plugin_unb64u)
 from .. import vasspick
+from .. import webplayer_status
 from ..auth import require_user
 from ..db import Library, PlaybackSession, Player, Source, User, engine, get_session
 from .. import players as players_mod
@@ -40,10 +41,19 @@ api = APIRouter(prefix="/api", tags=["playback"])
 # --- players ---
 
 @api.get("/players")
-def list_players(user: User = Depends(require_user),
-                 db: Session = Depends(get_session)):
-    return [players_mod.player_json(p)
-            for p in db.exec(select(Player).order_by(Player.id)).all()]
+async def list_players(user: User = Depends(require_user),
+                       db: Session = Depends(get_session)):
+    # V3 §3: one HA snapshot for the whole list, refreshed OUTSIDE the
+    # serialization — never one HA request per row. If HA is down the previous
+    # snapshot stays in place and each destination carries its own reason, so
+    # the players that don't depend on it keep working.
+    await webplayer_status.ensure_fresh()
+    out = []
+    for p in db.exec(select(Player).order_by(Player.id)).all():
+        wp = (webplayer_status.availability(db, p)
+              if p.kind == "techo5" else None)
+        out.append(players_mod.player_json(p, webplayer=wp))
+    return out
 
 
 class PlayerIn(BaseModel):

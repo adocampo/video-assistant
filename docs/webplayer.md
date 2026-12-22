@@ -85,15 +85,54 @@ La URL de lanzamiento nace de un origen HTTPS de confianza — nunca del
 - Si el add-on (versión antigua) rechaza el stop con alcance, se degrada
   al stop sin alcance en vez de fallar el cierre.
 
+### Disponibilidad y enrutado (V3)
+
+`GET /api/players` ahora trae, por cada Show TECHO5, un resumen
+`webplayer: {enabled, installed, ready, key_systems, reason, checked_at}`
+sin secretos (`vass/webplayer_status.py`):
+
+- **Emparejado por el nombre real del dispositivo.** Los entity ids del
+  complemento nacen del nombre del dispositivo en HA
+  (`binary_sensor.despacho_despacho_web_player_showing`), no del slug del
+  servicio, así que se emparejan con la misma regla de prefijo de área que
+  el descubrimiento (`hadiscover._owns`). Ninguna habitación está codificada
+  a mano, y el Picker —que cabalga el **mismo** servicio genérico
+  `addon_command`— nunca se cuela: solo cuentan los sensores
+  `*_web_player_*`. La presencia del servicio genérico no prueba que exista
+  el Web Player.
+- **Una sola instantánea para toda la lista.** `ensure_fresh()` mantiene una
+  lectura de `get_states`+`get_services` con TTL, refrescada fuera de la
+  serialización — nunca una petición de HA por fila. Si HA cae, la
+  instantánea anterior se queda y cada destino lleva su motivo; los
+  reproductores que no dependen de ello siguen utilizables.
+- **Máquina de frescura sellada por VA.** `checked_at` es la hora en que VA
+  leyó; una lectura caducada se considera **desconocida**, nunca una
+  suposición. El binary_sensor `available` lleva las señales 1+2 del add-on
+  (daemon conectado + socket del renderer vivo); la prueba EME de Widevine
+  (señal 3) vive solo en VA y se sella con la hora en que se vio. Solo se
+  anuncia (`key_systems`) un sistema que realmente pasó la prueba en ese
+  Echo. Un add-on anterior a 0.2.0 (sin `available`) deja la disponibilidad
+  del renderer en desconocido.
+- **Decisión de enrutado pura.** `webplayer_status.decide()` codifica la
+  tabla §V3.5 (web convencional / sin DRM → nativo / DRM listo → reserva la
+  Web Player / DRM sin complemento-renderer-permiso-EME → error claro sin
+  fallback a FFmpeg / grupo con DRM remoto → rechaza el grupo entero /
+  proveedor sin cierre individual → ruta desactivada), con sus pruebas de
+  tabla. Es una función pura, sin DB ni HA.
+
+`ready` separa «se puede hacer la prueba» de «apto para el canal
+comercial»: `demo` puede permitirse con complemento+renderer instalados
+aunque falte la comprobación EME, pero solo se anuncia el sistema DRM que
+haya pasado la prueba en ese Echo. Como el flujo de prueba EME (V4) aún no
+llena el registro, `ready` queda honestamente en falso hasta que hay una
+prueba sellada.
+
 ### Lo que NO trae este incremento (incrementos siguientes)
 
 - claim/approve/start/events/end (el flujo que deja a la pantalla pedir la
   descripción de reproducción y avanzar los estados) — V4.
-- La puerta `available` por sensor versionado (los entity ids reales de W
-  derivan del nombre y no se emparejan estable por slug) — V3.
 - La resolución individual del provider enganchada a `finish` — V5.
-- El resumen `player_json.webplayer` y el merge de estado de orden en
-  `now_playing` — V3/V4.
+- El merge del estado de orden en `now_playing` — V4.
 
 Hasta que llegue el flujo de eventos, las órdenes viven en `opening`
 hasta que se detienen o vence su plazo; la-release del provider queda
