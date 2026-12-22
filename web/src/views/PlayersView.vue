@@ -57,6 +57,20 @@ const kindBadge = (p) => p.kind === 'group'
   : (p.kind === 'ha' || p.kind === 'techo5')
     ? { color: '#43a047', label: 'Home Assistant' }
     : { color: '#2979ff', label: t('players.kindGeneric') }
+// webplayer availability of a Show (§V4.2): the reasons live in the app's
+// translation system (the backend's stable reason_code), never embedded
+// prose. Ready shows the announced key systems; not ready shows WHY.
+function wpLine(p) {
+  if (p.kind !== 'techo5' || !p.webplayer) return ''
+  const w = p.webplayer
+  if (!w.enabled) return t('players.webplayer.notOptedIn')
+  if (w.ready)
+    return t('players.webplayer.readyLine',
+             { systems: (w.key_systems || []).join(', ') })
+  return w.reason_code
+    ? t(`players.webplayer.reasons.${w.reason_code}`)
+    : (w.reason || t('players.webplayer.unknown'))
+}
 const kindIcon = (p) => p.kind === 'group' ? 'mdi-television-classic'
   : p.kind === 'ha' || p.kind === 'techo5' ? 'mdi-home-automation'
     : 'mdi-television-play'
@@ -211,6 +225,10 @@ const histStateOf = (h) => histState(h, {
                   {{ stateOf(p).title }}
                 </span>
             </template>
+          </div>
+          <div v-if="wpLine(p)" class="text-caption text-truncate"
+               :class="p.webplayer?.ready ? 'text-info' : 'text-medium-emphasis'">
+            {{ wpLine(p) }}
           </div>
         </div>
         <template v-if="stateOf(p).playing || stateOf(p).paused">

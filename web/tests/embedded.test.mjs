@@ -3,7 +3,9 @@
 // los mensajes honestos para cada fallo. Sin DOM ni Shaka: node la prueba tal.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles }
+import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles,
+         launchIdOf, flowPaths, createFlowState, beat, grewFrames, frameInfo,
+         HEARTBEAT_MS, APPROVE_POLL_MS }
   from '../src/embedded/player-core.js'
 
 test('DEMO: la muestra pública exacta del renderer demo (angel-one + proxy.uat)', () => {
@@ -101,4 +103,71 @@ test('selectDemoSubtitles: no English track is a no-op (pages without subs unaff
 test('selectDemoSubtitles: a broken/absent track list never throws', () => {
   const p = { getTextTracks() { return undefined }, selectTextTrack() { throw new Error('nope') } }
   selectDemoSubtitles(p)   // must not raise
+})
+
+// --- launch mode (§V4): the id, the API paths, the telemetry state machine ---
+
+test('launchIdOf: solo /player/r/{id} da id; el resto, vacío', () => {
+  assert.equal(launchIdOf('/player/r/abc-123'), 'abc-123')
+  assert.equal(launchIdOf('/player/demo'), '')
+  assert.equal(launchIdOf('/player/r/'), '')
+  assert.equal(launchIdOf('/player/r/a/b'), '')
+  assert.equal(launchIdOf('/movies'), '')
+})
+
+test('flowPaths: las seis rutas del flujo, same-origin', () => {
+  const p = flowPaths('LID')
+  assert.equal(p.claim, '/api/webplayer/LID/claim')
+  assert.equal(p.state, '/api/webplayer/LID/state')
+  assert.equal(p.start, '/api/webplayer/LID/start')
+  assert.equal(p.events, '/api/webplayer/LID/events')
+  assert.equal(p.end, '/api/webplayer/LID/end')
+  assert.equal(p.eme, '/api/webplayer/LID/eme')
+})
+
+test('beat: secuencia monótona y NINGÚN timestamp del cliente', () => {
+  // §V4.3 clock-skew resistance: el servidor manda; el página nunca envía
+  // su reloj. Un beat solo lleva seq + state (+ extras declarados).
+  const st = createFlowState()
+  const b1 = beat(st, 'playing', { position: 5 })
+  const b2 = beat(st, 'paused', { position: 6 })
+  assert.deepEqual(b1, { seq: 1, state: 'playing', position: 5 })
+  assert.deepEqual(b2, { seq: 2, state: 'paused', position: 6 })
+  assert.equal('ts' in b1, false)
+  assert.equal('timestamp' in b2, false)
+  assert.equal('now' in b2, false)
+})
+
+test('grewFrames: solo un conteo que CRECE es un fotograma', () => {
+  assert.equal(grewFrames(-1, 0), true)    // primer frame presentado
+  assert.equal(grewFrames(5, 6), true)
+  assert.equal(grewFrames(5, 5), false)    // congelado: no hay beat
+  assert.equal(grewFrames(5, 4), false)    // retroceso: no hay beat
+  assert.equal(grewFrames(5, NaN), false)
+  assert.equal(grewFrames(5, undefined), false)
+})
+
+test('frameInfo: el primer frame se marca una sola vez y la posición es segundos', () => {
+  const st = createFlowState()
+  const a = frameInfo(st, 1, 12.4)
+  assert.equal(a.first, true)              // abre la sesión única
+  assert.equal(a.position, 12)             // redondeado, nunca el conteo
+  const b = frameInfo(st, 2, 13.0)
+  assert.equal(b.first, false)             // ya hay sesión
+  assert.equal(b.position, 13)
+  const c = frameInfo(st, 2, 13.0)
+  assert.equal(c.first, false)             // sin crecimiento: ni primer frame
+})
+
+test('frameInfo: posición negativa o basura nunca viaja', () => {
+  const st = createFlowState()
+  const a = frameInfo(st, 1, -5)
+  assert.equal(a.position, 0)
+  const b = frameInfo(st, 2, 'nope')
+  assert.equal(b.position, 0)
+})
+
+test('los tiempos del contrato §5 son los del flujo', () => {
+  assert.equal(HEARTBEAT_MS, 10000)        // reporte cada 10 s (aunque pausado)
+  assert.equal(APPROVE_POLL_MS, 2000)      // espera de aprobación: cortés
 })

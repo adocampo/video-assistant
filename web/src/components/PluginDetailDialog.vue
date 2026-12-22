@@ -732,7 +732,10 @@ async function loadPage() {
                 :items="qualityItems" item-title="title" item-value="value"
                 density="compact" variant="outlined" hide-details class="play-select"
                 :label="t('play.quality')" />
-      <PlayButton :playing="busy" @play="play($event)" />
+      <!-- the card itself rides to the central filter (§V4.2): when the
+           provider announced protection (`drm`), a Show without a ready
+           webplayer is withheld — with its reason, not silently -->
+      <PlayButton :playing="busy" :item="d" @play="play($event)" />
       <v-btn icon variant="text" :color="isFav ? 'error' : undefined"
              :title="t('series.favoritesOnly')" @click="toggleFav">
         <v-icon>{{ isFav ? 'mdi-heart' : 'mdi-heart-outline' }}</v-icon>

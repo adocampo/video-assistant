@@ -415,6 +415,19 @@
     "subUnknown": "Subtitle (no language)",
     "started": "Playing «{title}» on {player}",
     "webplayerOpening": "Opening «{title}» on {player} — the screen will show it",
+    "webplayerFailed": "The launch on {player} failed: {error}",
+    "controlFailed": "The control failed: {errors}",
+    "webplayerState": {
+      "opening": "Opening…",
+      "authorizing": "Waiting for approval",
+      "loading": "Loading…",
+      "playing": "Playing",
+      "paused": "Paused",
+      "stopping": "Stopping…"
+    },
+    "approvePlaceholder": "Code",
+    "approveTitle": "Type the code the screen shows",
+    "approve": "Approve this screen",
     "subsPending": "Preparing subtitles — this playback will start without them; they'll be ready for the next one",
     "subsPreparing": "Preparing subtitles… {pct}%",
     "subsPreparingOf": "Subtitles for «{title}»… {pct}%",
@@ -497,6 +510,27 @@
     "haOk": "Connected as {as}.",
     "haFail": "Connection failed: {error}",
     "tvQuality": "Live TV quality",
+    "webplayer": {
+      "notOptedIn": "Web Player not enabled on this screen",
+      "readyLine": "Web Player ready · {systems}",
+      "unknown": "Web Player availability unknown",
+      "reasons": {
+        "config_only": "Availability checked when the list is opened",
+        "not_techo5": "The webplayer only runs on a TECHO5 Show",
+        "no_ha_read": "Home Assistant has not been read yet",
+        "no_door": "No play action to match the add-on to",
+        "no_addon": "Webplayer add-on not detected on this screen",
+        "stale_read": "Home Assistant unreachable: availability unknown",
+        "no_available_sensor": "The add-on does not report renderer availability (needs 0.2.0)",
+        "renderer_unknown": "Renderer availability unknown (stale reading)",
+        "renderer_down": "The renderer is not reachable",
+        "no_eme_test": "The Widevine EME test is missing on this screen",
+        "eme_malformed": "The recorded EME test is malformed",
+        "eme_stale": "The last EME test is too old — re-run it",
+        "eme_no_system": "The recorded EME test named no key system",
+        "unavailable": "Web Player unavailable on this screen"
+      }
+    },
     "q": {
       "original": "Original",
       "smooth": "Smooth",

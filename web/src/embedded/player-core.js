@@ -60,10 +60,81 @@ export function selectDemoSubtitles(player) {
   if (en) player.selectTextTrack(en)
 }
 
-// Where the page plays: /player/demo is the only page V1 ships.
-// /player/r/{id} arrives with V2; anything else is not ours to play.
+// Where the page plays: /player/demo is the development page; /player/r/{id}
+// is the launch page (V4): it claims the order, shows the approval code and
+// plays once the owner approves. Anything else is not ours to play.
 export function pageMode(pathname) {
   if (pathname === '/player/demo') return 'demo'
   if (/^\/player\/r\/[^/]+$/.test(pathname)) return 'launch'
   return 'unknown'
 }
+
+// The launch id from the pathname (the page's only credential is the claim
+// token it gets from /claim — the id itself identifies, it never grants).
+export function launchIdOf(pathname) {
+  const m = /^\/player\/r\/([^/]+)$/.exec(pathname)
+  return m ? m[1] : ''
+}
+
+// The flow API paths of one order (§V4): claim, state, start, events, end,
+// eme — all same-origin, so the page's CSP (connect-src 'self') covers them.
+export function flowPaths(launchId) {
+  const base = `/api/webplayer/${launchId}`
+  return {
+    claim: `${base}/claim`,
+    state: `${base}/state`,
+    start: `${base}/start`,
+    events: `${base}/events`,
+    end: `${base}/end`,
+    eme: `${base}/eme`,
+  }
+}
+
+// --- the telemetry state machine (§V4.5) -------------------------------------
+// The page's side of the contract: a monotonic sequence (the server refuses
+// stale ones — a late beat can never rewrite history) and NO timestamps at
+// all: the server's clock is the only clock that counts, so a page with a
+// fast clock cannot stretch a deadline.
+
+export function createFlowState() {
+  return { seq: 0, frames: -1, firstFrame: false, sent: false }
+}
+
+// One beat to send. `state` is one of playing/paused/waiting/ended/error.
+export function beat(st, state, extra = {}) {
+  st.seq += 1
+  return { seq: st.seq, state, ...extra }
+}
+
+// §V4.5 frame criterion, shared with lane W: the page reports «playing»
+// when the number of frames PRESENTED on the visible video GREW. rVFC gives
+// the exact presented-frame count; the fallback (the video's currentTime
+// advancing between timeupdate ticks) is coarser but verifiable — both mean
+// the same honest thing: pixels are moving. A count that did not grow is
+// not a frame: no beat.
+export function grewFrames(prev, cur) {
+  return Number.isFinite(Number(cur)) && Number(cur) > Number(prev)
+}
+
+// The frame bookkeeping of a beat: whether this frame count GREW (the
+// criterion), whether it is the FIRST frame (the one that opens the single
+// PlaybackSession on the server), and the position the beat carries (the
+// video's own clock in seconds — the frame count decides liveness, never
+// position).
+export function frameInfo(st, count, position = 0) {
+  const grew = grewFrames(st.frames, count)
+  const first = grew && !st.firstFrame
+  if (grew) {
+    st.frames = Number(count)
+    st.firstFrame = true
+  }
+  return { position: Math.max(0, Math.round(Number(position) || 0)), first }
+}
+
+// Heartbeat period (§5): report every 10 s even while paused — the liveness
+// signal that keeps the order honest. 40 s without reports = expired.
+export const HEARTBEAT_MS = 10000
+
+// Poll period of the approval wait (§5: 120 s to approve — the page checks
+// often enough to notice the owner quickly, politely enough to not hammer).
+export const APPROVE_POLL_MS = 2000

@@ -2,8 +2,11 @@
 
 The flag is off by default and the SPA catch-all must never swallow the
 reserved routes into index.html: when disabled everything under /player
-404s, and when enabled the demo page and the per-launch shells answer —
-the shells with the order's state and no content data.
+404s, and when enabled the demo page and the per-launch pages answer —
+from V4 on both serve the SAME built player page (its script claims the
+order, shows the approval code and plays once the owner approves), and the
+route itself never carries order data. The flow API's own behaviour is
+tested in test_webplayer_flow.py.
 """
 import pytest
 from fastapi.testclient import TestClient
@@ -101,71 +104,43 @@ def _make_order(db, state="opening", error="", expired=False):
     return o
 
 
-def test_launch_shell_active_shows_state_and_no_content(client, built):
+def test_launch_page_serves_the_built_page(client, built):
+    # V4: the shell became the real player page — the SAME built page the
+    # demo serves, which claims the order in its script. The route itself
+    # carries no order data (no title, no ref, no manifest, no license) and
+    # is not the SPA.
     from sqlmodel import Session
     from vass.db import engine
     with Session(engine) as db:
-        o = _make_order(db)
-        lid = o.launch_id
+        lid = _make_order(db).launch_id
     r = client.get(f"/player/r/{lid}")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
     assert r.headers["cache-control"] == "no-store"
     assert r.headers["referrer-policy"] == "no-referrer"
-    assert "Opening" in r.text
-    # the public shell carries NO content data (V2 §: no title, no ref, no
-    # manifest, no license) and is not the SPA
     assert "La luz secreta" not in r.text
     assert "vod:1" not in r.text
     assert 'id="app"' not in r.text
-    assert "<script" not in r.text
-    # the order id rides along: it helps the owner's diagnosis, and it
-    # identifies without granting access
-    assert lid in r.text
 
 
-def test_launch_shell_expired_is_a_final_message(client, built):
-    from sqlmodel import Session
-    from vass.db import WebLaunch, engine
-    with Session(engine) as db:
-        lid = _make_order(db, expired=True).launch_id
-    r = client.get(f"/player/r/{lid}")
-    assert r.status_code == 200
-    assert "expired" in r.text.lower()
-    # the lazy sweep retired it: the destination is free again
-    with Session(engine) as db:
-        o = db.get(WebLaunch, lid)
-        assert o.state == "error" and o.error == "expired"
+def test_launch_page_is_the_demo_page(client, built):
+    # one built page for both modes: the script picks demo vs launch from
+    # the pathname (pageMode), so the launch route serves the same file
+    r1 = client.get("/player/demo")
+    r2 = client.get("/player/r/" + "11111111-2222-3333-4444-555555555555")
+    assert r1.status_code == r2.status_code == 200
 
 
-def test_launch_shell_finished_order(client, built):
-    from sqlmodel import Session
-    from vass.db import engine
-    with Session(engine) as db:
-        lid = _make_order(db, state="stopped").launch_id
-    r = client.get(f"/player/r/{lid}")
-    assert r.status_code == 200
-    assert "No longer active" in r.text
-    assert "finished" in r.text.lower()
-
-
-def test_launch_shell_error_keeps_its_reason(client, built):
-    from sqlmodel import Session
-    from vass.db import engine
-    with Session(engine) as db:
-        lid = _make_order(db, state="error",
-                          error="launch failed: addon offline").launch_id
-    r = client.get(f"/player/r/{lid}")
-    assert r.status_code == 200
-    assert "addon offline" in r.text
-
-
-def test_launch_shell_unknown_id_404s(client, built):
+def test_launch_page_unknown_uuid_is_the_page_not_a_leak(client, built):
+    # an id that was never an order: the route answers with the page (it
+    # knows nothing about orders); the flow API is what says 404
     import uuid
-    assert client.get(f"/player/r/{uuid.uuid4()}").status_code == 404
+    lid = str(uuid.uuid4())
+    assert client.get(f"/player/r/{lid}").status_code == 200
+    assert client.get(f"/api/webplayer/{lid}/state").status_code == 404
 
 
-def test_launch_shell_flag_off(client, monkeypatch):
+def test_launch_page_flag_off(client, monkeypatch):
     import uuid
     monkeypatch.setattr(config, "WEBPLAYER_ENABLED", False)
     assert client.get(f"/player/r/{uuid.uuid4()}").status_code == 404

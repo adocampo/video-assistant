@@ -429,8 +429,22 @@ async def tick() -> None:
     if not live:
         return
     now = utcnow()
+    # sessions born from a live webplayer order belong to the order's
+    # telemetry, not to the native sensor (§V4.3): the Show's video_state
+    # reads idle while the browser page plays — closing them on a sensor
+    # would kill a web session that is working. Their position comes from
+    # the page's beats, never from the estimation clock.
+    from . import webplayer as webplayer_mod
+    from .db import WebLaunch
+    with Session(engine) as db:
+        web_sessions = {o.session_id for o in db.exec(
+            select(WebLaunch).where(
+                WebLaunch.state.in_(webplayer_mod.ACTIVE_STATES))).all()
+            if o.session_id}
     with Session(engine) as db:
         for s in live:
+            if s.id in web_sessions:
+                continue
             p = db.get(Player, s.player_id)
             if not p or p.kind == "browser":
                 continue

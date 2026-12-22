@@ -1501,7 +1501,8 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
 
 
 async def _webplayer_play(db: Session, user_id: int, player: Player,
-                           target: dict, request_id: str) -> dict:
+                           target: dict, request_id: str,
+                           watch_kind: str = "") -> dict:
     """Create the order and answer Firefox with the opening receipt (§5.2):
     browser:false, via:"webplayer", launch_id, state:"opening" — and no
     media. On success the destination is committed to the order, so its
@@ -1509,7 +1510,8 @@ async def _webplayer_play(db: Session, user_id: int, player: Player,
     other launch). A failed launch never gets here: its error path leaves
     every existing session untouched — an error before the launch is
     confirmed must not cut a playback that was already running."""
-    out = await webplayer.create_order(db, user_id, player, target, request_id)
+    out = await webplayer.create_order(db, user_id, player, target,
+                                       request_id, watch_kind)
     for old in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id == player.id,
             PlaybackSession.state == "playing")).all():
@@ -1545,7 +1547,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
                                         "it out to the Web Player")
             if webplayer.order_route(non_browser[0]):
                 return await _webplayer_play(db, user_id, non_browser[0],
-                                              target, request_id)
+                                              target, request_id, watch_kind)
             # not opted in: fall through — _resolve_plugin gives the honest 400
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,
@@ -1654,8 +1656,13 @@ async def stop(db: Session, player_id: int, members: list[int] | None = None,
         if o.player_id != player_id:
             raise HTTPException(409, "stale order: that launch belongs to "
                                     "another destination")
-        await webplayer.finish(db, lid)
-        return {"ok": True, "player": player.name, "launch_id": lid}
+        out = await webplayer.finish(db, lid)
+        res = {"ok": True, "player": player.name, "launch_id": lid}
+        # §V4.4: a failed stop control leaves a visible error (VA closed
+        # its side anyway; the telemetry/deadline retires the page)
+        if out.get("control_error"):
+            res["control_error"] = out["control_error"]
+        return res
     members = targets_of(db, player, members)
     # a live webplayer order on a member closes through the add-on, scoped
     # to its launch_id (VA knows the id: it created the order)
@@ -2008,6 +2015,16 @@ async def seek(db: Session, request, player_id: int, position: int,
     if not (ha.ha_url() and ha.ha_token()):
         raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
     position = max(0, int(position))
+    # §V4.4: remote seek is disabled in this version — the external
+    # implementation could stop and relaunch the media, taking another
+    # seat. Position search comes in a later phase, on the current
+    # instance, for compatible VOD only. The refusal is a property of the
+    # destination, not a transient failure: it answers 400, never dressed
+    # up as a 502 «could not seek».
+    for m in targets:
+        if webplayer.live_order(db, m.id):
+            raise HTTPException(400, "remote seek is not available on "
+                                     "webplayer sessions")
     errs: list[str] = []
     downgraded = False
     for m in targets:
@@ -2025,6 +2042,15 @@ async def seek(db: Session, request, player_id: int, position: int,
     if errs:
         out["errors"] = errs
     return out
+
+
+# a live webplayer order's state → what the bar paints (§V4.3): while the
+# order lives it owns the screen, so the native sensor's idle is not the
+# truth. opening/authorizing/loading/stopping all read as «loading»: the
+# screen is getting ready or closing, nothing has collapsed.
+_WEB_ORDER_STATES = {"opening": "loading", "authorizing": "loading",
+                     "loading": "loading", "playing": "playing",
+                     "paused": "paused", "stopping": "loading"}
 
 
 async def now_playing(db: Session) -> list[dict]:
@@ -2079,6 +2105,19 @@ async def now_playing(db: Session) -> list[dict]:
         dur = 0
         if state in ("playing", "paused", "buffering", "loading"):
             dur = live.duration_s if live else 0
+        # a live webplayer order owns the screen (§V4.3): its state is the
+        # truth, not the native sensor — the Show's video_state reads idle
+        # while the browser page plays, and the bar would collapse. The
+        # order's session (born with the first frames) carries the position,
+        # and remote seek is disabled in this version (§V4.4).
+        worder = webplayer.live_order(db, p.id) if p.kind != "browser" else None
+        if worder:
+            state = _WEB_ORDER_STATES.get(worder.state, "loading")
+            title = worder.title or title
+            wsess = (db.get(PlaybackSession, worder.session_id)
+                     if worder.session_id else None)
+            pos = wsess.position_s if wsess else None
+            dur = wsess.duration_s if wsess else 0
         e = {**players.player_json(p),
              "ha_connected": bool(states),
              "state": state, "title": title, "error": error,
@@ -2086,6 +2125,10 @@ async def now_playing(db: Session) -> list[dict]:
              "position": pos, "duration": dur or None,
              "playing": state in ("playing", "buffering"),
              "paused": state == "paused"}
+        if worder:
+            e["webplayer"] = {"launch_id": worder.launch_id,
+                              "state": worder.state}
+            e["supports_seek"] = False
         if live:
             # card of what's sounding now (play() left it): the HA UI paints
             # content kind, series/episode and cover art with it

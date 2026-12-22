@@ -25,6 +25,12 @@
          padding: 18px 34px; font-size: 1.2rem; }
   #close { right: 14px; top: 14px; width: 52px; height: 52px;
            font-size: 1.4rem; line-height: 1; }
+  /* the approval challenge (V4): the code the owner types in Video
+     Assistant, big enough to read from the sofa */
+  #code { top: 22%; }
+  #codeval { font-size: 3.2rem; font-weight: 700; letter-spacing: .35rem;
+             text-indent: .35rem; }
+  #codemsg { font-size: 1.05rem; opacity: .85; margin-top: .4rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -34,6 +40,10 @@
   <div id="title" class="overlay"></div>
   <div id="status" class="overlay">Loading…</div>
   <div id="err" class="overlay" hidden></div>
+  <div id="code" class="overlay" hidden>
+    <div id="codeval"></div>
+    <div id="codemsg">Enter this code in Video Assistant to approve this screen</div>
+  </div>
   <button id="tap" hidden>Tap to play</button>
   <button id="close" aria-label="Close">&#10005;</button>
 </div>

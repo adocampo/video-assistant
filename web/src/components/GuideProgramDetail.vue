@@ -19,6 +19,7 @@ import { useRouter } from 'vue-router'
 import { api } from '../lib/api'
 import { gsettings } from '../lib/settings'
 import { players, playerIcon, refreshPlayers, playPluginItem } from '../lib/players'
+import { destinosDisponibles } from '../lib/destinos'
 import DetailShell from './DetailShell.vue'
 import ChannelPlayButton from './ChannelPlayButton.vue'
 
@@ -253,6 +254,10 @@ function progTimes() {
   if (Number.isFinite(p.end)) o.programEnd = Math.round(p.end / 1000)
   return o
 }
+// the central filter (§V4.2) on the item about to play: when the guide item
+// carries DRM knowledge, a Show without a ready webplayer is withheld
+const destinos = computed(() => destinosDisponibles(players.value,
+                                                     props.play?.item || null))
 async function playOn(p) {
   playing.value = true
   playMsg.value = ''
@@ -347,10 +352,14 @@ onUnmounted(() => clearInterval(ticker))
             </v-btn>
           </template>
           <v-list density="compact" min-width="200" class="py-1">
-            <v-list-item v-for="p in players" :key="p.id"
-                         :prepend-icon="playerIcon(p)" @click="playOn(p)">
-              <v-list-item-title>{{ p.name }}</v-list-item-title>
-              <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+            <v-list-item v-for="d in destinos" :key="d.p.id"
+                         :prepend-icon="playerIcon(d.p)"
+                         :disabled="!d.ok"
+                         :title="d.ok ? '' : t(`players.webplayer.reasons.${d.code}`)"
+                         @click="d.ok && playOn(d.p)">
+              <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+              <v-list-item-subtitle>{{ d.ok ? d.p.profile
+                : t(`players.webplayer.reasons.${d.code}`) }}</v-list-item-subtitle>
             </v-list-item>
             <div v-if="!players.length"
                  class="text-body-2 text-medium-emphasis px-4 py-2">
@@ -367,10 +376,14 @@ onUnmounted(() => clearInterval(ticker))
             </v-btn>
           </template>
           <v-list density="compact" min-width="200" class="py-1">
-            <v-list-item v-for="p in players" :key="p.id"
-                         :prepend-icon="playerIcon(p)" @click="playFromStart(p)">
-              <v-list-item-title>{{ p.name }}</v-list-item-title>
-              <v-list-item-subtitle>{{ p.profile }}</v-list-item-subtitle>
+            <v-list-item v-for="d in destinos" :key="d.p.id"
+                         :prepend-icon="playerIcon(d.p)"
+                         :disabled="!d.ok"
+                         :title="d.ok ? '' : t(`players.webplayer.reasons.${d.code}`)"
+                         @click="d.ok && playFromStart(d.p)">
+              <v-list-item-title>{{ d.p.name }}</v-list-item-title>
+              <v-list-item-subtitle>{{ d.ok ? d.p.profile
+                : t(`players.webplayer.reasons.${d.code}`) }}</v-list-item-subtitle>
             </v-list-item>
             <div v-if="!players.length"
                  class="text-body-2 text-medium-emphasis px-4 py-2">
