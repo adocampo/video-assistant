@@ -249,7 +249,7 @@ def can_direct_play(p: Player, media: dict) -> bool:
             and (media.get("width") or 0) <= (prof["max_width"] or 0))
 
 
-def player_json(p: Player) -> dict:
+def player_json(p: Player, webplayer: dict | None = None) -> dict:
     cfg = config_of(p)
     out = {"id": p.id, "name": p.name, "kind": p.kind,
            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
@@ -271,6 +271,16 @@ def player_json(p: Player) -> dict:
         out["supports_pick"] = True
     if p.kind == "group":
         out["members"] = cfg.get("members", [])
+    # webplayer availability summary (V3 §2): no secrets, no room names. The
+    # list endpoint hands in the snapshot computed outside the serialization;
+    # everywhere else a config-only summary rides along (lazy import: players
+    # must not pull the HA-snapshot machinery at module load).
+    if p.kind == "techo5":
+        if webplayer is not None:
+            out["webplayer"] = webplayer
+        else:
+            from . import webplayer_status
+            out["webplayer"] = webplayer_status.basic(p)
     return out
 
 
