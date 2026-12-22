@@ -9,6 +9,10 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 PORT="${PORT:-8099}"
+# export: the plugins ride inside this process and some build loopback URLs
+# from PORT (va-movistar's license handoff); an unexported port leaves them
+# minting 127.0.0.1:8098 → refused → 502 on every Widevine license
+export PORT
 LOG="${LOG:-/tmp/opencode/vass-dev.log}"
 URL="http://localhost:$PORT"
 
