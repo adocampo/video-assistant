@@ -38,13 +38,13 @@ MKV_BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 
 def probe_av(path) -> dict:
     """File's codecs + container + duration with ffprobe:
-    {video: str|None, audio: [str], width: int, duration: float,
-     container: str, pix_fmt: str}. If ffprobe fails we return {} and
-     assume direct (better than blocking)."""
+    {video: str|None, audio: [str], width: int, height: int, duration:
+     float, container: str, pix_fmt: str}. If ffprobe fails we return {}
+     and assume direct (better than blocking)."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width,pix_fmt,transfer_characteristics"
+             "stream=codec_type,codec_name,width,height,pix_fmt,transfer_characteristics"
              ":format=format_name,duration",
              "-of", "json", str(path)],
             capture_output=True, text=True, timeout=15)
@@ -60,7 +60,8 @@ def probe_av(path) -> dict:
     except ValueError:
         dur = 0.0
     return {"video": vstream.get("codec_name"), "audio": [a for a in auds if a],
-            "width": vstream.get("width") or 0, "duration": dur,
+            "width": vstream.get("width") or 0,
+            "height": vstream.get("height") or 0, "duration": dur,
             "container": norm_container(data.get("format", {}).get("format_name") or ""),
             "pix_fmt": vstream.get("pix_fmt") or "",
             "hdr": (vstream.get("transfer_characteristics") or "").lower()
@@ -136,7 +137,12 @@ async def _resolve_plex(db: Session, request, target: dict,
     # direct if the profile allows it, else proxy with the first media.
     # force_proxy is used by seek over an item that was live (the device
     # can't jump inside the file: the proxy makes the jump with start=)
-    want_proxy = force_proxy or bool(audio or subs) or not players.can_direct_play(player, medias[0])
+    # the player's global quality cap also proxies: a source TALLER than the
+    # cap is downscaled by the transcoder (min() never upscales). vh=0 = none.
+    vh = players.darr_norm_of(player).get("vh") or 0
+    tall = bool(vh) and (medias[0].get("height") or 0) > vh
+    want_proxy = (force_proxy or bool(audio or subs) or tall
+                  or not players.can_direct_play(player, medias[0]))
     media = medias[0]
     part = (media.get("parts") or [{}])[0]
     # what the copy carries: the bar's track popup paints from this (the same
@@ -214,11 +220,16 @@ async def _resolve_plex(db: Session, request, target: dict,
                     **tkw}
     if want_proxy:
         prof = players.profile_of(player)
-        maxh = prof.get("maxh", 720)
-        # without NVENC (pure CPU) 1080p doesn't keep real time → we trim
+        # the user's quality cap wins when set; otherwise the profile's
+        # ceiling (trimmed to 720 without NVENC: pure CPU doesn't keep 1080
+        # in real time). The transcoder's min() never upscales a shorter source.
         from .transcode import core as tcore
-        if not tcore.GPU.get("nvenc"):
-            maxh = min(maxh, 720)
+        if vh:
+            maxh = vh
+        else:
+            maxh = prof.get("maxh", 720)
+            if not tcore.GPU.get("nvenc"):
+                maxh = min(maxh, 720)
         url = (f"{stream_base(player, request)}/transcode?src={quote(src, safe='')}"
                f"&item={d.get('ratingKey')}&audio={audio}&subs={subs}"
                f"&maxh={maxh}&s={uuid.uuid4().hex[:8]}")
@@ -371,6 +382,11 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
     # always goes.
     if player.kind != "browser":
         prof = players.profile_of(player)
+        # the player's global quality cap: a source TALLER than the cap gets
+        # downscaled through the oven (the scale filter's min() never upscales,
+        # so a shorter source is left alone). vh=0 (Original) = no cap.
+        vh = players.darr_norm_of(player).get("vh") or 0
+        tall = bool(vh) and (av.get("height") or 0) > vh
         if not av:
             mode = "va"
         else:
@@ -383,15 +399,17 @@ async def _resolve_file(db: Session, request, target: dict, player: Player,
             a_bad = any(a not in (prof.get("direct_audio") or [])
                         for a in av.get("audio", []))
             wide = bool(prof.get("max_width")) and (av.get("width") or 0) > prof["max_width"]
-            if not force_norm and not (v_bad or deep or c_bad or a_bad or wide):
+            if not force_norm and not tall and not (v_bad or deep or c_bad or a_bad or wide):
                 return {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
             # va = guaranteed base (h264+AAC+TS); aa suffices if the only
-            # thing failing is audio (copied video is already safe for the device)
-            mode = "aa" if (a_bad and not (v_bad or deep or c_bad or wide
-                                           or force_norm)) else "va"
+            # thing failing is audio (copied video is already safe for the
+            # device). A tall source always needs va: the video itself must
+            # be re-encoded down to the cap.
+            mode = "aa" if (a_bad and not tall and not (v_bad or deep or c_bad
+                                                        or wide or force_norm)) else "va"
         url += f"?stream={mode}&fmt=ts"
         if mode == "va":
-            url += f"&h={prof.get('maxh') or 720}"
+            url += f"&h={vh or (prof.get('maxh') or 720)}"
             if av.get("hdr"):
                 url += "&hdr=1"      # same: /files' oven tone-maps
         return {"url": url, "title": title, "via": "file", "duration": dur, **tkw}
@@ -516,11 +534,15 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
         deep = bool(vinfo.get("pix_fmt")) and \
             vinfo["pix_fmt"] not in players.SAFE_PIXFMTS
         mine = bool(vcodec) and landmines.hit(player.kind, "mkv", vcodec)
-        if bad_v or deep or mine or force_norm:
+        # the player's global quality cap: a source TALLER than the cap gets
+        # downscaled through the oven (min() never upscales, so a shorter
+        # source is left alone). vh=0 (Original) = no cap.
+        vh = players.darr_norm_of(player).get("vh") or 0
+        tall = bool(vh) and (vinfo.get("height") or 0) > vh
+        if bad_v or deep or mine or force_norm or tall:
             oven = True
             q.append("venc=1")
             if not any(x.startswith("vh=") for x in q):
-                vh = players.darr_norm_of(player).get("vh")
                 if vh:
                     q.append(f"vh={vh}")
     # the track that will actually sound: the chosen one, if not the default,

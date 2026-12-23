@@ -393,7 +393,7 @@ async def probe(db: Session, src: Source, ctype: str, uuid: str) -> dict | None:
     more attempt."""
     if not uuid:
         return None
-    key = f"darrvod:probe3:{uuid}"
+    key = f"darrvod:probe4:{uuid}"
     hit = db.exec(select(KV).where(KV.key == key)).first()
     if hit:
         try:
@@ -424,9 +424,11 @@ async def probe(db: Session, src: Source, ctype: str, uuid: str) -> dict | None:
              "forced": bool((s.get("disposition") or {}).get("forced"))}
         if s.get("codec_type") == "video" and not video:
             # the first video track (the others are usually covers): the
-            # resolution needs to know whether the device decodes it
+            # resolution needs to know whether the device decodes it, and
+            # the height feeds the player's quality cap (downscale only)
             video = {"codec": (s.get("codec_name") or "").lower(),
                      "width": s.get("width") or 0,
+                     "height": s.get("height") or 0,
                      "pix_fmt": s.get("pix_fmt") or ""}
         if s.get("codec_type") == "audio":
             d["channels"] = s.get("channels") or 0

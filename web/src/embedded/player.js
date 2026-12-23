@@ -202,12 +202,17 @@ async function mountLaunch(launchId, paths) {
     // directly, cross-origin and header-less: the silent stall of the live
     // V4 test). The token rides the manifest URL itself.
     attachSegFilter(player, shaka, relayTokenOf(desc.url))
-    if (desc.drm && desc.drm.keySystem) {
-      player.configure({
-        drm: { servers: { [desc.drm.keySystem]: desc.drm.license } },
-        streaming: { bufferingGoal: 8, rebufferingGoal: 2, bufferBehind: 6 },
-      })
+    const cfg = {
+      streaming: { bufferingGoal: 8, rebufferingGoal: 2, bufferBehind: 6 },
     }
+    if (desc.drm && desc.drm.keySystem)
+      cfg.drm = { servers: { [desc.drm.keySystem]: desc.drm.license } }
+    // the player's global quality cap: Shaka won't pick a rendition taller
+    // than this. The webplayer can't transcode DRM, the ABR ladder is the
+    // only lever (desc.max_height comes from the player's quality setting)
+    if (desc.max_height)
+      cfg.restrictions = { maxHeight: desc.max_height }
+    player.configure(cfg)
     await player.load(desc.url)
     startFrameWatch()
     startHeartbeat()

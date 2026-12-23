@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn, playCtx } from '../lib/players'
@@ -51,12 +51,14 @@ async function stopRow(h) {
   }
 }
 
-// kind badge: fixed color per player nature (matches the Sources look)
+// kind badge: fixed color per player nature (matches the Sources look).
+// label = full description (chip tooltip), short = compact text for the chip
+// itself, so the chip column can stay a fixed width
 const kindBadge = (p) => p.kind === 'group'
-  ? { color: '#7c4dff', label: t('players.kindGroup') }
+  ? { color: '#7c4dff', label: t('players.kindGroup'), short: t('players.kindGroupShort') }
   : (p.kind === 'ha' || p.kind === 'techo5')
-    ? { color: '#43a047', label: 'Home Assistant' }
-    : { color: '#2979ff', label: t('players.kindGeneric') }
+    ? { color: '#43a047', label: 'Home Assistant', short: 'Home Assistant' }
+    : { color: '#2979ff', label: t('players.kindGeneric'), short: t('players.kindGenericShort') }
 // webplayer availability of a Show (§V4.2): the reasons live in the app's
 // translation system (the backend's stable reason_code), never embedded
 // prose. Ready shows the announced key systems; not ready shows WHY.
@@ -88,30 +90,50 @@ const nameOf = (id) => players.value.find((p) => p.id === id)?.name ?? `#${id}`
 function openAdd() {
   editing.value = null
   form.value = blank()
+  qualityPanel.value = undefined      // a new player starts with quality folded
   dialog.value = true
 }
-function openEdit(p) {
-  editing.value = p
+// fill the form from a player row (edit dialog). Shared with save() so the
+// dialog can be re-populated with what the server kept after a save.
+function fillForm(p) {
   const n = p.darr_norm || {}
   form.value = { name: p.name, kind: p.kind, play_service: '', stop_service: '',
                  members: [...(p.members || [])],
                  darr_norm: { vh: n.vh ?? '', vb: n.vb || '', vmr: n.vmr || '',
                               ab: n.ab || '', ac: n.ac ?? '' } }
+}
+function openEdit(p) {
+  editing.value = p
+  fillForm(p)
   dialog.value = true
+  // open the quality panel once the dialog content has mounted (the panel
+  // registers on mount; setting the model before that would be dropped)
+  nextTick(() => { qualityPanel.value = 'quality' })
 }
 function toggleMember(id, on) {
   const s = new Set(form.value.members)
   if (on) s.add(id); else s.delete(id)
   form.value.members = [...s]
 }
-// TV quality (darr_norm) in the dialog: readable presets on top of the
+// Playback quality (darr_norm) in the dialog: readable presets on top of the
 // fine-grained fields below. 'Original' copies the stream as-is (the max
-// for wired 4K TVs); re-encoding eases up thin networks.
+// for wired 4K TVs); re-encoding eases up thin networks. The setting is
+// global to every playback of this player (TV, VOD and the webplayer's ABR),
+// not just Dispatcharr — the key name is historical.
 const TV_QUALITY = [
   { key: 'original', icon: 'mdi-creation', vh: 0, vb: '', vmr: '' },
   { key: 'smooth', icon: 'mdi-feather', vh: 540, vb: '2200k', vmr: '2600k' },
   { key: 'hd', icon: 'mdi-high-definition', vh: 720, vb: '3500k', vmr: '4500k' },
+  { key: 'fhd', icon: 'mdi-fullscreen', vh: 1080, vb: '7000k', vmr: '9000k' },
 ]
+// basic vs advanced: the presets alone (basic) or the manual fields too
+// (advanced). Only the manual fields are hidden, the presets stay as a
+// quick way to jump to a known-good value and then fine-tune.
+const advancedMode = ref(false)
+// the quality panel's expansion state: open it when the edit dialog opens so
+// the saved values are on screen right away (owner's ask), instead of a
+// collapsed panel that looks like nothing was set
+const qualityPanel = ref(undefined)
 const quality = computed(() => {
   const vh = Number(form.value.darr_norm.vh || 0)
   const hit = TV_QUALITY.find((q) => q.vh === vh)
@@ -124,6 +146,42 @@ function setQuality(key) {
   form.value.darr_norm.vb = q.vb
   form.value.darr_norm.vmr = q.vmr
 }
+// --- quality at a glance in the player list --------------------------------
+// 2200k → 2.2M; 7000k → 7M. Anything unexpected passes through untouched.
+const fmtBitrate = (v) => {
+  const m = /^(\d+(?:\.\d+)?)k?$/.exec(String(v ?? '').trim())
+  if (!m) return String(v ?? '')
+  const n = Number(m[1])
+  return n >= 1000 ? `${+(n / 1000).toFixed(1)}M` : `${n}k`
+}
+const AC_LABELS = { 0: 'players.darrAcOrig', 1: 'players.darrAcMono',
+                    2: 'players.darrAcStereo', 6: '5.1', 8: '7.1' }
+// chip text: the preset name when the values match one, plus the resolution
+// and the video bitrate — the owner asked for those to be visible in the list
+function qualityChip(p) {
+  const n = p.darr_norm || {}
+  const vh = Number(n.vh || 0)
+  if (!vh) return t('players.q.original')
+  const hit = TV_QUALITY.find((q) => q.vh === vh && (!q.vb || (n.vb || '') === q.vb))
+  const parts = []
+  if (hit) parts.push(t(`players.q.${hit.key}`))
+  parts.push(`${vh}p`)
+  if (n.vb) parts.push(fmtBitrate(n.vb))
+  return parts.join(' · ')
+}
+// tooltip: the whole darr_norm in plain words (what the chip abbreviates)
+function qualityDetail(p) {
+  const n = p.darr_norm || {}
+  const bits = []
+  const vh = Number(n.vh || 0)
+  bits.push(vh ? `${vh}p` : t('players.q.original'))
+  if (n.vb) bits.push(`${t('players.darrVb')} ${fmtBitrate(n.vb)}`)
+  if (n.vmr) bits.push(`${t('players.darrVmr')} ${fmtBitrate(n.vmr)}`)
+  if (n.ab) bits.push(`${t('players.darrAb')} ${fmtBitrate(n.ab)}`)
+  const ac = AC_LABELS[n.ac]
+  if (ac) bits.push(`${t('players.darrAc')}: ${t(ac)}`)
+  return bits.join(' · ')
+}
 async function save() {
   try {
     if (editing.value) {
@@ -133,11 +191,13 @@ async function save() {
         // in edit mode only darr_norm is sent (name/profile are not touched)
         await api.put(`/api/players/${editing.value.id}`, { darr_norm: form.value.darr_norm })
       }
-    } else {
-      await api.post('/api/players', form.value)
     }
+    // save and close: the owner expects the dialog to go away after saving.
+    // Nothing feels lost — reopening the player shows the saved values with
+    // the quality panel already open (openEdit + qualityPanel)
     dialog.value = false
     await refreshPlayers()
+    toast(t('players.saved'))
   } catch (e) { toast(e.message || String(e)) }
 }
 async function del(p) {
@@ -204,20 +264,13 @@ const histStateOf = (h) => histState(h, {
       <div v-if="!players.length" class="text-body-2 text-medium-emphasis">
         {{ t('players.none') }}
       </div>
-      <div v-for="p in players" :key="p.id" class="pl-row">
+      <div v-for="p in players" :key="p.id" class="pl-row"
+           :title="t('players.edit')" @click="openEdit(p)">
         <v-avatar :color="kindBadge(p).color" rounded="lg" size="34">
           <v-icon color="white" size="19">{{ kindIcon(p) }}</v-icon>
         </v-avatar>
         <div style="min-width: 0; flex: 1">
-          <div class="d-flex align-center flex-wrap" style="gap: 8px">
-            <span>{{ p.name }}</span>
-            <v-chip size="x-small" variant="tonal" :style="{
-              background: kindBadge(p).color + '33',
-              color: kindBadge(p).color }">
-              {{ kindBadge(p).label }}
-            </v-chip>
-            <v-chip v-if="p.builtin" size="x-small" variant="outlined">builtin</v-chip>
-          </div>
+          <div class="text-truncate">{{ p.name }}</div>
           <div class="text-caption text-medium-emphasis text-truncate">
             {{ p.kind === 'group' ? (p.members || []).map(nameOf).join(' · ') : p.profile }}
             <template v-if="stateOf(p).title">
@@ -231,26 +284,47 @@ const histStateOf = (h) => histState(h, {
             {{ wpLine(p) }}
           </div>
         </div>
-        <template v-if="stateOf(p).playing || stateOf(p).paused">
+        <!-- playback controls: the slot is always reserved (invisible when
+             nothing is playing) so the chip columns and the gear right of it
+             never shift when a player starts/stops -->
+        <div class="pl-controls"
+             :class="{ 'pl-chip-off': !(stateOf(p).playing || stateOf(p).paused) }">
           <v-btn v-if="stateOf(p).playing" icon variant="text" size="small"
-                 :title="t('play.pause')" @click="pauseOn(p.id)">
+                 :title="t('play.pause')" @click.stop="pauseOn(p.id)">
             <v-icon size="18">mdi-pause</v-icon>
           </v-btn>
-          <v-btn v-if="stateOf(p).paused" icon variant="text" size="small"
-                 :title="t('play.resume')" @click="resumeOn(p.id)">
+          <v-btn v-else icon variant="text" size="small"
+                 :title="t('play.resume')" @click.stop="resumeOn(p.id)">
             <v-icon size="18">mdi-play</v-icon>
           </v-btn>
           <v-btn icon variant="text" size="small"
-                 :title="t('play.stop')" @click="stopOn(p.id)">
+                 :title="t('play.stop')" @click.stop="stopOn(p.id)">
             <v-icon size="18">mdi-stop</v-icon>
           </v-btn>
-        </template>
+        </div>
+        <!-- chips as right-aligned fixed-width columns, immediately left of
+             the gear: kind, builtin (slot kept, invisible, when empty so the
+             columns line up), quality. A DRM-support chip can slot in later. -->
+        <div class="pl-chips">
+          <v-chip class="pl-chip-kind" size="x-small" variant="tonal"
+                  :title="kindBadge(p).label" :style="{
+                    background: kindBadge(p).color + '33',
+                    color: kindBadge(p).color }">
+            {{ kindBadge(p).short }}
+          </v-chip>
+          <v-chip class="pl-chip-builtin" size="x-small" variant="outlined"
+                  :class="{ 'pl-chip-off': !p.builtin }">builtin</v-chip>
+          <v-chip class="pl-chip-quality" size="x-small" variant="tonal" color="primary"
+                  :title="qualityDetail(p)">
+            <v-icon start size="13">mdi-tune-variant</v-icon>{{ qualityChip(p) }}
+          </v-chip>
+        </div>
         <v-btn icon variant="text" size="small"
-               :title="t('players.edit')" @click="openEdit(p)">
+               :title="t('players.edit')" @click.stop="openEdit(p)">
           <v-icon size="18">mdi-cog-outline</v-icon>
         </v-btn>
         <v-btn v-if="!p.builtin" icon variant="text" size="small"
-               :title="t('common.delete')" @click="del(p)">
+               :title="t('common.delete')" @click.stop="del(p)">
           <v-icon size="18">mdi-delete-outline</v-icon>
         </v-btn>
       </div>
@@ -348,14 +422,20 @@ const histStateOf = (h) => histState(h, {
             </label>
           </template>
           <v-expansion-panels v-if="!editing || editing.kind !== 'group'"
-                              variant="accordion" class="mt-2">
-            <v-expansion-panel>
+                              v-model="qualityPanel" variant="accordion" class="mt-2">
+            <v-expansion-panel value="quality">
               <v-expansion-panel-title class="text-body-2">
-                {{ t('players.advanced') }}
+                {{ t('players.qualityTitle') }}
               </v-expansion-panel-title>
               <v-expansion-panel-text>
-                <div class="text-caption text-medium-emphasis mb-1">
-                  {{ t('players.tvQuality') }}
+                <!-- novice (presets only) vs advanced (manual fields too):
+                     the setting is global to every playback of this player -->
+                <div class="d-flex mb-3">
+                  <v-btn-toggle v-model="advancedMode" mandatory density="compact"
+                                color="primary">
+                    <v-btn :value="false" size="small">{{ t('players.modeBasico') }}</v-btn>
+                    <v-btn :value="true" size="small">{{ t('players.modeAvanzado') }}</v-btn>
+                  </v-btn-toggle>
                 </div>
                 <div class="d-flex mb-3" style="gap: 8px; flex-wrap: wrap">
                   <v-btn v-for="q in TV_QUALITY" :key="q.key" size="small"
@@ -370,24 +450,26 @@ const histStateOf = (h) => histState(h, {
                 <div class="text-caption text-medium-emphasis mb-2">
                   {{ t(`players.q.${quality}Hint`) }}
                 </div>
-                <v-text-field v-model="form.darr_norm.vh" :label="t('players.darrVh')"
-                              type="number" variant="outlined" density="compact" class="mb-2" />
-                <div class="d-flex" style="gap: 8px">
-                  <v-text-field v-model="form.darr_norm.vb" :label="t('players.darrVb')"
-                                variant="outlined" density="compact" />
-                  <v-text-field v-model="form.darr_norm.vmr" :label="t('players.darrVmr')"
-                                variant="outlined" density="compact" />
-                  <v-text-field v-model="form.darr_norm.ab" :label="t('players.darrAb')"
-                                variant="outlined" density="compact" />
-                </div>
-                <!-- audio channels when normalizing: every device knows what
-                     it has (bedside speaker ≠ 7.1 soundbar); empty = as-is -->
-                <v-select v-model="form.darr_norm.ac" :label="t('players.darrAc')"
-                          variant="outlined" density="compact" clearable
-                          :items="[{ title: t('players.darrAcOrig'), value: 0 },
-                                   { title: t('players.darrAcMono'), value: 1 },
-                                   { title: t('players.darrAcStereo'), value: 2 },
-                                   { title: '5.1', value: 6 }, { title: '7.1', value: 8 }]" />
+                <template v-if="advancedMode">
+                  <v-text-field v-model="form.darr_norm.vh" :label="t('players.darrVh')"
+                                type="number" variant="outlined" density="compact" class="mb-2" />
+                  <div class="d-flex" style="gap: 8px">
+                    <v-text-field v-model="form.darr_norm.vb" :label="t('players.darrVb')"
+                                  variant="outlined" density="compact" />
+                    <v-text-field v-model="form.darr_norm.vmr" :label="t('players.darrVmr')"
+                                  variant="outlined" density="compact" />
+                    <v-text-field v-model="form.darr_norm.ab" :label="t('players.darrAb')"
+                                  variant="outlined" density="compact" />
+                  </div>
+                  <!-- audio channels when normalizing: every device knows what
+                       it has (bedside speaker ≠ 7.1 soundbar); empty = as-is -->
+                  <v-select v-model="form.darr_norm.ac" :label="t('players.darrAc')"
+                            variant="outlined" density="compact" clearable
+                            :items="[{ title: t('players.darrAcOrig'), value: 0 },
+                                     { title: t('players.darrAcMono'), value: 1 },
+                                     { title: t('players.darrAcStereo'), value: 2 },
+                                     { title: '5.1', value: 6 }, { title: '7.1', value: 8 }]" />
+                </template>
               </v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
@@ -410,8 +492,21 @@ const histStateOf = (h) => histState(h, {
   gap: 12px;
   padding: 6px;
   border-radius: 8px;
+  cursor: pointer;
 }
 .pl-row:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
+/* playback-controls slot: always occupies the same width (buttons hidden
+   via visibility when nothing plays) so the chips right of it don't shift */
+.pl-controls { display: flex; align-items: center; gap: 12px; flex: none; }
+/* the list chips sit as fixed-width columns immediately left of the gear,
+   so they line up vertically across rows instead of floating with the
+   name's length; short labels are centered inside their column */
+.pl-chips { display: flex; align-items: center; gap: 6px; flex: none; }
+.pl-chips .v-chip { justify-content: center; flex: none; }
+.pl-chip-kind { width: 108px; }
+.pl-chip-builtin { width: 62px; }
+.pl-chip-quality { min-width: 146px; }
+.pl-chip-off { visibility: hidden; }
 .hist-table { border: 1px solid rgba(var(--v-theme-on-surface), 0.09); }
 .hist-table th { font-size: 12px; letter-spacing: 0.03em; text-transform: uppercase;
                  color: rgba(var(--v-theme-on-surface), 0.62); }
