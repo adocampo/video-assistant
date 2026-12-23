@@ -166,6 +166,24 @@ def _shows(services: dict, states: list, ent_dev: dict | None = None,
     return out
 
 
+def _audio_only(states: list, ent_platform: dict | None = None) -> set[str]:
+    """Names whose every declared device_class is «speaker». One screen often
+    shows up through several integrations and only some say «tv», so a single
+    non-speaker class under the same name keeps it visible. No class at all
+    means unknown: visible too."""
+    classes: dict[str, set[str]] = {}
+    for s in states:
+        eid = s.get("entity_id", "")
+        if not eid.startswith("media_player.") \
+                or (ent_platform or {}).get(eid) == "video_assistant":
+            continue
+        a = s.get("attributes") or {}
+        if cls := a.get("device_class"):
+            name = (a.get("friendly_name") or eid).strip()
+            classes.setdefault(name, set()).add(cls)
+    return {name for name, seen in classes.items() if seen == {"speaker"}}
+
+
 def _media_players(states: list, show_slugs: tuple[str, ...] = (),
                    ent_dev: dict | None = None,
                    ent_platform: dict | None = None) -> list[dict]:
@@ -200,7 +218,8 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
         feats = a.get("supported_features") or 0
         if name not in best or feats > best[name][0]:
             best[name] = (feats, s)
-    return [{"name": name, "kind": "ha",
+    audio = _audio_only(states, ent_platform)
+    return [{"name": name, "kind": "ha", "audio_only": name in audio,
              "config": {"media_player_entity": s["entity_id"],
                         "volume_entity": s["entity_id"]},
              "device": (ent_dev or {}).get(s["entity_id"], "")}
@@ -279,9 +298,12 @@ async def discover(db: Session) -> int:
         if old is None:
             if key in used_ents:
                 continue
+            new_cfg = {**cfg_c, "ha_name": cand["name"]}
+            if cand.get("audio_only"):
+                new_cfg["hidden"] = True
             db.add(Player(name=cand["name"], kind=cand["kind"],
                           profile_json=json.dumps(PROFILES[cand["kind"]]),
-                          config_json=json.dumps({**cfg_c, "ha_name": cand["name"]})))
+                          config_json=json.dumps(new_cfg)))
             by_name[cand["name"].strip().lower()] = _TAKEN   # don't double up in the sweep
             added += 1
             dirty = True
@@ -299,11 +321,17 @@ async def discover(db: Session) -> int:
             # AND sensors ready: half-done would leave session tracking blind;
             # the next sweep (≤2 min) completes it.
             cfg.update(cfg_c)
+            cfg.pop("hidden", None)     # it has a screen after all
             old.kind = "techo5"
             old.profile_json = json.dumps(PROFILES["techo5"])
             changed = True
             added += 1
             log.info("player upgraded to TECHO5 Show: %s", old.name)
+        # players discovered before the flag existed get the default once;
+        # whatever is stored afterwards is the user's choice
+        if old.kind == "ha" and cand.get("audio_only") and "hidden" not in cfg:
+            cfg["hidden"] = True
+            changed = True
         ha_name = cfg.get("ha_name") or old.name   # legacy: the current name
         if old.kind == "techo5" and cand["kind"] == "techo5":
             # re-pairing changes the services and the entity_ids (and the area

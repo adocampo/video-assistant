@@ -12,6 +12,7 @@ import { sidecarSwap } from './subs'
 import { wpOrderWebplayer } from './wporder'
 
 export const players = ref([])
+export const allPlayers = ref([])   // hidden ones included (settings page)
 export const nowPlaying = ref([])
 let timer = null
 
@@ -85,12 +86,16 @@ export function aggNow(ids) {
 }
 
 export async function refreshPlayers() {
-  try { players.value = await api.get('/api/players') } catch { players.value = [] }
+  try {
+    allPlayers.value = await api.get('/api/players', { all: 1 })
+  } catch { allPlayers.value = [] }
+  players.value = allPlayers.value.filter((p) => !p.hidden)
 }
 
 export async function createPlayer(payload) {
   const p = await api.post('/api/players', payload)
   players.value = [...players.value, p]
+  allPlayers.value = [...allPlayers.value, p]
   return p
 }
 

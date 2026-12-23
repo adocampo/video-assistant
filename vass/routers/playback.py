@@ -41,7 +41,8 @@ api = APIRouter(prefix="/api", tags=["playback"])
 # --- players ---
 
 @api.get("/players")
-async def list_players(user: User = Depends(require_user),
+async def list_players(all: bool = False,
+                       user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
     # V3 §3: one HA snapshot for the whole list, refreshed OUTSIDE the
     # serialization — never one HA request per row. If HA is down the previous
@@ -50,6 +51,9 @@ async def list_players(user: User = Depends(require_user),
     await webplayer_status.ensure_fresh()
     out = []
     for p in db.exec(select(Player).order_by(Player.id)).all():
+        # hidden players stay playable by id; only ?all=1 lists them
+        if not all and players_mod.config_of(p).get("hidden"):
+            continue
         wp = (webplayer_status.availability(db, p)
               if p.kind == "techo5" else None)
         out.append(players_mod.player_json(p, webplayer=wp))
@@ -111,6 +115,7 @@ class PlayerPatch(BaseModel):
     # discovery never touches it (it is not a _DISC_KEYS key), so an HA
     # rename doesn't erase it.
     webplayer: bool | None = None
+    hidden: bool | None = None      # out of the pickers and the HA entities
 
 
 # keys of the «services» dict → config_json field; the service ones accept
@@ -167,6 +172,8 @@ def patch_player(player_id: int, payload: PlayerPatch,
             raise HTTPException(400, "the webplayer option only applies to "
                                     "TECHO5 Show players")
         cfg["webplayer"] = bool(payload.webplayer)
+    if payload.hidden is not None:
+        cfg["hidden"] = payload.hidden
     if payload.members is not None:
         if p.kind != "group":
             raise HTTPException(400, "only groups have members")
