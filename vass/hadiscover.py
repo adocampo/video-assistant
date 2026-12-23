@@ -31,6 +31,10 @@ log = logging.getLogger("vass.hadiscover")
 _INTERVAL = 120          # s between sweeps
 _DISMISS_KEY = "ha:dismissed"
 AUDIO_ONLY_KEY = "ha:audio_only"  # the user's answer: "" (not asked) | show | hide
+# media_player platforms that can't be handed a video URL: Music Assistant
+# plays music, the Android TV remote only takes apps, links and channels
+_REMOTE_ONLY = "androidtv_remote"
+_NO_VIDEO = ("music_assistant", _REMOTE_ONLY)
 _TAKEN = object()        # marker: a name already assigned in this sweep
 
 
@@ -221,6 +225,14 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
     techo5. Those of VASS's own custom component too: they're the photo in HA
     of a player that already exists here — rediscovering them would be a loop
     (entity → player → entity…)."""
+    platforms = ent_platform or {}
+    # names that some entity can really play video on, available or not: a
+    # Music Assistant twin must never stand in for it
+    video = {((s.get("attributes") or {}).get("friendly_name")
+              or s.get("entity_id", "")).strip()
+             for s in states
+             if platforms.get(s.get("entity_id", ""), "") not in
+             (*_NO_VIDEO, "video_assistant")}
     best: dict[str, tuple[int, dict]] = {}
     for s in states:
         eid = s.get("entity_id", "")
@@ -240,6 +252,9 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
         # Not discovered.
         if eid.startswith("media_player.plex") or name.startswith("Plex ("):
             continue
+        platform = platforms.get(eid, "")
+        if platform == _REMOTE_ONLY or (platform in _NO_VIDEO and name in video):
+            continue
         feats = a.get("supported_features") or 0
         if name not in best or feats > best[name][0]:
             best[name] = (feats, s)
@@ -247,7 +262,8 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
     return [{"name": name, "kind": "ha", "audio_only": name in audio,
              "config": {"media_player_entity": s["entity_id"],
                         "volume_entity": s["entity_id"]},
-             "device": (ent_dev or {}).get(s["entity_id"], "")}
+             "device": (ent_dev or {}).get(s["entity_id"], ""),
+             "cast": platforms.get(s["entity_id"]) == "cast"}
             for name, (_, s) in best.items()]
 
 
@@ -325,6 +341,8 @@ async def discover(db: Session) -> int:
             if key in used_ents:
                 continue
             new_cfg = {**cfg_c, "ha_name": cand["name"]}
+            if cand.get("cast"):
+                new_cfg["cast"] = True
             if cand.get("audio_only"):
                 new_cfg.update(audio_only=True, hidden=hide_audio)
             db.add(Player(name=cand["name"], kind=cand["kind"],
@@ -360,6 +378,19 @@ async def discover(db: Session) -> int:
             cfg["audio_only"] = True
             cfg.setdefault("hidden", hide_audio)
             changed = True
+        if old.kind == "ha" and cand["kind"] == "ha" and ent_platform:
+            current = cfg.get("media_player_entity", "")
+            new = cfg_c["media_player_entity"]
+            # registered before video-capable entities were preferred
+            if current != new and ent_platform.get(current) in _NO_VIDEO \
+                    and ent_platform.get(new) not in _NO_VIDEO:
+                log.info("%s: %s can't play video, using %s", old.name,
+                         current, new)
+                cfg.update(cfg_c)
+                current, changed = new, True
+            if current == new and bool(cfg.get("cast")) != cand["cast"]:
+                cfg["cast"] = cand["cast"]
+                changed = True
         ha_name = cfg.get("ha_name") or old.name   # legacy: the current name
         if old.kind == "techo5" and cand["kind"] == "techo5":
             # re-pairing changes the services and the entity_ids (and the area
@@ -386,6 +417,14 @@ async def discover(db: Session) -> int:
             old.config_json = json.dumps(cfg)
             db.add(old)
             by_name[cand["name"].strip().lower()] = old
+            dirty = True
+    # already registered remote-only entities: out of the pickers, once
+    for p in players:
+        cfg = json.loads(p.config_json or "{}")
+        entity = cfg.get("media_player_entity", "")
+        if ent_platform.get(entity) == _REMOTE_ONLY and "hidden" not in cfg:
+            p.config_json = json.dumps({**cfg, "hidden": True})
+            db.add(p)
             dirty = True
     if dirty:
         db.commit()
