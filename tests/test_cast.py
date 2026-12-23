@@ -1,10 +1,49 @@
-"""Google Cast: pick the entity that can play video."""
+"""Google Cast: pick the entity that can play video, and hand it HLS."""
 import json
 
+import pytest
 from sqlmodel import Session, select
 
-from vass import ha, hadiscover
-from vass.db import Player, engine
+from vass import casthls, ha, hadiscover, playback
+from vass.db import KV, Player, engine
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("http://va/play/darr/1/abc?aa=1", True),
+    ("http://va/files/x?stream=va&fmt=ts", True),
+    ("http://va/transcode?src=x", True),
+    ("http://va/transcode?src=x&fmt=mp4", False),
+    ("http://va/play/darrvod/1/movie/u", False),
+    ("http://va/play/darrvod/1/movie/u?sindex=0&vh=540", True),
+    ("http://va/files/x.mp4", False),
+])
+def test_only_mpegts_urls_are_wrapped(url, expected):
+    assert casthls.needs_wrap(url) is expected
+
+
+async def test_cast_player_gets_hls_with_the_segment_hint(monkeypatch):
+    calls = []
+
+    async def call_service(url, token, domain, service, data):
+        calls.append(data)
+
+    async def alive(*a):
+        return None
+
+    monkeypatch.setattr(ha, "call_service", call_service)
+    monkeypatch.setattr(playback, "_alive_check", alive)
+    monkeypatch.setattr(casthls, "wrap",
+                        lambda u: "http://va/play/hls/s/index.m3u8")
+    p = Player(name="tv", kind="ha", config_json=json.dumps(
+        {"media_player_entity": "media_player.tv", "cast": True}))
+    await playback._launch_on_ha(p, "http://va/play/darr/1/abc", "News")
+    data = calls[0]
+    assert data["media_content_id"].endswith("index.m3u8")
+    assert data["media_content_type"] == "application/vnd.apple.mpegurl"
+    assert data["extra"]["stream_type"] == "LIVE"
+    assert data["extra"]["media_info"]["hlsSegmentFormat"] == "ts"
+    assert data["extra"]["title"] == "News"
+    assert "metadata" not in data
 
 
 def _mp(eid, name, state="idle", features=1):
