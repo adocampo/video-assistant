@@ -21,6 +21,7 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
+from . import casthls
 from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch, webplayer
 from .db import Library, PlaybackSession, Player, Source, WebLaunch, utcnow
 
@@ -1336,6 +1337,31 @@ async def _alive_check(label: str, *entities: str) -> None:
                             "power the device on before playing.")
 
 
+async def _play_on_cast(entity: str, url: str, title: str,
+                        thumb: str = "") -> None:
+    """Google Cast: MPEG-TS goes out repackaged as HLS (see casthls)."""
+    await _alive_check(entity, entity)
+    extra: dict = {"title": title}
+    if thumb:
+        extra["thumb"] = thumb
+    ctype = "video/mp4"
+    if casthls.needs_wrap(url):
+        live = casthls.is_live(url)
+        url = casthls.wrap(url)
+        ctype = "application/vnd.apple.mpegurl"
+        extra["stream_type"] = "LIVE" if live else "BUFFERED"
+        if not live:
+            extra["current_time"] = 0       # not the edge of the playlist
+        # without this the receiver assumes another segment type and quits
+        extra["media_info"] = {"hlsSegmentFormat": "ts",
+                               "hlsVideoSegmentFormat": "mpeg2_ts"}
+    await ha.call_service(ha.ha_url(), ha.ha_token(), "media_player",
+                          "play_media", {"entity_id": entity,
+                                         "media_content_id": url,
+                                         "media_content_type": ctype,
+                                         "extra": extra})
+
+
 async def _play_media_on(entity: str, url: str, title: str,
                          thumb: str = "", duration: int = 0) -> None:
     """Android/DLNA path: media_player.play_media, the door of old. Also
@@ -1387,6 +1413,9 @@ async def _launch_on_ha(m: Player, url: str, title: str,
     nothing else, so the art and duration stay on our side of the wire) or
     media_player.play_media (generic, which carries the whole card)."""
     cfg = players.config_of(m)
+    if cfg.get("cast") and not cfg.get("play_service"):
+        await _play_on_cast(cfg["media_player_entity"], url, title, thumb)
+        return
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
         await _play_media_on(cfg["media_player_entity"], url, title,
                              thumb, duration)

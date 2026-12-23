@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
+from .. import casthls, config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
 from ..playback import (_plugin_b64u, _plugin_seg_url,  # noqa: F401  (the relay's URL shape lives in the core now)
                         _plugin_unb64u)
 from .. import vasspick
@@ -830,6 +830,19 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
         return _range_or_full(hit, request)
     remuxcache.start(ckey, _cache_cmd(cmd))
     return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
+
+
+@router.get("/play/hls/{sid}/{name}")
+async def serve_cast_hls(sid: str, name: str):
+    """Playlist and segments for Cast devices. CORS is mandatory there."""
+    path = await casthls.file_for(sid, name)
+    if not path:
+        raise HTTPException(404, "stream not found")
+    mime = ("application/vnd.apple.mpegurl" if name.endswith(".m3u8")
+            else "video/mp2t")
+    return FileResponse(path, media_type=mime,
+                        headers={"Access-Control-Allow-Origin": "*",
+                                 "Cache-Control": "no-cache"})
 
 
 @router.head("/play/darr/{source_id}/{channel_uuid}", include_in_schema=False)
