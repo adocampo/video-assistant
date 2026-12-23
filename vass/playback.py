@@ -1370,6 +1370,14 @@ async def _play_media_on(entity: str, url: str, title: str,
                               "media_player", "play_media", body)
 
 
+def _log_launch_failure(m: Player, err: BaseException) -> None:
+    """The access log only says «502»: keep who failed and why."""
+    cfg = players.config_of(m)
+    log.warning("launch failed: player=%s (%s) entity=%s: %s", m.id, m.name,
+                cfg.get("media_player_entity") or cfg.get("play_service") or "-",
+                err)
+
+
 async def _launch_on_ha(m: Player, url: str, title: str,
                         thumb: str = "", duration: int = 0) -> None:
     """Launch playback on an external player via HA.
@@ -1467,6 +1475,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                                      return_exceptions=True)
         for (m, _), o in zip(externals, outs):
             if isinstance(o, Exception):
+                _log_launch_failure(m, o)
                 errs.append(f"{m.name}: {o}")
                 failed.add(m.id)
         if len(errs) == len(externals):
@@ -1625,6 +1634,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
                                 thumb=r.get("thumb") or "",
                                 duration=int(r.get("duration") or 0))
         except ha.HAError as e:
+            _log_launch_failure(player, e)
             raise HTTPException(502, f"HA couldn't launch playback: {e}")
         if start > 0:
             # the device's estimated clock starts from the resumed point
