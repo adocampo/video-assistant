@@ -61,8 +61,8 @@ export function selectDemoSubtitles(player) {
 }
 
 // Where the page plays: /player/demo is the development page; /player/r/{id}
-// is the launch page (V4): it claims the order, shows the approval code and
-// plays once the owner approves. Anything else is not ours to play.
+// is the launch page (V4): it claims the order and plays right away (there is
+// no approval code). Anything else is not ours to play.
 export function pageMode(pathname) {
   if (pathname === '/player/demo') return 'demo'
   if (/^\/player\/r\/[^/]+$/.test(pathname)) return 'launch'
@@ -134,7 +134,3 @@ export function frameInfo(st, count, position = 0) {
 // Heartbeat period (§5): report every 10 s even while paused — the liveness
 // signal that keeps the order honest. 40 s without reports = expired.
 export const HEARTBEAT_MS = 10000
-
-// Poll period of the approval wait (§5: 120 s to approve — the page checks
-// often enough to notice the owner quickly, politely enough to not hammer).
-export const APPROVE_POLL_MS = 2000

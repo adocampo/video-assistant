@@ -58,7 +58,7 @@ const extNow = computed(() => {
 const isWeb = computed(() => webPlayer.active)
 const active = computed(() => isWeb.value || !!extNow.value)
 // a live webplayer order (§V4.2/§V4.3): while it exists the order owns the
-// bar — its state (opening, approving, loading) is what the screen is doing,
+// bar — its state (opening, loading) is what the screen is doing,
 // even before the first frames. The server's merge is the truth; this tab's
 // own record (set at launch) fills the gap until the poll catches up.
 const wpOrder = computed(() => {
@@ -68,7 +68,7 @@ const wpOrder = computed(() => {
     const mine = es.filter((n) => ids.includes(n.id))
     const src = (mine.length ? mine : es)[0]
     // the server's merge speaks snake_case (launch_id): normalize at the
-    // entry so the approval URL never sees undefined (live-test bug)
+    // entry so every consumer sees launchId (live-test bug: /undefined)
     return { ...src, webplayer: wpOrderWebplayer(src.webplayer) }
   }
   const w = playCtx.webplayer
@@ -84,31 +84,6 @@ const wpStateLabel = computed(() => {
   const st = wpOrder.value?.webplayer?.state || ''
   return st ? t(`play.webplayerState.${st}`) : ''
 })
-// the owner approves the physical screen (§V4.1): the Echo shows a code, the
-// owner types it here. Only the order's user can approve (the backend says
-// 403 for anyone else) and a wrong code is refused without burning the
-// challenge — the error stays visible.
-const approveCode = ref('')
-const approving = ref(false)
-const approveErr = ref('')
-const wpAuthorizing = computed(() =>
-  !!wpOrder.value && wpOrder.value.webplayer?.state === 'authorizing')
-async function approveOrder() {
-  const w = wpOrder.value
-  if (!w || !approveCode.value.trim() || approving.value) return
-  approving.value = true
-  approveErr.value = ''
-  try {
-    await api.post(`/api/webplayer/${w.webplayer.launchId}/approve`,
-                   { code: approveCode.value.trim() })
-    approveCode.value = ''
-    await refreshNow()
-  } catch (e) {
-    approveErr.value = e.message || String(e)
-  } finally {
-    approving.value = false
-  }
-}
 // player the bar controls: the selected one if something belongs to it (itself
 // or its group), else the one playing elsewhere, else the browser
 const activePlayer = computed(() => {
@@ -622,21 +597,7 @@ onUnmounted(() => {
             <div v-if="active || wpOrder" class="wp-sub">
               <span v-if="isWeb" class="wp-chip">{{ viaLabel }}</span>
               <span v-if="isWeb && webPlayer.drm" class="wp-chip" title="Widevine">DRM</span>
-              <!-- the order waits for the owner (§V4.1): the code the Echo
-                   shows goes here — the approval, not a dead-end chip -->
-              <template v-if="!isWeb && wpAuthorizing">
-                <input v-model="approveCode" class="wp-approve" maxlength="6"
-                       inputmode="numeric" autocomplete="one-time-code"
-                       :placeholder="t('play.approvePlaceholder')"
-                       :title="t('play.approveTitle')"
-                       @keyup.enter="approveOrder" />
-                <button class="wp-approve-btn" :disabled="approving"
-                        :title="t('play.approve')" @click="approveOrder">
-                  <v-icon size="14">{{ approving ? 'mdi-loading' : 'mdi-check' }}</v-icon>
-                </button>
-                <span v-if="approveErr" class="wp-err">{{ approveErr }}</span>
-              </template>
-              <span v-else-if="!isWeb && wpOrder && wpStateLabel" class="wp-chip">{{ wpStateLabel }}</span>
+              <span v-if="!isWeb && wpOrder && wpStateLabel" class="wp-chip">{{ wpStateLabel }}</span>
               <span v-else-if="!isWeb" class="wp-chip wp-player">{{ shownSub }}</span>
               <span v-if="isWeb && webPlayer.error" class="wp-err">
                 {{ webPlayer.error === 'drm-cdm' ? t('play.drmNoCdm') : t('play.playError') }}
@@ -1086,31 +1047,6 @@ onUnmounted(() => {
 }
 .wp-player { color: #8fd19e; border-color: rgba(143, 209, 158, 0.35); }
 .wp-err { color: #e57373; }
-/* the approval field (§V4.1): the code the Echo shows, typed here */
-.wp-approve {
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: #9ecbff;
-  background: rgba(20, 30, 48, 0.6);
-  border: 1px solid rgba(158, 203, 255, 0.35);
-  border-radius: 4px;
-  padding: 1px 6px;
-  width: 72px;
-  outline: none;
-}
-.wp-approve::placeholder { color: #6b7a99; letter-spacing: 0; font-size: 10px; }
-.wp-approve-btn {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid rgba(158, 203, 255, 0.35);
-  border-radius: 4px;
-  background: rgba(20, 30, 48, 0.6);
-  color: #9ecbff;
-  cursor: pointer;
-  padding: 1px 5px;
-}
-.wp-approve-btn:disabled { opacity: 0.5; cursor: default; }
-
 /* center: buttons on top, progress below (like MA). Centered on the SCREEN
    (not on the remaining space), same as the fullscreen controls */
 .wp-center {

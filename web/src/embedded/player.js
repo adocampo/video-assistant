@@ -4,9 +4,9 @@
 // It owns exactly one Shaka instance and must be able to release it (and
 // its listeners) even if the load never finished.
 //
-// Launch mode (§V4): the page claims the order, shows the approval code,
-// waits for the owner, fetches the playback description (the provider opens
-// exactly one emission there), mounts it, and reports frames — «playing»
+// Launch mode (§V4): the page claims the order, fetches the playback
+// description (the provider opens exactly one emission there), mounts it,
+// and reports frames — «playing»
 // only when presented frames grow (rVFC where available, a verifiable
 // fallback otherwise). Its telemetry keeps the order honest: heartbeats
 // every 10 s, explicit waiting/paused/ended/error, and an explicit stop on
@@ -16,18 +16,14 @@ import shaka from 'shaka-player'
 import {
   DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles,
   launchIdOf, flowPaths, createFlowState, beat, frameInfo, grewFrames,
-  HEARTBEAT_MS, APPROVE_POLL_MS,
+  HEARTBEAT_MS,
 } from './player-core.js'
 import { attachSegFilter, relayTokenOf } from '../lib/drm'
 
 const video = document.getElementById('video')
-const titleEl = document.getElementById('title')
 const statusEl = document.getElementById('status')
 const errEl = document.getElementById('err')
 const tapBtn = document.getElementById('tap')
-const closeBtn = document.getElementById('close')
-const codeEl = document.getElementById('code')
-const codeValEl = document.getElementById('codeval')
 
 let player = null
 let finished = false
@@ -100,14 +96,6 @@ async function jget(url) {
 
 // --- launch mode (§V4) -------------------------------------------------------
 
-function showCode(code) {
-  codeValEl.textContent = code
-  codeEl.hidden = false
-  setStatus('Waiting for approval…')
-}
-
-function hideCode() { codeEl.hidden = true }
-
 // The telemetry of one launch: the flow state (monotonic sequence, no
 // timestamps — the server's clock is the only clock) and the page's current
 // state, which the heartbeats keep alive.
@@ -115,7 +103,6 @@ const flow = createFlowState()
 let flowToken = ''
 let launchState = 'loading'     // what the page believes its own state is
 let hbTimer = null
-let pollTimer = null
 let lastBeatAt = 0
 let emeSent = false
 let launchKeySystem = ''        // the key system this launch plays with
@@ -124,14 +111,12 @@ let sendBeat = null             // how a beat is delivered (set at /start)
 function flowError(e) {
   // the order is gone or terminal: say the reason the server kept, plainly
   const msg = (e && e.message) || 'The launch is no longer active'
-  hideCode()
   showError(msg)
   stopTimers()
 }
 
 function stopTimers() {
   if (hbTimer) { clearInterval(hbTimer); hbTimer = null }
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
 }
 
 // One telemetry beat. Failures are silent on purpose: a lost beat must not
@@ -192,25 +177,8 @@ function sealEmeProof() {
         .catch(() => {})
 }
 
-// Wait for the owner's approval: poll the order's public state (it carries no
-// content data — no title, no reference) until it is approved (loading) or
-// terminal. Network loss keeps polling: the order's own deadlines are the
-// backstop, and a late approval still finds the page waiting.
-function waitApproval(launchId) {
-  const paths = flowPaths(launchId)
-  pollTimer = setInterval(async () => {
-    let s
-    try { s = await jget(paths.state) } catch { return }
-    if (s.state === 'loading') {
-      clearInterval(pollTimer); pollTimer = null
-      hideCode()
-      mountLaunch(launchId, paths)
-    } else if (s.state === 'error' || s.state === 'stopped') {
-      flowError(new Error(s.error || 'The launch is no longer active'))
-    }
-  }, APPROVE_POLL_MS)
-}
-
+// The claim IS the authorization (no approval code), so as soon as the order
+// is claimed the page fetches the description and mounts it.
 async function mountLaunch(launchId, paths) {
   setStatus('Loading…')
   let desc
@@ -220,7 +188,6 @@ async function mountLaunch(launchId, paths) {
     return flowError(e)
   }
   sendBeat = (b) => jpost(paths.events, { token: flowToken, ...b })
-  if (desc.title) titleEl.textContent = desc.title
   if (desc.drm && desc.drm.keySystem) launchKeySystem = String(desc.drm.keySystem)
   try {
     if (!shaka.Player.isBrowserSupported())
@@ -273,8 +240,9 @@ async function startLaunch(launchId) {
     return flowError(e)
   }
   flowToken = claim.token
-  if (claim.code) showCode(claim.code)
-  waitApproval(launchId)
+  // the claim IS the authorization: no code to show, no owner to wait for —
+  // fetch the description and mount right away
+  mountLaunch(launchId, paths)
 }
 
 // --- explicit page events (§V4.5) --------------------------------------------
@@ -317,11 +285,9 @@ async function start() {
     const launchId = launchIdOf(location.pathname)
     if (!launchId) return showError('Nothing to play here')
     wireVideoEvents()
-    closeBtn.addEventListener('click', closeLaunch)
     return startLaunch(launchId)
   }
   if (mode !== 'demo') return showError('Nothing to play here')
-  titleEl.textContent = DEMO.title
   try {
     if (!shaka.Player.isBrowserSupported())
       return showError('This browser cannot play protected video')
@@ -338,23 +304,6 @@ async function start() {
   }
 }
 
-// The close button on a launch: an explicit stop of the order (best effort —
-// the server's expiry is the backstop), then the window goes away.
-async function closeLaunch() {
-  destroy()
-  finished = true
-  stopTimers()
-  if (flowToken) {
-    try {
-      await jpost(flowPaths(launchIdOf(location.pathname)).end,
-                  { token: flowToken })
-    } catch { /* the expiry backstop owns the truth */ }
-  }
-  window.close() // only honored when the renderer opened this window
-  // still here: the page is inert, say so instead of pretending
-  setStatus('Closed — you can leave this page')
-}
-
 tapBtn.addEventListener('click', async () => {
   tapBtn.hidden = true
   await tryPlay()
@@ -369,15 +318,6 @@ video.addEventListener('ended', () => {
 video.addEventListener('error', () => {
   if (pageMode(location.pathname) === 'launch') return  // fail()/beats own it
   if (!finished) showError('The video stopped unexpectedly')
-})
-
-closeBtn.addEventListener('click', () => {
-  if (pageMode(location.pathname) === 'launch') return  // closeLaunch wired in start()
-  destroy()
-  window.close() // only honored when the renderer opened this window
-  // still here: the page is inert, say so instead of pretending
-  finished = true
-  setStatus('Closed — you can leave this page')
 })
 
 // the renderer may tear the page down at any moment: give Shaka the chance,

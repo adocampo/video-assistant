@@ -419,15 +419,11 @@
     "controlFailed": "El control falló: {errors}",
     "webplayerState": {
       "opening": "Abriendo…",
-      "authorizing": "Esperando aprobación",
       "loading": "Cargando…",
       "playing": "Reproduciendo",
       "paused": "Pausado",
       "stopping": "Parando…"
     },
-    "approvePlaceholder": "Código",
-    "approveTitle": "Teclea el código que muestra la pantalla",
-    "approve": "Aprobar esta pantalla",
     "subsPending": "Preparando los subtítulos — esta reproducción irá sin ellos; la próxima ya estarán listos",
     "subsPreparing": "Preparando los subtítulos… {pct}%",
     "subsPreparingOf": "Subtítulos de «{title}»… {pct}%",

@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles,
          launchIdOf, flowPaths, createFlowState, beat, grewFrames, frameInfo,
-         HEARTBEAT_MS, APPROVE_POLL_MS }
+         HEARTBEAT_MS }
   from '../src/embedded/player-core.js'
 
 test('DEMO: la muestra pública exacta del renderer demo (angel-one + proxy.uat)', () => {
@@ -169,5 +169,4 @@ test('frameInfo: posición negativa o basura nunca viaja', () => {
 
 test('los tiempos del contrato §5 son los del flujo', () => {
   assert.equal(HEARTBEAT_MS, 10000)        // reporte cada 10 s (aunque pausado)
-  assert.equal(APPROVE_POLL_MS, 2000)      // espera de aprobación: cortés
 })

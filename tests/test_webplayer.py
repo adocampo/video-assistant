@@ -4,7 +4,7 @@ The flag is off by default and the SPA catch-all must never swallow the
 reserved routes into index.html: when disabled everything under /player
 404s, and when enabled the demo page and the per-launch pages answer —
 from V4 on both serve the SAME built player page (its script claims the
-order, shows the approval code and plays once the owner approves), and the
+order and plays right away — there is no approval code), and the
 route itself never carries order data. The flow API's own behaviour is
 tested in test_webplayer_flow.py.
 """

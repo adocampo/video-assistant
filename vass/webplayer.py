@@ -13,7 +13,7 @@ refuses it as a «stale order» (W4) and VA's `finish` never fires a control
 for an already-terminal order.
 
 What is NOT here yet (later increments, per the coordination doc): the
-individual provider release hooked into `finish` (V5). The claim/approve/
+individual provider release hooked into `finish` (V5). The claim/
 start/events/end flow that lets the screen fetch the playback description
 lives in `webplayer_flow` (V4); orders advance through it, and the session
 is born with the first reported frames.
@@ -39,8 +39,7 @@ WEBPLAYER_ADDON = "techo5-webplayer"
 # order past `opening` until the events flow arrives (V4), and later phases
 # renew `expires_at` with their own deadline when they do.
 OPEN_TIMEOUT_S = 30        # open the page
-AUTH_TIMEOUT_S = 120       # approve an interactive challenge
-FIRST_FRAME_TIMEOUT_S = 45 # first frame after authorization
+FIRST_FRAME_TIMEOUT_S = 45 # first frame after the claim
 REPORT_EVERY_S = 10        # heartbeat while alive
 REPORT_TIMEOUT_S = 40      # expire without reports
 

@@ -1,20 +1,22 @@
-"""V4: the webplayer launch flow — the screen claims, the owner approves,
-VA resolves once and the page reports frames.
+"""V4: the webplayer launch flow — the screen claims, VA resolves once and
+the page reports frames.
 
 This is the flow V2 deliberately left out (§V4 of the coordination doc): the
-order exists (`opening`) until the screen claims it; the claim raises an
-approval challenge the owner confirms in the signed-in UI with the code the
-screen shows; only then does the flow resolve the target — the provider opens
-exactly one emission — and hand the description to the authorized instance.
-From the first presented frames a single PlaybackSession lives on the Echo's
-name (no private links in stream_url), and every state the page reports
-(renewing its own deadline) is what keeps it honest: a page that disappears
-expires, it never replays.
+order exists (`opening`) until the screen claims it. The claim is the whole
+authorization — there is NO approval code: the owner runs a trusted home where
+the trigger is voice (Assist → VA), never a human typing a code in front of
+the SPA. So the claim hands the screen its credential (the token that signs
+its further calls) and the flow resolves the target right away — the provider
+opens exactly one emission — and hands the description to the claimed
+instance. From the first presented frames a single PlaybackSession lives on
+the Echo's name (no private links in stream_url), and every state the page
+reports (renewing its own deadline) is what keeps it honest: a page that
+disappears expires, it never replays.
 
-The flow's transient state (the challenge code, the screen's claim token, the
-event sequence, the resolved description) lives in the KV — the project's
-protected storage mechanism — under one key per order, and dies with it.
-Nothing secret rides the order row or any response except the claimant itself.
+The flow's transient state (the screen's claim token, the event sequence, the
+resolved description) lives in the KV — the project's protected storage
+mechanism — under one key per order, and dies with it. Nothing secret rides
+the order row or any response except the claimant itself.
 
 The resolve runs with a BROWSER view of the destination: the Echo's page is
 the Web player surface (that is the whole point of the order), so the DRM
@@ -23,10 +25,10 @@ repointed to the trusted launch origin, because the base the resolve was born
 from (PUBLIC_URL, a plain-HTTP LAN address) is not what the Echo trusts.
 
 Timing follows the shared contract (§5, the same values the W lane tests):
-30 s to open, 120 s to approve, 45 s to the first frame after approval, a
-heartbeat every 10 s (even paused) and 40 s without reports = expired. The
-server's own clock is the only clock that counts: a client with a fast clock
-cannot stretch a deadline (its timestamps are never trusted).
+30 s to open, 45 s to the first frame after the claim, a heartbeat every 10 s
+(even paused) and 40 s without reports = expired. The server's own clock is
+the only clock that counts: a client with a fast clock cannot stretch a
+deadline (its timestamps are never trusted).
 """
 import json
 import logging
@@ -37,17 +39,14 @@ from urllib.parse import urlparse, urlunparse
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
-from . import config, playback, webplayer, webplayer_status
+from . import config, playback, players, webplayer, webplayer_status
 from .db import KV, PlaybackSession, Player, WebLaunch, kv_put, utcnow
 
 log = logging.getLogger("vass.webplayer_flow")
 
-# claim attempts per order before the challenge door closes for good (§V2.3:
-# short expiry, attempt limit, single use)
+# claim attempts per order before its door closes for good (§V2.3: short
+# expiry, attempt limit, single use)
 MAX_CLAIMS = 5
-# a wrong approval code does not burn the challenge, but repeated guessing is
-# refused once the attempts pile up (the order still expires on its own)
-MAX_CODE_TRIES = 5
 
 _FLOW_KEY = "webplayer:flow:{}"
 
@@ -101,10 +100,12 @@ def _token_ok(o: WebLaunch, flow: dict | None, token: str) -> bool:
 # --- claim: the screen asks to be heard --------------------------------------
 
 def claim(db: Session, launch_id: str) -> dict:
-    """The screen opens the challenge (§V2.3): the order must be live and
-    still `opening`, no challenge is pending, and the attempts have not run
-    out. Returns the code the screen shows and the token that will sign this
-    instance's further calls — and nothing else: no title, no reference."""
+    """The screen claims the order and gets its credential (§V2.3 minus the
+    challenge): the order must be live and still `opening`, and the attempts
+    have not run out. There is no approval code — the owner runs a trusted
+    home where the trigger is voice, so the claim IS the authorization. It
+    returns the token that signs this instance's further calls and nothing
+    else: no title, no reference."""
     if not config.WEBPLAYER_ENABLED:
         raise HTTPException(404)
     webplayer.sweep(db)                    # a passed deadline is never claimable
@@ -113,74 +114,23 @@ def claim(db: Session, launch_id: str) -> dict:
     if o.state in webplayer.TERMINAL_STATES:
         raise HTTPException(409, "this launch is no longer active")
     if o.state != "opening":
-        # already claimed (or past the challenge): a second client claiming
-        # the same order gets nothing — only the approved instance continues
+        # already claimed: a second client claiming the same order gets
+        # nothing — only the claimed instance continues
         raise HTTPException(409, "this launch already has a screen "
                                  f"({o.state})")
     claims = int((flow or {}).get("claims") or 0) + 1
     if claims > MAX_CLAIMS:
         raise HTTPException(409, "too many claim attempts for this launch")
-    code = f"{secrets.randbelow(1000000):06d}"
     token = secrets.token_urlsafe(24)
-    _flow_put(db, launch_id, {"code": code, "token": token, "claims": claims,
-                              "tries": 0, "last_seq": 0})
-    o.state = "authorizing"
-    # §5: 120 s to approve an interactive challenge
-    o.expires_at = utcnow() + timedelta(seconds=webplayer.AUTH_TIMEOUT_S)
-    db.add(o)
-    db.commit()
-    log.info("webplayer: order %s claimed (challenge up)", launch_id)
-    return {"ok": True, "state": o.state, "code": code, "token": token}
-
-
-# --- approve: the owner confirms the physical screen -------------------------
-
-def approve(db: Session, launch_id: str, user_id: int, code: str) -> dict:
-    """The order's user approves the instance that claimed (§V2.3): the code
-    the screen shows is typed in the signed-in UI. Another user is refused
-    (403) and a wrong code (400) — nobody gets media before an explicit
-    approval, and the code only proves the approver is in front of that
-    screen; it grants nothing by itself."""
-    if not config.WEBPLAYER_ENABLED:
-        raise HTTPException(404)
-    o = _live(db, launch_id)
-    if o.user_id != user_id:
-        raise HTTPException(403, "only the user who ordered this launch can "
-                                 "approve it")
-    if o.state != "authorizing":
-        raise HTTPException(409, f"the launch is not waiting for approval "
-                                 f"({o.state})")
-    flow = _flow(db, launch_id)
-    if not flow:
-        raise HTTPException(409, "the challenge is gone — the screen must "
-                                 "claim the launch again")
-    tries = int(flow.get("tries") or 0) + 1
-    given = str(code or "").strip()
-    if not secrets.compare_digest(given, str(flow.get("code") or "")):
-        flow["tries"] = tries
-        if tries >= MAX_CODE_TRIES:
-            drop_flow(db, launch_id)
-            o.state = "error"
-            o.error = "approval refused: too many wrong codes"
-            db.add(o)
-            db.commit()
-            raise HTTPException(403, "too many wrong codes — the launch is "
-                                     "refused")
-        _flow_put(db, launch_id, flow)
-        db.commit()
-        raise HTTPException(400, "the code doesn't match the one on screen")
-    # approved: the challenge code is consumed, the claim token stays (it is
-    # the instance's credential for start/events/end)
-    flow["code"] = ""
-    flow["approved_at"] = utcnow().isoformat()
-    _flow_put(db, launch_id, flow)
+    _flow_put(db, launch_id, {"token": token, "claims": claims,
+                              "last_seq": 0})
     o.state = "loading"
-    # §5: 45 s from authorization to the first frame
+    # §5: 45 s from the claim to the first frame (no approval step in between)
     o.expires_at = utcnow() + timedelta(seconds=webplayer.FIRST_FRAME_TIMEOUT_S)
     db.add(o)
     db.commit()
-    log.info("webplayer: order %s approved by user %s", launch_id, user_id)
-    return {"ok": True, "state": o.state}
+    log.info("webplayer: order %s claimed (auto-approved)", launch_id)
+    return {"ok": True, "state": o.state, "token": token}
 
 
 def state(db: Session, launch_id: str) -> dict:
@@ -213,11 +163,11 @@ def _repoint(url: str, origin: str) -> str:
 
 
 async def start(db: Session, launch_id: str, token: str) -> dict:
-    """The approved screen asks for the playback description (§5 step 4):
+    """The claimed screen asks for the playback description (§5 step 4):
     VA resolves the target exactly once (the provider opens one emission,
     release tracked as active), repoints every URL to the trusted launch
     origin and hands it back. A repeat of /start returns the same
-    description — it never opens a second playback. An unapproved order gets
+    description — it never opens a second playback. A foreign token gets
     nothing (403), a dead screen expires before this point."""
     if not config.WEBPLAYER_ENABLED:
         raise HTTPException(404)
@@ -228,7 +178,7 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
         raise HTTPException(403, "this screen is not the claimed instance "
                                  "of the launch")
     if o.state != "loading":
-        raise HTTPException(409, "the launch is not approved for playback "
+        raise HTTPException(409, "the launch is not ready for playback "
                                  f"({o.state})")
     if flow.get("desc"):
         # idempotent: the description is cached for this instance
@@ -275,6 +225,11 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
                                            origin)}
     if r.get("tracks"):
         desc["tracks"] = r["tracks"]
+    # the player's global quality cap: the webplayer can't transcode DRM, so
+    # the height cap rides to the page as Shaka's maxHeight (0/absent = none)
+    vh = players.darr_norm_of(player).get("vh") or 0
+    if vh:
+        desc["max_height"] = int(vh)
     flow["desc"] = desc
     _flow_put(db, launch_id, flow)          # the description is cached for
     o.release = "active"                   # this instance: a repeat of

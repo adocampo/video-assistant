@@ -207,7 +207,7 @@ function closePendingOrder() {
 }
 
 // keep the record honest while the order lives: poll its state (opening →
-// authorizing → loading → playing/paused → terminal). On a terminal state
+// loading → playing/paused → terminal). On a terminal state
 // the record is cleared, and an error keeps its reason visible (§V4.4).
 let orderTimer = null
 const ORDER_TERMINAL = ['stopped', 'error']

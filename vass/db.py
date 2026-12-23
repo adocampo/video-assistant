@@ -264,7 +264,7 @@ class WebLaunch(SQLModel, table=True):
     error column keeps a sanitized reason, and provider responses are never
     stored in full.
 
-    States (§5 of the common contract): opening → authorizing → loading →
+    States (§5 of the common contract): opening → loading →
     playing ↔ paused → stopping → stopped; error keeps the reason. Only one
     order per destination is live at a time (opening and stopping included),
     so a late control for an old order is always recognisable as stale.

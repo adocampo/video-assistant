@@ -1,12 +1,15 @@
-"""V4: the webplayer launch flow — the screen claims, the owner approves,
-VA resolves once and the page reports frames.
+"""V4: the webplayer launch flow — the screen claims, VA resolves once and
+the page reports frames.
 
 Everything runs against a faked HA and a simulated provider that only COUNTS
 opens (resolve calls) and closes: no network, no devices, no commercial
 accounts. The §V4.6 scenarios live here — selection, HA busy, screen
 refusal, browser crash, late event, clock skew, user conflict, network
 loss — and the rule that binds them all: NO DENIED REQUEST MAY OPEN A
-PLAYBACK (the counter stays at zero on every refused path).
+PLAYBACK (the counter stays at zero on every refused path). There is no
+approval code: the claim IS the authorization (the owner runs a trusted home,
+voice in / playback out), so the refused paths are the foreign token, the
+terminal order and the second claim.
 """
 import json
 import uuid as uuidlib
@@ -118,40 +121,34 @@ async def _order(db, show, request_id="r-flow"):
 
 
 async def _claimed(db, show):
-    """An order claimed by the screen: code + token in hand."""
+    """An order claimed by the screen: its token in hand. The claim IS the
+    authorization now — there is no code to show or type."""
     lid = await _order(db, show)
     c = WF.claim(db, lid)
-    return lid, c["code"], c["token"]
+    return lid, c["token"]
 
 
 async def _approved(db, show):
-    """An order the owner approved: ready for /start."""
-    lid, code, token = await _claimed(db, show)
-    WF.approve(db, lid, 1, code)
-    return lid, token
+    """An order ready for /start. Approval is automatic (the claim is the
+    whole authorization), so this is exactly _claimed."""
+    return await _claimed(db, show)
 
 
-# --- the happy path: claim → approve → start → frames → end ------------------
+# --- the happy path: claim → start → frames → end ---------------------------
 
 @pytest.mark.asyncio
 async def test_selection_happy_path(db, show, ha, origin, provider):
     lid = await _order(db, show)
-    # 1. the screen claims: a code to show, a token to sign with — and no
-    #    content data (no title, no reference)
+    # 1. the screen claims: a token to sign with — and no content data (no
+    #    title, no reference). There is no code: the claim IS the authorization.
     c = WF.claim(db, lid)
-    assert c["ok"] is True and c["state"] == "authorizing"
-    assert len(c["code"]) == 6 and c["code"].isdigit()
+    assert c["ok"] is True and c["state"] == "loading"
     assert c["token"]
     o = db.get(WebLaunch, lid)
-    assert o.state == "authorizing"
-    assert o.expires_at - utcnow() <= timedelta(seconds=WP.AUTH_TIMEOUT_S)
-    assert provider.opens == 0            # nothing resolved yet
-    # 2. the owner approves with the code the screen shows
-    WF.approve(db, lid, 1, c["code"])
-    db.refresh(o)
     assert o.state == "loading"
-    assert provider.opens == 0            # still: resolve waits for /start
-    # 3. the authorized instance fetches the description — ONE emission
+    assert o.expires_at - utcnow() <= timedelta(seconds=WP.FIRST_FRAME_TIMEOUT_S)
+    assert provider.opens == 0            # nothing resolved yet
+    # 2. the claimed instance fetches the description — ONE emission
     d = await WF.start(db, lid, c["token"])
     assert d["ok"] is True and d["title"] == "La luz"
     assert d["url"].startswith("https://va.example.org/play/plugin/")
@@ -160,7 +157,7 @@ async def test_selection_happy_path(db, show, ha, origin, provider):
     assert provider.opens == 1            # exactly one open
     db.refresh(o)
     assert o.release == "active"
-    # 4. the first presented frames open the single session
+    # 3. the first presented frames open the single session
     r = await WF.events(db, lid, c["token"],
                         {"state": "playing", "seq": 1, "position": 5,
                          "duration": 3600})
@@ -174,7 +171,7 @@ async def test_selection_happy_path(db, show, ha, origin, provider):
     assert s.title == "La luz"
     assert s.stream_url == ""             # no private links in history
     assert s.position_s == 5 and s.duration_s == 3600
-    # 5. the idempotent close
+    # 4. the idempotent close
     out = await WF.end(db, lid, token=c["token"])
     assert out["state"] == "stopped"
     db.refresh(s)
@@ -190,6 +187,32 @@ async def test_start_is_idempotent_and_opens_once(db, show, ha, origin,
     b = await WF.start(db, lid, token)    # a repeat: the same description
     assert a["url"] == b["url"]
     assert provider.opens == 1            # never a second emission
+
+
+@pytest.mark.asyncio
+async def test_start_carries_the_player_quality_cap(db, show, ha, origin,
+                                                     provider):
+    """The player's global quality cap rides to the page as max_height
+    (Shaka's maxHeight): the webplayer can't transcode DRM, the ABR ladder
+    is the only lever. Here the Show is set to HD (720)."""
+    show.config_json = json.dumps({**SHOW_CFG, "darr_norm": {"vh": 720}})
+    db.add(show)
+    db.commit()
+    lid, token = await _approved(db, show)
+    d = await WF.start(db, lid, token)
+    assert d["max_height"] == 720
+
+
+@pytest.mark.asyncio
+async def test_start_omits_cap_when_original(db, show, ha, origin, provider):
+    """Original (vh=0) means no restriction: the description carries no
+    max_height, so Shaka picks the rendition it likes."""
+    show.config_json = json.dumps({**SHOW_CFG, "darr_norm": {"vh": 0}})
+    db.add(show)
+    db.commit()
+    lid, token = await _approved(db, show)
+    d = await WF.start(db, lid, token)
+    assert "max_height" not in d
 
 
 @pytest.mark.asyncio
@@ -234,46 +257,8 @@ async def test_a_second_claim_gets_nothing(db, show, ha, origin, provider):
     lid = await _order(db, show)
     WF.claim(db, lid)
     with pytest.raises(HTTPException) as e:
-        WF.claim(db, lid)                  # already claimed: only the approved
+        WF.claim(db, lid)                  # already claimed: only the claimed
     assert e.value.status_code == 409     # instance continues
-    assert provider.opens == 0
-
-
-@pytest.mark.asyncio
-async def test_a_wrong_code_is_refused_and_keeps_the_challenge(db, show, ha,
-                                                                origin,
-                                                                provider):
-    lid, code, token = await _claimed(db, show)
-    with pytest.raises(HTTPException) as e:
-        WF.approve(db, lid, 1, "000000" if code != "000000" else "111111")
-    assert e.value.status_code == 400
-    db.refresh(db.get(WebLaunch, lid))
-    assert db.get(WebLaunch, lid).state == "authorizing"   # still waiting
-    assert provider.opens == 0
-
-
-@pytest.mark.asyncio
-async def test_too_many_wrong_codes_close_the_door(db, show, ha, origin,
-                                                    provider):
-    lid, code, token = await _claimed(db, show)
-    for _ in range(WF.MAX_CODE_TRIES):
-        with pytest.raises(HTTPException):
-            WF.approve(db, lid, 1, "999999" if code != "999999" else "888888")
-    o = db.get(WebLaunch, lid)
-    db.refresh(o)
-    assert o.state == "error"
-    assert "wrong codes" in o.error
-    assert provider.opens == 0            # refused: never opened
-
-
-@pytest.mark.asyncio
-async def test_start_without_approval_gets_nothing(db, show, ha, origin,
-                                                   provider):
-    lid = await _order(db, show)
-    c = WF.claim(db, lid)
-    with pytest.raises(HTTPException) as e:
-        await WF.start(db, lid, c["token"])   # authorizing, not loading
-    assert e.value.status_code == 409
     assert provider.opens == 0
 
 
@@ -287,17 +272,6 @@ async def test_a_foreign_token_gets_nothing(db, show, ha, origin, provider):
 
 
 # --- user conflict --------------------------------------------------------------
-
-@pytest.mark.asyncio
-async def test_another_user_cannot_approve(db, show, ha, origin, provider):
-    lid, code, token = await _claimed(db, show)
-    with pytest.raises(HTTPException) as e:
-        WF.approve(db, lid, 2, code)       # user 2 is not the order's user
-    assert e.value.status_code == 403
-    db.refresh(db.get(WebLaunch, lid))
-    assert db.get(WebLaunch, lid).state == "authorizing"
-    assert provider.opens == 0
-
 
 @pytest.mark.asyncio
 async def test_another_user_cannot_end(db, show, ha, origin, provider):
