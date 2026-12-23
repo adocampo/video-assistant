@@ -1,5 +1,10 @@
 # Transcode-proxy architecture (v0.1)
 
+> **Historical in part.** The first sections describe the original stdlib-only
+> transcode proxy, which now lives in `transcode-proxy/`. The server today is
+> the FastAPI app in `vass/` (see "Repository layout" in the README). The later
+> sections on direct play, auto-heal and TV multiplexing apply to it.
+
 ## What it is
 
 An HTTP server in **pure Python stdlib** (no dependencies, no pip) that
