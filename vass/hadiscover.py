@@ -30,6 +30,7 @@ log = logging.getLogger("vass.hadiscover")
 
 _INTERVAL = 120          # s between sweeps
 _DISMISS_KEY = "ha:dismissed"
+AUDIO_ONLY_KEY = "ha:audio_only"  # the user's answer: "" (not asked) | show | hide
 _TAKEN = object()        # marker: a name already assigned in this sweep
 
 
@@ -58,6 +59,30 @@ def dismiss(db: Session, p: Player) -> None:
     dismissed = json.loads(_kv(db, _DISMISS_KEY, "[]"))
     dismissed += [cfg[k] for k in keys]
     _kv_set(db, _DISMISS_KEY, json.dumps(sorted(set(dismissed))))
+
+
+def _audio_only_players(db: Session) -> list[tuple[Player, dict]]:
+    rows = [(p, json.loads(p.config_json or "{}"))
+            for p in db.exec(select(Player)).all()]
+    return [(p, cfg) for p, cfg in rows if cfg.get("audio_only")]
+
+
+def audio_only_state(db: Session) -> dict:
+    """What the UI needs to ask «add the audio-only devices too?»."""
+    choice = _kv(db, AUDIO_ONLY_KEY)
+    count = len(_audio_only_players(db))
+    return {"ask": not choice and count > 0, "count": count,
+            "show": choice == "show"}
+
+
+def set_audio_only(db: Session, show: bool) -> None:
+    """Apply the answer to the known audio-only devices; later discoveries
+    follow it."""
+    for p, cfg in _audio_only_players(db):
+        cfg["hidden"] = not show
+        p.config_json = json.dumps(cfg)
+        db.add(p)
+    _kv_set(db, AUDIO_ONLY_KEY, "show" if show else "hide")
 
 
 def _referenced(db: Session) -> tuple[set[str], set[str]]:
@@ -270,6 +295,7 @@ async def discover(db: Session) -> int:
                 by_dev[d] = p
     added = 0
     dirty = False
+    hide_audio = _kv(db, AUDIO_ONLY_KEY) != "show"
     from .players import PROFILES
     shows = _shows(services, states, ent_dev, dev_name)
     # a discovered Show already brings its media_player (the MA or the dlna_dmr
@@ -300,7 +326,7 @@ async def discover(db: Session) -> int:
                 continue
             new_cfg = {**cfg_c, "ha_name": cand["name"]}
             if cand.get("audio_only"):
-                new_cfg["hidden"] = True
+                new_cfg.update(audio_only=True, hidden=hide_audio)
             db.add(Player(name=cand["name"], kind=cand["kind"],
                           profile_json=json.dumps(PROFILES[cand["kind"]]),
                           config_json=json.dumps(new_cfg)))
@@ -322,6 +348,7 @@ async def discover(db: Session) -> int:
             # the next sweep (≤2 min) completes it.
             cfg.update(cfg_c)
             cfg.pop("hidden", None)     # it has a screen after all
+            cfg.pop("audio_only", None)
             old.kind = "techo5"
             old.profile_json = json.dumps(PROFILES["techo5"])
             changed = True
@@ -329,8 +356,9 @@ async def discover(db: Session) -> int:
             log.info("player upgraded to TECHO5 Show: %s", old.name)
         # players discovered before the flag existed get the default once;
         # whatever is stored afterwards is the user's choice
-        if old.kind == "ha" and cand.get("audio_only") and "hidden" not in cfg:
-            cfg["hidden"] = True
+        if old.kind == "ha" and cand.get("audio_only") and not cfg.get("audio_only"):
+            cfg["audio_only"] = True
+            cfg.setdefault("hidden", hide_audio)
             changed = True
         ha_name = cfg.get("ha_name") or old.name   # legacy: the current name
         if old.kind == "techo5" and cand["kind"] == "techo5":

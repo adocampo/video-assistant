@@ -491,6 +491,14 @@
     "show": "Mostrar reproductor",
     "showHidden": "Ver ocultos ({n})",
     "concealHidden": "No ver ocultos",
+    "audioOnly": {
+      "title": "Dispositivos solo de audio",
+      "text": "Home Assistant tiene {n} dispositivos que parecen ser solo de audio (altavoces, grupos). ¿Añadirlos también como reproductores de vídeo? Puedes cambiarlo después en Reproductores.",
+      "add": "Añadirlos",
+      "keepHidden": "Dejarlos ocultos",
+      "addAll": "Añadir dispositivos de audio ({n})",
+      "remove": "Ocultar dispositivos de audio ({n})"
+    },
     "kindGroupShort": "Grupo",
     "members": "Miembros del grupo",
     "playService": "Action de HA para reproducir",

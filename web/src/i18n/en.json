@@ -491,6 +491,14 @@
     "show": "Show player",
     "showHidden": "Show hidden ({n})",
     "concealHidden": "Conceal hidden",
+    "audioOnly": {
+      "title": "Audio-only devices",
+      "text": "Home Assistant has {n} devices that look audio-only (speakers, speaker groups). Add them as video players too? You can change this later under Players.",
+      "add": "Add them",
+      "keepHidden": "Keep hidden",
+      "addAll": "Add audio-only devices ({n})",
+      "remove": "Hide audio-only devices ({n})"
+    },
     "kindGroupShort": "Group",
     "members": "Group members",
     "playService": "HA action to play",

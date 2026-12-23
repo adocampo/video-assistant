@@ -4,9 +4,10 @@ import json
 from sqlmodel import Session, select
 
 from vass import ha, hadiscover
-from vass.db import Player, engine
+from vass.db import KV, Player, engine
 from vass.players import player_json
-from vass.routers.playback import PlayerPatch, list_players, patch_player
+from vass.routers.playback import (AudioOnlyIn, PlayerPatch, audio_only_state,
+                                   list_players, patch_player, set_audio_only)
 
 
 def _mp(eid, name, cls=None):
@@ -48,6 +49,12 @@ async def _sweep(monkeypatch, db):
 def _mine(db):
     return {p.name: p for p in db.exec(select(Player)).all()
             if p.name.startswith("HP ")}
+
+
+def _forget(db):
+    if row := db.get(KV, hadiscover.AUDIO_ONLY_KEY):
+        db.delete(row)
+        db.commit()
 
 
 def _clean(db):
@@ -95,3 +102,29 @@ async def test_list_leaves_hidden_players_out_unless_asked(monkeypatch):
             assert "HP Shield" in visible
         finally:
             _clean(db)
+
+
+async def test_the_user_is_asked_once_and_the_answer_sticks(monkeypatch):
+    with Session(engine) as db:
+        try:
+            _forget(db)
+            await _sweep(monkeypatch, db)
+            assert audio_only_state(None, db) == {"ask": True, "count": 1,
+                                                  "show": False}
+
+            set_audio_only(AudioOnlyIn(show=True), None, db)
+            assert not player_json(_mine(db)["HP Echo"])["hidden"]
+            assert audio_only_state(None, db) == {"ask": False, "count": 1,
+                                                  "show": True}
+
+            # devices found later follow the answer
+            _clean(db)
+            await _sweep(monkeypatch, db)
+            assert not player_json(_mine(db)["HP Echo"])["hidden"]
+
+            set_audio_only(AudioOnlyIn(show=False), None, db)
+            assert player_json(_mine(db)["HP Echo"])["hidden"]
+            assert not player_json(_mine(db)["HP Shield"])["hidden"]
+        finally:
+            _clean(db)
+            _forget(db)

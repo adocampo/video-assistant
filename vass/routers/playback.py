@@ -220,6 +220,25 @@ async def player_pick(player_id: int, payload: PickIn,
     return {"ok": await vasspick.show_pick(p, q)}
 
 
+class AudioOnlyIn(BaseModel):
+    show: bool
+
+
+@api.get("/ha/audio-only")
+def audio_only_state(user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    from .. import hadiscover
+    return hadiscover.audio_only_state(db)
+
+
+@api.put("/ha/audio-only")
+def set_audio_only(payload: AudioOnlyIn, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    from .. import hadiscover
+    hadiscover.set_audio_only(db, payload.show)
+    return hadiscover.audio_only_state(db)
+
+
 @api.post("/players/scan")
 async def scan_players(user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
