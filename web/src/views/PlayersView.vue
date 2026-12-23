@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { allPlayers, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn, playCtx } from '../lib/players'
@@ -15,6 +15,16 @@ const ha = ref(null)
 const showHidden = ref(false)
 const hiddenCount = computed(() => allPlayers.value.filter((p) => p.hidden).length)
 const listed = computed(() => allPlayers.value.filter((p) => showHidden.value || !p.hidden))
+const audioOnly = ref({ count: 0, show: false })
+async function loadAudioOnly() {
+  audioOnly.value = await api.get('/api/ha/audio-only').catch(() => audioOnly.value)
+}
+async function setAudioOnly(show) {
+  try {
+    audioOnly.value = await api.put('/api/ha/audio-only', { show })
+    await refreshPlayers()
+  } catch (e) { toast(e.message || String(e)) }
+}
 async function toggleHidden(p) {
   try {
     await api.put(`/api/players/${p.id}`, { hidden: !p.hidden })
@@ -30,6 +40,8 @@ async function scanHa() {
   try {
     const r = await api.post('/api/players/scan')
     await refreshPlayers()
+    window.dispatchEvent(new CustomEvent('vass:ha-synced'))
+    await loadAudioOnly()
     toast(r.added ? t('players.scanFound', { n: r.added }) : t('players.scanNone'))
   } catch (e) { toast(e.message || String(e)) } finally { scanning.value = false }
 }
@@ -37,12 +49,17 @@ async function scanHa() {
 async function load() {
   ha.value = await api.get('/api/ha/status').catch(() => null)
   await refreshPlayers()
+  await loadAudioOnly()
   await loadHistory()
 }
 async function loadHistory() {
   history.value = await api.get('/api/play/history').catch(() => [])
 }
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('vass:audio-only', loadAudioOnly)
+})
+onUnmounted(() => window.removeEventListener('vass:audio-only', loadAudioOnly))
 
 // stop from a history row: media_stop to that device (stopOn also covers
 // this tab's own <video> when the row is the browser player) and the row
@@ -347,6 +364,11 @@ const histStateOf = (h) => histState(h, {
              :prepend-icon="showHidden ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
              @click="showHidden = !showHidden">
         {{ showHidden ? t('players.concealHidden') : t('players.showHidden', { n: hiddenCount }) }}
+      </v-btn>
+      <v-btn v-if="audioOnly.count" variant="text" size="small" class="mt-2"
+             prepend-icon="mdi-speaker" @click="setAudioOnly(!audioOnly.show)">
+        {{ audioOnly.show ? t('players.audioOnly.remove', { n: audioOnly.count })
+          : t('players.audioOnly.addAll', { n: audioOnly.count }) }}
       </v-btn>
     </SectionCard>
 
