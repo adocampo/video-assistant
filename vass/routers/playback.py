@@ -813,9 +813,11 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
     return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
 
 
+@router.head("/play/darr/{source_id}/{channel_uuid}", include_in_schema=False)
 @router.get("/play/darr/{source_id}/{channel_uuid}")
-async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
-                     vh: str = "", vb: str = "", vmr: str = "", ab: str = "",
+async def serve_darr(request: Request, source_id: int, channel_uuid: str,
+                     aa: str = "", vh: str = "", vb: str = "", vmr: str = "",
+                     ab: str = "",
                      db: Session = Depends(get_session)):
     """Relay of Dispatcharr's TS (demands Bearer; the player doesn't have it).
     ?aa=1 normalizes the audio to AAC (?ab= bitrate): many channels broadcast
@@ -827,6 +829,9 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
         raise HTTPException(404, "source not found")
+    if request.method == "HEAD":
+        # a probe: answer the type without spending a provider connection
+        return StreamingResponse(iter(()), media_type="video/mp2t")
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
 
