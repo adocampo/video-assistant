@@ -300,6 +300,8 @@ class SeekIn(BaseModel):
     player_id: int
     position: int             # seconds from the item's start
     members: list[int] = []   # same
+    launch_id: str = ""       # seek exactly this webplayer order (V5): the
+                              # command rides to the page, no relaunch
 
 
 @api.post("/play/seek")
@@ -307,7 +309,24 @@ async def seek(payload: SeekIn, request: Request,
                user: User = Depends(require_user),
                db: Session = Depends(get_session)):
     return await playback.seek(db, request, payload.player_id,
-                               payload.position, payload.members)
+                               payload.position, payload.members,
+                               launch_id=payload.launch_id)
+
+
+class TracksIn(BaseModel):
+    player_id: int
+    audio: str = ""           # index in the announced list or language («es»)
+    subs: str = ""            # same; «none» turns the subtitles off
+    launch_id: str = ""       # change tracks on exactly this webplayer order
+
+
+@api.post("/play/tracks")
+async def tracks(payload: TracksIn, user: User = Depends(require_user),
+                 db: Session = Depends(get_session)):
+    """Hot audio/subtitle change on a webplayer order (V5): the command
+    rides to the live page (forced Shaka selection), scoped to the order."""
+    return await playback.set_tracks(db, payload.player_id, payload.audio,
+                                     payload.subs, launch_id=payload.launch_id)
 
 
 class VolumeIn(BaseModel):

@@ -18,6 +18,7 @@ start/events/end flow that lets the screen fetch the playback description
 lives in `webplayer_flow` (V4); orders advance through it, and the session
 is born with the first reported frames.
 """
+import asyncio
 import json
 import logging
 import uuid
@@ -28,7 +29,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from . import config, ha, players
-from .db import Player, WebLaunch, utcnow
+from .db import Player, WebLaunch, engine, utcnow
 
 log = logging.getLogger("vass.webplayer")
 
@@ -222,6 +223,136 @@ def close_order_session(db: Session, o: WebLaunch, final: str) -> None:
     s.state = final
     db.add(s)
     db.commit()
+
+
+# --- V5: the periodic sweeper --------------------------------------------------
+#
+# Expiry was lazy: `sweep` only ran on the flow API's own calls and at startup,
+# so an order whose deadline passed with nobody calling stayed `playing` (or
+# `opening`) forever — holding its destination AND its provider seat (the live
+# finding of 23-12: the order stopped reporting, passed its deadline, and lived
+# until a manual stop). The sweeper is the timer that closes what the deadlines
+# promise: the same full close `finish` does — scoped stop, session close,
+# individual provider release, flow burn — and it NEVER replays anything.
+
+SWEEP_INTERVAL_S = 20        # a passed deadline waits at most this long
+_REAP_WINDOW_S = 6 * 3600    # how far back the sweeper completes lazy closes
+
+# states a closer may claim: `stopping` is deliberately out — an in-flight
+# finish() owns those orders and is about to land them.
+_CLAIMABLE = tuple(s for s in ACTIVE_STATES if s != "stopping")
+
+
+def _claim_expired(db: Session, launch_id: str) -> bool:
+    """Atomically mark a live order expired: the conditional UPDATE is the
+    arbiter between concurrent closers (two sweeps, a sweep and a finish).
+    False when the order was not live anymore — someone else closed it, and
+    the close must not happen twice."""
+    res = db.execute(
+        WebLaunch.__table__.update()
+        .where(WebLaunch.launch_id == launch_id,
+               WebLaunch.state.in_(_CLAIMABLE))
+        .values(state="error", error="expired"))
+    db.commit()
+    return res.rowcount == 1
+
+
+async def _close_expired(db: Session, o: WebLaunch) -> None:
+    """The full close of an expired order — what finish() does, with the
+    `error/expired` verdict: a best-effort scoped stop (the page may already
+    be gone; the add-on answers an honest no-op), the session retired with
+    its position, the provider emission freed and the flow state burned.
+    Never replays: an expired order is dead, the screen comes back.
+
+    When the order holds a provider seat, the flow claim is the ownership
+    token of the close: whoever burns the flow fires the stop and the
+    release; a concurrent closer that finds it gone does nothing — the
+    emission is freed exactly once even when two sweeps race."""
+    from . import webplayer_flow
+    flow = None
+    if o.release == "active":
+        flow = webplayer_flow.claim_flow(db, o.launch_id)
+        if flow is None:
+            return                 # another closer owns this order's close
+    player = db.get(Player, o.player_id)
+    if player:
+        try:
+            await send_stop(player, o.launch_id)
+        except Exception as e:               # noqa: BLE001 — the expiry
+            log.warning("webplayer: expiry stop for %s failed (%s)",  # stands:
+                        o.launch_id, e)      # VA's side closes anyway
+    close_order_session(db, o, "stopped")
+    if o.release == "active":
+        await webplayer_flow.release_provider(db, o, flow)
+    webplayer_flow.drop_flow(db, o.launch_id)
+    log.info("webplayer: order %s expired (deadline passed — closed for "
+             "real, never replayed)", o.launch_id)
+
+
+async def sweep_expired(db: Session) -> int:
+    """One full sweeper pass (V5). Two fronts:
+
+    1. live orders whose deadline passed with no API call to sweep them —
+       claimed first (the conditional UPDATE: a concurrent sweep never closes
+       the same order twice) and closed for real: scoped stop + session +
+       provider release + flow burn.
+    2. orders a lazy `sweep` already marked `error/expired` but could only
+       half-close (it is sync: no stop, no release) whose provider seat is
+       still `active` and whose flow is still there — the close is completed
+       here, exactly once (the flow burn is what marks it done).
+
+    It never replays anything: an expired order dies, it never plays again."""
+    from . import webplayer_flow
+    now = utcnow()
+    n = 0
+    q = select(WebLaunch).where(WebLaunch.state.in_(_CLAIMABLE),
+                                WebLaunch.expires_at.is_not(None),
+                                WebLaunch.expires_at < now)
+    for o in db.exec(q).all():
+        if not _claim_expired(db, o.launch_id):
+            continue                     # another closer won: no duplicates
+        db.refresh(o)
+        await _close_expired(db, o)
+        n += 1
+    # the lazy sweep's leftovers: expired, provider seat still held, recent
+    # (this window is the sweeper's own working set, not the history) and
+    # with the flow still alive — the marker that the close was never finished
+    q2 = select(WebLaunch).where(
+        WebLaunch.state == "error", WebLaunch.error == "expired",
+        WebLaunch.release == "active",
+        WebLaunch.expires_at >= now - timedelta(seconds=_REAP_WINDOW_S))
+    for o in db.exec(q2).all():
+        if webplayer_flow._flow(db, o.launch_id) is None:
+            continue                     # already fully closed (legacy road)
+        await _close_expired(db, o)
+        n += 1
+    return n
+
+
+_tasks: list[asyncio.Task] = []
+
+
+async def start():
+    _tasks.append(asyncio.create_task(_sweep_loop()))
+
+
+async def stop():
+    for t in _tasks:
+        t.cancel()
+    _tasks.clear()
+
+
+async def _sweep_loop():
+    # the lifespan already swept at startup; from here the timer owns the
+    # deadlines, so an order whose page disappeared dies within one interval
+    # even if nobody ever calls the API again
+    while True:
+        await asyncio.sleep(SWEEP_INTERVAL_S)
+        try:
+            with Session(engine) as db:
+                await sweep_expired(db)
+        except Exception as e:           # noqa: BLE001 — no news every 20 s
+            log.debug("webplayer sweep: %s", e)
 
 
 def order_json(o: WebLaunch, player) -> dict:

@@ -2049,46 +2049,108 @@ async def _seek_one(db: Session, request, m: Player, position: int) -> bool:
 
 
 async def seek(db: Session, request, player_id: int, position: int,
-               members: list[int] | None = None) -> dict:
+               members: list[int] | None = None,
+               launch_id: str = "") -> dict:
     """Seek on dumb players (the Show): stop + relaunch with offset.
     In groups it propagates to the external members (each with its URL);
     the browser moves on its own from the SPA. The {downgraded} warns of
-    the ones that were going direct and now go by proxy."""
+    the ones that were going direct and now go by proxy.
+
+    V5: a webplayer screen seeks on its own instance — the command rides to
+    the page (scoped to the order's launch_id, the scoping stop established:
+    unknown 404, another destination's 409 stale), never a stop+relaunch:
+    no second seat, and the session position follows what the page reports."""
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(404, "player not found")
+    from . import webplayer_flow
+    lid = str(launch_id or "").strip()
+    if lid:
+        o = db.get(WebLaunch, lid)
+        if not o:
+            raise HTTPException(404, "unknown launch")
+        if o.player_id != player_id:
+            raise HTTPException(409, "stale order: that launch belongs to "
+                                    "another destination")
+        out = webplayer_flow.queue_seek(db, lid, position)
+        out["player"] = player.name
+        return out
     targets = [m for m in targets_of(db, player, members) if m.kind != "browser"]
     if not targets:
         raise HTTPException(400, f"{player.name} doesn't support seek")
+    position = max(0, int(position))
+    # a destination whose screen is a webplayer order takes the command on
+    # the page (V5); the native stop+relaunch never applies to a browser
+    # session, and the refusal is gone: the current instance seeks itself
+    native: list[Player] = []
+    web_errs: list[str] = []
+    web_queued: dict | None = None
+    for m in targets:
+        o = webplayer.live_order(db, m.id)
+        if o is None:
+            native.append(m)
+            continue
+        try:
+            r = webplayer_flow.queue_seek(db, o.launch_id, position)
+            web_queued = r.get("queued") or web_queued
+        except HTTPException as e:
+            web_errs.append(f"{m.name}: {e.detail}")
+    if not native:
+        if web_errs:
+            raise HTTPException(502, "could not seek: " + "; ".join(web_errs))
+        out = {"ok": True, "player": player.name, "position": position}
+        if web_queued:
+            out["queued"] = web_queued
+        return out
     if not (ha.ha_url() and ha.ha_token()):
         raise HTTPException(503, "VASS_HA_URL/VASS_HA_TOKEN missing to control players")
-    position = max(0, int(position))
-    # §V4.4: remote seek is disabled in this version — the external
-    # implementation could stop and relaunch the media, taking another
-    # seat. Position search comes in a later phase, on the current
-    # instance, for compatible VOD only. The refusal is a property of the
-    # destination, not a transient failure: it answers 400, never dressed
-    # up as a 502 «could not seek».
-    for m in targets:
-        if webplayer.live_order(db, m.id):
-            raise HTTPException(400, "remote seek is not available on "
-                                     "webplayer sessions")
     errs: list[str] = []
     downgraded = False
-    for m in targets:
+    for m in native:
         try:
             downgraded = await _seek_one(db, request, m, position) or downgraded
         except HTTPException as e:
             errs.append(f"{m.name}: {e.detail}")
         except ha.HAError as e:
             errs.append(f"{m.name}: {e}")
-    if len(errs) == len(targets):
+    if errs and len(errs) == len(native) and not web_errs:
         raise HTTPException(502, "could not seek: " + "; ".join(errs))
     out = {"ok": True, "player": player.name, "position": position}
     if downgraded:
         out["downgraded"] = True
-    if errs:
-        out["errors"] = errs
+    if errs or web_errs:
+        out["errors"] = errs + web_errs
+    return out
+
+
+async def set_tracks(db: Session, player_id: int, audio: str = "",
+                     subs: str = "", launch_id: str = "") -> dict:
+    """V5: change the audio/subtitle track of a webplayer order on the live
+    page (Shaka's forced selection — the same switch the relay performs on an
+    HLS master). Scoped like every other control: unknown id 404, another
+    destination's 409 stale. Only webplayer screens take a hot track change
+    through here — the native lanes relaunch with the new pick (the card's
+    route), so a destination without a live order is an honest 400."""
+    player = db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "player not found")
+    from . import webplayer_flow
+    lid = str(launch_id or "").strip()
+    if not lid:
+        o = webplayer.live_order(db, player_id)
+        if not o:
+            raise HTTPException(400, f"{player.name} has no live webplayer "
+                                     "order to change tracks on")
+        lid = o.launch_id
+    else:
+        o = db.get(WebLaunch, lid)
+        if not o:
+            raise HTTPException(404, "unknown launch")
+        if o.player_id != player_id:
+            raise HTTPException(409, "stale order: that launch belongs to "
+                                    "another destination")
+    out = webplayer_flow.queue_tracks(db, lid, audio, subs)
+    out["player"] = player.name
     return out
 
 
@@ -2156,8 +2218,8 @@ async def now_playing(db: Session) -> list[dict]:
         # a live webplayer order owns the screen (§V4.3): its state is the
         # truth, not the native sensor — the Show's video_state reads idle
         # while the browser page plays, and the bar would collapse. The
-        # order's session (born with the first frames) carries the position,
-        # and remote seek is disabled in this version (§V4.4).
+        # order's session (born with the first frames) carries the position
+        # the page reports; V5 seeks and switches tracks on that instance.
         worder = webplayer.live_order(db, p.id) if p.kind != "browser" else None
         if worder:
             state = _WEB_ORDER_STATES.get(worder.state, "loading")
@@ -2176,7 +2238,9 @@ async def now_playing(db: Session) -> list[dict]:
         if worder:
             e["webplayer"] = {"launch_id": worder.launch_id,
                               "state": worder.state}
-            e["supports_seek"] = False
+            # V5: the page seeks itself (the command rides to the instance,
+            # no relaunch) — the bar may offer the seek row
+            e["supports_seek"] = True
         if live:
             # card of what's sounding now (play() left it): the HA UI paints
             # content kind, series/episode and cover art with it
@@ -2220,6 +2284,21 @@ async def now_playing(db: Session) -> list[dict]:
                 if not ent:
                     e["audio"] = live.audio
                     e["subs"] = live.subs
+        if worder:
+            # V5: the flow knows what the screen can switch — the tracks the
+            # relay probed (or the resolve announced) and the track choice
+            # queued so far. The bar paints its selectors with this, exactly
+            # like it does for a relayed stream (same shape, same semantics).
+            # The DVR window is NOT echoed: «from the beginning» would relaunch
+            # (a new order on a busy screen); the seek caps to the window
+            # server-side, where the flow's description knows it.
+            from . import webplayer_flow
+            fl = webplayer_flow._flow(db, worder.launch_id) or {}
+            desc = fl.get("desc") or {}
+            if desc.get("tracks"):
+                e["tracks"] = desc["tracks"]
+            e["audio"] = str(fl.get("audio") or "")
+            e["subs"] = str(fl.get("subs") or "")
         entries[p.id] = e
         out.append(e)
     # groups have no sensor of their own: their state is their members'

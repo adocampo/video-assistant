@@ -5,7 +5,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles,
          launchIdOf, flowPaths, createFlowState, beat, grewFrames, frameInfo,
-         HEARTBEAT_MS }
+         HEARTBEAT_MS, CONTROL_POLL_MS, reportPosition, seekTarget, pickTrack,
+         applyCommand }
   from '../src/embedded/player-core.js'
 
 test('DEMO: la muestra pública exacta del renderer demo (angel-one + proxy.uat)', () => {
@@ -115,7 +116,7 @@ test('launchIdOf: solo /player/r/{id} da id; el resto, vacío', () => {
   assert.equal(launchIdOf('/movies'), '')
 })
 
-test('flowPaths: las seis rutas del flujo, same-origin', () => {
+test('flowPaths: las rutas del flujo, same-origin (V5 añade controls)', () => {
   const p = flowPaths('LID')
   assert.equal(p.claim, '/api/webplayer/LID/claim')
   assert.equal(p.state, '/api/webplayer/LID/state')
@@ -123,6 +124,7 @@ test('flowPaths: las seis rutas del flujo, same-origin', () => {
   assert.equal(p.events, '/api/webplayer/LID/events')
   assert.equal(p.end, '/api/webplayer/LID/end')
   assert.equal(p.eme, '/api/webplayer/LID/eme')
+  assert.equal(p.controls, '/api/webplayer/LID/controls')
 })
 
 test('beat: secuencia monótona y NINGÚN timestamp del cliente', () => {
@@ -169,4 +171,95 @@ test('frameInfo: posición negativa o basura nunca viaja', () => {
 
 test('los tiempos del contrato §5 son los del flujo', () => {
   assert.equal(HEARTBEAT_MS, 10000)        // reporte cada 10 s (aunque pausado)
+  assert.equal(CONTROL_POLL_MS, 2000)      // el seek del usuario aterriza en ~1 s
+})
+
+// --- V5: controles remotos en esta instancia -------------------------------------
+// El player falso habla EXACTAMENTE la forma que emite el backend
+// (tests/test_webplayer_v5.py la fija): {id, kind: 'seek', position} y
+// {id, kind: 'audio'|'subs', track}. Y el Shaka falso habla la API real de
+// Shaka 5: seekRange() es método, selectAudioTrack/selectTextTrack reciben
+// el OBJETO pista (no el id) y selectTextTrack(null) apaga los subtítulos.
+// Ningún mock inventa la forma.
+
+const ctlPlayer = (o = {}) => ({
+  seeks: [], audioSel: [], textSel: [],
+  seekRange: () => o.seekRange,
+  isLive: () => !!o.live,
+  seek(t) { this.seeks.push(t) },
+  getAudioTracks: () => o.audio || [],
+  getTextTracks: () => o.text || [],
+  selectAudioTrack(t) { this.audioSel.push(t.id) },
+  selectTextTrack(t) { this.textSel.push(t === null ? 'off' : t.id) },
+})
+
+test('reportPosition: VOD es el reloj del vídeo redondeado', () => {
+  assert.equal(reportPosition({ currentTime: 12.4 }, {}), 12)
+  assert.equal(reportPosition({ currentTime: -3 }, {}), 0)
+  assert.equal(reportPosition({}, {}), 0)
+})
+
+test('reportPosition: en directo (DVR) es la posición DENTRO de la ventana', () => {
+  // Shaka monta el directo sobre la timeline de presentación: el currentTime
+  // bruto es un número enorme sin sentido; la barra y el watch quieren la
+  // posición relativa al inicio de la ventana.
+  const p = ctlPlayer({ live: true, seekRange: { start: 1000, end: 1600 } })
+  assert.equal(reportPosition({ currentTime: 1030.6 }, p), 31)
+  // sin ventana conocida (todavía no carga) viaja el reloj crudo: honesto
+  assert.equal(reportPosition({ currentTime: 42 }, ctlPlayer({ live: true })), 42)
+})
+
+test('seekTarget: VOD confía en la petición, acotada a la ventana', () => {
+  const p = ctlPlayer({ seekRange: { start: 0, end: 3600 } })
+  assert.equal(seekTarget(p, 120), 120)
+  assert.equal(seekTarget(p, 99999), 3600)   // nunca más allá del final
+  assert.equal(seekTarget(ctlPlayer(), 120), 120)  // sin ventana: la petición
+})
+
+test('seekTarget: en directo mapea al interior de la ventana de Shaka', () => {
+  const p = ctlPlayer({ live: true, seekRange: { start: 1000, end: 1600 } })
+  assert.equal(seekTarget(p, 60), 1060)      // 60 s dentro de la ventana
+  assert.equal(seekTarget(p, 0), 1000)       // el principio del DVR
+  assert.equal(seekTarget(p, 99999), 1600)   // ni un segundo más allá del vivo
+})
+
+test('pickTrack: índice en el orden anunciado, o prefijo de idioma', () => {
+  const list = [{ id: 3, language: 'es' }, { id: 7, language: 'es-419' },
+                { id: 9, language: 'en' }]
+  assert.equal(pickTrack(list, '0').id, 3)
+  assert.equal(pickTrack(list, '2').id, 9)
+  assert.equal(pickTrack(list, '5'), null)          // índice inexistente
+  assert.equal(pickTrack(list, 'es').id, 3)         // el primero que encaja
+  assert.equal(pickTrack(list, 'es-419').id, 7)     // etiqueta completa
+  assert.equal(pickTrack(list, 'EN').id, 9)         // mayúsculas da igual
+  assert.equal(pickTrack(list, 'fr'), null)         // lo que no hay no se inventa
+  assert.equal(pickTrack(list, ''), null)
+  assert.equal(pickTrack(undefined, 'es'), null)
+})
+
+test('applyCommand: la forma real del backend, aplicada con Shaka', () => {
+  const p = ctlPlayer({ seekRange: { start: 0, end: 3600 },
+    audio: [{ id: 1, language: 'es' }, { id: 2, language: 'en' }],
+    text: [{ id: 5, language: 'es' }] })
+  assert.equal(applyCommand(p, { id: 1, kind: 'seek', position: 120 }), 'seek')
+  assert.deepEqual(p.seeks, [120])
+  assert.equal(applyCommand(p, { id: 2, kind: 'audio', track: 'en' }), 'audio')
+  assert.deepEqual(p.audioSel, [2])
+  assert.equal(applyCommand(p, { id: 3, kind: 'subs', track: 'none' }), 'subs')
+  assert.deepEqual(p.textSel, ['off'])             // «none» = subtítulos fuera
+  assert.equal(applyCommand(p, { id: 4, kind: 'subs', track: 'es' }), 'subs')
+  assert.deepEqual(p.textSel, ['off', 5])
+})
+
+test('applyCommand: lo que la instancia no puede hacer es un no-op honesto', () => {
+  const p = ctlPlayer({ audio: [{ id: 1, language: 'es' }] })
+  assert.equal(applyCommand(p, { id: 1, kind: 'audio', track: 'fr' }), '')
+  assert.equal(applyCommand(p, { id: 2, kind: 'subs', track: 'es' }), '')
+  assert.equal(applyCommand(p, { id: 3, kind: 'volumen', position: 5 }), '')
+  assert.equal(applyCommand(p, null), '')
+  assert.equal(applyCommand(null, { id: 1, kind: 'seek', position: 1 }), '')
+  // un seek que Shaka rechaza (fuera de lo buscable) no rompe la página
+  const angry = ctlPlayer()
+  angry.seek = () => { throw new Error('outside seek range') }
+  assert.equal(applyCommand(angry, { id: 1, kind: 'seek', position: 1 }), '')
 })
