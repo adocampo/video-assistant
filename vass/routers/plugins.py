@@ -79,6 +79,18 @@ def disable_provider(plugin_id: str, provider: str,
     return registry.set_provider_enabled(provider, False)
 
 
+@api.post("/{plugin_id}/providers/{provider}/cont")
+def set_provider_cont(plugin_id: str, provider: str, payload: ProviderContIn,
+                      user: User = Depends(require_admin)):
+    """The per-provider switch for «Continue watching»: off keeps the
+    provider alive everywhere else but lends nothing to the row (neither
+    its ledger nor its sections). The plugin can also say no on its own
+    (continue_watching = False) — then this switch doesn't even show."""
+    if registry.owner_of(provider) != plugin_id:
+        raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
+    return registry.set_provider_cont(provider, payload.on)
+
+
 @api.get("/{plugin_id}/detail")
 async def detail(plugin_id: str, provider: str, ref: str, page: int = 0,
                  user: User = Depends(require_user),
@@ -260,6 +272,10 @@ def marketplace_put(payload: MarketplaceConfigIn,
 
 class DomainIn(BaseModel):
     domain: str
+
+
+class ProviderContIn(BaseModel):
+    on: bool
 
 
 @api.post("/marketplace/install")

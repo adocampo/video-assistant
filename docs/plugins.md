@@ -404,7 +404,12 @@ declaración.
   a la fila, así que la media película de Movistar o de Pluto del dueño
   aparece sin que el plugin escriba una línea. Un plugin se declara fuera
   con `continue_watching = False` en la clase del proveedor, y entonces el
-  core no lo pregunta nunca — ni su libro ni sus secciones. **La fila es VOD
+  core no lo pregunta nunca — ni su libro ni sus secciones (y en la ficha
+  del plugin no hay interruptor que levantar: `providers_detail[].cont`
+  viaja `None`). **El dueño también tiene su no**: cada proveedor lleva un
+  interruptor «Aparece en Seguir viendo» en la ficha del plugin (KV, defecto
+  encendido) que lo deja fuera de la fila sin apagar el proveedor del resto
+  de la casa. **La fila es VOD
   only**: las referencias `live:` (la convención de directos de va-tve y
   va-pluto) quedan fuera del libro al montar la fila, porque un directo
   también late y su sitio es la guía, no la fila de reanudación.

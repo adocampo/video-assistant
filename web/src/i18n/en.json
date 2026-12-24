@@ -53,7 +53,8 @@
       "docs": "Plugin documentation",
       "form": "Plugin settings",
       "noSchema": "This plugin declares no editable settings.",
-      "browsable": "navigable source"
+      "browsable": "navigable source",
+      "contRow": "Shows in “Continue watching”"
     },
     "catalog": {
       "title": "Plugin catalog",
