@@ -71,7 +71,8 @@ export function attachVideo(el) {
       pendingSeek = 0
     }
   })
-  video.addEventListener('ended', () => { webPlayer.playing = false })
+  // nothing left to play: let go, or the «now playing» entry stays behind
+  video.addEventListener('ended', () => { webPlayer.playing = false; stopWeb() })
   video.addEventListener('pause', () => { webPlayer.playing = false })
   video.addEventListener('play', () => { webPlayer.playing = true })
   video.addEventListener('error', () => { webPlayer.error = 'video' })
@@ -332,7 +333,7 @@ function createTs(url, autoplay = true) {
 
 export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0,
                         preCut = false, drm = null) {
-  stopWeb()
+  unload()   // same element: the next stream takes it over
   webPlayer.active = true
   webPlayer.title = title
   webPlayer.via = via
@@ -399,7 +400,19 @@ export function setSubTrack(url) {
   if (t) t.mode = 'showing'
 }
 
+// Browser extensions that publish «now playing» (KDE Plasma's, mirrored by KDE
+// Connect to the phone and watch) keep an emptied element listed until it
+// leaves the page. A stop therefore swaps in a fresh one.
 export function stopWeb() {
+  const used = webPlayer.active
+  unload()
+  if (!used || !video) return
+  const fresh = video.cloneNode(false)   // keeps class and scoped-style attrs
+  video.replaceWith(fresh)
+  attachVideo(fresh)
+}
+
+function unload() {
   clearTimeout(seekT)
   destroyTs()
   destroyHls()
