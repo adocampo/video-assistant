@@ -637,6 +637,60 @@ class Registry:
             return await self.call(info, go(), fallback=None, timeout=timeout)
         return None                       # unknown provider: resolve will 404
 
+    async def open_playback(self, provider_id: str, ref: str,
+                            playback_id: str) -> dict | None:
+        """V5/P contract: open the playback for `ref` bound to a VA-generated
+        `playback_id`, so the exact resource can be released later. Returns
+        the same description shape as `resolve`; None means the provider
+        doesn't support individual release — the caller falls back to plain
+        resolve and the release stays untracked (honest `active`). Unlike
+        the fire-and-forget readers, business errors PROPAGATE (P3.1): a
+        «busy» must never silently degrade into a legacy resolve that would
+        replace someone else's live emission."""
+        if provider_id in _providers_off():
+            return None
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "open_playback", None)
+            if not callable(fn):
+                return None               # not declared: legacy resolve
+            r = await asyncio.wait_for(fn(ref, playback_id=playback_id),
+                                       timeout)
+            if r is None:
+                return None               # provider declines: legacy road
+            return r
+        return None
+
+    async def release_playback(self, provider_id: str,
+                               playback_id: str) -> str | None:
+        """V5/P contract: release exactly the playback VA opened under
+        `playback_id`. The provider answers released / already_released /
+        pending / unknown; None means it never supported individual release
+        (or is gone) — the caller reports `unknown`, never a false success."""
+        if provider_id in _providers_off():
+            return None
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+            fn = getattr(prov, "release_playback", None)
+            if not callable(fn):
+                return None
+
+            async def go(prov=prov, fn=fn):
+                return await fn(playback_id)
+
+            r = await self.call(info, go(), fallback=None, timeout=timeout)
+            t = str(r or "")
+            return t if t in ("released", "already_released", "pending",
+                              "unknown") else ("unknown" if r is not None
+                                               else None)
+        return None
+
     async def detail(self, provider_id: str, ref: str, page: int = 0) -> dict:
         """Card of an item (metadata + tracks), if the provider has one.
         `page` is the second page of a paging card (contract:

@@ -289,9 +289,10 @@ async def finish(db: Session, launch_id: str, reason: str = "user") -> dict:
     its side, says so in the log, and the physical stop still works on the
     device. The order's session closes with it (position kept for the watch
     state), and the flow's transient state burns — a closed order never keeps
-    a live credential. The individual provider release hooks in here in V5 —
-    until then the release stays `active`/`not_opened` and the playback is
-    still reported stopped (§V4.5)."""
+    a live credential. The individual provider release runs here (V5): the
+    order's `release` column carries the provider's verdict — `released`,
+    `pending` or `unknown` — and a pending release never keeps the order
+    open: the playback is reported stopped either way (§V4.5)."""
     o = db.get(WebLaunch, launch_id)
     if not o:
         raise HTTPException(404, "unknown launch")
@@ -318,6 +319,10 @@ async def finish(db: Session, launch_id: str, reason: str = "user") -> dict:
     db.commit()
     close_order_session(db, o, "stopped")
     from . import webplayer_flow
+    # V5/P: free the provider emission this order opened (exactly once,
+    # before the flow state burns — the playback_id lives there).
+    await webplayer_flow.release_provider(db, o,
+                                          webplayer_flow._flow(db, launch_id))
     webplayer_flow.drop_flow(db, launch_id)
     log.info("webplayer: order %s finished (%s)", launch_id, reason)
     out = {"ok": True, "launch_id": launch_id, "state": "stopped"}

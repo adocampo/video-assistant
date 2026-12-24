@@ -95,12 +95,21 @@ def origin(monkeypatch):
 @pytest.fixture()
 def provider(monkeypatch):
     """A simulated provider that DECLARES its DRM and counts every open
-    (resolve call): the only witness of whether a playback was opened."""
+    (resolve call): the only witness of whether a playback was opened. It
+    also has the V5/P release door: `open_playback` binds the emission to
+    the playback_id VA generated, and `releases` records every close the
+    flow asked for. Test hooks: `verdict` (the provider's answer), `busy`
+    (the slot is taken), `declares=False` (no door at all: legacy resolve)."""
     import vass.plugins as VP
 
     class Reg:
         def __init__(self):
             self.opens = 0
+            self.releases = []              # playback_ids the flow released
+            self.verdict = "released"       # the provider's release verdict
+            self.busy = False               # the release door finds a tenant
+            self.declares = True            # False: no door, legacy resolve
+            self.last_pid = ""
 
         async def playback_requirements(self, provider, ref):
             return dict(DRM)
@@ -108,6 +117,19 @@ def provider(monkeypatch):
         async def resolve(self, provider, ref):
             self.opens += 1
             return dict(RESOLVE)
+
+        async def open_playback(self, provider, ref, playback_id):
+            if self.busy:
+                raise RuntimeError("busy: another playback holds this slot")
+            if not self.declares:
+                return None                 # legacy road: plain resolve
+            self.opens += 1
+            self.last_pid = playback_id
+            return dict(RESOLVE)
+
+        async def release_playback(self, provider, playback_id):
+            self.releases.append(playback_id)
+            return self.verdict
 
     reg = Reg()
     monkeypatch.setattr(VP, "registry", reg)
@@ -563,3 +585,109 @@ async def test_unknown_and_malformed_ids_are_404(db, show, ha, origin,
     with pytest.raises(HTTPException) as e:
         WF.state(db, str(uuidlib.uuid4()))
     assert e.value.status_code == 404
+
+# --- V5/P: individually releasable playbacks ----------------------------------
+
+@pytest.mark.asyncio
+async def test_end_releases_exactly_the_opened_playback(db, show, ha, origin,
+                                                        provider):
+    lid, token = await _approved(db, show)
+    await WF.start(db, lid, token)
+    pid = provider.last_pid
+    assert pid                                   # the emission is bound to it
+    out = await WF.end(db, lid, token=token)
+    assert out["state"] == "stopped"
+    assert provider.releases == [pid]            # exactly this emission, once
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.release == "released"               # the provider's own verdict
+    await WF.end(db, lid, token=token)           # a late end: no double close
+    assert provider.releases == [pid]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict,final", [
+    ("released", "released"),
+    ("already_released", "released"),
+    ("pending", "pending"),                      # the server didn't confirm
+    ("unknown", "unknown"),                      # never ours to free
+    (None, "unknown"),                           # provider has no door now
+    ("nonsense", "unknown"),                     # never a false success
+])
+async def test_release_verdicts_land_on_the_order(db, show, ha, origin,
+                                                  provider, verdict, final):
+    provider.verdict = verdict
+    lid, token = await _approved(db, show)
+    await WF.start(db, lid, token)
+    await WF.end(db, lid, token=token)
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.state == "stopped"                  # the close stands regardless
+    assert o.release == final
+
+
+@pytest.mark.asyncio
+async def test_legacy_provider_takes_the_plain_road(db, show, ha, origin,
+                                                    provider):
+    provider.declares = False                    # no release door at all
+    lid, token = await _approved(db, show)
+    await WF.start(db, lid, token)
+    assert provider.opens == 1 and provider.last_pid == ""
+    await WF.end(db, lid, token=token)
+    assert provider.releases == []
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.release == "active"                 # honest: nothing individually
+                                                 # opened, nothing to free
+
+
+@pytest.mark.asyncio
+async def test_busy_provider_fails_the_order_and_frees_the_screen(db, show,
+                                                                  ha, origin,
+                                                                  provider):
+    provider.busy = True                         # P3.1: never replace a live
+    lid = await _order(db, show)                 # emission
+    c = WF.claim(db, lid)
+    with pytest.raises(HTTPException) as e:
+        await WF.start(db, lid, c["token"])
+    assert e.value.status_code == 409
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.state == "error" and "busy" in o.error
+    # the page may be sitting on the screen showing the failure: a scoped
+    # stop frees the physical panel (the bug the owner hit on the bench)
+    stops = [c2 for c2 in ha if c2[2].get("command") == "stop"]
+    assert len(stops) == 1
+    assert json.loads(stops[0][2]["args"]) == {"launch_id": lid}
+
+
+@pytest.mark.asyncio
+async def test_page_error_releases_the_provider_playback(db, show, ha, origin,
+                                                         provider):
+    lid, token = await _approved(db, show)
+    await WF.start(db, lid, token)
+    pid = provider.last_pid
+    await WF.events(db, lid, token, {"state": "playing", "seq": 1,
+                                      "position": 3})
+    await WF.events(db, lid, token, {"state": "error", "seq": 2,
+                                      "error": "cdm"})
+    assert provider.releases == [pid]
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.release == "released"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_release_never_keeps_the_order_open(db, show, ha,
+                                                           origin, provider,
+                                                           monkeypatch):
+    async def boom(provider_id, playback_id):
+        raise RuntimeError("plugin dead")
+    monkeypatch.setattr(provider, "release_playback", boom)
+    lid, token = await _approved(db, show)
+    await WF.start(db, lid, token)
+    out = await WF.end(db, lid, token=token)
+    assert out["state"] == "stopped"             # VA closed its side anyway
+    o = db.get(WebLaunch, lid)
+    db.refresh(o)
+    assert o.state == "stopped" and o.release == "unknown"

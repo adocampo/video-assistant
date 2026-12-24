@@ -601,11 +601,13 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
 async def resolve(db: Session, request, target: dict, player: Player,
                   audio: str = "", subs: str = "",
                   caps: dict | None = None, force_proxy: bool = False,
-                  start: int = 0) -> dict:
+                  start: int = 0, playback_id: str = "") -> dict:
     """Playable URL for a target on a player. `force_proxy` is what autoheal
     uses after a live failure: skip direct and resolve already normalized
     (proxy on Plex, stream=va on files, oven on VOD). `start` only means
-    something for plugin HLS: the relay cuts the DVR window there."""
+    something for plugin HLS: the relay cuts the DVR window there.
+    `playback_id` (V5/P): plugin targets open through the provider's
+    individual-release door when it has one."""
     kind = target.get("kind")
     if kind == "plex":
         return await _resolve_plex(db, request, target, player, audio, subs,
@@ -620,7 +622,7 @@ async def resolve(db: Session, request, target: dict, player: Player,
                                        subs, force_norm=force_proxy)
     if kind == "plugin":
         return await _resolve_plugin(request, target, player, audio, subs,
-                                     start)
+                                     start, playback_id=playback_id)
     raise HTTPException(400, f"unknown target: {kind}")
 
 
@@ -1100,16 +1102,35 @@ async def probe_master(url: str, headers: dict) -> dict:
 
 async def _resolve_plugin(request, target: dict, player: Player,
                           audio: str = "", subs: str = "",
-                          start: int = 0) -> dict:
+                          start: int = 0, playback_id: str = "") -> dict:
     from .plugins import registry
     provider = str(target.get("provider") or "")
     ref = str(target.get("ref") or "")
     if not provider or not ref:
         raise HTTPException(400, "a plugin target needs provider and ref")
-    try:
-        r = await registry.resolve(provider, ref)
-    except LookupError as e:
-        raise HTTPException(404, str(e))
+    r = None
+    if playback_id:
+        # V5/P: the webplayer order wants a releasable playback — when the
+        # provider has that door, the emission is bound to the playback_id
+        # VA generated; a provider without it answers None and the plain
+        # resolve below keeps the legacy road intact. Business errors
+        # (busy, provider refusal) travel as-is: never degrade a conflict
+        # into a resolve that would replace another playback (P3.1).
+        try:
+            r = await registry.open_playback(provider, ref, playback_id)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        if r is not None:
+            # the door was used: stamp the description so the caller knows
+            # this exact emission is bound to playback_id and can free it
+            r["_playback_bound"] = playback_id
+    if r is None:
+        try:
+            r = await registry.resolve(provider, ref)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
     url = str(r.get("url") or "")
     if not url.startswith(("http://", "https://")):
         raise HTTPException(502, "the plugin didn't return a playable URL")
@@ -1258,11 +1279,16 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # browser must never talk cross-origin with the DRM tokens
         extra["drm"] = {"keySystem": drm["keySystem"],
                         "license": f"{base}/play/plugin/{tok}/license"}
-    return {"url": stream,
-            "title": title,
-            "via": "plugin",
-            "thumb": thumb,
-            "duration": dur, **extra}
+    out = {"url": stream,
+           "title": title,
+           "via": "plugin",
+           "thumb": thumb,
+           "duration": dur, **extra}
+    if r.get("_playback_bound"):
+        # the emission rode the release door: tell the caller which
+        # playback_id owns it (the webplayer flow stores it with the order)
+        out["_playback_bound"] = str(r["_playback_bound"])
+    return out
 
 
 # --- launch / stop / status ---

@@ -33,6 +33,7 @@ deadline (its timestamps are never trusted).
 import json
 import logging
 import secrets
+import uuid
 from datetime import timedelta
 from urllib.parse import urlparse, urlunparse
 
@@ -198,14 +199,21 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
     view = Player(id=player.id, name=player.name, kind="browser",
                   profile_json=player.profile_json,
                   config_json=player.config_json, builtin=player.builtin)
+    # V5/P: a plugin emission opens through the individual-release door when
+    # the provider has one — VA owns the playback_id, binds it to this order
+    # and frees exactly this emission on close. Providers without the door
+    # answer None and take the legacy resolve (release stays honest `active`).
+    pid = ""
+    if target.get("kind") == "plugin":
+        pid = uuid.uuid4().hex
     try:
-        r = await playback.resolve(db, None, target, view)
+        r = await playback.resolve(db, None, target, view, playback_id=pid)
     except HTTPException as e:
-        fail_order(db, launch_id, f"resolve failed: {e.detail}"[:200])
+        await fail_order(db, launch_id, f"resolve failed: {e.detail}"[:200])
         raise HTTPException(e.status_code, "the content could not be "
                                            f"prepared: {e.detail}") from e
     except Exception as e:                 # noqa: BLE001 — a broken provider
-        fail_order(db, launch_id, f"resolve failed: {e}"[:200])
+        await fail_order(db, launch_id, f"resolve failed: {e}"[:200])
         raise HTTPException(502, "the content could not be prepared") from e
     desc = {"title": str(r.get("title") or ""),
             "via": str(r.get("via") or ""),
@@ -214,7 +222,7 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
         desc["thumb"] = str(r["thumb"])
     url = _repoint(str(r.get("url") or ""), origin)
     if not url:
-        fail_order(db, launch_id, "resolve returned no URL")
+        await fail_order(db, launch_id, "resolve returned no URL")
         raise HTTPException(502, "the content could not be prepared")
     desc["url"] = url
     drm = r.get("drm")
@@ -231,6 +239,12 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
     if vh:
         desc["max_height"] = int(vh)
     flow["desc"] = desc
+    bound = str(r.get("_playback_bound") or "")
+    if bound:
+        # the emission opened through the release door: remember exactly
+        # which provider playback this order owns (V5/P)
+        flow["provider"] = str(target.get("provider") or "")
+        flow["playback_id"] = bound
     _flow_put(db, launch_id, flow)          # the description is cached for
     o.release = "active"                   # this instance: a repeat of
     db.add(o)                              # /start never re-resolves
@@ -405,16 +419,47 @@ async def events(db: Session, launch_id: str, token: str, body: dict) -> dict:
         except Exception as e:             # noqa: BLE001 — the screen is
             log.warning("webplayer: error cleanup for %s failed (%s)",  #
                         launch_id, e)      # already terminal in VA's side
+    await release_provider(db, o, flow)
     drop_flow(db, launch_id)
     log.info("webplayer: order %s errored from the page (%s)",
              launch_id, o.error)
     return {"ok": True, "state": "error", "error": o.error}
 
 
-def fail_order(db: Session, launch_id: str, reason: str) -> None:
+async def release_provider(db: Session, o: WebLaunch, flow: dict | None) -> None:
+    """V5/P: free exactly the provider emission this order opened, once.
+    The provider's own verdict lands in the order's `release` column
+    (released / pending / unknown — never a false success); an order that
+    opened through the legacy resolve has nothing individual to free and
+    stays as it is. A failed release never keeps the order open: the
+    playback is already reported stopped, the pending release rides the
+    order (§V4.5)."""
+    if o.release != "active":
+        return
+    provider = str((flow or {}).get("provider") or "")
+    pid = str((flow or {}).get("playback_id") or "")
+    if not provider or not pid:
+        return                               # legacy resolve: nothing to free
+    from .plugins import registry
+    try:
+        verdict = await registry.release_playback(provider, pid)
+    except Exception as e:                   # noqa: BLE001 — the close stands
+        log.warning("webplayer: provider release for %s failed (%s)",
+                    o.launch_id, e)          # anyway: the verdict is unknown
+        verdict = None
+    o.release = {"released": "released", "already_released": "released",
+                 "pending": "pending"}.get(verdict or "", "unknown")
+    db.add(o)
+    db.commit()
+    log.info("webplayer: order %s provider release: %s", o.launch_id, o.release)
+
+
+async def fail_order(db: Session, launch_id: str, reason: str) -> None:
     """Terminal error with a sanitized reason (used when the flow itself
-    fails — resolve dead, provider gone). No control is fired: the screen is
-    already in a failed state."""
+    fails — resolve dead, provider gone). The page may still be sitting on
+    the screen holding the panel (a failed resolve shows its error and
+    never closes itself), so a best-effort scoped stop frees it; the add-on
+    answers an honest no-op when there is no session to close."""
     o = db.get(WebLaunch, launch_id)
     if not o or o.state in webplayer.TERMINAL_STATES:
         return
@@ -423,6 +468,14 @@ def fail_order(db: Session, launch_id: str, reason: str) -> None:
     db.add(o)
     db.commit()
     webplayer.close_order_session(db, o, "stopped")
+    player = db.get(Player, o.player_id)
+    if player:
+        try:
+            await webplayer.send_stop(player, launch_id)
+        except Exception as e:               # noqa: BLE001 — VA's side is
+            log.warning("webplayer: fail cleanup for %s failed (%s)",  #
+                        launch_id, e)        # already terminal anyway
+    await release_provider(db, o, _flow(db, launch_id))
     drop_flow(db, launch_id)
 
 
