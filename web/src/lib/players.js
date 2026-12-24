@@ -152,7 +152,8 @@ function reportWebPos() {
   // note: on stop, active is already false — the <video> counter stays where
   // it was and that is exactly the last heartbeat we want to send
   reportWatch({ itemKey: playCtx.itemKey, kind: playCtx.watchKind || 'movie',
-                title: playCtx.title, position: webPlayer.currentTime,
+                title: playCtx.title, thumb: playCtx.thumb || '',
+                position: webPlayer.currentTime,
                 duration: webPlayer.duration })
 }
 let hbTimer = null

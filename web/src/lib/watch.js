@@ -50,16 +50,18 @@ export function progressPct(key) {
 }
 
 export async function reportWatch({ itemKey, kind = 'movie', title = '',
+                                    thumb = '',
                                     position = 0, duration = 0, completed = false }) {
   if (!itemKey) return
   const prev = watchMap.value[itemKey] || {}
   const next = { ...prev, item_key: itemKey, kind, title: title || prev.title || '',
+                 thumb: thumb || prev.thumb || '',
                  position: Math.round(position), duration: Math.round(duration) || prev.duration || 0,
                  completed: completed || prev.completed || false }
   if (completed) next.position = next.duration || next.position
   watchMap.value[itemKey] = next
   try {
-    await api.post('/api/watch', { item_key: itemKey, kind, title,
+    await api.post('/api/watch', { item_key: itemKey, kind, title, thumb,
       position: Math.round(position), duration: Math.round(duration), completed })
   } catch { /* the server has its own estimation */ }
 }

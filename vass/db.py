@@ -57,6 +57,7 @@ def _migrate() -> None:
         "ALTER TABLE playback_sessions ADD COLUMN subs TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN source TEXT DEFAULT ''",
         "ALTER TABLE web_launches ADD COLUMN watch_kind TEXT DEFAULT ''",
+        "ALTER TABLE watch_states ADD COLUMN thumb TEXT DEFAULT ''",
     ]
     for s in stmts:
         try:
@@ -310,6 +311,8 @@ class WatchState(SQLModel, table=True):
     item_key: str = Field(primary_key=True)
     kind: str = "movie"           # movie | episode
     title: str = ""
+    thumb: str = ""               # cover art the player carried (plugin posters
+                                  # live here: the cont row paints from it)
     position_s: int = 0
     duration_s: int = 0
     completed: bool = False

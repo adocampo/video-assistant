@@ -257,6 +257,9 @@ class FakeRegistry:
         self.section_calls += 1
         return self.provider._items[:limit]
 
+    async def detail(self, provider_id, ref, page=0):
+        return {"title": ref, "poster": "http://x/poster.jpg"}
+
 
 async def _cont(db, user_id, monkeypatch, provider, flag=True):
     lang = f"cv{next(_c)}"
@@ -427,3 +430,50 @@ async def test_cont_live_refs_never_ride_announced(db, user, monkeypatch):
                               "duration_ms": 100000}])
     items = await _cont(db, user.id, monkeypatch, prov)
     assert [i["action"]["target"]["ref"] for i in items] == ["vod:9"]
+
+
+# ---- la imagen del libro: el corazón la trae, la ficha la completa ------------
+
+def test_touch_stores_the_thumb(db, user):
+    W.touch(db, user.id, "plugin:cine:vod:9", 100, 600, title="X",
+            thumb="http://x/p.jpg")
+    w = db.get(WatchState, (user.id, "plugin:cine:vod:9"))
+    assert w.thumb == "http://x/p.jpg"
+    # un corazón sin imagen no borra la guardada
+    W.touch(db, user.id, "plugin:cine:vod:9", 200, 600)
+    db.refresh(w)
+    assert w.thumb == "http://x/p.jpg"
+
+
+async def test_cont_ledger_thumb_travels(db, user, monkeypatch):
+    w = seed(db, user.id, "plugin:cine:vod:1", 300, 600, title="Con cartel")
+    w.thumb = "http://x/uno.jpg"
+    db.add(w)
+    db.commit()
+    monkeypatch.setattr(discover, "registry", _reg(PlainProvider()))
+    items = await discover.cont_items(db, user.id, "es")
+    assert items[0]["poster_url"] == "http://x/uno.jpg"
+
+
+async def test_cont_backfills_the_poster_from_the_card(db, user, monkeypatch):
+    # la fila vieja no tiene imagen: la ficha del plugin la da UNA vez y el
+    # libro la guarda para siempre
+    seed(db, user.id, "plugin:tube:yt:sin-cartel", 200, 600)
+    monkeypatch.setattr(discover, "registry", FakeRegistry(CvProvider(items=[])))
+    items = await discover.cont_items(db, user.id, "es")
+    assert items[0]["poster_url"] == "http://x/poster.jpg"
+    w = db.get(WatchState, (user.id, "plugin:tube:yt:sin-cartel"))
+    assert w.thumb == "http://x/poster.jpg"
+
+
+async def test_cont_announced_row_borrows_the_ledger_thumb(db, user, monkeypatch):
+    # la sección del proveedor lista sin arte, pero el libro lo vio aquí:
+    # la fila viste la imagen que el corazón trajo
+    w = seed(db, user.id, "plugin:tube:yt:a", 40, 100)
+    w.thumb = "http://x/del-libro.jpg"
+    db.add(w)
+    db.commit()
+    prov = CvProvider(items=[{"ref": "yt:a", "title": "A",
+                              "duration_ms": 100000}])
+    items = await _cont(db, user.id, monkeypatch, prov)
+    assert items[0]["poster_url"] == "http://x/del-libro.jpg"

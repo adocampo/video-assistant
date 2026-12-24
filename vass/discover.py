@@ -341,7 +341,9 @@ async def _plugin_cont_source(db: Session, user_id: int,
             except Exception as e:    # noqa: BLE001 — the ledger below still rides
                 log.warning("discover cont %s/%s skipped: %s",
                             provider, sid, _why(e))
-    return _plugin_cont_rows(db, user_id, p, announced)
+    rows = _plugin_cont_rows(db, user_id, p, announced)
+    await _fill_posters(db, user_id, provider, rows)
+    return rows
 
 
 def _is_live_ref(ref: str) -> bool:
@@ -386,11 +388,14 @@ def _plugin_cont_rows(db: Session, user_id: int, p: dict,
             continue            # removed from the row; nothing newer to answer with
         dur = (int(it.get("duration") or 0)
                or int(it.get("duration_ms") or 0) // 1000)
+        # a section that lists its rows without art (va-yt's continue) borrows
+        # the ledger's: the poster the player carried once is worth keeping
+        poster = str(it.get("poster") or "") or (row.thumb if row else "")
         pct, sec = watch_mod.merged_progress(row, it.get("progress_pct"),
                                              it.get("resume_seconds"), dur)
         item = _plugin_cont_item(p, provider, name, ref, key, title,
                                  str(it.get("channel") or it.get("program") or ""),
-                                 str(it.get("poster") or ""), dur, pct, sec,
+                                 poster, dur, pct, sec,
                                  (row.kind if row else "movie"))
         out.append((ts, item))
     for w in db.exec(select(WatchState).where(
@@ -410,10 +415,75 @@ def _plugin_cont_rows(db: Session, user_id: int, p: dict,
             continue
         pct, sec = watch_mod.merged_progress(w, 0, 0, w.duration_s)
         item = _plugin_cont_item(p, provider, name, parts[1], w.item_key,
-                                 w.title or parts[1], name, "",
+                                 w.title or parts[1], name, w.thumb,
                                  w.duration_s, pct, sec, w.kind)
         out.append((ts, item))
     return out
+
+
+_CONT_POSTERS = 3          # plugin cards asked per provider per row build
+_CONT_POSTER_WAIT = 2.0    # s each card gets on the row's own clock
+_poster_asks: set[tuple] = set()    # (user, item_key) with a bg ask running
+
+
+async def _fill_posters(db: Session, user_id: int, provider: str,
+                        rows: list[tuple[float, dict]]) -> None:
+    """Ledger rows without cover art ask the plugin's card once for a poster:
+    the answer is written back to the ledger row itself, so the ask happens
+    once per item ever and the art survives even if the provider forgets it.
+    A card that answers within the row's two seconds fills this build; a slow
+    one (va-yt's first cold lookup takes seconds) is not cancelled on the
+    clock — it finishes in the background and the next rebuild paints it. A
+    provider without a card just keeps the row bare."""
+    missing = [it for _, it in rows if not it.get("poster_url")][:_CONT_POSTERS]
+    for it in missing:
+        ref = it["action"]["target"]["ref"]
+        try:
+            card = await asyncio.wait_for(registry.detail(provider, ref),
+                                          _CONT_POSTER_WAIT)
+        except asyncio.TimeoutError:
+            _ask_poster_bg(user_id, provider, ref, it["item_key"])
+            continue
+        except Exception:     # noqa: BLE001 — bare row this round, nothing more
+            continue
+        poster = str((card or {}).get("poster") or "")
+        if not poster:
+            continue
+        it["poster_url"] = poster
+        w = db.get(WatchState, (user_id, it["item_key"]))
+        if w and not w.thumb:
+            w.thumb = poster
+            db.add(w)
+    db.commit()
+
+
+def _ask_poster_bg(user_id: int, provider: str, ref: str, item_key: str) -> None:
+    """One background card lookup per item: the row's clock already ran out,
+    but the provider's answer is worth keeping for the next rebuild."""
+    key = (user_id, item_key)
+    if key in _poster_asks:
+        return
+    _poster_asks.add(key)
+    asyncio.get_running_loop().create_task(_poster_bg(key, provider, ref))
+
+
+async def _poster_bg(key: tuple, provider: str, ref: str) -> None:
+    user_id, item_key = key
+    try:
+        card = await registry.detail(provider, ref)
+        poster = str((card or {}).get("poster") or "")
+        if poster:
+            with Session(engine) as db:
+                w = db.get(WatchState, (user_id, item_key))
+                if w and not w.thumb:
+                    w.thumb = poster
+                    db.add(w)
+                    db.commit()
+    except Exception as e:    # noqa: BLE001 — the row simply stays bare
+        log.debug("discover cont %s: background poster ask failed (%s)",
+                  provider, _why(e))
+    finally:
+        _poster_asks.discard(key)
 
 
 def _plugin_cont_item(p: dict, provider: str, name: str, ref: str, key: str,

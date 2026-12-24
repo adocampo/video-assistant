@@ -361,6 +361,7 @@ class WatchIn(BaseModel):
     item_key: str
     kind: str = ""
     title: str = ""
+    thumb: str = ""
     position: int = 0
     duration: int = 0
     completed: bool = False
@@ -374,7 +375,7 @@ def post_watch(payload: WatchIn, user: User = Depends(require_user),
         raise HTTPException(400, "item_key is empty")
     watch_mod.touch(db, user.id, payload.item_key, payload.position,
                     payload.duration, payload.title, payload.kind,
-                    completed=payload.completed or None)
+                    completed=payload.completed or None, thumb=payload.thumb)
     return {"ok": True}
 
 
@@ -386,7 +387,7 @@ def mark_seen(payload: WatchIn, user: User = Depends(require_user),
         raise HTTPException(400, "item_key is empty")
     watch_mod.touch(db, user.id, payload.item_key, payload.position,
                     payload.duration, payload.title, payload.kind,
-                    completed=True)
+                    completed=True, thumb=payload.thumb)
     return {"ok": True}
 
 

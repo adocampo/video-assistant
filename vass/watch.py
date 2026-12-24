@@ -289,10 +289,12 @@ def plex_watchlist(db: Session, item_key: str, kind: str, add: bool) -> None:
 
 def touch(db: Session, user_id: int, item_key: str, position: int,
           duration: int = 0, title: str = "", kind: str = "",
-          completed: bool | None = None, sync: bool = True) -> None:
+          completed: bool | None = None, sync: bool = True,
+          thumb: str = "") -> None:
     """Log an item's progress (or completion). Auto-consideres it watched as
     it nears the end, and stops considering it if it goes back to the
-    beginning."""
+    beginning. A thumb travels with the heart when the player carries cover
+    art (the plugin rows of «Continue watching» paint from the ledger's)."""
     if not item_key:
         return
     row = db.get(WatchState, (user_id, item_key))
@@ -309,6 +311,8 @@ def touch(db: Session, user_id: int, item_key: str, position: int,
     was = row.completed
     if title:
         row.title = title
+    if thumb:
+        row.thumb = thumb             # a heart without art never erases it
     if kind:
         row.kind = kind
     if duration:
@@ -346,7 +350,7 @@ def persist_session(db: Session, s: PlaybackSession, pos: int | None) -> None:
         return
     done = bool(s.duration_s and pos >= s.duration_s - _END_SLACK)
     touch(db, s.user_id, s.item_key, pos, s.duration_s, s.title,
-          completed=done or None)
+          completed=done or None, thumb=s.thumb)
 
 
 def mark_unwatched(db: Session, user_id: int, item_key: str,
