@@ -32,6 +32,7 @@ deadline (its timestamps are never trusted).
 """
 import json
 import logging
+import re
 import secrets
 import uuid
 from datetime import timedelta
@@ -79,6 +80,26 @@ def drop_flow(db: Session, launch_id: str) -> None:
     closed or expired order never keeps a live credential around."""
     db.execute(KV.__table__.delete().where(KV.key == _FLOW_KEY.format(launch_id)))
     db.commit()
+
+
+def claim_flow(db: Session, launch_id: str) -> dict | None:
+    """Atomically take ownership of the order's flow: read and burn in one
+    conditional step (the DELETE's rowcount is the arbiter). The winner owns
+    the close — the provider release fires exactly once even when two closers
+    race (a sweeper pass against a lazy sweep's leftover); the loser gets
+    None and must do nothing."""
+    key = _FLOW_KEY.format(launch_id)
+    row = db.get(KV, key)
+    flow = None
+    if row:
+        try:
+            f = json.loads(row.value)
+            flow = f if isinstance(f, dict) else None
+        except (TypeError, ValueError):
+            flow = None
+    res = db.execute(KV.__table__.delete().where(KV.key == key))
+    db.commit()
+    return flow if res.rowcount == 1 else None
 
 
 def _live(db: Session, launch_id: str) -> WebLaunch:
@@ -233,6 +254,9 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
                                            origin)}
     if r.get("tracks"):
         desc["tracks"] = r["tracks"]
+    # the DVR window the relay probed (live): the remote seek caps to it (V5)
+    if r.get("dvr_seconds"):
+        desc["dvr_seconds"] = int(r["dvr_seconds"])
     # the player's global quality cap: the webplayer can't transcode DRM, so
     # the height cap rides to the page as Shaka's maxHeight (0/absent = none)
     vh = players.darr_norm_of(player).get("vh") or 0
@@ -313,6 +337,19 @@ def _sanitize_error(raw) -> str:
                       "video") else "unspecified"
 
 
+def _num(v) -> int | None:
+    """A reported number in whole seconds, or None when it was NOT reported.
+    V5: a beat that carries no position never rewrites the last real one —
+    the session keeps the position the page actually reported (the old code
+    defaulted to 0 and the heartbeat, which carried none, zeroed the clock)."""
+    if v is None:
+        return None
+    try:
+        return max(0, int(float(v)))
+    except (TypeError, ValueError):
+        return None
+
+
 # --- events: the page's telemetry --------------------------------------------
 
 async def events(db: Session, launch_id: str, token: str, body: dict) -> dict:
@@ -364,15 +401,11 @@ async def events(db: Session, launch_id: str, token: str, body: dict) -> dict:
             s.thumb = meta["thumb"]
         if not s.duration_s and meta["duration"]:
             s.duration_s = meta["duration"]
-        try:
-            s.position_s = max(0, int(float(body.get("position") or 0)))
-        except (TypeError, ValueError):
-            pass
-        try:
-            d = int(float(body.get("duration") or 0))
-        except (TypeError, ValueError):
-            d = 0
-        if d > 0:
+        pos = _num(body.get("position"))
+        if pos is not None:
+            s.position_s = pos
+        d = _num(body.get("duration"))
+        if d:
             s.duration_s = d
         db.add(s)
         db.commit()
@@ -391,10 +424,9 @@ async def events(db: Session, launch_id: str, token: str, body: dict) -> dict:
         # «done», and the watch state keeps the position
         s = db.get(PlaybackSession, o.session_id) if o.session_id else None
         if s is not None:
-            try:
-                s.position_s = max(0, int(float(body.get("position") or 0)))
-            except (TypeError, ValueError):
-                pass
+            pos = _num(body.get("position"))
+            if pos is not None:
+                s.position_s = pos
             playback.watch.persist_session(db, s, s.position_s)
             s.state = "done"
             db.add(s)
@@ -477,6 +509,137 @@ async def fail_order(db: Session, launch_id: str, reason: str) -> None:
                         launch_id, e)        # already terminal anyway
     await release_provider(db, o, _flow(db, launch_id))
     drop_flow(db, launch_id)
+
+
+# --- remote controls on the current instance (V5) ------------------------------
+#
+# Seek and track changes reach the browser scoped to one order, exactly like
+# pause/resume/stop reach the screen — but the add-on's door (0.2.0) only
+# knows play/pause/resume/stop, so these ride through the order's own flow:
+# the user queues a command on the live order, the claimed page picks it up
+# (POST controls) and applies it with Shaka on the SAME instance — no stop,
+# no relaunch, no second seat. A seek on live content caps to the DVR window
+# the relay probed; the page caps again to the window Shaka actually sees, and
+# the session position follows the REPORTED position, never the requested one.
+
+_CMD_STATES = ("loading", "playing", "paused")
+_LANG_RE = re.compile(r"^[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8}){0,2}$")
+
+
+def _control_ready(db: Session, launch_id: str) -> tuple[WebLaunch, dict]:
+    """The order a control may be queued on: live, claimed (the flow exists)
+    and not closing. Unknown 404; terminal or not-ready 409 — the command
+    never rides to a screen that cannot hear it."""
+    o = _live(db, launch_id)
+    if o.state in webplayer.TERMINAL_STATES:
+        raise HTTPException(409, "this launch is no longer active")
+    if o.state not in _CMD_STATES:
+        raise HTTPException(409, "the launch is not ready for controls "
+                                 f"({o.state})")
+    flow = _flow(db, launch_id)
+    if flow is None:
+        raise HTTPException(409, "this launch has no claimed screen yet")
+    return o, flow
+
+
+def _push_cmd(db: Session, flow: dict, kind: str, payload: dict) -> dict:
+    """Queue one control command on the flow: last write wins per kind (a
+    newer seek replaces the pending one — only the latest is ever what the
+    viewer asked for), each carrying a monotonic id the page tracks."""
+    seq = int(flow.get("cmd_seq") or 0) + 1
+    flow["cmd_seq"] = seq
+    cmd = {"id": seq, "kind": kind, **payload}
+    cmds = flow.get("cmds") or {}
+    cmds[kind] = cmd
+    flow["cmds"] = cmds
+    return cmd
+
+
+def _track_value(v, kind: str) -> str | None:
+    """A track choice in the shape the relay already speaks: an index in the
+    announced list («0», «1»…), a language tag («es», «en-US»…) or the
+    explicit «none» (subtitles off). Garbage is refused, never guessed."""
+    v = str(v or "").strip()
+    if not v:
+        return None
+    if v.lower() == "none":
+        if kind != "subs":
+            raise HTTPException(400, "«none» only turns the subtitles off")
+        return "none"
+    if v.isdigit() or _LANG_RE.match(v):
+        return v
+    raise HTTPException(400, f"unusable {kind} track choice: {v!r}")
+
+
+def queue_seek(db: Session, launch_id: str, position) -> dict:
+    """Queue a seek (seconds) on the order's live page. VOD caps to the
+    item's duration; live content caps to the DVR window the relay probed —
+    you cannot go back further than what the stream keeps."""
+    o, flow = _control_ready(db, launch_id)
+    desc = flow.get("desc") or {}
+    try:
+        pos = max(0, int(position))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "position must be a number") from None
+    dvr = int(desc.get("dvr_seconds") or 0)
+    dur = int(desc.get("duration") or 0)
+    if dvr:
+        pos = min(pos, dvr)              # live: the window is the ceiling
+    elif dur:
+        pos = min(pos, dur)
+    cmd = _push_cmd(db, flow, "seek", {"position": pos})
+    _flow_put(db, launch_id, flow)
+    log.info("webplayer: order %s queued seek to %s s", launch_id, pos)
+    return {"ok": True, "launch_id": launch_id, "queued": cmd}
+
+
+def queue_tracks(db: Session, launch_id: str, audio: str = "",
+                 subs: str = "") -> dict:
+    """Queue an audio/subtitle change (index or language, «none» turns the
+    subtitles off) on the order's live page: Shaka's forced selection, the
+    same switch the relay performs on an HLS master. The flow remembers the
+    choice so the bar can echo what the screen is playing with."""
+    o, flow = _control_ready(db, launch_id)
+    a = _track_value(audio, "audio")
+    s = _track_value(subs, "subs")
+    queued = []
+    if a:
+        queued.append(_push_cmd(db, flow, "audio", {"track": a}))
+        flow["audio"] = a
+    if s:
+        queued.append(_push_cmd(db, flow, "subs", {"track": s}))
+        flow["subs"] = s
+    if not queued:
+        raise HTTPException(400, "no track change in the request")
+    _flow_put(db, launch_id, flow)
+    log.info("webplayer: order %s queued tracks: %s", launch_id,
+             ", ".join(c["kind"] + "=" + c["track"] for c in queued))
+    return {"ok": True, "launch_id": launch_id, "queued": queued}
+
+
+def controls(db: Session, launch_id: str, token: str, since=0) -> dict:
+    """The page's control poll: the commands queued on the order after `since`
+    (the last id the page applied), oldest first. The claim token signs the
+    poll — only the claimed instance is told anything. The close burns the
+    flow, so a poll that arrives after the order died is refused with its
+    dead credential: an honest no-op the page swallows."""
+    if not config.WEBPLAYER_ENABLED:
+        raise HTTPException(404)
+    o = _live(db, launch_id)
+    flow = _flow(db, launch_id)
+    if not _token_ok(o, flow, token):
+        raise HTTPException(403, "this screen is not the claimed instance "
+                                 "of the launch")
+    if o.state in webplayer.TERMINAL_STATES:
+        return {"ok": True, "commands": []}
+    try:
+        since = int(since or 0)
+    except (TypeError, ValueError):
+        since = 0
+    cmds = [c for c in (flow.get("cmds") or {}).values()
+            if int(c["id"]) > since]
+    cmds.sort(key=lambda c: c["id"])
+    return {"ok": True, "commands": cmds}
 
 
 # --- end and the EME proof ----------------------------------------------------

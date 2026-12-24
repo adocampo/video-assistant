@@ -81,6 +81,9 @@ async def lifespan(app: FastAPI):
     await hadiscover_mod.start()
     from . import watch as watch_mod
     await watch_mod.start()
+    # V5: the deadlines need a timer, not only the lazy sweeps — an order
+    # whose page disappeared dies even if nobody ever calls the API again
+    await webplayer_mod.start()
     await plugins_mod.registry.startup()
     yield
     await plugins_mod.registry.shutdown()
@@ -89,6 +92,7 @@ async def lifespan(app: FastAPI):
     await teleonline_mod.stop()
     await hadiscover_mod.stop()
     await watch_mod.stop()
+    await webplayer_mod.stop()
 
 
 def _remount_sources() -> None:

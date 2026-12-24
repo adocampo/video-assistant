@@ -16,7 +16,7 @@ import shaka from 'shaka-player'
 import {
   DEMO, demoConfig, describeError, pageMode, selectDemoSubtitles,
   launchIdOf, flowPaths, createFlowState, beat, frameInfo, grewFrames,
-  HEARTBEAT_MS,
+  HEARTBEAT_MS, CONTROL_POLL_MS, reportPosition, applyCommand,
 } from './player-core.js'
 import { attachSegFilter, relayTokenOf } from '../lib/drm'
 
@@ -34,6 +34,8 @@ const showError = (text) => {
   errEl.hidden = false
   errEl.textContent = text
 }
+// a live stream's duration is Infinity: only a real number rides a beat
+const vidDur = () => (Number.isFinite(video.duration) ? video.duration : 0)
 
 function fail(err) {
   const d = describeError(err)
@@ -103,6 +105,8 @@ const flow = createFlowState()
 let flowToken = ''
 let launchState = 'loading'     // what the page believes its own state is
 let hbTimer = null
+let ctlTimer = null
+let lastCmd = 0                 // last control command id applied (V5)
 let lastBeatAt = 0
 let emeSent = false
 let launchKeySystem = ''        // the key system this launch plays with
@@ -117,6 +121,7 @@ function flowError(e) {
 
 function stopTimers() {
   if (hbTimer) { clearInterval(hbTimer); hbTimer = null }
+  if (ctlTimer) { clearInterval(ctlTimer); ctlTimer = null }
 }
 
 // One telemetry beat. Failures are silent on purpose: a lost beat must not
@@ -135,12 +140,12 @@ async function send(state, extra = {}) {
 // video's clock between timeupdate ticks — coarser, but verifiable. A frame
 // count that did not grow is not a frame: no beat.
 function onFrames(count) {
-  const info = frameInfo(flow, count, video.currentTime || 0)
+  const info = frameInfo(flow, count, reportPosition(video, player))
   if (!grewFrames(flow.frames, count) && !info.first) return
   const now = Date.now()
   if (info.first || now - lastBeatAt >= 3000) {
     launchState = 'playing'
-    send('playing', { position: info.position, duration: video.duration || 0 })
+    send('playing', { position: info.position, duration: vidDur() })
     if (info.first) sealEmeProof()
   }
 }
@@ -216,6 +221,7 @@ async function mountLaunch(launchId, paths) {
     await player.load(desc.url)
     startFrameWatch()
     startHeartbeat()
+    startControlsPoll()
     await tryPlay()
   } catch (e) {
     if (player === null) return   // already torn down by close
@@ -228,11 +234,36 @@ async function mountLaunch(launchId, paths) {
 function startHeartbeat() {
   // §5: a report every 10 s even while paused — the liveness signal. The
   // frame beats above cover the playing case; this one never lets the
-  // deadline pass silently.
+  // deadline pass silently. V5: it carries the CURRENT position too — the
+  // session clock is what the bar and the watch state read, and a beat
+  // without it used to zero it.
   hbTimer = setInterval(() => {
     if (finished) return
-    send(launchState === 'paused' ? 'paused' : launchState)
+    send(launchState === 'paused' ? 'paused' : launchState,
+         { position: reportPosition(video, player), duration: vidDur() })
   }, HEARTBEAT_MS)
+}
+
+// V5: the user's remote controls (seek, audio/subs) ride to THIS instance:
+// poll the order's queue with the claim token and apply each new command
+// with Shaka. A lost poll is silent — the next tick retries, and a command
+// that never arrived is simply a control the viewer will repeat.
+async function pollControls() {
+  if (!flowToken || finished || !player) return
+  let r
+  try {
+    r = await jpost(flowPaths(launchIdOf(location.pathname)).controls,
+                    { token: flowToken, since: lastCmd })
+  } catch { return }
+  for (const c of (r.commands || [])) {
+    if (c.id > lastCmd) lastCmd = c.id
+    applyCommand(player, c)
+  }
+}
+
+function startControlsPoll() {
+  if (ctlTimer) return
+  ctlTimer = setInterval(pollControls, CONTROL_POLL_MS)
 }
 
 async function startLaunch(launchId) {
@@ -259,20 +290,20 @@ function wireVideoEvents() {
   video.addEventListener('pause', () => {
     if (!flowToken || finished || video.ended) return
     launchState = 'paused'
-    send('paused', { position: Math.round(video.currentTime || 0) })
+    send('paused', { position: reportPosition(video, player) })
   })
   video.addEventListener('play', () => {
     if (flowToken && !finished) {
       launchState = 'playing'
-      send('playing', { position: Math.round(video.currentTime || 0) })
+      send('playing', { position: reportPosition(video, player) })
     }
   })
   video.addEventListener('ended', () => {
     if (!flowToken || finished) return
     finished = true
     setStatus('Finished')
-    send('ended', { position: Math.round(video.currentTime || 0),
-                    duration: video.duration || 0 })
+    send('ended', { position: reportPosition(video, player),
+                    duration: vidDur() })
     stopTimers()
   })
   video.addEventListener('error', () => {

@@ -450,7 +450,7 @@ async def test_now_playing_paints_the_order_not_the_idle_sensor(db, show, ha,
     e = next(x for x in np if x["id"] == show.id)
     assert e["state"] == "loading"
     assert e["webplayer"]["launch_id"] == lid
-    assert e["supports_seek"] is False     # remote seek disabled in V4
+    assert e["supports_seek"] is True      # V5: the page seeks itself
     await WF.start(db, lid, token)
     await WF.events(db, lid, token, {"state": "playing", "seq": 1,
                                      "position": 12})
@@ -498,16 +498,26 @@ async def test_watch_tick_never_closes_a_working_web_session(db, show, ha,
 
 
 @pytest.mark.asyncio
-async def test_seek_is_refused_on_a_web_session(db, show, ha, origin,
-                                                 provider):
+async def test_seek_queues_on_the_live_page(db, show, ha, origin, provider):
+    # V5: a seek on a webplayer session is a command for the page (no stop,
+    # no relaunch, no second seat) — it rides scoped to the order and the
+    # page applies it with Shaka on its own instance.
     lid, token = await _approved(db, show)
     await WF.start(db, lid, token)
     await WF.events(db, lid, token, {"state": "playing", "seq": 1,
                                      "position": 10})
-    with pytest.raises(HTTPException) as e:
-        await PB.seek(db, None, show.id, 120)
-    assert e.value.status_code == 400
-    assert "seek" in e.value.detail.lower()
+    out = await PB.seek(db, None, show.id, 120, launch_id=lid)
+    assert out["ok"] is True
+    assert out["queued"] == {"id": 1, "kind": "seek", "position": 120}
+    # the session position stays what the PAGE reported, never the request
+    s = db.get(PlaybackSession, db.get(WebLaunch, lid).session_id)
+    assert s.position_s == 10
+    # the claimed page picks it up with its token
+    c = WF.controls(db, lid, token)
+    assert c["commands"] == [{"id": 1, "kind": "seek", "position": 120}]
+    # a seek without launch_id finds the destination's live order itself
+    out2 = await PB.seek(db, None, show.id, 300)
+    assert out2["queued"] == {"id": 2, "kind": "seek", "position": 300}
 
 
 # --- the EME proof from a REAL launch (§V4.6 / V3 signal 3) -------------------

@@ -9,6 +9,7 @@ import { reportWatch, resumeAt } from './watch'
 import { startTask, endTask } from './tasks'
 import { isLiveTarget } from './pluginficha'
 import { sidecarSwap } from './subs'
+import { wpOrderWebplayer } from './wporder'
 
 export const players = ref([])
 export const nowPlaying = ref([])
@@ -423,6 +424,27 @@ export function currentPosition() {
 // player doesn't even need the relaunch: the <track> mounts over the stream
 // that's already playing (lib/subs.js decides).
 export async function switchTracks(audio, subs) {
+  // V5: a live webplayer order changes tracks on its own page — the command
+  // rides scoped to the order's launch_id (forced Shaka selection, the same
+  // switch the relay does on an HLS master). No relaunch, no new order, no
+  // second seat: the screen keeps playing while it switches.
+  const wl = webLaunchFor(playCtx.playerId)
+  if (wl) {
+    // «por defecto» (valor vacío) has no hot equivalent on the page (Shaka
+    // keeps the forced selection): it never travels, so the popup's no-op
+    // never becomes a 400. A real choice on one kind rides alone.
+    const a = String(audio ?? '')
+    const s = String(subs ?? '')
+    if (!a && !s) return
+    await api.post('/api/play/tracks',
+      { player_id: playCtx.playerId, launch_id: wl,
+        audio: a, subs: s })
+    if (a) playCtx.audio = a
+    if (s) playCtx.subs = s
+    saveCtx()
+    refreshNow()
+    return
+  }
   if (!playCtx.target) return
   const p = players.value.find((x) => x.id === playCtx.playerId)
   const mount = sidecarSwap(playCtx.tracks, playCtx.subs, subs,
@@ -533,8 +555,19 @@ export async function resumeOn(playerId) {
 // Seek on dumb players (the Show): the server stops and relaunches with an
 // offset. Optimistic: the bar jumps to the target while the proxy starts;
 // each member's estimated position travels with it or the poll would send it
-// back to the old point.
+// back to the old point. V5: when the destination is a webplayer screen the
+// seek is scoped to its live order — the page seeks itself (no relaunch, no
+// buffering flip: the same instance keeps playing).
+function webLaunchFor(playerId) {
+  const w = playCtx.webplayer
+  if (w && w.launchId && w.playerId === playerId) return w.launchId
+  const n = nowPlaying.value.find((x) => x.id === playerId)
+  const wp = wpOrderWebplayer(n?.webplayer)
+  return wp?.launchId || ''
+}
+
 export async function seekOn(playerId, position) {
+  const lid = webLaunchFor(playerId)
   const ids = new Set([playerId, ...withMembers(playerId)])
   if (playerId === playCtx.playerId) for (const i of groupInfo().ids) ids.add(i)
   for (const id of ids) {
@@ -543,16 +576,19 @@ export async function seekOn(playerId, position) {
       n.position = Math.round(position)
       n._posTs = Date.now()
       // the device will go through loading for a few seconds: we paint
-      // buffering right away so the bar doesn't collapse before the first poll
-      n.state = 'buffering'
-      n.playing = true
-      n.paused = false
+      // buffering right away so the bar doesn't collapse before the first
+      // poll. A webplayer page doesn't: it just moves.
+      if (!lid) {
+        n.state = 'buffering'
+        n.playing = true
+        n.paused = false
+      }
     }
   }
   try {
     return await api.post('/api/play/seek',
       { player_id: playerId, position: Math.round(position),
-        members: withMembers(playerId) })
+        members: withMembers(playerId), launch_id: lid })
   } finally { refreshNow() }
 }
 

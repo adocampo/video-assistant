@@ -107,13 +107,21 @@ class EventsIn(BaseModel):
     token: str = ""
     state: str = ""
     seq: int = 0
-    position: float = 0
-    duration: float = 0
+    # V5: position/duration are REPORTED, not defaulted — a beat that carries
+    # no position never rewrites the last real one (the heartbeat used to
+    # arrive without one and the session clock fell to 0)
+    position: float | None = None
+    duration: float | None = None
     error: str = ""
 
 
 class EndIn(BaseModel):
     token: str = ""
+
+
+class ControlsIn(BaseModel):
+    token: str = ""
+    since: int = 0            # last command id this page applied
 
 
 class EmeIn(BaseModel):
@@ -166,6 +174,17 @@ async def flow_events(launch_id: str, payload: EventsIn):
     token = body.pop("token")
     with Session(engine) as db:
         return await webplayer_flow.events(db, _lid(launch_id), token, body)
+
+
+@router.post("/api/webplayer/{launch_id}/controls")
+def flow_controls(launch_id: str, payload: ControlsIn):
+    """The page's control poll (V5): the seek/track commands queued on the
+    order after `since`, for the claimed instance only. The page applies
+    them with Shaka on its own instance — no relaunch, no second seat."""
+    _enabled()
+    with Session(engine) as db:
+        return webplayer_flow.controls(db, _lid(launch_id), payload.token,
+                                       payload.since)
 
 
 @router.post("/api/webplayer/{launch_id}/end")
