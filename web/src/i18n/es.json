@@ -53,8 +53,7 @@
       "docs": "Documentación del plugin",
       "form": "Ajustes del plugin",
       "noSchema": "Este plugin no declara ajustes editables.",
-      "browsable": "fuente navegable",
-      "contRow": "Aparece en «Seguir viendo»"
+      "browsable": "fuente navegable"
     },
     "catalog": {
       "title": "Catálogo de plugins",

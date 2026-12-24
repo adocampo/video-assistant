@@ -128,16 +128,6 @@ async function toggleProvider(pr) {
     pr.enabled = !pr.enabled
   } catch (e) { toast(e.message || String(e)) }
 }
-
-// «Continue watching»: the owner's per-provider switch (null = the plugin
-// itself opted out, so there's nothing to switch here)
-async function toggleCont(pr) {
-  try {
-    await api.post(`/api/plugins/${plugin.value.id}/providers/${pr.id}/cont`,
-                   { on: !pr.cont })
-    pr.cont = !pr.cont
-  } catch (e) { toast(e.message || String(e)) }
-}
 </script>
 
 <template>
@@ -193,17 +183,10 @@ async function toggleCont(pr) {
             <template v-if="pr.browsable"> · {{ t('plugins.config.browsable') }}</template>
           </v-list-item-subtitle>
           <template v-if="isAdmin" #append>
-            <div class="d-flex align-center ga-1">
-              <v-switch v-if="pr.cont !== null && pr.cont !== undefined"
-                        hide-details density="compact" inset color="teal" class="mt-0"
-                        :model-value="pr.cont" :disabled="plugin.state === 'disabled'"
-                        :title="t('plugins.config.contRow')"
-                        @update:model-value="toggleCont(pr)" />
-              <v-switch hide-details density="compact" inset color="primary" class="mt-0"
-                        :model-value="pr.enabled" :disabled="plugin.state === 'disabled'"
-                        :title="t('sourcesHub.pluginToggle')"
-                        @update:model-value="toggleProvider(pr)" />
-            </div>
+            <v-switch hide-details density="compact" inset color="primary" class="mt-0"
+                      :model-value="pr.enabled" :disabled="plugin.state === 'disabled'"
+                      :title="t('sourcesHub.pluginToggle')"
+                      @update:model-value="toggleProvider(pr)" />
           </template>
         </v-list-item>
       </v-list>

@@ -53,7 +53,6 @@ FAIL_THRESHOLD = 5         # consecutive failures before disabling
 COOLDOWN = 60.0            # s until the next half-open attempt
 CONFIG_PREFIX = "plugin."  # KV key of each plugin's config
 PROVIDERS_OFF_KEY = "plugin.providers_off"  # KV: manually turned-off providers
-CONT_OFF_KEY = "plugin.cont_off"       # KV: providers kept out of «Continue watching»
 ICON_SIZES = (240, 512)    # square PNGs the installer accepts for manifest `icon`
 
 
@@ -219,19 +218,6 @@ def _providers_off() -> set[str]:
         from sqlmodel import Session
         with Session(engine) as db:
             r = db.get(KV, PROVIDERS_OFF_KEY)
-        return set(json.loads(r.value)) if r else set()
-    except Exception:
-        return set()
-
-
-def _cont_off() -> set[str]:
-    """Providers the owner kept out of «Continue watching» from the plugin
-    screen (the per-provider switch). Same armor as _providers_off: no list
-    saved means everyone lends, which is the default."""
-    try:
-        from sqlmodel import Session
-        with Session(engine) as db:
-            r = db.get(KV, CONT_OFF_KEY)
         return set(json.loads(r.value)) if r else set()
     except Exception:
         return set()
@@ -878,23 +864,17 @@ class Registry:
         """Every live provider that lends rows to Discover's «Continue
         watching»: [{id, title, plugin, plugin_id, has_sections}]. A plugin
         opts OUT with the provider attribute `continue_watching = False`
-        (docs/plugins.md); not declaring it means yes. The owner can also
-        keep a provider out of the row by hand from the plugin screen (the
-        per-provider switch, KV) — the plugin's no and the owner's no both
-        count, and neither touches the provider itself. `has_sections` says
+        (docs/plugins.md); not declaring it means yes. `has_sections` says
         whether the provider also speaks the hub contract — those may still
         lend announced rows through a `discover: true` apartado, but the
         plain VOD ones lend VA's own ledger either way, which is what puts
         Movistar, Pluto and friends in the row without a hub."""
         out = []
-        off = _cont_off()
         for info in self._live_plugins():
             for prov, _ in info.reg.providers.values():
                 if prov.id in _providers_off():
                     continue
                 if not getattr(prov, "continue_watching", True):
-                    continue
-                if prov.id in off:
                     continue
                 out.append({"id": prov.id,
                             "title": getattr(prov, "title", prov.id),
@@ -1011,7 +991,6 @@ class Registry:
 
     def status(self) -> list[dict]:
         off = _providers_off()
-        cont_off = _cont_off()
         out = []
         for i in sorted(self.plugins.values(), key=lambda i: i.id):
             d = i.public()
@@ -1041,11 +1020,6 @@ class Registry:
                 "ref_prefixes": [str(x)
                                  for x in (getattr(p, "ref_prefixes", None) or [])],
                 "enabled": p.id not in off,
-                # «Continue watching»: None when the plugin itself opted out
-                # (continue_watching = False: no switch, the no is the
-                # plugin's), otherwise the owner's own switch state
-                "cont": (None if not getattr(p, "continue_watching", True)
-                         else p.id not in cont_off),
             } for p, _ in i.reg.providers.values()]
             out.append(d)
         return out
@@ -1072,27 +1046,6 @@ class Registry:
                 db.add(KV(key=PROVIDERS_OFF_KEY, value=json.dumps(sorted(off))))
             db.commit()
         return {"provider": provider_id, "enabled": enabled}
-
-    def set_provider_cont(self, provider_id: str, on: bool) -> dict:
-        """The owner's per-provider switch for «Continue watching». It lives
-        in the core's KV like the enable one: the provider keeps working
-        everywhere else, it just lends nothing to the row."""
-        from sqlmodel import Session
-        if not self._provider_owner().get(provider_id):
-            raise KeyError(provider_id)
-        off = _cont_off()
-        if on:
-            off.discard(provider_id)
-        else:
-            off.add(provider_id)
-        with Session(engine) as db:
-            r = db.get(KV, CONT_OFF_KEY)
-            if r:
-                r.value = json.dumps(sorted(off))
-            else:
-                db.add(KV(key=CONT_OFF_KEY, value=json.dumps(sorted(off))))
-            db.commit()
-        return {"provider": provider_id, "cont": on}
 
     def set_enabled(self, pid: str, enabled: bool) -> dict:
         info = self.plugins.get(pid)

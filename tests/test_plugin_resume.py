@@ -477,28 +477,3 @@ async def test_cont_announced_row_borrows_the_ledger_thumb(db, user, monkeypatch
                               "duration_ms": 100000}])
     items = await _cont(db, user.id, monkeypatch, prov)
     assert items[0]["poster_url"] == "http://x/del-libro.jpg"
-
-
-def test_cont_sources_owner_switch_per_provider():
-    # el dueño también puede decir que no: el interruptor de la ficha
-    reg = _reg(PlainProvider())
-    assert [s["id"] for s in reg.cont_sources()] == ["cine"]
-    reg.set_provider_cont("cine", False)
-    try:
-        assert reg.cont_sources() == []
-        # y la ficha lo refleja para pintar el interruptor
-        st = next(p for p in reg.status() if p["id"] == "pl")
-        det = next(d for d in st["providers_detail"] if d["id"] == "cine")
-        assert det["cont"] is False and det["enabled"] is True
-    finally:
-        reg.set_provider_cont("cine", True)
-    assert [s["id"] for s in reg.cont_sources()] == ["cine"]
-
-
-def test_cont_sources_plugin_optout_hides_the_switch():
-    # continue_watching = False es el no del plugin: no hay interruptor que
-    # levantar (providers_detail lleva cont: None)
-    reg = _reg(OptOutProvider())
-    st = next(p for p in reg.status() if p["id"] == "pl")
-    det = next(d for d in st["providers_detail"] if d["id"] == "noaparezco")
-    assert det["cont"] is None
