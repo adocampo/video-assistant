@@ -21,6 +21,7 @@ import httpx
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
+from . import casthls
 from . import config, darrvod, dispatcharr, ha, landmines, players, plex, remuxcache, settings, watch, webplayer
 from .db import Library, PlaybackSession, Player, Source, WebLaunch, utcnow
 
@@ -1336,6 +1337,31 @@ async def _alive_check(label: str, *entities: str) -> None:
                             "power the device on before playing.")
 
 
+async def _play_on_cast(entity: str, url: str, title: str,
+                        thumb: str = "") -> None:
+    """Google Cast: MPEG-TS goes out repackaged as HLS (see casthls)."""
+    await _alive_check(entity, entity)
+    extra: dict = {"title": title}
+    if thumb:
+        extra["thumb"] = thumb
+    ctype = "video/mp4"
+    if casthls.needs_wrap(url):
+        live = casthls.is_live(url)
+        url = casthls.wrap(url)
+        ctype = "application/vnd.apple.mpegurl"
+        extra["stream_type"] = "LIVE" if live else "BUFFERED"
+        if not live:
+            extra["current_time"] = 0       # not the edge of the playlist
+        # without this the receiver assumes another segment type and quits
+        extra["media_info"] = {"hlsSegmentFormat": "ts",
+                               "hlsVideoSegmentFormat": "mpeg2_ts"}
+    await ha.call_service(ha.ha_url(), ha.ha_token(), "media_player",
+                          "play_media", {"entity_id": entity,
+                                         "media_content_id": url,
+                                         "media_content_type": ctype,
+                                         "extra": extra})
+
+
 async def _play_media_on(entity: str, url: str, title: str,
                          thumb: str = "", duration: int = 0) -> None:
     """Android/DLNA path: media_player.play_media, the door of old. Also
@@ -1370,6 +1396,14 @@ async def _play_media_on(entity: str, url: str, title: str,
                               "media_player", "play_media", body)
 
 
+def _log_launch_failure(m: Player, err: BaseException) -> None:
+    """The access log only says «502»: keep who failed and why."""
+    cfg = players.config_of(m)
+    log.warning("launch failed: player=%s (%s) entity=%s: %s", m.id, m.name,
+                cfg.get("media_player_entity") or cfg.get("play_service") or "-",
+                err)
+
+
 async def _launch_on_ha(m: Player, url: str, title: str,
                         thumb: str = "", duration: int = 0) -> None:
     """Launch playback on an external player via HA.
@@ -1379,6 +1413,9 @@ async def _launch_on_ha(m: Player, url: str, title: str,
     nothing else, so the art and duration stay on our side of the wire) or
     media_player.play_media (generic, which carries the whole card)."""
     cfg = players.config_of(m)
+    if cfg.get("cast") and not cfg.get("play_service"):
+        await _play_on_cast(cfg["media_player_entity"], url, title, thumb)
+        return
     if cfg.get("media_player_entity") and not cfg.get("play_service"):
         await _play_media_on(cfg["media_player_entity"], url, title,
                              thumb, duration)
@@ -1467,6 +1504,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
                                      return_exceptions=True)
         for (m, _), o in zip(externals, outs):
             if isinstance(o, Exception):
+                _log_launch_failure(m, o)
                 errs.append(f"{m.name}: {o}")
                 failed.add(m.id)
         if len(errs) == len(externals):
@@ -1625,6 +1663,7 @@ async def play(db: Session, request, user_id: int, player_id: int,
                                 thumb=r.get("thumb") or "",
                                 duration=int(r.get("duration") or 0))
         except ha.HAError as e:
+            _log_launch_failure(player, e)
             raise HTTPException(502, f"HA couldn't launch playback: {e}")
         if start > 0:
             # the device's estimated clock starts from the resumed point

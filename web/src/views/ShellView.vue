@@ -20,6 +20,7 @@ import { primePluginIcons } from '../lib/plugins'
 import { pluginNavItems } from '../lib/pluginhub'
 import PlayerBar from '../components/PlayerBar.vue'
 import CommandPalette from '../components/CommandPalette.vue'
+import AudioOnlyPrompt from '../components/AudioOnlyPrompt.vue'
 import VassLogo from '../components/VassLogo.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import UserMenuContent from '../components/UserMenuContent.vue'
@@ -552,6 +553,7 @@ function applyRename() {
 
   <!-- the command palette: above everything, keyboard-first -->
   <CommandPalette v-model:open="palette" />
+  <AudioOnlyPrompt />
 
   <!-- MA-style global toast (notifies about playback when dialogs close) -->
   <div v-if="toastText" class="vass-toast">{{ toastText }}</div>

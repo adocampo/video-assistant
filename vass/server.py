@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config, version_string
+from . import casthls as casthls_mod
 from . import ha as ha_mod
 from . import preheat as preheat_mod
 from . import settings as settings_mod
@@ -93,6 +94,7 @@ async def lifespan(app: FastAPI):
     await hadiscover_mod.stop()
     await watch_mod.stop()
     await webplayer_mod.stop()
+    casthls_mod.close_all()
 
 
 def _remount_sources() -> None:

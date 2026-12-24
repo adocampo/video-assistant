@@ -693,6 +693,13 @@ async def darr_channels(source_id: int, user: User = Depends(require_user),
         raise HTTPException(502, f"Dispatcharr doesn't respond: {e}")
 
 
+def _missing(detail: str) -> HTTPException:
+    """404 for a logo or guide the channel doesn't have. Cacheable briefly:
+    grids ask again on every visit, and it may still show up later."""
+    return HTTPException(404, detail,
+                         headers={"Cache-Control": "private, max-age=300"})
+
+
 @router.get("/darr/{source_id}/logo/{logo_id}")
 async def darr_logo(source_id: int, logo_id: int,
                     user: User = Depends(require_user),
@@ -710,14 +717,14 @@ async def darr_logo(source_id: int, logo_id: int,
         r = await dispatcharr.get_logo(base, tok, logo_id)
     except httpx.HTTPStatusError as e:
         if e.response.status_code != 401:
-            raise HTTPException(404, "logo not available")
+            raise _missing("logo not available")
         try:
             r = await dispatcharr.get_logo(base, await _darr_refresh(db, s),
                                            logo_id)
         except httpx.HTTPError:
-            raise HTTPException(404, "logo not available")
+            raise _missing("logo not available")
     except httpx.HTTPError:
-        raise HTTPException(404, "logo not available")
+        raise _missing("logo not available")
     if r.content:
         _LOGO_DIR.mkdir(parents=True, exist_ok=True)
         f.write_bytes(r.content)
@@ -797,7 +804,7 @@ async def darr_epg_schedule(source_id: int, channel_id: int,
         Airing.source_id == s.id, Airing.channel_id == channel_id,
         Airing.end > now - 3600).order_by(Airing.start)).all()
     if not rows:
-        raise HTTPException(404, "no guide for that channel")
+        raise _missing("no guide for that channel")
     ch_name = ""
     try:
         chans = await dispatcharr.list_channels(*await _darr(s))

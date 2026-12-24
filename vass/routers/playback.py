@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from .. import config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
+from .. import casthls, config, darrvod, dispatcharr, fsutil, playback, plex, remuxcache
 from ..playback import (_plugin_b64u, _plugin_seg_url,  # noqa: F401  (the relay's URL shape lives in the core now)
                         _plugin_unb64u)
 from .. import vasspick
@@ -41,7 +41,8 @@ api = APIRouter(prefix="/api", tags=["playback"])
 # --- players ---
 
 @api.get("/players")
-async def list_players(user: User = Depends(require_user),
+async def list_players(all: bool = False,
+                       user: User = Depends(require_user),
                        db: Session = Depends(get_session)):
     # V3 §3: one HA snapshot for the whole list, refreshed OUTSIDE the
     # serialization — never one HA request per row. If HA is down the previous
@@ -50,6 +51,9 @@ async def list_players(user: User = Depends(require_user),
     await webplayer_status.ensure_fresh()
     out = []
     for p in db.exec(select(Player).order_by(Player.id)).all():
+        # hidden players stay playable by id; only ?all=1 lists them
+        if not all and players_mod.config_of(p).get("hidden"):
+            continue
         wp = (webplayer_status.availability(db, p)
               if p.kind == "techo5" else None)
         out.append(players_mod.player_json(p, webplayer=wp))
@@ -111,6 +115,7 @@ class PlayerPatch(BaseModel):
     # discovery never touches it (it is not a _DISC_KEYS key), so an HA
     # rename doesn't erase it.
     webplayer: bool | None = None
+    hidden: bool | None = None      # out of the pickers and the HA entities
 
 
 # keys of the «services» dict → config_json field; the service ones accept
@@ -167,6 +172,8 @@ def patch_player(player_id: int, payload: PlayerPatch,
             raise HTTPException(400, "the webplayer option only applies to "
                                     "TECHO5 Show players")
         cfg["webplayer"] = bool(payload.webplayer)
+    if payload.hidden is not None:
+        cfg["hidden"] = payload.hidden
     if payload.members is not None:
         if p.kind != "group":
             raise HTTPException(400, "only groups have members")
@@ -211,6 +218,25 @@ async def player_pick(player_id: int, payload: PickIn,
     if not q:
         raise HTTPException(400, "the query is missing")
     return {"ok": await vasspick.show_pick(p, q)}
+
+
+class AudioOnlyIn(BaseModel):
+    show: bool
+
+
+@api.get("/ha/audio-only")
+def audio_only_state(user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    from .. import hadiscover
+    return hadiscover.audio_only_state(db)
+
+
+@api.put("/ha/audio-only")
+def set_audio_only(payload: AudioOnlyIn, user: User = Depends(require_user),
+                   db: Session = Depends(get_session)):
+    from .. import hadiscover
+    hadiscover.set_audio_only(db, payload.show)
+    return hadiscover.audio_only_state(db)
 
 
 @api.post("/players/scan")
@@ -806,9 +832,24 @@ async def serve_plex_remux(lib_id: int, rating_key: str, request: Request,
     return _stream_ffmpeg(_frag_cmd(cmd), "video/mp4")
 
 
+@router.get("/play/hls/{sid}/{name}")
+async def serve_cast_hls(sid: str, name: str):
+    """Playlist and segments for Cast devices. CORS is mandatory there."""
+    path = await casthls.file_for(sid, name)
+    if not path:
+        raise HTTPException(404, "stream not found")
+    mime = ("application/vnd.apple.mpegurl" if name.endswith(".m3u8")
+            else "video/mp2t")
+    return FileResponse(path, media_type=mime,
+                        headers={"Access-Control-Allow-Origin": "*",
+                                 "Cache-Control": "no-cache"})
+
+
+@router.head("/play/darr/{source_id}/{channel_uuid}", include_in_schema=False)
 @router.get("/play/darr/{source_id}/{channel_uuid}")
-async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
-                     vh: str = "", vb: str = "", vmr: str = "", ab: str = "",
+async def serve_darr(request: Request, source_id: int, channel_uuid: str,
+                     aa: str = "", vh: str = "", vb: str = "", vmr: str = "",
+                     ab: str = "",
                      db: Session = Depends(get_session)):
     """Relay of Dispatcharr's TS (demands Bearer; the player doesn't have it).
     ?aa=1 normalizes the audio to AAC (?ab= bitrate): many channels broadcast
@@ -820,6 +861,9 @@ async def serve_darr(source_id: int, channel_uuid: str, aa: str = "",
     s = db.get(Source, source_id)
     if not s or s.kind != "dispatcharr":
         raise HTTPException(404, "source not found")
+    if request.method == "HEAD":
+        # a probe: answer the type without spending a provider connection
+        return StreamingResponse(iter(()), media_type="video/mp2t")
     cfg = json.loads(s.config_json or "{}")
     url = f"{cfg['url']}/proxy/ts/stream/{channel_uuid}"
 

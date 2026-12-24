@@ -86,6 +86,13 @@ VASS_DATA_DIR=$PWD/data SUBCACHE=$PWD/data/subcache \
 # → http://localhost:8099  (first run: create the admin)
 ```
 
+### Tests
+
+```bash
+.venv/bin/pip install -e '.[test]' && .venv/bin/python -m pytest
+(cd web && npm test)
+```
+
 ### Configuration (env)
 
 | Variable | What |

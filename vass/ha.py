@@ -7,6 +7,7 @@ A HA PAT works for REST and websocket; here we only need websocket:
 import json
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 
 from . import config
 
@@ -40,7 +41,17 @@ def _ws_url(http_url: str) -> str:
 
 
 async def _ws_call(url: str, token: str, command: dict, timeout: float = 15):
-    """Connects, authenticates and runs a command; returns its result."""
+    """Connects, authenticates and runs a command; returns its result.
+
+    Network failures (HA restarting, wrong URL) come out as HAError too: it
+    is the only thing the callers catch."""
+    try:
+        return await _ws_exchange(url, token, command, timeout)
+    except (OSError, TimeoutError, WebSocketException) as e:
+        raise HAError(f"HA unreachable: {e or type(e).__name__}") from e
+
+
+async def _ws_exchange(url: str, token: str, command: dict, timeout: float):
     # max_size=None: entity/device records on a large HA exceed the default
     # limit (1 MB) and the giant frame was cutting the connection.
     async with connect(_ws_url(url), open_timeout=timeout, close_timeout=5,

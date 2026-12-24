@@ -36,7 +36,9 @@ async function save() {
     await api.put('/api/settings', { haUrl: url.value.trim(),
                                      haToken: token.value.trim() })
     // immediate scan: players show up without waiting for the next cycle
-    api.post('/api/players/scan').catch(() => {})
+    api.post('/api/players/scan')
+      .then(() => window.dispatchEvent(new CustomEvent('vass:ha-synced')))
+      .catch(() => {})
     await refresh()
     window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('ha.saved') }))
   } catch (e) {
