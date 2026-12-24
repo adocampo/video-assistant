@@ -398,6 +398,16 @@ declaración.
   comportamiento de siempre, cero llamadas extra. Cada proveedor corre con su
   reloj dentro de la sección (8 s): un portal perezoso pierde su sitio en ese
   refresco, no la fila entera.
+* **La casilla del plugin (`continue_watching`)**: el atributo de proveedor
+  decide si el plugin aparece en «Continuar viendo» **sin necesidad de hub**.
+  Por defecto **sí**: el core presta su propio libro (`plugin:{provider}:`)
+  a la fila, así que la media película de Movistar o de Pluto del dueño
+  aparece sin que el plugin escriba una línea. Un plugin se declara fuera
+  con `continue_watching = False` en la clase del proveedor, y entonces el
+  core no lo pregunta nunca — ni su libro ni sus secciones. **La fila es VOD
+  only**: las referencias `live:` (la convención de directos de va-tve y
+  va-pluto) quedan fuera del libro al montar la fila, porque un directo
+  también late y su sitio es la guía, no la fila de reanudación.
 * **Lo visto aquí que el proveedor aún no lista** (YouTube no lo ha marcado)
   también monta en la fila, con el progreso del libro de VA: «visto también
   aquí» sin esperar a nadie. Un vídeo terminado aquí, o retirado de la fila

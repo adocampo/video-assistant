@@ -238,6 +238,15 @@ class FakeRegistry:
         return [{"id": self.provider.id, "title": self.provider.title,
                  "plugin": "Tube Plugin", "plugin_id": "cv"}]
 
+    def cont_sources(self):
+        # el registro real ya filtra al que se declara fuera: la imitación
+        # hace lo mismo
+        if getattr(self.provider, "continue_watching", True) is False:
+            return []
+        return [{"id": self.provider.id, "title": self.provider.title,
+                 "plugin": "Tube Plugin", "plugin_id": "cv",
+                 "has_sections": True}]
+
     async def sections(self, provider_id):
         s = {"id": "continuar-viendo", "title": "Continuar viendo"}
         if self.flag:
@@ -336,3 +345,85 @@ async def test_cont_nearly_finished_counts_as_watched(db, user, monkeypatch):
     seed(db, user.id, "plugin:tube:yt:casi", 590, 600)
     prov = CvProvider(items=[])
     assert await _cont(db, user.id, monkeypatch, prov) == []
+
+
+# ---- la casilla del plugin: `continue_watching` (por defecto sí) --------------
+
+class PlainProvider:
+    """Un plugin VOD de a pie (como va-movistar o va-pluto): no habla el
+    contrato de hub, solo browse/resolve. Aun así presta su libro."""
+    id = "cine"
+    title = "Cine"
+
+    async def search(self, query, limit):
+        return []
+
+    async def resolve(self, ref):
+        return {"url": f"http://x/{ref}.mp4"}
+
+
+class OptOutProvider(PlainProvider):
+    id = "noaparezco"
+    continue_watching = False
+
+
+def _reg(provider):
+    reg = P.Registry()
+    info = P.PluginInfo(id="pl")
+    reg.plugins["pl"] = info
+    reg.add_provider("pl", provider, 1.0)
+    return reg
+
+
+def test_cont_sources_default_yes_and_has_sections():
+    reg = _reg(PlainProvider())
+    srcs = reg.cont_sources()
+    assert [s["id"] for s in srcs] == ["cine"]
+    assert srcs[0]["has_sections"] is False      # sin hub: solo el libro
+    reg2 = _reg(CvProvider())
+    assert reg2.cont_sources()[0]["has_sections"] is True
+
+
+def test_cont_sources_respects_the_opt_out():
+    reg = _reg(OptOutProvider())
+    assert reg.cont_sources() == []
+    # y el hub sigue existiendo si un día lo quiere: la casilla es del cont
+    assert [s["id"] for s in reg.section_sources()] == []
+
+
+async def test_cont_plain_plugin_lends_its_ledger(db, user, monkeypatch):
+    # el caso del dueño: Movistar/Pluto sin sección alguna, y su media
+    # película aparece en «Seguir viendo» sin que el plugin mueva un dedo
+    seed(db, user.id, "plugin:cine:movie:42", 300, 600, title="La luz")
+    monkeypatch.setattr(discover, "registry", _reg(PlainProvider()))
+    items = await discover.cont_items(db, user.id, "es")
+    assert len(items) == 1
+    it = items[0]
+    assert it["title"] == "La luz"
+    assert it["action"]["target"] == {"kind": "plugin", "provider": "cine",
+                                      "ref": "movie:42"}
+    assert it["action"]["start"] == 300
+
+
+async def test_cont_opt_out_plugin_stays_out_even_with_a_ledger(db, user, monkeypatch):
+    seed(db, user.id, "plugin:noaparezco:v1", 300, 600)
+    monkeypatch.setattr(discover, "registry", _reg(OptOutProvider()))
+    assert await discover.cont_items(db, user.id, "es") == []
+
+
+async def test_cont_live_refs_never_ride(db, user, monkeypatch):
+    # el corazón del directo también escribe el libro: la fila es VOD only
+    seed(db, user.id, "plugin:cine:live:la1", 300, 600, title="La 1")
+    seed(db, user.id, "plugin:cine:vod:9", 300, 600, title="Película")
+    monkeypatch.setattr(discover, "registry", _reg(PlainProvider()))
+    items = await discover.cont_items(db, user.id, "es")
+    assert [i["action"]["target"]["ref"] for i in items] == ["vod:9"]
+
+
+async def test_cont_live_refs_never_ride_announced(db, user, monkeypatch):
+    prov = CvProvider(items=[{"ref": "live:la1", "title": "Directo",
+                              "duration_ms": 100000},
+                             {"ref": "vod:9", "title": "VOD",
+                              "duration_ms": 100000}])
+    items = await _cont(db, user.id, monkeypatch, prov)
+    assert [i["action"]["target"]["ref"] for i in items] == ["vod:9"]

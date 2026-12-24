@@ -848,12 +848,9 @@ class Registry:
         apartados that lend their rows to it (the `discover` flag — see
         docs/plugins.md). The dead and turned-off ones don't count."""
         out = []
-        off = _providers_off()
-        for info in self.plugins.values():
-            if info.state in (State.DISABLED, State.FAILED):
-                continue
+        for info in self._live_plugins():
             for prov, _ in info.reg.providers.values():
-                if prov.id in off:
+                if prov.id in _providers_off():
                     continue
                 if (callable(getattr(prov, "sections", None))
                         and callable(getattr(prov, "section", None))):
@@ -862,6 +859,36 @@ class Registry:
                                 "plugin": info.manifest.get("name", info.id),
                                 "plugin_id": info.id})
         return out
+
+    def cont_sources(self) -> list[dict]:
+        """Every live provider that lends rows to Discover's «Continue
+        watching»: [{id, title, plugin, plugin_id, has_sections}]. A plugin
+        opts OUT with the provider attribute `continue_watching = False`
+        (docs/plugins.md); not declaring it means yes. `has_sections` says
+        whether the provider also speaks the hub contract — those may still
+        lend announced rows through a `discover: true` apartado, but the
+        plain VOD ones lend VA's own ledger either way, which is what puts
+        Movistar, Pluto and friends in the row without a hub."""
+        out = []
+        for info in self._live_plugins():
+            for prov, _ in info.reg.providers.values():
+                if prov.id in _providers_off():
+                    continue
+                if not getattr(prov, "continue_watching", True):
+                    continue
+                out.append({"id": prov.id,
+                            "title": getattr(prov, "title", prov.id),
+                            "plugin": info.manifest.get("name", info.id),
+                            "plugin_id": info.id,
+                            "has_sections": bool(
+                                callable(getattr(prov, "sections", None))
+                                and callable(getattr(prov, "section", None)))})
+        return out
+
+    def _live_plugins(self) -> list["PluginInfo"]:
+        """Enabled, healthy plugins: the ones every listing walks."""
+        return [info for info in self.plugins.values()
+                if info.state not in (State.DISABLED, State.FAILED)]
 
     def section_pages(self, provider_id: str) -> bool:
         """Does the provider's section() accept an offset? Same contract as

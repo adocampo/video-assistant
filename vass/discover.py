@@ -248,9 +248,11 @@ async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
     answers (same code path, same data), each with the play target and the
     position to resume from. Entries the device can't play (unknown prefixes,
     Dispatcharr VOD rows without a VOD target) are dropped, exactly as the
-    picker drops them today. On top of them ride the plugin rows: apartados
-    that declare `discover: true` lend their items to the row (the plugin's
-    checkbox — see _plugin_cont), coexisting with Plex and whatever the row
+    picker drops them today. On top of them ride the plugin rows: every
+    opted-in provider lends its VOD ledger (what was played HERE under
+    `plugin:{provider}:` — the plugin's `continue_watching` checkbox, on by
+    default), and the ones with hub sections lend additionally the apartados
+    that declare `discover: true`, coexisting with Plex and whatever the row
     already had; the newest signal first, the plugin's own order for what
     carries no timestamp of its own."""
     from .routers.watch import resume_items
@@ -297,16 +299,20 @@ async def cont_items(db: Session, user_id: int, lang: str) -> list[dict]:
 
 
 async def _plugin_cont(db: Session, user_id: int) -> list[tuple[float, dict]]:
-    """The plugin rows of «Continue watching». A provider that declares hub
-    sections is asked for the apartados wearing `discover: true` — the
-    plugin's own checkbox (va-yt's `discover_continue`): with it ON, its
-    «Continuar viendo» lends its rows to Discover's row. Without the flag
-    the provider isn't even asked: nothing changes, today's behavior.
-    Every provider runs on its own clock: a crawling portal loses its seat
+    """The plugin rows of «Continue watching». Every opted-in provider lends
+    its VOD ledger — what was played HERE under `plugin:{provider}:` — so a
+    Movistar or Pluto movie left half-way rides in the row without the
+    plugin doing a thing (the plugin opts out with `continue_watching =
+    False`, docs/plugins.md). A provider that also declares hub sections is
+    asked for the apartados wearing `discover: true` — the plugin's own
+    checkbox (va-yt's `continuar-viendo`): with it ON, its «Continuar
+    viendo» lends its rows on top, the provider's truth for what was watched
+    out there. Live refs (`live:`) never ride: the row is VOD only. Every
+    provider runs on its own clock: a crawling portal loses its seat
     in this build, not the row."""
     jobs = [_capped(_plugin_cont_source(db, user_id, p),
                     f"cont plugin «{p['id']}»", _BUDGET_TV_SOURCE)
-            for p in registry.section_sources()]
+            for p in registry.cont_sources()]
     out: list[tuple[float, dict]] = []
     for rows in await asyncio.gather(*jobs):
         out += rows
@@ -316,25 +322,34 @@ async def _plugin_cont(db: Session, user_id: int) -> list[tuple[float, dict]]:
 async def _plugin_cont_source(db: Session, user_id: int,
                               p: dict) -> list[tuple[float, dict]]:
     provider = str(p["id"])
-    try:
-        secs = await registry.sections(provider)
-    except Exception as e:        # noqa: BLE001 — a quiet plugin this round
-        log.debug("discover cont %s: sections failed (%s)", provider, _why(e))
-        return []
-    sids = [str(s["id"]) for s in secs
-            if isinstance(s, dict) and s.get("id") and s.get("discover")]
-    if not sids:
-        return []                 # no checkbox: this provider lends nothing
     announced: list[dict] = []
-    for sid in sids:
+    if p.get("has_sections"):
+        # the hub contract is optional: a plain VOD plugin lends its ledger
+        # without ever being asked for sections
         try:
-            announced += await asyncio.wait_for(
-                registry.section(provider, sid, _CONT_PLUGIN_CAP),
-                _BUDGET_TV_SOURCE) or []
-        except Exception as e:    # noqa: BLE001 — the ledger below still rides
-            log.warning("discover cont %s/%s skipped: %s",
-                        provider, sid, _why(e))
+            secs = await registry.sections(provider)
+        except Exception as e:        # noqa: BLE001 — a quiet plugin this round
+            log.debug("discover cont %s: sections failed (%s)", provider, _why(e))
+            secs = []
+        sids = [str(s["id"]) for s in secs
+                if isinstance(s, dict) and s.get("id") and s.get("discover")]
+        for sid in sids:
+            try:
+                announced += await asyncio.wait_for(
+                    registry.section(provider, sid, _CONT_PLUGIN_CAP),
+                    _BUDGET_TV_SOURCE) or []
+            except Exception as e:    # noqa: BLE001 — the ledger below still rides
+                log.warning("discover cont %s/%s skipped: %s",
+                            provider, sid, _why(e))
     return _plugin_cont_rows(db, user_id, p, announced)
+
+
+def _is_live_ref(ref: str) -> bool:
+    """The plugins' shared convention for directos: va-tve and va-pluto key
+    their live channels `live:…`. The cont row is VOD only, and the ledger
+    can't tell live from VOD on its own (a live watch heartbeats like any
+    other playback), so the ref's own prefix is the tell."""
+    return ref.startswith("live:")
 
 
 def _plugin_cont_rows(db: Session, user_id: int, p: dict,
@@ -356,6 +371,8 @@ def _plugin_cont_rows(db: Session, user_id: int, p: dict,
         if not isinstance(it, dict) or not it.get("ref"):
             continue
         ref = str(it["ref"])
+        if _is_live_ref(ref):
+            continue                # VOD only: a direct never rides the row
         key = watch_mod.plugin_key(provider, ref)
         title = str(it.get("title") or "")
         if not title or key in seen:
@@ -382,6 +399,8 @@ def _plugin_cont_rows(db: Session, user_id: int, p: dict,
         parts = watch_mod.plugin_key_parts(w.item_key)
         if not parts or parts[0] != provider or w.item_key in seen:
             continue
+        if _is_live_ref(parts[1]):
+            continue            # VOD only: the live heartbeats stay out
         if w.completed or w.position_s < 30:
             continue
         if w.duration_s and w.position_s >= w.duration_s - 120:
