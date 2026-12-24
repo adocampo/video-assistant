@@ -263,3 +263,106 @@ Extra: la SPA tras el proxy sigue dando 200 (el comodín no se rompió) y en :80
 - 22-12 (carril V → torre) — **V3 (disponibilidad webplayer) implementada en `feat/webplayer-v3`, sin push** (OK del owner pendiente; no he tocado :8099). Resumen: nuevo `vass/webplayer_status.py` con (a) **emparejado del add-on por el nombre real del dispositivo** — los sensores `binary_sensor.<X>web_player_{showing,playing,available}` se emparejan al slug de `play_service` con `hadiscover._owns` (nombres con prefijo de área tipo `despacho_despacho_*` y `salon_echo_show_5_2nd_gen_*` casan verificados contra los entity ids reales de W; ninguna habitación codificada a mano; el Picker, que cabalga el mismo `addon_command` genérico, nunca se cuela porque solo cuentan los sensores `*_web_player_*`); (b) **instantánea HA cacheada** (`ensure_fresh`, TTL 30 s + lock): `GET /api/players` (ahora async) hace UNA lectura de `get_states`+`get_services` para toda la lista, fuera de la serialización; si HA cae se queda la última instantánea y cada destino lleva su motivo honesto; (c) **máquina de frescura sellada por VA**: `checked_at` lo sella VA al leer, lectura caducada = desconocida (nunca suposición), el sensor `available` lleva las señales 1+2 del add-on y la prueba EME de Widevine (señal 3) vive solo en VA (KV `webplayer:eme:{player_id}`, mecanismo listo, lo puebla el flujo V4), solo se anuncia `key_systems` lo que pasó la prueba en ese Echo, add-on <0.2.0 (sin `available`) = renderer desconocido; (d) **`decide()` pura** codificando la tabla §V3.5 (web convencional intacta / sin DRM → nativo / DRM en techo5 habilitado+listo → reserva W sin abrir emisión comercial nueva hasta V5 / DRM sin complemento-renderer-permiso-EME → error claro SIN fallback FFmpeg / grupo con DRM remoto → rechaza el grupo entero antes de lanzar / proveedor sin cierre individual → ruta desactivada) con pruebas de tabla. Integración aditiva: `player_json(p, webplayer=None)` (resumen solo en techo5, sin secretos; los demás endpoint siguen dando el resumen básico de config), `list_players` async con la instantánea. **30 tests nuevos** (`tests/test_webplayer_status.py`: tabla de decisión fila a fila, emparejado con nombres reales y negativos, frescura, EME caducado, una sola lectura de HA, HA caído sin romper la página, y el endpoint `/api/players` con TestClient). Batería: **pytest 511/511**, **node 189/189**, build limpio, `git diff --check` OK. `docs/webplayer.md` ampliado con la sección V3. Nota: `ready` queda en falso hasta que el flujo EME (V4) selle una prueba; el enrutado V2 de `play()` sigue siendo el autoritativo — `decide()` es la codificación pura de la tabla, aún sin enganchar. Detalle en WORKING.md.
 - 22-12 (carril V → torre) — **V4 (flujo de lanzamiento) implementada en `feat/webplayer-v4`, sin push** (apilada sobre V3; OK del owner pendiente; no he tocado :8099). Resumen: nuevo `vass/webplayer_flow.py` con el ciclo **claim → approve → start → events → end** (el estado transitorio —código de desafío, token, secuencia, descripción— vive en KV `webplayer:flow:{launch_id}` y muere con la orden; nada secreto en la fila); `start()` resuelve **una sola vez** (contador de opens verificado en tests) y repunta URLs al origen confiado; **el reloj del servidor es el único reloj** (timestamps del cliente se ignoran; secuencias viejas → 409); el primer pulso `playing` (fotogramas presentados creciendo) abre la **sesión única** con `stream_url` vacío y no pisa otras reproducciones; orden web viva es dueña de la pantalla (`now_playing` pinta la orden, `watch.tick` no la cierra, seek remoto rechazado 400); cierre idempotente + caducidad de 40 s como respaldo de `pagehide`/`sendBeacon`; errores de control viajan con `control_error` y la UI los enseña; **prueba EME sellada desde un lanzamiento REAL** (`WF.eme_test` → `record_eme_test`, whitelist de key systems — cierra la señal 3 de V3). Frontend: filtro central de destinos (`web/src/lib/destinos.js`, UNA función para los seis selectores; DRM desconocido → el backend decide), motivos traducidos en PlayersView (`reason_code`), chip de estado + **campo de código de aprobación en el PlayerBar** (el propietario aprueba la pantalla física ahí), orden pendiente vigilada en players.js (poll 5 s, cierre solo si nunca hubo fotogramas). Página embebida con flujo completo (claim → código → start → Shaka → rVFC → heartbeat 10 s → EME → end con alcance). Tests: `tests/test_webplayer_flow.py` 26 (§V4.6 completa con HA fake + provider que CONTABILIZA opens/closes: ninguna petición denegada abre reproducción), +11 embedded, +11 routing. Batería: **pytest 535/535**, **node 207/207**, build limpio, `git diff --check` OK. `docs/webplayer.md` con la sección V4. **Dependencias W/Echo para la prueba real**: (1) add-on ≥0.2.0 con sensor `available` en los Echos (sin él `ready` no puede volverse verdadero); (2) paridad del demo del renderer con la página de lanzamiento de V4 (el webview del Echo correrá `/player/r/<id>`: reclamar, mostrar código, sondear, pedir descripción, reportar fotogramas); (3) el owner aprueba con el código en la barra de reproducción de la SPA. Detalle en WORKING.md.
 - 22-12 (torre → carril V) — **V3 fusionada** (OK del owner «funde v3»): PR #3 (`feat/webplayer-v3` → master), merge commit `f8cee6e`, rama retirada (local y remoto). Batería verificada por la torre antes del merge (pytest 511/511 en .venv, node 189/189, build limpio). **V4 entregada y verificada por la torre** (pytest 535/535, node 207/207, build limpio, `diff --check` OK) en `feat/webplayer-v4`, sin push — OK del owner pendiente. **:8099 sigue con V2 en memoria** (sin --reload, intacto); el despliegue de V3+V4 se hará con un solo reinicio coordinado cuando el owner fusione V4.
+
+## 22-12 (torre) — prueba V4 en vivo: dos fixes fundidos y dos hallazgos para V5
+
+Fixes en master (push pendiente del owner):
+- `5ac07a4` dev-server: `export PORT` — sin ella el handoff de licencia de
+  va-movistar mintaba `127.0.0.1:8098` (default) → 502 en cada licencia
+  Widevine. Verificado en vivo (licencia 200).
+- `66771b2` webplayer: la página embebida registra el filtro de peticiones
+  (`attachSegFilter` en `lib/drm.js` + registro en `mountLaunch`) — sin él
+  los segmentos del manifest con BaseURL del origen iban directos al CDN
+  (cross-origin, sin cabeceras) y no llegaba ni un frame. Misma ruta que la
+  SPA (`webplayer.js:121`). Batería 212/212.
+
+Seg relay verificado server-side con contenido DRM real de Movistar (ruta
+Web/browser, sin orden): init 200, segmento #1 200 (2,7 MB), #5 200.
+Cadena manifest→licencia→segmentos probada entera.
+
+Hallazgos para V5 (anotados también en WORKING.md del carril W):
+1. La expiración de órdenes es PEREZOSA: `sweep()` solo corre en llamadas
+   al flujo y en el arranque. Un renderer muerto deja la orden en `playing`
+   para siempre (orden #9: deadline pasado y estado `playing` durante
+   minutos). Hace falta un barreredor periódico.
+2. El stop físico de HA no siempre notifica a VA (con la #9 reclaimó el
+   panel pero no llegaron stops). Cerrar el lado VA con el stop con alcance;
+   el panel con el botón.
+3. `dev-server.sh restart` se mata a sí mismo si el comando que lo lanza
+   contiene el patrón `pgrep -f` del script (self-match). Lanzarlo solo o
+   con patrón entre corchetes.
+
+## 23-12 (torre) — bug de mixed content en el SPA (fundido en `6f2908c`)
+
+El owner probó Movistar+ en el reproductor web (Firefox, https://va.docampo.net):
+«playback error». Dos capas:
+1. **Caché rancia**: el bundle viejo pedía `shaka-player.compiled-AfuqbypH.js`
+   (404; el build actual es `BtkcMcGo`) → el import dinámico de Shaka fallaba.
+2. **El bug de verdad**: detrás de nginx-proxy-manager (samael, .100),
+   uvicorn ve http a secas y mintaba las urls de stream como
+   `http://va.docampo.net/...`; en la página https el navegador las bloquea
+   como mixed content → el manifest nunca llegaba al relay. NPM sí envía
+   `X-Forwarded-Proto: $scheme` (https), pero uvicorn corría sin
+   `--proxy-headers`. Arreglo: `--proxy-headers
+   --forwarded-allow-ips=192.168.1.100` en dev-server.sh + reinicio.
+   Verificado end-to-end a través del proxy: /api/play devuelve urls https
+   y el manifest responde 200 por https.
+   Por qué «antes funcionaba»: acceso directo por LAN
+   (http://192.168.1.10:8099, sin proxy) → página http + medios http, sin
+   mixed content. Por la origem pública https rompía siempre.
+   El carril del Echo no se ve afectado (su origem nace de
+   VASS_WEBPLAYER_ORIGIN=https + repoint en el flujo).
+
+- 2026-12-23 — orchestrator: el Panel (Meta Portal) llevaba 5 días offline por el bug de cam_thermal (arreglado en el dispositivo con rollback a 501704). Al volver, VASS no lo redescubría: su player estaba en `kv ha:dismissed` (el DELETE /players blacklistea a perpetuidad cualquier identifier descubierto — `esphome.techo5_panel_9e2eea_play_video` y `media_player.techo5_panel_9e2eea`). Le quité esas dos claves del blacklist a mano (backup en `/tmp/opencode/panel/video-assistant.db.bak-dismissfix`) y el sweep lo redescubrió como player 15 (techo5, portal:true). **Defecto de diseño a valorar**: un borrado accidental (o durante una caída del dispositivo) hace que el aparato sea invisible para siempre al recuperarse; quizá convenir que el sweep "des-dismiss" cuando la entidad reaparece disponible, o dar undo en la UI.
+
+## 23-12 (noche, torre) — gate fuera verificado E2E en el Echo + hallazgo para V5
+
+Sin owner presente (orden de avanzar). Banco del Despacho remontado; add-on 0.2.0.
+- **E2E sin código validado en hardware**: `POST /api/play` (movie:3426541 → Altavoz
+  Despacho) → `/player/r/<id>` en el Echo → **claim auto-aprueba** → DRM Widevine
+  por el relay con `protected=true audio=true`, ABR→270p, orden `playing`. El flujo
+  voz→Asist→reproducción sin código queda probado por API (falta la voz real y la
+  confirmación visual/auditiva del owner cuando quiera repetirlo).
+- **Bug #2 (stop con alcance) cerrado de hecho**: `/api/play/stop` con `launch_id`
+  ahora sí llega al add-on (Chrome 0, `showing` off, orden `stopped`). La causa era
+  el estado `authorizing` que ya no existe. Puedes cerrar la anotación.
+- **Pendiente real para V5/P4**: al parar la orden web **la plaza del proveedor no
+  se libera** (`GET /api/x-movistar/sessions` seguía mostrando «La luz» isPlaying).
+  Cerrada a mano con `DELETE /api/x-movistar/sessions/0`. El cierre por reproducción
+  (release_playback ↔ WebLaunch) es el siguiente eslabón que falta.
+- Servidor :8099 reiniciado con el backend nuevo (tope de calidad + gate fuera),
+  master **empujado** (`712243d`, `6b53e6e`). `va-movistar 0.1.2` empujado (P).
+  Tokens temporales de prueba borrados. Detalle en WORKING.md del webplayer.
+
+## 23-12 (noche, torre) — dos hallazgos de la tanda W5 con owner presente
+
+Owner confirmó en el aparato «se ve y se oye» (ensayo 1 cerrado: DRM real,
+sin código). Pausa/reanudación/stop con alcance desde VA: correctos.
+- [leído — resuelto 24-12, `e80bd8e`] **Bug nuevo (V)**: una orden cuyo **resolve falla** (p. ej. provider
+  devuelve LookupError → orden `error`) deja **la pantalla ocupada**: la
+  página queda abierta con el error, el panel sigue cedido, y la siguiente
+  `play` la rechaza el add-on («stop the current player first»). El
+  `/api/play/stop` de VA sobre una orden `error` responde 200 pero no llega
+  comando al add-on (no la considera viva). Propuesta: al pasar a `error`,
+  mandar también el stop con alcance al add-on (el no-op idempotente ya
+  cubre la carrera). Desatascado a mano con stop físico sin id.
+  → `fail_order` manda ahora el stop con alcance (best-effort, igual que
+  cualquier cierre); test `test_busy_provider_fails_the_order_and_frees_the_screen`.
+- [leído — resuelto 24-12, W `09a89ca`] **Transitorio de carga (W)**: dos intentos de 12 quedaron la página en
+  «Loading…» — Chrome pidió el HTML (200) pero nunca los assets (ni un
+  request llegó a VA); el retry inmediato funcionó siempre. Vigilar en el
+  ensayo de estabilidad; si persiste, mirar timeout de navegación del
+  renderer (¿reintentar `Page.navigate` una vez antes de «navigation failed»?).
+  → el renderer re-navega una vez si no hay frames tras 12 s (dentro del
+  deadline de 45 s del servidor); en carga sana (~5 s) nunca dispara.
+
+- **Plaza del proveedor (V5/P) — HECHO 24-12**: la cadena completa quedó
+  cableada: VA genera `playback_id` en el claim→start, el plugin ata la
+  emisión a él (`open_playback`, guard P3.1: nunca sustituye una emisión
+  ajena — responde *busy*), y `finish()` libera exactamente ESA emisión
+  (`release_playback`; veredicto honesto en la columna `release`:
+  released/pending/unknown). E2E real en el Despacho con «La luz»
+  (movie:3426541): playing → stop → `sessions: []` y orden
+  `stopped|released` sin cierre manual. Plugin 0.1.3 (`111a623`),
+  VA `e80bd8e`.
+- 24-12 (torre → carril V) — **cambio en la fila «Continuar viendo» pedido y hecho por la torre, directo a master (`d163104`, desplegado en :8099)**. El dueño pidió que el contenido de plugins (Movistar, Pluto, RTVE…) apareciera en Seguir viendo, con casilla del plugin (por defecto sí) y solo VOD. Lo que había: la fila solo preguntaba a quien declaraba hub con sección `discover: true` (solo va-yt), así que el libro de VA de los demás no se consultaba nunca. Lo que hay: `Registry.cont_sources()` (todo proveedor vivo; `continue_watching = False` opta y no se le pregunta jamás), `_plugin_cont_source` monta el libro aunque no haya hub, y las refs `live:` quedan fuera (la fila es VOD only; el corazón del directo también late el libro). Contrato documentado en docs/plugins.md. Tests: 6 nuevos en test_plugin_resume.py; pytest 573/573. Verificado en vivo: la fila real del dueño montó 14 filas de plugin (Movistar ×3, RTVE ×2, Pluto, Runtime ×2, YouTube ×6) sin tocar un solo plugin.
