@@ -59,7 +59,7 @@ def _lib_json(lib: Library, db: Session) -> dict:
 def _lib_conn(lib: Library) -> tuple[str, str]:
     cfg = json.loads(lib.config_json or "{}")
     if not cfg.get("base") or not cfg.get("access_token"):
-        raise HTTPException(500, "library without a stored connection")
+        raise HTTPException(400, "library without a stored connection")
     return cfg["base"], cfg["access_token"]
 
 
@@ -498,7 +498,8 @@ async def library_children(lib_id: int, rating_key: str, lang: str = "es",
 @router.get("/search")
 async def global_search(q: str, lang: str = "es",
                         user: User = Depends(require_user),
-                        db: Session = Depends(get_session)):
+                        db: Session = Depends(get_session),
+                        plugins: int = 0):
     """Title search across all added libraries. Careful: Plex's
     /library/search cheerfully ignores sectionID and types, so each library
     gives us back the WHOLE server (movies in the series section, loose
@@ -545,6 +546,16 @@ async def global_search(q: str, lang: str = "es",
             seen.add(key)
             it["library_id"] = lib.id
             it["library_title"] = lib.title
+            if it.get("_darr"):
+                # a Dispatcharr copy wears Plex's shape (fake ratingKey) for
+                # the card's sake; the play call wants the darrvod door, not
+                # the Plex one. Ship the target ready so no client has to
+                # know the trick — the picker replays it as-is.
+                d = it["_darr"]
+                it["target"] = {"kind": "darrvod", "src_id": d.get("src"),
+                                "uuid": d.get("uuid"),
+                                "ctype": d.get("ctype") or "movie",
+                                "title": it.get("title") or ""}
             cands.append((rank, len(cands), it))
     # dedupe across SOURCES: the same movie in Plex and in the file library
     # came out twice in the picker (and in the web search). Plex wins (full
@@ -558,6 +569,40 @@ async def global_search(q: str, lang: str = "es",
         if k not in best or rank < best[k][0]:
             best[k] = (rank, idx, it)
     out.extend(it for _, _, it in sorted(best.values(), key=lambda t: t[1]))
+    # Plugin catalogs (Movistar, RTVE…): only when asked (`plugins=1`, the
+    # picker). The SPA has its own plugin search view, and a slow portal must
+    # never sink the library search — hence the hard ceiling under the whole
+    # fan-out, tighter than any single provider's timeout. Each item rides
+    # with its `target` ready: clients replay it into /api/play as-is. No
+    # dedup against the local hits on purpose: having «La luz» downloaded
+    # doesn't mean you don't want the Movistar copy — the row says where it
+    # comes from and you choose.
+    if plugins:
+        try:
+            from ..plugins import registry
+            groups = await asyncio.wait_for(registry.search_all(q, limit=10),
+                                            timeout=6.0)
+        except Exception:  # noqa: BLE001 — plugins are a bonus of this search
+            groups = []
+        n = 0
+        for g in sorted(groups, key=lambda g: str(g.get("provider") or "").startswith("youtube")):
+            # YouTube is a fire hose: a title search there is music videos,
+            # not the movie you named — its rows come after the catalogs'.
+            for it in g.get("items") or []:
+                ref = str(it.get("ref") or "")
+                if not ref or ref.startswith("live:") or not it.get("title"):
+                    continue   # live channels have their own list (the TV)
+                if n >= 30:
+                    break      # the list must stay a list, not a scroll marathon
+                n += 1
+                out.append({
+                    "kind": "plugin",
+                    "title": it["title"],
+                    "thumb": it.get("poster") or it.get("thumb") or "",
+                    "provider_title": g.get("title") or "",
+                    "target": {"kind": "plugin", "provider": g.get("provider"),
+                               "ref": ref},
+                })
     # IPTV airings: the stored guide also shows in the search (with
     # kind="airing" so the frontend draws it and opens it as such). If
     # Dispatcharr is down, the library search still works the same.

@@ -117,7 +117,9 @@ async def _resolve_plex(db: Session, request, target: dict,
     cfg = json.loads(lib.config_json or "{}")
     base, tok = cfg.get("base"), cfg.get("access_token")
     if not base or not tok:
-        raise HTTPException(500, "library without a stored connection")
+        # a darr/file library answering to a plex target is the client's
+        # mistake (the picker used to fall into this): say 400, not 500
+        raise HTTPException(400, "library is not a Plex library")
     from .routers.plex import client_id
     d = await plex.get_item(base, tok, client_id(), str(target["rating_key"]))
     if d.get("kind") == "show":
@@ -471,6 +473,18 @@ async def _resolve_darr(db: Session, request, target: dict,
     return {"url": url, "title": ch["name"], "via": "darr"}
 
 
+def _darr_title(db: Session, target: dict) -> str:
+    """What the player's header shows for a Dispatcharr copy: the voice's
+    own title if it carried one, the stored TMDB card next, and only then
+    the bare «VOD» — a player stuck saying VOD reads like a bug even when
+    everything else worked."""
+    t = str(target.get("title") or "").strip()
+    if t:
+        return t
+    m = darrvod.meta_get(db, str(target.get("uuid") or "")) or {}
+    return str(m.get("title") or "").strip() or "VOD"
+
+
 async def _resolve_darr_vod(db: Session, request, target: dict,
                             player: Player, audio: str = "",
                             subs: str = "", force_norm: bool = False) -> dict:
@@ -593,7 +607,7 @@ async def _resolve_darr_vod(db: Session, request, target: dict,
           "vtt": f"/api/darrvod/{src.id}/subs/{ctype}/{target['uuid']}/{pos}/vtt"}
          for pos, x in enumerate((pr or {}).get("subs") or [])],
     )
-    return {"url": url, "title": target.get("title") or "VOD",
+    return {"url": url, "title": _darr_title(db, target),
             "via": "darrvod", "duration": dur,
             **({"tracks": tk} if tk else {})}
 
