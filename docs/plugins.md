@@ -416,6 +416,28 @@ declaración.
   (va-yt: `sync_watched`, on por defecto): el core no marca nada fuera; su
   libro es local.
 
+### La fila «plugins» de Discover (el escaparate viaja a casa)
+
+Quinta sección de `GET /api/discover` (`title_key: "plugins"`), entre `cont`
+y `nowon`: **cada proveedor con apartados de hub presta el suyo principal**
+(`main: true`, o el primero de la lista si nadie lo marca). La declaración
+del hub es el opt-in — un plugin sin `sections()` no existe en esta fila, y
+uno sin escaparate que mostrar tampoco. Reglas de la fila:
+
+* **Mezcla redonda**: las filas se alternan entre proveedores (la regla de
+  `nowon`) para que un escaparate no se coma la fila; tope de 12 filas por
+  proveedor y 30 en total.
+* **La forma es la de siempre**: `action` de play con target `plugin` (el
+  picker lanza directo) y `detail` con `page: "plugin"` (la web abre la ficha
+  del plugin, el mismo viaje que las filas de cont prestadas). Las referencias
+  `live:` no montan: el escaparate es VOD, el directo ya tiene su fila.
+* **Un proveedor lento o muerto pierde su sitio este refresco**, no la fila
+  (8 s por proveedor dentro de los 12 s de la sección). Caché de 30 min:
+  los escaparates envejecen despacio porque reconstruirlos cuesta.
+* El picker aún no tiene rótulo para `plugins` (lo pintará sin cabecera hasta
+  que su lane añada la palabra); la web ya lo rotula («Destacados de los
+  plugins»).
+
 
 ### La ficha de canal (`detail` con `channel_meta`)
 

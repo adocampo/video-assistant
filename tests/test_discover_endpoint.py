@@ -974,7 +974,8 @@ def test_parse_fresh():
     assert discover.parse_fresh("cont") == {"cont"}
     assert discover.parse_fresh(" cont , nowon ") == {"cont", "nowon"}
     assert discover.parse_fresh("cont,cont") == {"cont"}
-    assert discover.parse_fresh("all") == {"cont", "nowon", "recent", "trending"}
+    assert discover.parse_fresh("all") == {"cont", "plugins", "nowon", "recent",
+                                           "trending"}
     # a typo must never turn a hard refresh into a cold build of everything
     assert discover.parse_fresh("cont,bogus") == {"cont"}
 

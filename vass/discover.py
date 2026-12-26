@@ -13,7 +13,9 @@ The item shape (the contract, COORDINATION-discover-sections.md):
     {"id": ..., "title_key": ..., "items": [
         {"title": ..., "subtitle": ..., "poster_url": ..., "action": {...}}]}
 
-`title_key` is the picker's i18n key (cont / tvnow / recent / trending).
+`title_key` is the picker's i18n key (cont / plugins / tvnow / recent /
+trending — the picker skips a key it has no word for, showing the rows under
+no heading until its lane catches up).
 `action` is a payload the picker already knows how to launch:
 
     {"type": "play", "target": {...}, "start": s}
@@ -82,6 +84,7 @@ def _why(e: BaseException) -> str:
 
 # section clocks (s): how long each answer is served from cache
 _CONT_TTL = 60.0
+_PLUGINS_TTL = 1800.0             # plugin shelves age slowly: rebuilds are costly
 _NOWON_TTL = 60.0
 _RECENT_TTL = 600.0
 _TRENDING_TTL = 12 * 3600.0      # trends live on disk (KV), not just memory
@@ -90,6 +93,7 @@ _NEG_TTL = 30.0                  # an empty or failed build retries after this
 # cold-build budgets (s): a dead source must not hang the home. The picker
 # already waits half a minute for the resume row; the rest are LAN calls.
 _BUDGET_CONT = 25.0
+_BUDGET_PLUGINS = 12.0
 _BUDGET_SECTION = 10.0
 _BUDGET_TRENDING = 15.0
 # per-source budgets (s): inside a section every source gets its own clock,
@@ -106,6 +110,8 @@ _BUDGET_RECENT_LIB = 8.0
 _FRESH_BUDGET = 5.0
 
 _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
+_PLUGINS_CAP = 30        # same rule for the plugin shelves row
+_PLUGINS_PER_SOURCE = 12  # rows each lending provider gets before the mix
 _RECENT_CAP = 20         # the contract's «top ~20»
 _TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
 
@@ -543,6 +549,85 @@ def _resume_page(db: Session, e: dict) -> dict | None:
     if not lib_id:
         return None
     return {"page": "movie", "lib": lib_id, "key": fslib.enc("f", rel)}
+
+
+# --- plugins: the shelves every hub provider lends ---------------------------------
+
+async def _plugin_shelf(p: dict) -> list[dict]:
+    """One provider's showcase for the plugins row: its main hub apartado (the
+    tab the Plugins hub opens first — `main`, else the first declared), in the
+    discover item shape. The web opens every click on the plugin's own ficha
+    (the same `detail` the cont row's plugin items carry); the picker plays
+    the plain plugin target, as it already does for lent cont rows. A
+    provider that's slow, off or silent this round simply doesn't contribute."""
+    provider = str(p["id"])
+    name = str(p.get("plugin") or p.get("title") or provider)
+    try:
+        secs = await registry.sections(provider)
+    except Exception as e:        # noqa: BLE001 — a quiet provider this round
+        log.debug("discover plugins %s: sections failed (%s)", provider, _why(e))
+        return []
+    main = next((str(s["id"]) for s in secs
+                 if isinstance(s, dict) and s.get("id") and s.get("main")), None)
+    sid = main or next((str(s["id"]) for s in secs
+                        if isinstance(s, dict) and s.get("id")), None)
+    if not sid:
+        return []
+    try:
+        items = await asyncio.wait_for(
+            registry.section(provider, sid, _PLUGINS_PER_SOURCE),
+            _BUDGET_TV_SOURCE) or []
+    except Exception as e:        # noqa: BLE001 — the row paints without it
+        log.warning("discover plugins %s/%s skipped: %s", provider, sid, _why(e))
+        return []
+    out = []
+    for it in items:
+        if not isinstance(it, dict) or not it.get("ref"):
+            continue
+        ref = str(it["ref"])
+        if _is_live_ref(ref):
+            continue              # the shelf row is VOD: live has its own row
+        title = str(it.get("title") or "")
+        if not title:
+            continue
+        out.append({"title": title,
+                    "subtitle": name,
+                    "poster_url": str(it.get("poster") or ""),
+                    "action": {"type": "play",
+                               "target": {"kind": "plugin", "provider": provider,
+                                          "ref": ref},
+                               "start": 0},
+                    "detail": {"page": "plugin",
+                               "plugin": str(p.get("plugin_id") or ""),
+                               "provider": provider, "ref": ref},
+                    "source": "plugin", "source_name": name})
+    return out
+
+
+async def plugins_items(db: Session, lang: str) -> list[dict]:
+    """The plugin shelves row: every provider with hub sections lends its main
+    apartado, interleaved round-robin so one showcase can't monopolise the row
+    (the nowon rule). Providers without sections — plain search plugins — have
+    no showcase to lend and stay out: the hub declaration is the opt-in."""
+    async def build(_db):
+        shelves = await asyncio.gather(*(_capped(_plugin_shelf(p),
+                                                 f"plugins shelf «{p['id']}»",
+                                                 _BUDGET_TV_SOURCE)
+                                         for p in registry.section_sources()))
+        out, i = [], 0
+        while True:
+            took = False
+            for sh in shelves:
+                if i < len(sh):
+                    out.append(sh[i])
+                    took = True
+            if not took:
+                break
+            i += 1
+        return out[:_PLUGINS_CAP]
+
+    return await _cached(f"plugins:{lang}", _PLUGINS_TTL, _BUDGET_PLUGINS,
+                         build, db)
 
 
 # --- nowon: what every channel is airing right now ------------------------------
@@ -987,7 +1072,7 @@ async def trending_items(db: Session, lang: str, fresh: bool = False) -> list[di
 
 # --- the assembled home -------------------------------------------------------------
 
-_SECTION_IDS = ("cont", "nowon", "recent", "trending")
+_SECTION_IDS = ("cont", "plugins", "nowon", "recent", "trending")
 
 
 def parse_fresh(spec: str) -> set[str]:
@@ -1002,16 +1087,20 @@ def parse_fresh(spec: str) -> set[str]:
 
 async def sections(db: Session, user_id: int, lang: str,
                    fresh: frozenset[str] | set[str] = frozenset()) -> list[dict]:
-    """The picker home: cont (if not empty) → nowon (if there's TV) → recent
-    (if there are libraries) → trending (if TMDB answered), in that order.
-    Built concurrently; a section that fails or has nothing is absent, so a
-    broken source never blocks the home. The sections named in `fresh` are
-    rebuilt synchronously instead of answering from the cache (a hard page
-    load); the rest ride the cached path."""
-    cont, nowon, recent, trending = await asyncio.gather(
+    """The picker home: cont (if not empty) → plugins (if any hub provider
+    lends a shelf) → nowon (if there's TV) → recent (if there are libraries) →
+    trending (if TMDB answered), in that order. Built concurrently; a section
+    that fails or has nothing is absent, so a broken source never blocks the
+    home. The sections named in `fresh` are rebuilt synchronously instead of
+    answering from the cache (a hard page load); the rest ride the cached
+    path."""
+    cont, plugins, nowon, recent, trending = await asyncio.gather(
         _safe(_cached(f"cont:{user_id}:{lang}", _CONT_TTL, _BUDGET_CONT,
                       lambda d: cont_items(d, user_id, lang), db,
                       fresh="cont" in fresh)),
+        _safe(_cached(f"plugins:{lang}", _PLUGINS_TTL, _BUDGET_PLUGINS,
+                      lambda d: plugins_items(d, lang), db,
+                      fresh="plugins" in fresh)),
         _safe(_cached(f"nowon:{lang}", _NOWON_TTL, _BUDGET_SECTION,
                       lambda d: nowon_items(d, lang), db,
                       fresh="nowon" in fresh)),
@@ -1021,6 +1110,7 @@ async def sections(db: Session, user_id: int, lang: str,
         _safe(trending_items(db, lang, fresh="trending" in fresh)))
     out = []
     for sid, tkey, items in (("cont", "cont", cont),
+                             ("plugins", "plugins", plugins),
                              ("nowon", "tvnow", nowon),
                              ("recent", "recent", recent),
                              ("trending", "trending", trending)):
