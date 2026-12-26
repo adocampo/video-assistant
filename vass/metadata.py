@@ -17,6 +17,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from difflib import SequenceMatcher
 
 from .db import KV, kv_put
 from . import settings
@@ -390,7 +391,15 @@ def _similar(q: str, t: str) -> float:
     # Equality only: if we accepted fragments, «Terry» would fit «Scary Terry»
     joined = 1.0 if qt and \
         _norm(q).replace(" ", "") == _norm(t).replace(" ", "") else 0.0
-    return max(tok, joined)
+    best = max(tok, joined)
+    if inter == 0 and len(qt) == len(tt) == 1:
+        # single-word titles: TMDB localises them by a letter or two
+        # («Celular» is «Cellular» there) and word sets are blind to that —
+        # ask the strings themselves. The year guard in _convincing keeps
+        # the near-homonyms that carry a different year out.
+        best = max(best, SequenceMatcher(None, next(iter(qt)),
+                                         next(iter(tt))).ratio())
+    return best
 
 
 def _score(x: dict, year: int | None) -> int:
