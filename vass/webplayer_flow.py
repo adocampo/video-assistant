@@ -199,12 +199,33 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
     if not _token_ok(o, flow, token):
         raise HTTPException(403, "this screen is not the claimed instance "
                                  "of the launch")
+    if flow.get("desc"):
+        # idempotent: the description is cached for this instance — a repeat
+        # returns it whatever the order's state became since (a navigate
+        # handoff is already `playing` the moment its description was born).
+        return {"ok": True, "state": o.state, **(flow["desc"] or {})}
     if o.state != "loading":
         raise HTTPException(409, "the launch is not ready for playback "
                                  f"({o.state})")
-    if flow.get("desc"):
-        # idempotent: the description is cached for this instance
-        return {"ok": True, "state": o.state, **(flow["desc"] or {})}
+    if o.navigate:
+        # route A handoff: there is no stream to resolve and no emission to
+        # open — the page jumps this very browser to the provider's watch
+        # URL and the device plays with its own session and its own Widevine
+        # (release stays `not_opened`: VA opened nothing to release). From
+        # here no page remains to heartbeat: the order lives until the screen
+        # closes (the sweeper reads the add-on's `showing` sensor) or the
+        # long handoff deadline passes — never a ghost holding the screen.
+        desc = {"navigate": o.navigate, "title": o.title or ""}
+        flow["desc"] = desc
+        _flow_put(db, launch_id, flow)
+        o.state = "playing"
+        o.expires_at = utcnow() + timedelta(seconds=webplayer.NAVIGATE_LIVE_S)
+        db.add(o)
+        db.commit()
+        _open_session(db, o)
+        log.info("webplayer: order %s handed the browser to %s",
+                 launch_id, o.navigate[:120])
+        return {"ok": True, "state": o.state, **desc}
     player = db.get(Player, o.player_id)
     target = playback._target_from_ref(o.item_ref or "")
     if not player or not target:

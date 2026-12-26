@@ -147,6 +147,23 @@ def _find_sensors(slug: str, states: list) -> dict:
     return out
 
 
+async def showing(p) -> bool | None:
+    """Is this Show's Web Player add-on holding the screen with a browser
+    session right now (the `showing` sensor)? None means UNKNOWN — HA down,
+    a stale snapshot, or an add-on too old to publish the sensor — and an
+    unknown never closes anything: the caller keeps its own backstop."""
+    await ensure_fresh()
+    if _is_stale(utcnow()):
+        return None
+    slug = _slug(p)
+    if not slug:
+        return None
+    st = _find_sensors(slug, _raw["states"] or []).get("showing")
+    if not st:
+        return None
+    return st.get("state") == "on"
+
+
 # --- the EME proof (signal 3, VA's own) -------------------------------------
 
 def _eme_record(db, player_id: int) -> dict | None:

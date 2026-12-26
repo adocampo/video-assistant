@@ -1564,7 +1564,7 @@ async def _play_group(db: Session, request, user_id: int, group: Player,
 
 async def _webplayer_play(db: Session, user_id: int, player: Player,
                            target: dict, request_id: str,
-                           watch_kind: str = "") -> dict:
+                           watch_kind: str = "", req: dict | None = None) -> dict:
     """Create the order and answer Firefox with the opening receipt (§5.2):
     browser:false, via:"webplayer", launch_id, state:"opening" — and no
     media. On success the destination is committed to the order, so its
@@ -1573,7 +1573,7 @@ async def _webplayer_play(db: Session, user_id: int, player: Player,
     every existing session untouched — an error before the launch is
     confirmed must not cut a playback that was already running."""
     out = await webplayer.create_order(db, user_id, player, target,
-                                       request_id, watch_kind)
+                                       request_id, watch_kind, req)
     for old in db.exec(select(PlaybackSession).where(
             PlaybackSession.player_id == player.id,
             PlaybackSession.state == "playing")).all():
@@ -1609,7 +1609,8 @@ async def play(db: Session, request, user_id: int, player_id: int,
                                         "it out to the Web Player")
             if webplayer.order_route(non_browser[0]):
                 return await _webplayer_play(db, user_id, non_browser[0],
-                                              target, request_id, watch_kind)
+                                             target, request_id, watch_kind,
+                                             req)
             # not opted in: fall through — _resolve_plugin gives the honest 400
     if len(targets) > 1:
         return await _play_group(db, request, user_id, player, targets,

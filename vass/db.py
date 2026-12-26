@@ -57,6 +57,8 @@ def _migrate() -> None:
         "ALTER TABLE playback_sessions ADD COLUMN subs TEXT DEFAULT ''",
         "ALTER TABLE playback_sessions ADD COLUMN source TEXT DEFAULT ''",
         "ALTER TABLE web_launches ADD COLUMN watch_kind TEXT DEFAULT ''",
+        "ALTER TABLE web_launches ADD COLUMN navigate TEXT DEFAULT ''",
+        "ALTER TABLE web_launches ADD COLUMN profile TEXT DEFAULT ''",
         "ALTER TABLE watch_states ADD COLUMN thumb TEXT DEFAULT ''",
     ]
     for s in stmts:
@@ -285,6 +287,13 @@ class WebLaunch(SQLModel, table=True):
     # returns the same order instead of doubling it
     request_id: str = Field(default="", index=True)
     state: str = Field(default="opening", index=True)
+    # route A (browser handoff): when `navigate` carries a clean https URL,
+    # the order opens no stream — the claimed page hands the browser over to
+    # that URL and the device plays with its own session and its own
+    # Widevine. `profile` names the browser profile the renderer must wake
+    # up in (the one holding this device's own sign-in, e.g. "netflix").
+    navigate: str = ""
+    profile: str = ""
     error: str = ""                             # sanitized reason when state == "error"
     # provider release, tracked separately from the order states (§5):
     # not_opened | active | pending | released | unknown

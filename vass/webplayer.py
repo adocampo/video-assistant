@@ -43,6 +43,11 @@ OPEN_TIMEOUT_S = 30        # open the page
 FIRST_FRAME_TIMEOUT_S = 45 # first frame after the claim
 REPORT_EVERY_S = 10        # heartbeat while alive
 REPORT_TIMEOUT_S = 40      # expire without reports
+# route A handoff: once the page has handed the browser to the provider, no
+# page remains to heartbeat — the order lives as long as a long movie can
+# (the add-on's `showing` sensor is the live truth; this deadline is only
+# the backstop that never lets a ghost order hold a screen forever).
+NAVIGATE_LIVE_S = 6 * 3600
 
 # §5 states. Live = the destination is committed to the order (a second
 # order gets 409 busy); terminal = the destination is free again.
@@ -121,8 +126,13 @@ async def send_command(m, command: str, args: dict | None = None) -> None:
                            "args": json.dumps(args or {})})
 
 
-async def send_play(m, url: str) -> None:
-    await send_command(m, "play", {"url": url})
+async def send_play(m, url: str, profile: str = "") -> None:
+    args = {"url": url}
+    if profile:
+        # route A: the browser wakes up in the provider's profile — the one
+        # holding this device's own sign-in (never a copied session).
+        args["provider"] = profile
+    await send_command(m, "play", args)
 
 
 async def send_stop(m, launch_id: str = "") -> None:
@@ -169,6 +179,21 @@ async def requirements_of(target: dict) -> dict | None:
         return await registry.playback_requirements(provider, ref)
     except Exception:                    # a broken provider adds nothing
         return None                      # (and never blocks the legacy road)
+
+
+def _clean_navigate(url) -> str:
+    """A route-A handoff URL, accepted only as a clean https URL (no
+    userinfo, no javascript:, nothing exotic). Anything else is dropped
+    entirely — the order then takes the legacy road rather than handing the
+    browser to a half-trusted target."""
+    raw = str(url or "")[:500]
+    if not raw:
+        return ""
+    p = urlparse(raw)
+    if p.scheme != "https" or not p.netloc or "@" in p.netloc:
+        log.warning("webplayer: ignoring untrusted navigate URL %r", raw[:120])
+        return ""
+    return raw
 
 
 # --- orders -------------------------------------------------------------------
@@ -290,7 +315,7 @@ async def _close_expired(db: Session, o: WebLaunch) -> None:
 
 
 async def sweep_expired(db: Session) -> int:
-    """One full sweeper pass (V5). Two fronts:
+    """One full sweeper pass (V5). Three fronts:
 
     1. live orders whose deadline passed with no API call to sweep them —
        claimed first (the conditional UPDATE: a concurrent sweep never closes
@@ -300,6 +325,9 @@ async def sweep_expired(db: Session) -> int:
        half-close (it is sync: no stop, no release) whose provider seat is
        still `active` and whose flow is still there — the close is completed
        here, exactly once (the flow burn is what marks it done).
+    3. route-A navigate orders whose screen has closed the browser: no page
+       heartbeats a handoff, so the add-on's `showing` sensor is the truth
+       and the sweeper is what notices.
 
     It never replays anything: an expired order dies, it never plays again."""
     from . import webplayer_flow
@@ -326,6 +354,26 @@ async def sweep_expired(db: Session) -> int:
             continue                     # already fully closed (legacy road)
         await _close_expired(db, o)
         n += 1
+    # front 3 (route A): a navigate order has no page to heartbeat — the
+    # add-on's `showing` sensor is its live truth. The screen closed the
+    # browser (movie over, physical stop, Netflix exited): close the order.
+    # Unknown (HA down, ancient add-on) never closes anything — the long
+    # handoff deadline is that order's backstop. The grace keeps the race
+    # honest: `showing` turns on when the session starts, and a just-born
+    # order must not be judged on a snapshot older than its own birth.
+    from . import webplayer_status
+    grace = now - timedelta(seconds=60)
+    q3 = select(WebLaunch).where(
+        WebLaunch.state.in_(("playing", "paused")),
+        WebLaunch.navigate != "",
+        WebLaunch.created_at <= grace)
+    for o in db.exec(q3).all():
+        player = db.get(Player, o.player_id)
+        if player is None:
+            continue
+        if await webplayer_status.showing(player) is False:
+            await finish(db, o.launch_id, reason="screen closed")
+            n += 1
     return n
 
 
@@ -366,12 +414,19 @@ def order_json(o: WebLaunch, player) -> dict:
 
 
 async def create_order(db: Session, user_id: int, player, target: dict,
-                       request_id: str = "", watch_kind: str = "") -> dict:
+                       request_id: str = "", watch_kind: str = "",
+                       req: dict | None = None) -> dict:
     """Create the pending order and reserve the destination, then send the
     play through HA. The reservation is durable BEFORE the network call, so
     a crash in between leaves a recoverable order instead of a ghost; an HA
     failure releases the reservation (the order goes terminal) and leaves
-    any existing playback untouched."""
+    any existing playback untouched.
+
+    `req` is the provider's side-effect-free playback declaration
+    (requirements_of). When it carries a clean https `navigate` URL the order
+    is a route-A handoff: no stream is ever resolved, the claimed page jumps
+    the browser to that URL, and `profile` tells the renderer which browser
+    profile holds this device's own sign-in."""
     sweep(db, player.id)                     # expired orders free the player
     rid = str(request_id or "").strip()
     if rid:
@@ -389,18 +444,28 @@ async def create_order(db: Session, user_id: int, player, target: dict,
                             "it before launching another")
     # fail before reserving if the destination can't be commanded
     addon_door(player)
+    # route A handoff: a provider that declares a clean https navigate URL
+    # wants the device's browser, not a stream. Anything malformed is
+    # dropped, not sanitized — a handoff to a half-trusted URL is worse
+    # than the legacy road.
+    navigate, profile = "", ""
+    if isinstance(req, dict):
+        navigate = _clean_navigate(req.get("navigate"))
+        if navigate:
+            profile = str(req.get("profile") or "")[:32]
     launch_id = str(uuid.uuid4())
     url = launch_url(launch_id)              # 503 without a trusted origin
     o = WebLaunch(launch_id=launch_id, user_id=user_id, player_id=player.id,
                   item_ref=f"{target.get('kind')}:{target}",
                   title=str(target.get("title") or ""), request_id=rid,
                   watch_kind=str(watch_kind or ""),
+                  navigate=navigate, profile=profile,
                   state="opening",
                   expires_at=utcnow() + timedelta(seconds=OPEN_TIMEOUT_S))
     db.add(o)
     db.commit()
     try:
-        await send_play(player, url)
+        await send_play(player, url, profile)
     except Exception as e:                   # HA error or timeout (§5):
         o.state = "error"                    # release the reservation,
         o.error = f"launch failed: {e}"[:200]  # keep a sanitized reason

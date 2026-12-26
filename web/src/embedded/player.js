@@ -193,6 +193,15 @@ async function mountLaunch(launchId, paths) {
     return flowError(e)
   }
   sendBeat = (b) => jpost(paths.events, { token: flowToken, ...b })
+  if (desc.navigate) {
+    // route A: nothing to mount here — this browser IS the player. The
+    // server already marked the order live and knows this handoff; the
+    // page's only job is to step aside and let the provider own the
+    // screen. From here on the device's own session and Widevine do the
+    // work, and the add-on's `showing` sensor keeps the order honest.
+    location.replace(String(desc.navigate))
+    return
+  }
   if (desc.drm && desc.drm.keySystem) launchKeySystem = String(desc.drm.keySystem)
   try {
     if (!shaka.Player.isBrowserSupported())
