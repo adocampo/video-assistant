@@ -130,6 +130,35 @@ relanzamiento, sin segunda plaza.
   jamás escribe `position_s`; el reloj de la sesión es lo que la página
   reporta en el siguiente pulso.
 
+### Órdenes de traspaso — route A (26-12, la vía Netflix)
+
+Un proveedor puede declarar en `playback_requirements` un traspaso en lugar
+de un stream: `{"key_system": "com.widevine.alpha", "navigate": "https://…",
+"profile": "netflix"}`. La orden nace con `navigate` y `profile`; el `play`
+al add-on lleva además `provider` para que el navegador del aparato despierte
+en el perfil donde el login invisible dejó la sesión del aparato (nunca una
+sesión copiada). La página reclamada, al recibir `navigate`, hace
+`location.replace` y desaparece: **el navegador es el reproductor**, con el
+Widevine y la sesión del propio aparato.
+
+- **Sin emisión ni heartbeat**: VA no abre ninguna emisión del proveedor
+  (`release` queda `not_opened`, honesto) y ninguna página sigue latiendo.
+  La orden pasa a `playing` en el `/start` con un plazo largo (6 h, solo
+  backstop) y vive de la verdad del add-on: el sensor `showing`.
+- **El sweeper es quien se entera de que la pantalla se cerró** (película
+  terminada, stop físico, salida del proveedor): una orden `playing`/`paused`
+  con `navigate`, nacida hace más de un minuto, cuyo `showing` dice `off` se
+  cierra con `finish(«screen closed»)`. `showing` desconocido (HA caído,
+  add-on viejo) **nunca** cierra nada.
+- **El stop funciona igual** (con alcance al `launch_id`): el add-on cierra
+  el navegador aunque la página de VA ya no exista.
+- **Seek, subtítulos y pistas los manda la UI del proveedor en la pantalla**
+  (el toque del Show llega al navegador); la cola V5 de seek/pistas es del
+  Shaka de la página y aquí no aplica.
+- La URL de traspaso solo se acepta https limpia (sin userinfo); cualquier
+  otra forma se descarta entera y la orden toma la vía legacy — un traspaso
+  a medio confiar es peor que ningún traspaso.
+
 ### Disponibilidad y enrutado (V3)
 
 `GET /api/players` ahora trae, por cada Show TECHO5, un resumen
