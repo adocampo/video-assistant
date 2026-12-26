@@ -370,3 +370,37 @@ sin código). Pausa/reanudación/stop con alcance desde VA: correctos.
 - 24-12 (torre → carril V) — **revertido el interruptor por proveedor (`a5cd237`)**. El dueño lo pidió claro: un solo «Seguir viendo» donde caiga TODO lo que tenga a medias, de cualquier proveedor — nada de un switch por fila. El contrato final queda: el libro de VA monta la fila para todo el mundo (defecto sí), y el único no existe a nivel de código del plugin (`continue_watching = False`, que ningún plugin usa hoy). KV `plugin.cont_off` borrada de la base; `providers_detail` vuelve sin campo `cont`. pytest 577/577; en vivo la fila sigue 14/14 con póster.
 - 2026-12-26 18:08 — va-nfl 0.1 (plugin nuestro) pide usuario/clave de Netflix en el config del plugin. El KV del core guarda el config en claro (vass/db.py lo dice) y no hay hook para que un plugin intercepte el guardado: va-nfl sella la contraseña en su propio vault (AES-GCM, clave en DATA_DIR 0600) y la borra del KV en su siguiente pasada (15 s), pero la ventana de texto en claro existe. Dos cosas que serían tuyas si te encajan: (1) cifrar en el core los campos de config con type=password, (2) un hook on_config/set_config para que el plugin vea el patch antes de escribirlo. Sin prisa: el plugin funciona tal cual.
 - 2026-12-26 (torre → carril V) — **login invisible: piezas colocadas, falta tu orquestación**. El renderer del aparato firma solo (techo5-va-webplayer `2abde57`, add-on 0.3.0): comando `signin {"provider":"netflix"}` → recado headless sin tomar pantalla; el renderer pide la receta a VA (`GET /api/x-nfl/device/login-recipe`, token `X-VA-Device`) y te devuelve el veredicto (`POST /api/x-nfl/device/login-report`, visible en `/api/x-nfl/status` como `device_signin`). El token lo acuñas tú una vez por casa: `POST /api/x-nfl/device/token` (admin) y el dueño lo pone en el entorno del renderer del aparato (`WEBPLAYER_VA_TOKEN`, `WEBPLAYER_VA_URL`, `WEBPLAYER_PROFILE_DIR`) — es un bearer de LAN: rota acuñando otro. Lo tuyo: antes de abrir un título de Netflix a un destino, (1) si `status.device_signin` no dice ok reciente, manda `signin` al aparato y espera el report (segundos; no tomes pantalla para esto), (2) entonces toma pantalla y abre el título. Nunca pases la contraseña por `addon_command`. Verificado en vivo desde esta máquina: receta servida, login CLCS en ~9 s, sesión persistida en el perfil.
+- 2026-12-26 (torre → carril V, **hecho directo a master, desplegado NO**) —
+  **órdenes de traspaso (route A) cableadas en el core**, siguiendo tu
+  contrato del signin invisible. El dueño pidió el circuito completo de
+  Netflix y no había carril V vivo, así que lo monté aquí con tests (585
+  verdes) y queda para tu revisión:
+  * `playback_requirements` puede declarar `{"key_system": …, "navigate":
+    "https://…", "profile": "netflix"}`: la orden nace de traspaso
+    (`web_launches.navigate/profile`, migración en `_migrate`), el `play`
+    al add-on lleva `provider` (add-on 0.3.0), y la página reclamada hace
+    `location.replace(navigate)` — el navegador del aparato es el
+    reproductor, con SU Widevine y SU sesión (perfil del login invisible).
+  * Sin emisión ni heartbeat: `/start` pasa la orden a `playing` con plazo
+    de 6 h (backstop) y el sweeper (frente nuevo) la cierra cuando el
+    sensor `showing` del add-on dice `off` (desconocido nunca cierra).
+    Stop con alcance igual que siempre. Contrato en docs/webplayer.md
+    («Órdenes de traspaso — route A»).
+  * Prueba real en la Cocina (Athena): add-on 0.3.0 instalado en el aparato
+    (registro `installed.json` editado a mano + reinicio del daemon — el
+    canal de actualización por `own_url` también funciona: sirvo el entry
+    0.3.0 en `http://192.168.1.10:8000/entry.json`), `addon_command play`
+    con `provider:"netflix"` → Netflix reproduciendo 1080p con audio en el
+    Show 8 con la sesión del perfil; `stop` → `showing off`. Renderer
+    bench restaurado a `WEBPLAYER_ORIGIN=https://va.docampo.net`.
+  * Lo que te queda a ti: desplegar (core + va-nfl 0.2 en producción),
+    opt-in `webplayer` del destino Cocina si no está, y — cuando quieras —
+    el `ensure signin` antes del primer traspaso a un destino sin sesión
+    (hoy el perfil aguanta hasta 2027; el botón manual de `signin` ya vive
+    en el add-on 0.3.0: `addon_command signin {"provider":"netflix"}`).
+  * Ojo: moví la comprobación de idempotencia de `/start` (desc cacheado)
+    por delante del chequeo de estado — un repeat de `/start` sobre una
+    orden `playing` devuelve la descripción en vez de 409; para Shaka no
+    cambia nada (allí el desc se cachea en `loading`) y los tests viejos
+    pasan tal cual.
+- 2026-12-27 00:50 — [orquestador] Cambio directo en el core (precedente 24-dic, carril VA sin agente vivo), rama local sin push, pytest 589/589. Motivo: feedback del dueño sobre Netflix (va-nfl) — «Netflix debe aparecer en Discover». Dos cosas: **(1) nueva sección `plugins` en GET /api/discover** (`vass/discover.py`, tests `tests/test_discover_plugins.py`, contrato documentado en `docs/plugins.md` §«La fila plugins de Discover»): cada proveedor con apartados de hub presta su apartado `main` (o el primero), mezcla redonda 12/proveedor tope 30, items con action play `plugin` + detail `page:"plugin"` (la web abre la ficha del plugin; el picker lanza directo), refs `live:` fuera, caché 30 min, presupuesto 8 s/proveedor dentro de 12 s de sección. i18n web `discover.plugins` es/en añadida. El picker pintará la fila sin cabecera hasta que techo5-vass añada la palabra `plugins` a su mapa (avisado en su INBOX). **(2) TMDB `_similar`**: título de palabra única sin intersección léxica ahora se compara también con SequenceMatcher («Celular» de Netflix es «Cellular» en TMDB y el ficha se quedaba sin fotos ni relacionados; el guardado de año de `_convincing` sigue mandando). Con esto Celular(2004)→tmdb 9759 y Tierra desacostumbrada→289729 enriquecen bien. El dueño pidió además caducidad en la ficha: DetailModal solo la trae en `broadcastAvailabilityMessage` (null para originales); va-nfl la pasa como `availability` en el payload — la ficha no tiene donde pintarla aún, cambio de diálogo pendiente si el dueño lo quiere ver.
