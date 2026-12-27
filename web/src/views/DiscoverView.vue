@@ -253,6 +253,13 @@ function dropFromCont(it) {
       <div class="section-head">
         <v-icon class="mr-2" color="primary" size="20">{{ ICONS[sec.id] || 'mdi-postage-stamp' }}</v-icon>
         <span class="text-subtitle-1">{{ t(`discover.${sec.title_key}`) }}</span>
+        <!-- the streaming row answers «ver más»: the full grid of every
+             showcase, right where the eye already is (the owner, 27-dic) -->
+        <v-btn v-if="sec.id === 'plugins'" variant="text" size="small"
+               class="ml-auto" prepend-icon="mdi-view-grid-outline"
+               :to="'/discover/plugins'">
+          {{ t('discover.seeAll') }}
+        </v-btn>
       </div>
       <div class="cw-wrap">
         <button v-show="canScroll[sec.id]?.l" class="cw-arrow left"

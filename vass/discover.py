@@ -94,6 +94,7 @@ _NEG_TTL = 30.0                  # an empty or failed build retries after this
 # already waits half a minute for the resume row; the rest are LAN calls.
 _BUDGET_CONT = 25.0
 _BUDGET_PLUGINS = 12.0
+_BUDGET_PLUGINS_ALL = 20.0   # the see-all grid waits a little more: it's deep
 _BUDGET_SECTION = 10.0
 _BUDGET_TRENDING = 15.0
 # per-source budgets (s): inside a section every source gets its own clock,
@@ -112,6 +113,9 @@ _FRESH_BUDGET = 5.0
 _NOWON_CAP = 30          # a horizontal row stays a row, not a wall
 _PLUGINS_CAP = 30        # same rule for the plugin shelves row
 _PLUGINS_PER_SOURCE = 12  # rows each lending provider gets before the mix
+_PLUGINS_ALL_CAP = 240   # the «see all» grid: a real browse, not a taste
+_PLUGINS_ALL_PER_SOURCE = 30
+_PLUGINS_ALL_TTL = 600.0  # the grid ages faster than the row: it's deeper
 _RECENT_CAP = 20         # the contract's «top ~20»
 _TRENDING_CAP = 40       # four TMDB lists of twenty, deduped
 
@@ -553,13 +557,17 @@ def _resume_page(db: Session, e: dict) -> dict | None:
 
 # --- plugins: the shelves every hub provider lends ---------------------------------
 
-async def _plugin_shelf(p: dict) -> list[dict]:
+async def _plugin_shelf(p: dict, limit: int = _PLUGINS_PER_SOURCE) -> list[dict]:
     """One provider's showcase for the plugins row: its main hub apartado (the
     tab the Plugins hub opens first — `main`, else the first declared), in the
     discover item shape. The web opens every click on the plugin's own ficha
     (the same `detail` the cont row's plugin items carry); the picker plays
     the plain plugin target, as it already does for lent cont rows. A
-    provider that's slow, off or silent this round simply doesn't contribute."""
+    provider that's slow, off or silent this round simply doesn't contribute.
+    The lending section may say `showcase: false` (the owner, 27-dic: «quiero
+    que ahí aparezca lo que yo quiero») — a plugin whose main tab is a feed,
+    not a showcase, keeps its posters out of the row until its owner says
+    otherwise."""
     provider = str(p["id"])
     name = str(p.get("plugin") or p.get("title") or provider)
     try:
@@ -567,15 +575,16 @@ async def _plugin_shelf(p: dict) -> list[dict]:
     except Exception as e:        # noqa: BLE001 — a quiet provider this round
         log.debug("discover plugins %s: sections failed (%s)", provider, _why(e))
         return []
-    main = next((str(s["id"]) for s in secs
+    main = next((s for s in secs
                  if isinstance(s, dict) and s.get("id") and s.get("main")), None)
-    sid = main or next((str(s["id"]) for s in secs
+    sec = main or next((s for s in secs
                         if isinstance(s, dict) and s.get("id")), None)
-    if not sid:
+    if not sec or sec.get("showcase") is False:
         return []
+    sid = str(sec["id"])
     try:
         items = await asyncio.wait_for(
-            registry.section(provider, sid, _PLUGINS_PER_SOURCE),
+            registry.section(provider, sid, limit),
             _BUDGET_TV_SOURCE) or []
     except Exception as e:        # noqa: BLE001 — the row paints without it
         log.warning("discover plugins %s/%s skipped: %s", provider, sid, _why(e))
@@ -604,13 +613,15 @@ async def _plugin_shelf(p: dict) -> list[dict]:
     return out
 
 
-async def plugins_items(db: Session, lang: str) -> list[dict]:
-    """The plugin shelves row: every provider with hub sections lends its main
-    apartado, interleaved round-robin so one showcase can't monopolise the row
-    (the nowon rule). Providers without sections — plain search plugins — have
-    no showcase to lend and stay out: the hub declaration is the opt-in."""
+def _plugin_row(db: Session, per_source: int, cap: int):
+    """The build behind the streaming row and its «see all» grid: every
+    lending provider's showcase interleaved round-robin so one showcase can't
+    monopolise the row (the nowon rule). Providers without sections — plain
+    search plugins — have no showcase to lend and stay out: the hub
+    declaration is the opt-in (and the section's own `showcase: false` the
+    opt-out — the owner, 27-dic: «quiero que ahí aparezca lo que yo quiero»)."""
     async def build(_db):
-        shelves = await asyncio.gather(*(_capped(_plugin_shelf(p),
+        shelves = await asyncio.gather(*(_capped(_plugin_shelf(p, per_source),
                                                  f"plugins shelf «{p['id']}»",
                                                  _BUDGET_TV_SOURCE)
                                          for p in registry.section_sources()))
@@ -624,10 +635,42 @@ async def plugins_items(db: Session, lang: str) -> list[dict]:
             if not took:
                 break
             i += 1
-        return out[:_PLUGINS_CAP]
+        return out[:cap]
+    return build
 
+
+async def plugins_items(db: Session, lang: str) -> list[dict]:
+    """The home's streaming row: a taste of every lending shelf."""
     return await _cached(f"plugins:{lang}", _PLUGINS_TTL, _BUDGET_PLUGINS,
-                         build, db)
+                          _plugin_row(db, _PLUGINS_PER_SOURCE, _PLUGINS_CAP), db)
+
+
+async def plugins_all(db: Session, lang: str) -> list[dict]:
+    """The full grid behind the row's «see all» (the owner, 27-dic): the same
+    lending, deeper — every provider lends a whole page and the grid holds
+    what a real browse is worth. Its own cache: the row answers from its
+    taste, the grid from its depth."""
+    return await _cached(f"plugins-all:{lang}", _PLUGINS_ALL_TTL,
+                         _BUDGET_PLUGINS_ALL,
+                         _plugin_row(db, _PLUGINS_ALL_PER_SOURCE,
+                                      _PLUGINS_ALL_CAP), db)
+
+
+def invalidate() -> None:
+    """A plugin or provider just changed state: every cached row may still be
+    holding its items, and the owner's rule is that a turned-off provider
+    leaves no trace to click. The rebuilds are cheap next to a stale home."""
+    _mem.clear()
+
+
+def _provider_dead(it: dict, live: set[str]) -> bool:
+    """True when the item plays through a plugin provider that is no longer
+    live (off, disabled, failed): the cached rows get filtered against the
+    living at answer time, so the trace dies with the switch, not with the
+    cache's age."""
+    tgt = (it.get("action") or {}).get("target") or {}
+    return (tgt.get("kind") == "plugin"
+            and str(tgt.get("provider") or "") not in live)
 
 
 # --- nowon: what every channel is airing right now ------------------------------
@@ -1108,12 +1151,18 @@ async def sections(db: Session, user_id: int, lang: str,
                       lambda d: recent_items(d, lang), db,
                       fresh="recent" in fresh)),
         _safe(trending_items(db, lang, fresh="trending" in fresh)))
+    # The owner's rule (27-dic): turn a provider off and every trace of its
+    # resources is gone without waiting for a cache to age. The cached rows
+    # are filtered against the living at answer time, and a section left
+    # empty by the filter is absent as if it had never been built.
+    live = registry.live_provider_ids()
     out = []
     for sid, tkey, items in (("cont", "cont", cont),
                              ("plugins", "plugins", plugins),
                              ("nowon", "tvnow", nowon),
                              ("recent", "recent", recent),
                              ("trending", "trending", trending)):
+        items = [it for it in items if not _provider_dead(it, live)]
         if items:
             out.append({"id": sid, "title_key": tkey, "items": items})
     return out

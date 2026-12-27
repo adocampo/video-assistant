@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { api } from './lib/api'
 import ShellView from './views/ShellView.vue'
 import DiscoverView from './views/DiscoverView.vue'
+import StreamingPopularView from './views/StreamingPopularView.vue'
 import LoginView from './views/LoginView.vue'
 import SetupView from './views/SetupView.vue'
 import PlaceholderView from './views/PlaceholderView.vue'
@@ -51,6 +52,9 @@ const routes = [
     children: [
       { path: '', component: DiscoverView,
         meta: { icon: 'mdi-compass-outline', lucide: 'compass', titleKey: 'nav.discover' } },
+      // the «Ver más» grid behind the streaming row: every showcase, deeper
+      { path: 'discover/plugins', component: StreamingPopularView,
+        meta: { icon: 'mdi-postage-stamp', lucide: 'sticker', titleKey: 'discover.seeAllTitle' } },
       { path: 'search', component: SearchView,
         meta: { icon: 'mdi-magnify', lucide: 'search', titleKey: 'nav.search' } },
       { path: 'browse', component: BrowseView,

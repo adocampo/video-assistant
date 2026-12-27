@@ -157,7 +157,13 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(SR.router)
     app.dependency_overrides[require_user] = lambda: None
-    return TestClient(app)
+    yield TestClient(app)
+    # the open-endpoint remembers refs under the TMDB id (the card's memory):
+    # a test's memory must not answer the next test's first click
+    from sqlmodel import Session, delete
+    with Session(engine) as s:
+        s.exec(delete(KV).where(KV.key.like("tmdb:openref:%")))
+        s.commit()
 
 
 def test_where_endpoint_annotates_the_va_match(client):
@@ -217,3 +223,54 @@ def test_where_open_unknown_provider_is_404(client):
     r = client.get("/api/tmdb/where/movie/1/open",
                    params={"provider_id": 999, "title": "x"})
     assert r.status_code == 404
+
+
+def test_where_open_remembers_the_ref(client, monkeypatch):
+    # the owner's ask (27-dic): the click goes to the ficha, not to the
+    # search — and the second click doesn't even search: the card keeps its
+    # own map of where each title lives in the house (tmdb:openref:…)
+    calls = []
+
+    class CountingReg(_FakeReg):
+        async def search_in(self, provider, query, limit=10):
+            calls.append(query)
+            return self._items
+
+    items = [{"ref": "vod:777", "title": "No culpes al karma de lo que te "
+              "pasa por gilipollas", "year": 2022}]
+    monkeypatch.setattr(SR, "registry", CountingReg(items=items))
+    params = {"provider_id": 541,
+              "title": "No culpes al karma de lo que te pasa por gilipollas",
+              "year": "2022"}
+    assert client.get("/api/tmdb/where/movie/403499/open",
+                      params=params).json()["found"]["ref"] == "vod:777"
+    r2 = client.get("/api/tmdb/where/movie/403499/open", params=params)
+    assert r2.json()["found"]["ref"] == "vod:777"
+    assert len(calls) == 1          # the second visit is the card's memory
+
+
+def test_where_open_second_arrow_is_the_original_title(client, monkeypatch):
+    # the card speaks Spanish, the catalog speaks the original: when the
+    # title query finds nothing, TMDB's original_title gets its turn
+    seen = []
+
+    class OrigReg(_FakeReg):
+        def __init__(self):
+            super().__init__(mapping={8: [{"provider": "nfl_x",
+                                           "plugin_id": "va_nfl",
+                                           "plugin": "Netflix",
+                                           "title": "Netflix"}]},
+                             items=[{"ref": "nfl:9", "title": "Celular",
+                                     "year": 2024}])
+
+        async def search_in(self, provider, query, limit=10):
+            seen.append(query)
+            return self._items if query == "Celular" else []
+
+    monkeypatch.setattr(SR, "registry", OrigReg())
+    monkeypatch.setattr(SR, "_original_title", lambda db, kind, tid: "Celular")
+    r = client.get("/api/tmdb/where/movie/9759/open",
+                   params={"provider_id": 8, "title": "Cell 798",
+                           "year": "2024"})
+    assert r.json()["found"]["ref"] == "nfl:9"
+    assert seen == ["Cell 798", "Celular"]

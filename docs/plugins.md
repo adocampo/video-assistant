@@ -416,7 +416,7 @@ declaración.
   (va-yt: `sync_watched`, on por defecto): el core no marca nada fuera; su
   libro es local.
 
-### La fila «plugins» de Discover (el escaparate viaja a casa)
+### La fila «Popular en los servicios de streaming» (el escaparate viaja a casa)
 
 Quinta sección de `GET /api/discover` (`title_key: "plugins"`), entre `cont`
 y `nowon`: **cada proveedor con apartados de hub presta el suyo principal**
@@ -424,6 +424,10 @@ y `nowon`: **cada proveedor con apartados de hub presta el suyo principal**
 del hub es el opt-in — un plugin sin `sections()` no existe en esta fila, y
 uno sin escaparate que mostrar tampoco. Reglas de la fila:
 
+* **El apartado puede negarse** (`showcase: false`, el dueño 27-dic: «quiero
+  que ahí aparezca lo que yo quiero»): un `main` que es un feed, no un
+  escaparate, no presta nada. va-yt lo declara **por defecto** — su inicio
+  es un feed de YouTube; un `showcase=on` en la config del plugin lo mete.
 * **Mezcla redonda**: las filas se alternan entre proveedores (la regla de
   `nowon`) para que un escaparate no se coma la fila; tope de 12 filas por
   proveedor y 30 en total.
@@ -434,9 +438,16 @@ uno sin escaparate que mostrar tampoco. Reglas de la fila:
 * **Un proveedor lento o muerto pierde su sitio este refresco**, no la fila
   (8 s por proveedor dentro de los 12 s de la sección). Caché de 30 min:
   los escaparates envejecen despacio porque reconstruirlos cuesta.
+* **Apagar es borrar** (el dueño, 27-dic): al des/habilitar un plugin o un
+  proveedor la caché de Discover se invalida, y además cada respuesta filtra
+  sus filas contra los proveedores vivos — no queda ni un póster que abrir
+  para enterarse de que ya no está. Sin hard refresh.
+* **«Ver más»**: `GET /api/discover/plugins/all` responde la rejilla completa
+  (cada proveedor presta una página entera, tope 240, caché propia de 10 min);
+  la web la monta en `/discover/plugins` desde el botón de la cabecera.
 * El picker aún no tiene rótulo para `plugins` (lo pintará sin cabecera hasta
-  que su lane añada la palabra); la web ya lo rotula («Destacados de los
-  plugins»).
+  que su lane añada la palabra); la web ya lo rotula («Popular en los
+  servicios de streaming»).
 
 
 ### Dónde se ve (`tmdb_providers`): la ficha TMDB salta al plugin
@@ -464,8 +475,11 @@ class MiProvider:
   que lo frontean). Caché KV 24 h: el escaparate se mueve despacio.
 * `GET /api/tmdb/where/{kind}/{id}/open?provider_id=&title=&year=` busca el
   título en el plugin (similitud + año del palette) y responde el `ref` para
-  abrir la ficha directa; si los catálogos divergieron, responde la búsqueda
-  honesta en vez de un play equivocado.
+  abrir la ficha directa. El primer clic resuelve y **la ficha lo recuerda**
+  (`tmdb:openref:…` en la KV, una semana): los siguientes aterrizan en el ref
+  sin buscar ni casar. Y si el título de la tarjeta no cuaja, el
+  `original_title` de TMDB tiene su turno antes de rendirse. Si los catálogos
+  divergieron, responde la búsqueda honesta en vez de un play equivocado.
 * `POST /api/tmdb/where/batch` es la pregunta de las rejillas (¿cuáles de
   estos están en un servicio con plugin?) — el **marco cian** de las
   carátulas. Solo responden los servicios con plugin: el marco dice «tuyo»,

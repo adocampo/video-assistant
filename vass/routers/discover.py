@@ -11,6 +11,7 @@ from sqlmodel import Session
 from .. import discover as discover_mod
 from ..auth import require_user
 from ..db import User, get_session
+from ..plugins import registry
 
 router = APIRouter(prefix="/api", tags=["discover"])
 
@@ -28,3 +29,17 @@ async def discover(lang: str = "es",
     the picker ride the cached path."""
     return {"sections": await discover_mod.sections(
         db, user.id, lang, fresh=discover_mod.parse_fresh(fresh))}
+
+
+@router.get("/discover/plugins/all")
+async def discover_plugins_all(lang: str = "es",
+                               user: User = Depends(require_user),
+                               db: Session = Depends(get_session)):
+    """The full grid behind the streaming row's «see all» (the owner, 27-dic):
+    every lending provider at its deeper page, same item shape as the row so
+    the web opens the very same fichas. Dead providers are filtered at answer
+    time: the grid rides a cache, the switch is law."""
+    items = await discover_mod.plugins_all(db, lang)
+    live = registry.live_provider_ids()
+    return {"items": [it for it in items
+                      if not discover_mod._provider_dead(it, live)]}

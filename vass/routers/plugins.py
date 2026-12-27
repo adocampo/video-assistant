@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from .. import marketplace, playback
+from .. import discover as discover_mod
 from .. import watch as watch_mod
 from ..auth import require_admin, require_user
 from ..db import User, get_session
@@ -68,7 +69,9 @@ def enable_provider(plugin_id: str, provider: str,
     Browse/Search/TV, doesn't resolve): the rest of the plugin stays alive."""
     if registry.owner_of(provider) != plugin_id:
         raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
-    return registry.set_provider_enabled(provider, True)
+    out = registry.set_provider_enabled(provider, True)
+    discover_mod.invalidate()    # the row may have been holding its shelves
+    return out
 
 
 @api.post("/{plugin_id}/providers/{provider}/disable")
@@ -76,7 +79,9 @@ def disable_provider(plugin_id: str, provider: str,
                      user: User = Depends(require_admin)):
     if registry.owner_of(provider) != plugin_id:
         raise HTTPException(404, f"provider {provider} doesn't belong to {plugin_id}")
-    return registry.set_provider_enabled(provider, False)
+    out = registry.set_provider_enabled(provider, False)
+    discover_mod.invalidate()    # no trace of an off provider to click
+    return out
 
 
 @api.get("/{plugin_id}/detail")
@@ -205,17 +210,21 @@ def plugin_icon(plugin_id: str, user: User = Depends(require_user)):
 @api.post("/{plugin_id}/enable")
 def enable(plugin_id: str, user: User = Depends(require_admin)):
     try:
-        return registry.set_enabled(plugin_id, True)
+        out = registry.set_enabled(plugin_id, True)
     except KeyError:
         raise HTTPException(404, f"unknown plugin: {plugin_id}")
+    discover_mod.invalidate()
+    return out
 
 
 @api.post("/{plugin_id}/disable")
 def disable(plugin_id: str, user: User = Depends(require_admin)):
     try:
-        return registry.set_enabled(plugin_id, False)
+        out = registry.set_enabled(plugin_id, False)
     except KeyError:
         raise HTTPException(404, f"unknown plugin: {plugin_id}")
+    discover_mod.invalidate()    # the owner's rule: off means gone, no refresh
+    return out
 
 
 class ConfigIn(BaseModel):

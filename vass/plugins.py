@@ -880,6 +880,14 @@ class Registry:
                                 "plugin_id": info.id})
         return out
 
+    def live_provider_ids(self) -> set[str]:
+        """Every provider id the house can still play through: live plugins
+        minus the hand-turned-off providers. Discover filters its cached rows
+        against this set, so a disabled plugin leaves nothing to click."""
+        off = _providers_off()
+        return {pid for info in self._live_plugins()
+                for pid in info.reg.providers if pid not in off}
+
     def where_map(self, kind: str) -> dict[int, list[dict]]:
         """TMDB provider id → the live VA providers that cover it, for a card
         of `kind` ("movie" | "tv"). A provider declares `tmdb_providers: [541]`

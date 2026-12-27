@@ -116,3 +116,71 @@ async def test_row_is_capped(db, monkeypatch):
     monkeypatch.setattr(discover, "registry", reg)
     items = await discover.plugins_items(db, "es")
     assert len(items) == discover._PLUGINS_CAP
+
+
+# ---- the showcase declaration and the dead-provider filter (owner, 27-dic) ----
+
+
+async def test_showcase_false_keeps_the_shelf_out(db, monkeypatch):
+    # «quiero que ahí aparezca lo que yo quiero»: the lending section may
+    # say it isn't showcase material (va-yt's feed does, by default)
+    reg = FakeRegistry({
+        "yt": ([{"id": "feed", "title": "Feed", "main": True,
+                 "showcase": False}], [_item("yt:1", "porquería")]),
+        "nfl": ([{"id": "dest", "title": "Dest", "main": True}],
+                [_item("nf:1", "película")]),
+    })
+    monkeypatch.setattr(discover, "registry", reg)
+    items = await discover.plugins_items(db, "es")
+    assert [i["title"] for i in items] == ["película"]
+    assert ("yt", "feed") not in reg.section_calls
+
+
+async def test_plugins_all_lends_deeper(db, monkeypatch):
+    monkeypatch.setattr(discover, "_PLUGINS_ALL_PER_SOURCE", 3)
+    reg = FakeRegistry({"nfl": ([{"id": "s", "title": "S"}],
+                                [_item(f"n:{i}", f"p{i}") for i in range(10)])})
+    monkeypatch.setattr(discover, "registry", reg)
+    items = await discover.plugins_all(db, "es")
+    assert len(items) == 3          # a page per provider, not a taste
+    assert ("nfl", "s") in reg.section_calls
+
+
+def test_dead_provider_items_are_the_dead_walk():
+    it = {"action": {"type": "play",
+                     "target": {"kind": "plugin", "provider": "yt", "ref": "x"}}}
+    native = {"action": {"type": "play", "target": {"kind": "plex"}}}
+    assert discover._provider_dead(it, {"nfl"})
+    assert not discover._provider_dead(it, {"yt"})
+    assert not discover._provider_dead(native, set())
+
+
+async def test_sections_filter_the_dead_without_waiting_for_the_cache(
+        db, monkeypatch):
+    # the row was built while YouTube was alive; the switch says it isn't:
+    # the answer must not carry its posters even though the cache still does
+    reg = FakeRegistry({"yt": ([{"id": "s", "title": "S"}],
+                               [_item("yt:1", "vídeo")])})
+    reg.live_provider_ids = lambda: set(reg._p)
+    monkeypatch.setattr(discover, "registry", reg)
+
+    async def no_cont(_db, _uid, _lang): return []
+    async def no_nowon(_db, _lang): return []
+    async def no_recent(_db, _lang): return []
+    async def no_trending(_db, _lang, fresh=False): return []
+    monkeypatch.setattr(discover, "cont_items", no_cont)
+    monkeypatch.setattr(discover, "nowon_items", no_nowon)
+    monkeypatch.setattr(discover, "recent_items", no_recent)
+    monkeypatch.setattr(discover, "trending_items", no_trending)
+
+    secs = await discover.sections(db, 1, "es")
+    assert [s["id"] for s in secs] == ["plugins"]
+    reg._p = {}                     # the owner turns YouTube off
+    # same request, warm cache, dead provider: the trace is simply gone
+    assert await discover.sections(db, 1, "es") == []
+
+
+def test_invalidate_clears_the_row_caches():
+    discover._mem["plugins:es"] = (9e99, [{"title": "fantasma"}])
+    discover.invalidate()
+    assert discover._mem == {}

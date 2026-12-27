@@ -549,17 +549,28 @@ def tmdb_where_batch(body: WhereBatchIn,
     return {"country": country, "where": out}
 
 
+_OPENREF_TTL = 7 * 86400     # a title's place in a service's catalog ages slowly
+
+
+def _openref_key(kind: str, tmdb_id: int, provider_id: int) -> str:
+    return f"tmdb:openref:{kind}:{tmdb_id}:{provider_id}"
+
+
 @router.get("/tmdb/where/{kind}/{tmdb_id}/open")
 async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
                           title: str = "", year: str = "",
                           user: User = Depends(require_user),
                           db: Session = Depends(get_session)):
-    """One click from the «where» band into the plugin: search the title in
-    the plugin that fronts this TMDB provider and answer the ref of the
-    matching item (the palette's similarity rules: a resembling title and a
-    year that agrees). Nothing matched — the plugin's catalog and TMDB do
-    drift — answers the search query instead: the SPA lands on the honest
-    search tab rather than on a wrong play."""
+    """One click from the «where» band into the plugin's ficha — direct, not
+    through the search tab (the owner, 27-dic). The first click resolves:
+    search the title in the plugin that fronts this TMDB provider and match
+    it (the palette's similarity rules and a year that agrees); the answer is
+    then remembered under the TMDB id (`tmdb:openref:…`, a week), so the
+    card keeps its own map of where each of its titles lives in the house
+    and every later click lands on the ref without searching at all. When
+    the card's language isn't the catalog's, TMDB's original title is the
+    second arrow. Nothing matched — the plugin's catalog and TMDB do drift —
+    answers the search query instead: the honest stop, never a wrong play."""
     _require_tmdb()
     va = registry.where_map(kind).get(provider_id) or []
     if not va:
@@ -567,27 +578,64 @@ async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
     if not title.strip():
         raise HTTPException(400, "the card must lend its title to search with")
     y = str(year or "").strip()[:4]
-    # a service may be fronted by several providers (rtve has a movie shelf
-    # and a series one and declares no media): walk them, first match wins
-    for target in va:
+    live = {t["provider"] for t in va}
+
+    # the ficha remembers: this title already resolved into this service
+    hit = db.get(KV, _openref_key(kind, tmdb_id, provider_id))
+    if hit:
         try:
-            items = await registry.search_in(target["provider"], title, 10)
-        except Exception:
-            continue
-        for it in items or []:
-            if not isinstance(it, dict) or not it.get("ref"):
+            rec = json.loads(hit.value)
+            found = rec.get("found")
+        except ValueError:
+            rec, found = {}, None
+        if (found and found.get("provider") in live
+                and time.time() - float(rec.get("ts", 0)) < _OPENREF_TTL):
+            return {"found": found}
+
+    async def try_query(q: str):
+        # a service may be fronted by several providers (rtve has a movie shelf
+        # and a series one and declares no media): walk them, first match wins
+        for target in va:
+            try:
+                items = await registry.search_in(target["provider"], q, 10)
+            except Exception:
                 continue
-            if max(metadata._similar(title, str(it.get("title") or "")), 0.0) < 0.6:
-                continue
-            iy = str(it.get("year") or "").strip()[:4]
-            if y.isdigit() and iy.isdigit() and abs(int(iy) - int(y)) > 1:
-                continue
-            return {"found": {"plugin_id": target["plugin_id"],
-                              "provider": target["provider"],
-                              "ref": str(it["ref"]),
-                              "title": str(it.get("title") or title),
-                              "poster": str(it.get("poster") or "")}}
+            for it in items or []:
+                if not isinstance(it, dict) or not it.get("ref"):
+                    continue
+                if max(metadata._similar(q, str(it.get("title") or "")), 0.0) < 0.6:
+                    continue
+                iy = str(it.get("year") or "").strip()[:4]
+                if y.isdigit() and iy.isdigit() and abs(int(iy) - int(y)) > 1:
+                    continue
+                return {"plugin_id": target["plugin_id"],
+                        "provider": target["provider"],
+                        "ref": str(it["ref"]),
+                        "title": str(it.get("title") or q),
+                        "poster": str(it.get("poster") or "")}
+        return None
+
+    found = await try_query(title)
+    if found is None:
+        orig = await run_in_threadpool(_original_title, db, kind, tmdb_id)
+        if orig.strip().lower() != title.strip().lower():
+            found = await try_query(orig)
+    if found:
+        kv_put(db, _openref_key(kind, tmdb_id, provider_id),
+               json.dumps({"ts": time.time(), "found": found}))
+        return {"found": found}
     return {"found": None, "search": title}
+
+
+def _original_title(db, kind: str, tmdb_id: int) -> str:
+    """TMDB's original title of a card (the cached details answer: free when
+    the card was already read). The where-open's second query."""
+    try:
+        d = (metadata.tv_details(db, tmdb_id, "en") if kind == "tv"
+             else metadata.movie_details(db, tmdb_id, "en"))
+        return str((d or {}).get("original_title") or "")
+    except Exception:
+        return ""
 
 
 @router.get("/tmdb/ratings/{kind}/{tmdb_id}")
