@@ -140,17 +140,21 @@ function destroyShaka() {
 // from getAudioTracks() — whose entries carry no stable id on DASH, hence
 // the raw objects are kept and handed back to selectAudioTrack.
 let drmAudio = []
+let drmText = []
 
 function refreshDrmTracks() {
-  if (!shakaPlayer) { webPlayer.tracks = null; drmAudio = []; return }
+  if (!shakaPlayer) {
+    webPlayer.tracks = null; drmAudio = []; drmText = []; return
+  }
   try {
     drmAudio = shakaPlayer.getAudioTracks()
     const audio = drmAudio.map((t, i) => ({ index: i, lang: t.language || '',
                                             name: t.label || '',
                                             active: !!t.active }))
-    const subs = shakaPlayer.getTextTracks()
-      .map((t) => ({ index: t.id, lang: t.language || '', name: t.label || '',
-                     active: !!t.active }))
+    drmText = shakaPlayer.getTextTracks()
+    const subs = drmText.map((t, i) => ({ index: i, lang: t.language || '',
+                                          name: t.label || '',
+                                          active: !!t.active }))
     webPlayer.tracks = audio.length || subs.length ? { audio, subs } : null
   } catch { webPlayer.tracks = null }
 }
@@ -162,7 +166,12 @@ export function setDrmTrack(kind, value) {
       const t = drmAudio[Number(value)]
       if (t && !t.active) shakaPlayer.selectAudioTrack(t)
     } else if (kind === 'subs') {
-      shakaPlayer.setTextTrack(value === 'none' ? -1 : Number(value))
+      // v5: selectTextTrack takes the track object; null turns text off
+      if (value === 'none') shakaPlayer.selectTextTrack(null)
+      else {
+        const t = drmText[Number(value)]
+        if (t) shakaPlayer.selectTextTrack(t)
+      }
     }
   } catch (e) {
     console.error('[vass] shaka track switch failed', e)
