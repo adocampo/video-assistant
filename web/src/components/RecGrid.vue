@@ -45,7 +45,10 @@ const emit = defineEmits(['open'])
 /* the cyan frame: not in the library, but on a service you have (the where
    marks — the click opens that service's ficha directly) */
 .rec-img.where { outline: 2px solid #00bcd4; outline-offset: -2px; }
-.rec-svc {
+/* careful: `.rec-img img` above sizes every poster to fill the card and it
+   outranks a bare `.rec-svc` — the chip must wear the same specificity or
+   the service logo paints as a second poster (live bug, 27-dic) */
+.rec-img img.rec-svc {
   position: absolute; top: 6px; right: 6px; z-index: 2;
   width: 26px; height: 26px; border-radius: 6px; padding: 3px;
   object-fit: contain; background: rgba(0, 0, 0, 0.62);

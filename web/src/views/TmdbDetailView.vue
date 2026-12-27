@@ -898,9 +898,10 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 }
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
 /* the cyan frame + service chip: on a service you have, and the click opens
-   that plugin's ficha directly (the recroute marks) */
+   that plugin's ficha directly (the recroute marks). The chip must outrank
+   `.rec-img img` (the poster filler) or the logo paints as a second poster */
 .rec-img.where { outline: 2px solid #00bcd4; outline-offset: -2px; }
-.rec-svc {
+.rec-img img.rec-svc {
   position: absolute; top: 6px; right: 6px; z-index: 2;
   width: 26px; height: 26px; border-radius: 6px; padding: 3px;
   object-fit: contain; background: rgba(0, 0, 0, 0.62);

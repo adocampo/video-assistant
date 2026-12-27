@@ -432,11 +432,22 @@ def _convincing(x: dict, p: dict) -> bool:
 
 
 def _tv_lookup(p: dict, lang: str) -> dict:
-    """Direct search in the TV side (series and miniseries)."""
-    tv = (_tmdb("/search/tv", {"query": p["title"]}, lang) or {}).get("results") or []
-    good = [x for x in tv
-            if max(_similar(p["title"], x.get("name") or ""),
-                   _similar(p["title"], x.get("original_name") or "")) >= 0.6]
+    """Direct search on the TV side (series and miniseries). When the card
+    is seen in one language the search is also tried in the other: Netflix
+    Spain sells «A Good Girl's Guide to Murder» as «Asesinato para
+    principiantes», and TMDB only finds that alt title in its own language
+    (the owner's ficha, 27-dic). The year is never a hard filter here:
+    Netflix dates a series by its newest season, TMDB by the first — the
+    score and the popularity pick, not the calendar."""
+    def good_from(l: str) -> list:
+        tv = (_tmdb("/search/tv", {"query": p["title"]}, l) or {}).get("results") or []
+        return [x for x in tv
+                if max(_similar(p["title"], x.get("name") or ""),
+                       _similar(p["title"], x.get("original_name") or "")) >= 0.6]
+    good = good_from(lang)
+    if not good:
+        other = "en" if _lang_chain(lang) == "es" else "es"
+        good = good_from(other)
     if good:
         best = max(good, key=lambda x: (_score(x, p["year"]),
                                         x.get("popularity") or 0.0))
