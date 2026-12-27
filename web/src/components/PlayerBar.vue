@@ -15,6 +15,7 @@ import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import {
   webPlayer, attachVideo, togglePlay, seekTo, setVolume, toggleMute, stopWeb,
+  setDrmTrack,
 } from '../lib/webplayer'
 import { wpOrderWebplayer } from '../lib/wporder'
 import VolumePopup from './VolumePopup.vue'
@@ -138,6 +139,10 @@ watch(active, (a) => { if (!a) expanded.value = false })
 // selectors (and no inventions), but the mechanism doesn't disappear
 const trackInfo = computed(() => {
   if (isWeb.value) {
+    // DRM: the MPD carries its own tracks and Shaka switches them in the
+    // browser — the popup drives that instead of the Kodi-side relaunch path
+    if (webPlayer.drm && webPlayer.tracks)
+      return { tracks: webPlayer.tracks, audio: '', subs: '', dvr: 0, programStart: 0 }
     if (!playCtx.target) return null
     return { tracks: playCtx.tracks || null, audio: playCtx.audio,
              subs: playCtx.subs, dvr: playCtx.dvrSeconds,
@@ -147,6 +152,19 @@ const trackInfo = computed(() => {
   if (!n) return null
   return { tracks: n.tracks || null, audio: n.audio || '', subs: n.subs || '',
            dvr: n.dvr_seconds || 0, programStart: n.program_start || 0 }
+})
+
+// handle of the popup when Shaka is driving: current selections + switcher
+const drmTrackCtl = computed(() => {
+  if (!isWeb.value || !webPlayer.drm || !webPlayer.tracks) return null
+  const active = (list) => (list || []).find((x) => x.active)
+  const a = active(webPlayer.tracks.audio)
+  const s = active(webPlayer.tracks.subs)
+  return {
+    audio: a ? String(a.index) : '',
+    subs: s ? String(s.index) : 'none',
+    pick: (kind, v) => setDrmTrack(kind, v),
+  }
 })
 
 // --- centering the preview over the progress bar ---
@@ -703,7 +721,7 @@ onUnmounted(() => {
                 <span class="wp-side-label">{{ t('play.tracks') }}</span>
               </button>
             </template>
-            <TracksPopup :info="trackInfo" />
+            <TracksPopup :info="trackInfo" :local="drmTrackCtl" />
           </v-menu>
           <v-menu v-model="volD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
@@ -807,7 +825,7 @@ onUnmounted(() => {
                   <v-icon size="15">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
                 </button>
               </template>
-              <TracksPopup :info="trackInfo" />
+              <TracksPopup :info="trackInfo" :local="drmTrackCtl" />
             </v-menu>
           </div>
         </div>
@@ -931,7 +949,7 @@ onUnmounted(() => {
                 <v-icon size="15">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
               </button>
             </template>
-            <TracksPopup :info="trackInfo" />
+            <TracksPopup :info="trackInfo" :local="drmTrackCtl" />
           </v-menu>
         </div>
       </div>

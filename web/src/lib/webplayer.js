@@ -8,6 +8,40 @@ import Hls from 'hls.js'
 import { api } from './api'
 import { relayTokenOf, routeToRelay } from './drm'
 
+// Spec-strict browsers (Firefox) refuse decodingInfo() when the config carries
+// a keySystemConfiguration on an insecure origin — while EME itself works fine
+// over http. Shaka pre-screens every variant through decodingInfo and, with no
+// fallback, reads the refusal as "nothing here is playable" (error 6001, the
+// DRM chip). Chrome never refuses, so we only answer the question ourselves
+// when the browser actually throws: codec support via MSE, DRM via a real EME
+// probe. Honest verdict, no behavior change where decodingInfo works.
+if (navigator.mediaCapabilities?.decodingInfo) {
+  const mc = navigator.mediaCapabilities
+  const orig = mc.decodingInfo.bind(mc)
+  mc.decodingInfo = (config) => {
+    const k = config?.keySystemConfiguration
+    if (!k) return orig(config)
+    return orig(config).catch((e) => {
+      if (e?.name !== 'SecurityError' || window.isSecureContext) throw e
+      const dec = (c) => !!c?.contentType && MediaSource.isTypeSupported(c.contentType)
+      const caps = [...(k.audioCapabilities || []), ...(k.videoCapabilities || [])]
+      return navigator.requestMediaKeySystemAccess(k.keySystem, [{
+        initDataTypes: k.initDataTypes,
+        audioCapabilities: k.audioCapabilities || [],
+        videoCapabilities: k.videoCapabilities || [],
+      }]).then(
+        (access) => ({
+          supported: caps.every(dec),
+          keySystemAccess: caps.every(dec) ? access : null,
+          audio: { decodable: true, smooth: true, powerEfficient: false },
+          video: { decodable: true, smooth: true, powerEfficient: false },
+        }),
+        () => ({ supported: false, keySystemAccess: null,
+                 audio: { decodable: false }, video: { decodable: false } }))
+    })
+  }
+}
+
 export const webPlayer = reactive({
   active: false,       // something is loaded (the bar is shown)
   playing: false,
@@ -21,6 +55,7 @@ export const webPlayer = reactive({
   muted: false,
   error: '',
   drm: false,          // Shaka is driving (Widevine): the bar wears the chip
+  tracks: null,        // DRM: { audio: [...], subs: [...] } from Shaka itself
 })
 
 let video = null
@@ -91,10 +126,48 @@ function destroyHls() {
 }
 
 function destroyShaka() {
+  webPlayer.tracks = null
   if (!shakaPlayer) return
   const p = shakaPlayer
   shakaPlayer = null
   try { p.destroy().catch(() => { /* already dead */ }) } catch { /* already dead */ }
+}
+
+// The relay's MPD carries its own audio and subtitle tracks (Netflix ships a
+// handful of each), and Shaka switches them hot — no relaunch, unlike the
+// Kodi-side track menu. The bar reads webPlayer.tracks and calls setDrmTrack.
+// Shaka v5 merges audio+video into single 'variant' tracks, so audio comes
+// from getAudioTracks() — whose entries carry no stable id on DASH, hence
+// the raw objects are kept and handed back to selectAudioTrack.
+let drmAudio = []
+
+function refreshDrmTracks() {
+  if (!shakaPlayer) { webPlayer.tracks = null; drmAudio = []; return }
+  try {
+    drmAudio = shakaPlayer.getAudioTracks()
+    const audio = drmAudio.map((t, i) => ({ index: i, lang: t.language || '',
+                                            name: t.label || '',
+                                            active: !!t.active }))
+    const subs = shakaPlayer.getTextTracks()
+      .map((t) => ({ index: t.id, lang: t.language || '', name: t.label || '',
+                     active: !!t.active }))
+    webPlayer.tracks = audio.length || subs.length ? { audio, subs } : null
+  } catch { webPlayer.tracks = null }
+}
+
+export function setDrmTrack(kind, value) {
+  if (!shakaPlayer || value === '' || value == null) return
+  try {
+    if (kind === 'audio') {
+      const t = drmAudio[Number(value)]
+      if (t && !t.active) shakaPlayer.selectAudioTrack(t)
+    } else if (kind === 'subs') {
+      shakaPlayer.setTextTrack(value === 'none' ? -1 : Number(value))
+    }
+  } catch (e) {
+    console.error('[vass] shaka track switch failed', e)
+  }
+  refreshDrmTracks()
 }
 
 // DRM (Widevine) through Shaka: the manifest is our relay's (the core served
@@ -128,11 +201,19 @@ async function createShaka(url, drm) {
       if (me !== shakaPlayer) return   // a stale player aborted by a new play
       const code = e?.detail?.code
       console.error('[vass] shaka error', code, e?.detail?.message || '')
+      // Netflix sometimes refuses the license for a title it then serves
+      // clear (EOL device policy): if the media is actually flowing, the
+      // license complaint is decorative — don't wear the error chip.
+      if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !video.paused) return
       // 6001/6002: this browser has no Widevine (headless chromium, some
       // Linux builds): say exactly that instead of a generic failure
       webPlayer.error = code === 6001 || code === 6002 ? 'drm-cdm' : 'drm'
     })
+    me.addEventListener('trackschanged', () => { if (me === shakaPlayer) refreshDrmTracks() })
+    me.addEventListener('texttrackschanged', () => { if (me === shakaPlayer) refreshDrmTracks() })
+    me.addEventListener('trackchange', () => { if (me === shakaPlayer) refreshDrmTracks() })
     await me.load(url)
+    if (me === shakaPlayer) refreshDrmTracks()
     video.play().catch(() => { /* autoplay blocked: the user presses play */ })
   } catch (e) {
     console.error('[vass] shaka failed to mount', e)
