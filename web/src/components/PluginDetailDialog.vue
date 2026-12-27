@@ -20,6 +20,8 @@ import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
 import { crumbs } from '../lib/toolbar'
+import { whereMine } from '../lib/where'
+import { recOpen, recMarks } from '../lib/recroute'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
@@ -346,6 +348,36 @@ const ratingChips = computed(() => {
   return out
 })
 const recs = computed(() => enrich.value?.recommendations || [])
+// the similar grid wears the same marks as every rec grid (the owner, 27-dic:
+// a card you own must say so and open your copy, not the TMDB detour): green
+// band for the library copy, cyan frame + chip for a service of the house
+const recsIn = ref({})
+const recsWhere = ref({})
+const recKind = computed(() => enrich.value?.kind || 'movie')
+const recRows = computed(() => recs.value.map((r) => {
+  const own = recsIn.value[`${recKind.value}:${r.tmdb_id}`]
+  return { ...r, owned: !!own,
+           ...recMarks(own, recsWhere.value[`${recKind.value}:${r.tmdb_id}`]) }
+}))
+async function openRec(r) {
+  const kind = recKind.value
+  const own = recsIn.value[`${kind}:${r.tmdb_id}`]
+  if (await recOpen({ kind, tmdb_id: r.tmdb_id, title: r.title, year: r.year },
+                    own, recsWhere.value[`${kind}:${r.tmdb_id}`], router))
+    return
+  router.push(`/tmdb/${kind}/${r.tmdb_id}`)
+}
+watch(recs, async (list) => {
+  recsIn.value = {}
+  recsWhere.value = {}
+  if (!list.length) return
+  const kind = recKind.value
+  const ids = list.map((r) => r.tmdb_id).join(',')
+  api.get('/api/inlibrary', kind === 'tv' ? { tv: ids } : { movie: ids })
+    .then((m) => { recsIn.value = m || {} }).catch(() => {})
+  whereMine(list.map((r) => ({ kind, tmdb_id: r.tmdb_id })))
+    .then((w) => { recsWhere.value = w }).catch(() => {})
+}, { immediate: true })
 
 // --- trailer in the hero: whenever TMDB matches the card (by IMDb or by
 // title+year), its trailer plays in the hero for ANY source — Pluto, Runtime
@@ -699,10 +731,11 @@ async function loadPage() {
                :episodes-label="cmeta ? t('channel.videos') : ''"
                :ep-more="epMore" :ep-loading="epLoading"
                :ep-failed="epFailed"
-               :recs="recs"
+               :recs="recRows"
                :recs-title="enrich?.kind === 'tv' ? t('detail.similarSeries') : t('detail.similarMovies')"
                :recs-sub="recs.length ? t('series.relatedFrom') : ''"
-               @open-rec="router.push(`/tmdb/${enrich?.kind || 'movie'}/${$event.tmdb_id}`)"
+               :recs-owned-label="t('series.inLibrary')"
+               @open-rec="openRec($event)"
                @close="emit('update:open', false)"
                @back="emit('update:open', false)"
                @channel="openChannel"

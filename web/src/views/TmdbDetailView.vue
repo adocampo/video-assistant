@@ -19,7 +19,8 @@ import CastRow from '../components/CastRow.vue'
 import HeroTrailer from '../components/HeroTrailer.vue'
 import HeroThemeSong from '../components/HeroThemeSong.vue'
 import { heroAuto, heroPlan, userActivated } from '../lib/trailer'
-import { whereFor, whereOpen, wherePkgKey } from '../lib/where'
+import { whereFor, whereOpen, wherePkgKey, whereMine as whereMineScan } from '../lib/where'
+import { recOpen } from '../lib/recroute'
 
 const props = defineProps({
   kind: String,               // 'movie' | 'tv'; without props the params rule
@@ -71,6 +72,7 @@ function frameClass(id) {
 }
 const recs = ref([])           // related titles (TMDB)
 const recsIn = ref({})         // tmdb_id → copy in library
+const recsWhere = ref({})      // "kind:id" → streams on one of my services
 
 // Trailer: TMDB publishes the YouTube id and it plays RIGHT HERE, as the
 // hero — the same header behavior as every other ficha (owner, 20-dic: the
@@ -314,6 +316,20 @@ async function loadLibSeasons() {
   } catch { /* no children: the detail stays as usual */ }
 }
 
+// a rec card: owned → its library ficha; on one of my services → the plugin's
+// ficha straight (no TMDB detour); neither → the usual TMDB detail
+const recSvc = (id) => {
+  const k = `${kind.value}:${id}`
+  return recsIn.value[k] ? null : (recsWhere.value[k] || [])[0] || null
+}
+async function goRec(r) {
+  const k = `${kind.value}:${r.tmdb_id}`
+  if (await recOpen({ kind: kind.value, tmdb_id: r.tmdb_id, title: r.title,
+                      year: r.year }, recsIn.value[k], recsWhere.value[k], router))
+    return
+  router.push(`/tmdb/${kind.value}/${r.tmdb_id}`)
+}
+
 // one click on a service logo: the core searches the title in the plugin
 // that fronts that service and we land on its ficha; if the catalogs drifted
 // (the plugin doesn't carry what TMDB says) the honest stop is the search tab
@@ -365,6 +381,7 @@ async function load() {
   libSeasons.value = null
   recs.value = []
   recsIn.value = {}
+  recsWhere.value = {}
   trailer.value = null
   // the trailer rides whenever TMDB has one: it plays in this card's own
   // hero (the 20-dic unification), so no plugin has to declare anything and
@@ -423,6 +440,10 @@ async function load() {
             libState.check(recs.value.map((r) =>
               [r.tmdb_id, recsIn.value[`tv:${r.tmdb_id}`]?.seasons]))
         }).catch(() => {})
+      // and which stream on a service you have (cyan frame): the grid paints
+      // first, the frames arrive after
+      whereMineScan(recs.value.map((r) => ({ kind: kind.value, tmdb_id: r.tmdb_id })))
+        .then((w) => { if (!disposed) recsWhere.value = w }).catch(() => {})
     // (title and icon were already set by the watch above, at mount)
     if (disposed) return
     myCrumbs = props.airing
@@ -745,10 +766,13 @@ function goGenre(g) {
         <div class="section-head">{{ t('tmdbd.related') }}</div>
         <div class="rec-grid">
           <div v-for="r in recs" :key="r.tmdb_id" class="rec-card"
-               @click="router.push(`/tmdb/${kind}/${r.tmdb_id}`)">
+               @click="goRec(r)">
             <div class="rec-img" :class="{ owned: recsIn[`${kind}:${r.tmdb_id}`],
-                  ...frameClass(r.tmdb_id) }">
+                  where: !!recSvc(r.tmdb_id), ...frameClass(r.tmdb_id) }">
               <img :src="r.poster" loading="lazy" :alt="r.title" />
+              <img v-if="recSvc(r.tmdb_id)?.logo" class="rec-svc"
+                   :src="recSvc(r.tmdb_id).logo" :alt="recSvc(r.tmdb_id).name"
+                   :title="recSvc(r.tmdb_id).name" />
               <div v-if="recsIn[`${kind}:${r.tmdb_id}`]" class="rec-owned">
                 <v-icon size="13">{{ halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle' }}</v-icon>
                 {{ t(halfOwned(r.tmdb_id) ? 'series.partiallyDownloaded' : 'series.inLibrary') }}
@@ -873,6 +897,14 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   background: rgba(0, 0, 0, 0.35); border-radius: 6px; padding: 1px 6px;
 }
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+/* the cyan frame + service chip: on a service you have, and the click opens
+   that plugin's ficha directly (the recroute marks) */
+.rec-img.where { outline: 2px solid #00bcd4; outline-offset: -2px; }
+.rec-svc {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  width: 26px; height: 26px; border-radius: 6px; padding: 3px;
+  object-fit: contain; background: rgba(0, 0, 0, 0.62);
+}
 .rec-owned {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
   display: flex; align-items: center; gap: 4px;
@@ -911,6 +943,7 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 }
 .rec-card { cursor: pointer; min-width: 0; }
 .rec-img {
+  position: relative;
   aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
   background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
 }

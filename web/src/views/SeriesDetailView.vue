@@ -6,6 +6,8 @@ import { api } from '../lib/api'
 import { imgUrl, fmtDuration } from '../lib/plex'
 import { toolbarCrumb, crumbs } from '../lib/toolbar'
 import { useSeriesState } from '../lib/libstate'
+import { whereMine } from '../lib/where'
+import { recOpen, recMarks } from '../lib/recroute'
 import { plexKey, fileKey, watchOf, seenFor, resumeAt, progressPct,
          bulkWatch, markSeen, markUnseen } from '../lib/watch'
 import { players, playerIcon, playOn } from '../lib/players'
@@ -285,6 +287,8 @@ async function load() {
       recs.value = (await api.get(`/api/tmdb/tv/${id}/recommendations`,
         { lang }).catch(() => [])) || []
       checkInLib()
+      whereMine(recs.value.map((r) => ({ kind: 'tv', tmdb_id: r.tmdb_id })))
+        .then((w) => { recsWhere.value = w }).catch(() => {})
       ratings.value = await api.get('/api/tmdb/ratings/tv/' + id, { lang })
         .catch(() => ({}))
       loadRtSeasons()   // the season badges arrive on their own
@@ -517,6 +521,7 @@ function goGenre(g) {
 // tmdb_ids in one go (the server answers from its index, without searching
 // Plex by title: exact match by guid, not the fuzzy blunder of before)
 const inLib = ref({})
+const recsWhere = ref({})   // "tv:id" → streams on one of my services
 const libState = useSeriesState()
 // do you have it… but only halfway? (band "Partially downloaded")
 const halfOwned = (id) => libState.states[id]?.complete === false
@@ -539,14 +544,17 @@ async function checkInLib() {
   } catch { inLib.value = {} }
 }
 
-// related title you already have → your detail; the one you don't → TMDB
-// detail (synopsis, seasons, ratings and the request button via Seerr if you have it)
-function openRelated(r) {
+// related title you already have → your detail; one on your services → the
+// plugin's ficha straight; the one you don't → TMDB detail (synopsis,
+// seasons, ratings and the request button via Seerr if you have it)
+async function openRelated(r) {
   const hit = inLib.value[`tv:${r.tmdb_id}`]
+  if (await recOpen({ kind: 'tv', tmdb_id: r.tmdb_id, title: r.title, year: r.year },
+                    hit, recsWhere.value[`tv:${r.tmdb_id}`], router))
+    return
   // in a section not registered (library_id null) there's no own detail:
   // the TMDB detail says so and offers to add that library
-  if (hit && hit.library_id) router.push(`/series/${hit.library_id}/${hit.ratingKey}`)
-  else router.push(`/tmdb/tv/${r.tmdb_id}`)
+  router.push(`/tmdb/tv/${r.tmdb_id}`)
 }
 
 // ── the normalized rows the shell's SeasonList wears ────────────────────────
@@ -612,15 +620,21 @@ function onEpRow(row, season) {
 }
 
 // related titles through the shell's recs grid: the ownership band and the
-// fine frame (airing/partial/canceled) travel on each row
-const recRows = computed(() => recs.value.map((r) => ({
-  ...r,
-  owned: !!inLib.value[`tv:${r.tmdb_id}`],
-  ownedText: halfOwned(r.tmdb_id)
-    ? t('series.partiallyDownloaded') : t('series.inLibrary'),
-  ownedIcon: halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle',
-  cls: frameClass(r.tmdb_id),
-})))
+// fine frame (airing/partial/canceled) travel on each row, and the cyan
+// frame + service chip wherever a service of the house carries it
+const recRows = computed(() => recs.value.map((r) => {
+  const own = inLib.value[`tv:${r.tmdb_id}`]
+  const marks = recMarks(own, recsWhere.value[`tv:${r.tmdb_id}`])
+  return {
+    ...r,
+    owned: !!own,
+    ownedText: halfOwned(r.tmdb_id)
+      ? t('series.partiallyDownloaded') : t('series.inLibrary'),
+    ownedIcon: halfOwned(r.tmdb_id) ? 'mdi-download' : 'mdi-check-circle',
+    cls: { ...frameClass(r.tmdb_id), ...marks.cls },
+    svc: marks.svc,
+  }
+}))
 </script>
 
 <template>

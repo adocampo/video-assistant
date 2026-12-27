@@ -416,13 +416,16 @@ declaración.
   (va-yt: `sync_watched`, on por defecto): el core no marca nada fuera; su
   libro es local.
 
-### La fila «Popular en los servicios de streaming» (el escaparate viaja a casa)
+### La fila «Popular en tus servicios» (el escaparate viaja a casa)
 
 Quinta sección de `GET /api/discover` (`title_key: "plugins"`), entre `cont`
-y `nowon`: **cada proveedor con apartados de hub presta el suyo principal**
-(`main: true`, o el primero de la lista si nadie lo marca). La declaración
-del hub es el opt-in — un plugin sin `sections()` no existe en esta fila, y
-uno sin escaparate que mostrar tampoco. Reglas de la fila:
+y `nowon`: **cada proveedor con apartados de hub presta su escaparate** — el
+apartado que se declare `popular: true` (el nombre común de «lo que este
+servicio quiere que veas»: los «Tendencias» de Movistar son *popular* aquí,
+llámese como se llame en su casa); si nadie se marca `popular`, presta su
+apartado principal (`main: true`, o el primero de la lista si nadie lo marca).
+La declaración del hub es el opt-in — un plugin sin `sections()` no existe en
+esta fila, y uno sin escaparate que mostrar tampoco. Reglas de la fila:
 
 * **El apartado puede negarse** (`showcase: false`, el dueño 27-dic: «quiero
   que ahí aparezca lo que yo quiero»): un `main` que es un feed, no un
@@ -446,8 +449,8 @@ uno sin escaparate que mostrar tampoco. Reglas de la fila:
   (cada proveedor presta una página entera, tope 240, caché propia de 10 min);
   la web la monta en `/discover/plugins` desde el botón de la cabecera.
 * El picker aún no tiene rótulo para `plugins` (lo pintará sin cabecera hasta
-  que su lane añada la palabra); la web ya lo rotula («Popular en los
-  servicios de streaming»).
+  que su lane añada la palabra); la web ya lo rotula («Popular en tus
+  servicios»).
 
 
 ### Dónde se ve (`tmdb_providers`): la ficha TMDB salta al plugin

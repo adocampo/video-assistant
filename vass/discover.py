@@ -558,9 +558,9 @@ def _resume_page(db: Session, e: dict) -> dict | None:
 # --- plugins: the shelves every hub provider lends ---------------------------------
 
 async def _plugin_shelf(p: dict, limit: int = _PLUGINS_PER_SOURCE) -> list[dict]:
-    """One provider's showcase for the plugins row: its main hub apartado (the
-    tab the Plugins hub opens first — `main`, else the first declared), in the
-    discover item shape. The web opens every click on the plugin's own ficha
+    """One provider's showcase for the plugins row: its featured hub apartado
+    (the section that marks itself `popular`, else the `main` tab the Plugins
+    hub opens first, else the first declared), in the discover item shape. The web opens every click on the plugin's own ficha
     (the same `detail` the cont row's plugin items carry); the picker plays
     the plain plugin target, as it already does for lent cont rows. A
     provider that's slow, off or silent this round simply doesn't contribute.
@@ -575,10 +575,17 @@ async def _plugin_shelf(p: dict, limit: int = _PLUGINS_PER_SOURCE) -> list[dict]
     except Exception as e:        # noqa: BLE001 — a quiet provider this round
         log.debug("discover plugins %s: sections failed (%s)", provider, _why(e))
         return []
+    # the showcase is the provider's featured shelf: a section may mark
+    # itself `popular` — the common name for «what this service wants
+    # watched», whatever it's called at origin (Movistar's «Tendencias» is
+    # popular here). Without one, the main hub apartado lends its shelf.
+    featured = next((s for s in secs
+                     if isinstance(s, dict) and s.get("id") and s.get("popular")),
+                    None)
     main = next((s for s in secs
                  if isinstance(s, dict) and s.get("id") and s.get("main")), None)
-    sec = main or next((s for s in secs
-                        if isinstance(s, dict) and s.get("id")), None)
+    sec = featured or main or next((s for s in secs
+                                    if isinstance(s, dict) and s.get("id")), None)
     if not sec or sec.get("showcase") is False:
         return []
     sid = str(sec["id"])

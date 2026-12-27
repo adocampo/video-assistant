@@ -63,7 +63,12 @@ const active = computed(() => isWeb.value || !!extNow.value)
 // own record (set at launch) fills the gap until the poll catches up.
 const wpOrder = computed(() => {
   const ids = groupInfo().ids
-  const es = nowPlaying.value.filter((n) => n.webplayer && n.kind !== 'browser')
+  // careful: techo5 entries always carry the webplayer *config* dict
+  // (enabled/installed/…) — only an entry with an order id is a live order.
+  // Treating the config as an order left the bar mourning the last title
+  // with its poster at 0:00 after every stop (the owner's ghost, 27-dic).
+  const es = nowPlaying.value.filter((n) => n.webplayer
+    && (n.webplayer.launch_id || n.webplayer.launchId) && n.kind !== 'browser')
   if (es.length) {
     const mine = es.filter((n) => ids.includes(n.id))
     const src = (mine.length ? mine : es)[0]

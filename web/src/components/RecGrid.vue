@@ -1,10 +1,11 @@
 <script setup>
 // "More like this" of the detail pages: grid of TMDB posters. Each row
-// {tmdb_id, title, year, poster, owned?, ownedText?, ownedIcon?, cls?}; the
-// click is decided by the caller (each detail page knows where its
+// {tmdb_id, title, year, poster, owned?, ownedText?, ownedIcon?, cls?, svc?};
+// the click is decided by the caller (each detail page knows where its
 // recommendations go). `cls` carries the caller's own frame classes (the
 // series detail paints a different border per ownership state) and the
-// owned band takes its words and icon from the row when it says so.
+// owned band takes its words and icon from the row when it says so. `svc`
+// (the recroute marks) wears the cyan frame and the service's logo chip.
 defineProps({ items: { type: Array, default: () => [] },
              ownedLabel: { type: String, default: '' } })
 const emit = defineEmits(['open'])
@@ -15,6 +16,8 @@ const emit = defineEmits(['open'])
     <div v-for="r in items" :key="r.tmdb_id" class="rec-card" @click="emit('open', r)">
       <div class="rec-img" :class="[{ owned: r.owned }, r.cls || {}]">
         <img :src="r.poster" loading="lazy" :alt="r.title" />
+        <img v-if="r.svc && r.svc.logo" class="rec-svc" :src="r.svc.logo"
+             :alt="r.svc.name" :title="r.svc.name" />
         <div v-if="r.owned" class="rec-owned">
           <v-icon size="13">{{ r.ownedIcon || 'mdi-check-circle' }}</v-icon>
           <span>{{ r.ownedText || ownedLabel }}</span>
@@ -39,6 +42,14 @@ const emit = defineEmits(['open'])
   background: rgb(var(--v-theme-surface)); transition: transform 0.15s, box-shadow 0.15s;
 }
 .rec-img.owned { outline: 2px solid #4caf50; outline-offset: -2px; }
+/* the cyan frame: not in the library, but on a service you have (the where
+   marks — the click opens that service's ficha directly) */
+.rec-img.where { outline: 2px solid #00bcd4; outline-offset: -2px; }
+.rec-svc {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  width: 26px; height: 26px; border-radius: 6px; padding: 3px;
+  object-fit: contain; background: rgba(0, 0, 0, 0.62);
+}
 /* fine ownership frames the series detail passes through `cls`: purple =
    halfway (seasons missing), blue = airing, orange/red = ended or canceled */
 .rec-img.ongoing { outline-color: #2196f3; }

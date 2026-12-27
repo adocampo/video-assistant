@@ -411,6 +411,10 @@ async def tick() -> None:
     with Session(engine) as db:
         any_live = db.exec(select(PlaybackSession.id).where(
             PlaybackSession.state == "playing")).first()
+        # no item_key filter here: a session without watch identity still
+        # owns a screen, and if the sensor only ever closed the identified
+        # ones, the rest became zombies that never died (the tick below
+        # skips what it must: browser, web-order, sensorless)
     if not any_live:
         return
     try:
@@ -428,8 +432,7 @@ async def tick() -> None:
         log.exception("autoheal failed")
     with Session(engine) as db:
         live = db.exec(select(PlaybackSession).where(
-            PlaybackSession.state == "playing",
-            PlaybackSession.item_key != "")).all()
+            PlaybackSession.state == "playing")).all()
     if not live:
         return
     now = utcnow()
@@ -450,7 +453,14 @@ async def tick() -> None:
             if s.id in web_sessions:
                 continue
             p = db.get(Player, s.player_id)
-            if not p or p.kind == "browser":
+            if not p:
+                # the device is gone: no sensor will ever speak for this
+                # session again — retire it here, not never
+                s.state = "stopped"
+                db.add(s)
+                persist_session(db, s, s.position_s)
+                continue
+            if p.kind == "browser":
                 continue
             cfg = players.config_of(p)
             sensor = cfg.get("state_sensor") or cfg.get("media_player_entity")

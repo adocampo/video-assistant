@@ -11,6 +11,8 @@ import { langName } from '../lib/langs'
 import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs, loadWatch } from '../lib/watch'
 import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, sharedRun } from '../lib/tasks'
 import { libProviders } from '../lib/providers'
+import { whereMine } from '../lib/where'
+import { recOpen, recMarks } from '../lib/recroute'
 import ProviderBadge from './ProviderBadge.vue'
 import PlayButton from './PlayButton.vue'
 import BrandIcon from './BrandIcon.vue'
@@ -503,8 +505,20 @@ function goGenre(g) {
 // --- related titles: in page mode, movies have theirs too -----
 const recs = ref([])
 const recsIn = ref({})
-const recGrid = computed(() => recs.value
-  .map((r) => ({ ...r, owned: !!recsIn.value[`movie:${r.tmdb_id}`] })))
+const recsWhere = ref({})    // "movie:id" → streams on one of my services
+const recGrid = computed(() => recs.value.map((r) => {
+  const own = recsIn.value[`movie:${r.tmdb_id}`]
+  return { ...r, owned: !!own,
+           ...recMarks(own, recsWhere.value[`movie:${r.tmdb_id}`]) }
+}))
+// owned → its library ficha; on your service → the plugin's ficha; else TMDB
+async function openRec(r) {
+  const own = recsIn.value[`movie:${r.tmdb_id}`]
+  if (await recOpen({ kind: 'movie', tmdb_id: r.tmdb_id, title: r.title, year: r.year },
+                    own, recsWhere.value[`movie:${r.tmdb_id}`], router))
+    return
+  router.push(`/tmdb/movie/${r.tmdb_id}`)
+}
 const movieTmdbId = computed(() => {
   const g = (head()?.guids || []).find((x) => x.startsWith('tmdb://'))
   return g ? Number(g.slice(7)) : null
@@ -547,6 +561,7 @@ watch(trailerTmdb, async (id) => {
 watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   recs.value = []
   recsIn.value = {}
+  recsWhere.value = {}
   if (!on || !id) return
   try {
     const r = await api.get(`/api/tmdb/movie/${id}/recommendations`,
@@ -556,6 +571,8 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
       api.get('/api/inlibrary',
               { movie: recs.value.map((x) => x.tmdb_id).join(',') })
         .then((m) => { recsIn.value = m || {} }).catch(() => {})
+    whereMine(recs.value.map((x) => ({ kind: 'movie', tmdb_id: x.tmdb_id })))
+      .then((w) => { recsWhere.value = w }).catch(() => {})
   } catch { /* TMDB down: detail without related titles */ }
 }, { immediate: true })
 
@@ -687,7 +704,7 @@ const titleChips = computed(() => {
                :recs="recGrid" :recs-title="t('detail.similarMovies')"
                :recs-sub="recs.length ? t('series.relatedFrom') : ''"
                :recs-owned-label="t('series.inLibrary')"
-               @open-rec="router.push(`/tmdb/movie/${$event.tmdb_id}`)"
+               @open-rec="openRec($event)"
                @close="close" @back="back" @genre="goGenre">
 
     <!-- inner breadcrumb of the page-detail (episode): Series › show › season -->
