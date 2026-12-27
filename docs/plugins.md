@@ -439,6 +439,43 @@ uno sin escaparate que mostrar tampoco. Reglas de la fila:
   plugins»).
 
 
+### Dónde se ve (`tmdb_providers`): la ficha TMDB salta al plugin
+
+El dueño lo pidió el 27-dic: «dime ágilmente si lo tengo en biblioteca o si
+está en algún servicio al que estoy suscrito». El core ya marcaba lo primero
+(plex/ficheros/Dispatcharr); lo segundo sale de **TMDB `watch/providers`**
+(lectura del país de Ajustes → Externos, `whereCountry`, ES por defecto),
+que en España conoce hasta lo que Seerr no ve porque solo lee `flatrate`:
+rtve (541), Pluto TV (300) y Runtime (1875) viven en `free`/`ads`.
+
+La boda con los plugins es **por declaración, nunca por mapa del core**:
+
+```python
+class MiProvider:
+    tmdb_providers = (541,)   # los ids TMDB del servicio que este provider
+                              # frontea (TVP VOD serán otros números en PL)
+```
+
+* El core construye el mapa inverso `id TMDB → providers vivos`: los que
+  declaran `media` responden solo a ese tipo (la peli al provider de pelis);
+  los que no, a cualquier tipo sobre el que se declaren.
+* `GET /api/tmdb/where/{kind}/{id}` responde los servicios del país con su
+  logo, su paquete (`flatrate`/`free`/`ads`/`buy`) y su `va` (los providers
+  que lo frontean). Caché KV 24 h: el escaparate se mueve despacio.
+* `GET /api/tmdb/where/{kind}/{id}/open?provider_id=&title=&year=` busca el
+  título en el plugin (similitud + año del palette) y responde el `ref` para
+  abrir la ficha directa; si los catálogos divergieron, responde la búsqueda
+  honesta en vez de un play equivocado.
+* `POST /api/tmdb/where/batch` es la pregunta de las rejillas (¿cuáles de
+  estos están en un servicio con plugin?) — el **marco cian** de las
+  carátulas. Solo responden los servicios con plugin: el marco dice «tuyo»,
+  no «el mundo lo tiene».
+* La ficha TMDB pinta «Otras formas de ver» con los logos clicables; la
+  ficha de persona pinta el marco cian en lo que no tienes descargado pero
+  sí en un servicio tuyo. Un plugin sin `tmdb_providers` no aparece: nadie
+  le presupone un servicio que no ha dicho tener.
+
+
 ### La ficha de canal (`detail` con `channel_meta`)
 
 Un proveedor puede decorar su `detail()` como ficha de canal: avatar,

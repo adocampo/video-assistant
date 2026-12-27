@@ -10,7 +10,13 @@ crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.system.title'), to: '/settings/system' },
                 { title: t('system.external') }]
 
-const ext = ref({ tmdbApiKey: '', seerrUrl: '', seerrApiKey: '', omdbApiKey: '' })
+const ext = ref({ tmdbApiKey: '', seerrUrl: '', seerrApiKey: '', omdbApiKey: '',
+                  whereCountry: 'ES' })
+// the country the «where to watch» shelf is read for: catalogs are per
+// country (a Polish plugin wants Poland's Netflix, not Spain's). The list is
+// a convenience, not a cage: editable_combobox takes any ISO-2.
+const COUNTRIES = ['ES', 'MX', 'AR', 'CO', 'GB', 'IE', 'US', 'CA', 'FR', 'DE',
+                   'IT', 'PT', 'PL', 'BR', 'NL', 'SE', 'NO', 'DK', 'FI']
 const extOrig = ref({ ...ext.value })
 const extBusy = ref(false)
 const extSaved = ref(false)
@@ -27,6 +33,7 @@ onMounted(async () => {
     seerrUrl: gsettings.value.seerrUrl || '',
     seerrApiKey: gsettings.value.seerrApiKey || '',
     omdbApiKey: gsettings.value.omdbApiKey || '',
+    whereCountry: (gsettings.value.whereCountry || 'ES').toUpperCase(),
   }
   extOrig.value = { ...ext.value }
 })
@@ -37,6 +44,7 @@ async function saveExt() {
     const e = { ...ext.value }
     e.seerrUrl = e.seerrUrl.trim().replace(/\/+$/, '')
     e.tmdbApiKey = e.tmdbApiKey.trim()
+    e.whereCountry = (e.whereCountry || 'ES').trim().toUpperCase().slice(0, 2) || 'ES'
     await saveSettings(e)
     extOrig.value = { ...e }
     ext.value = { ...e }
@@ -68,6 +76,10 @@ async function saveExt() {
       <v-text-field v-model="ext.omdbApiKey" density="compact" variant="outlined"
                     :label="t('system.omdbApiKey')" :hint="t('system.omdbApiKeyDesc')"
                     persistent-hint class="mb-4" />
+      <v-combobox v-model="ext.whereCountry" density="compact" variant="outlined"
+                  :items="COUNTRIES" :label="t('system.whereCountry')"
+                  :hint="t('system.whereCountryDesc')" persistent-hint
+                  class="mb-4" return-object />
       <div class="d-flex align-center" style="gap: 12px">
         <v-btn color="primary" variant="flat" size="small" :loading="extBusy"
                :disabled="!extDirty" @click="saveExt">{{ t('common.save') }}</v-btn>

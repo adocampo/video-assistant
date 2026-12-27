@@ -543,6 +543,46 @@ def tmdb_configured() -> bool:
     return bool((settings.current().get("tmdbApiKey") or ""))
 
 
+# where-to-watch: the packages TMDB publishes, in the order a viewer reads
+# them (your subscription first, then free, then the pay-per-view shelf).
+WHERE_PKGS = ("flatrate", "free", "ads", "buy")
+WHERE_TTL = 24 * 3600.0     # catalogs rotate; a day is honest and cheap
+
+
+def where_to_watch(db, kind: str, tmdb_id: int,
+                   country: str = "ES") -> list[dict]:
+    """Where one title streams in `country`: TMDB's watch/providers, flattened
+    to [{provider_id, name, logo, pkg}] — one entry per provider, the first
+    package wins (a Netflix flatrate isn't repeated under ads). Cached in KV
+    a day: the answer is a shelf that moves slowly and the grids ask a lot.
+    [] when TMDB doesn't know (a real answer, not a failure)."""
+    if not tmdb_configured() or kind not in ("movie", "tv"):
+        return []
+    country = (country or "ES").strip().upper()[:2] or "ES"
+    ck = f"tmdb:where:{kind}:{tmdb_id}:{country}"
+    hit = _cache_get(db, ck)
+    if hit and _time.time() - hit.get("ts", 0) < WHERE_TTL:
+        return hit.get("services") or []
+    d = _tmdb(f"/{kind}/{tmdb_id}/watch/providers", {}, "en")
+    pack = ((d.get("results") or {}).get(country)
+            or (d.get("results") or {}).get("US") or {})
+    out, seen = [], set()
+    for pkg in WHERE_PKGS:
+        for p in pack.get(pkg) or []:
+            pid = p.get("provider_id")
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            logo = p.get("logo_path") or ""
+            out.append({"provider_id": pid,
+                        "name": p.get("provider_name") or str(pid),
+                        "logo": (f"https://image.tmdb.org/t/p/original{logo}"
+                                 if logo else ""),
+                        "pkg": pkg})
+    _cache_put(db, ck, {"ts": _time.time(), "services": out})
+    return out
+
+
 def _cache_get(db, key: str):
     r = db.get(KV, key)
     if r:

@@ -594,6 +594,26 @@ class Registry:
             return {"title": prov.title, "items": [], "error": why}
         return {"title": prov.title, "items": r or []}
 
+    async def search_in(self, provider_id: str, query: str,
+                        limit: int = 10) -> list[dict]:
+        """Search one named provider (the «where» band jumps into a single
+        plugin, not into the whole house)."""
+        for info in self.plugins.values():
+            entry = info.reg.providers.get(provider_id)
+            if not entry:
+                continue
+            prov, timeout = entry
+
+            async def go(prov=prov):
+                return await prov.search(query, limit)
+
+            r = await self.call(info, go(), fallback=None,
+                                timeout=max(timeout, 10.0))
+            if r is None:
+                raise LookupError(f"provider {provider_id} unavailable")
+            return r or []
+        raise LookupError(f"unknown provider: {provider_id}")
+
     async def resolve(self, provider_id: str, ref: str) -> dict:
         if provider_id in _providers_off():
             raise LookupError(f"provider {provider_id} is turned off")
@@ -858,6 +878,34 @@ class Registry:
                                 "title": getattr(prov, "title", prov.id),
                                 "plugin": info.manifest.get("name", info.id),
                                 "plugin_id": info.id})
+        return out
+
+    def where_map(self, kind: str) -> dict[int, list[dict]]:
+        """TMDB provider id → the live VA providers that cover it, for a card
+        of `kind` ("movie" | "tv"). A provider declares `tmdb_providers: [541]`
+        (the TMDB watch-provider ids of the service it fronts: rtve is 541 in
+        Spain, TVP VOD is another number in Poland — the core hardcodes
+        nothing, the plugin knows its own service). A provider that declares
+        `media` answers only that kind (the movie provider for a movie card);
+        one that doesn't answers whatever kind it was declared on — va-tve
+        keys its two catalog providers by hand and stays out of the grids.
+        This is what turns a TMDB «where» logo into a one-click jump into
+        the plugin."""
+        want_media = {"movie": "movie", "tv": "show"}.get(kind, "")
+        out: dict[int, list[dict]] = {}
+        for info in self._live_plugins():
+            for prov, _ in info.reg.providers.values():
+                if prov.id in _providers_off():
+                    continue
+                pm = getattr(prov, "media", "")
+                if pm and want_media and pm != want_media:
+                    continue
+                for pid in getattr(prov, "tmdb_providers", ()) or ():
+                    out.setdefault(int(pid), []).append(
+                        {"provider": prov.id,
+                         "plugin_id": info.id,
+                         "plugin": info.manifest.get("name", info.id),
+                         "title": getattr(prov, "title", prov.id)})
         return out
 
     def cont_sources(self) -> list[dict]:

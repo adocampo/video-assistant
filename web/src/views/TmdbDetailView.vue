@@ -19,6 +19,7 @@ import CastRow from '../components/CastRow.vue'
 import HeroTrailer from '../components/HeroTrailer.vue'
 import HeroThemeSong from '../components/HeroThemeSong.vue'
 import { heroAuto, heroPlan, userActivated } from '../lib/trailer'
+import { whereFor, whereOpen, wherePkgKey } from '../lib/where'
 
 const props = defineProps({
   kind: String,               // 'movie' | 'tv'; without props the params rule
@@ -41,6 +42,12 @@ const inLib = ref(null)        // {library_id, ratingKey} if you already have it
                                // library_id null if it's in Plex without being registered
 const addingLib = ref(false)
 const seerr = ref({ configured: false, requested: false })
+// «Otras formas de ver» (owner, 27-dic): where the title streams in the
+// configured country; the ones with a VA plugin become one-click jumps into
+// the plugin (the rest are honest logos: «the world has it», not «you can»).
+const where = ref([])
+const whereBusy = ref(false)
+const whereMine = computed(() => where.value.filter((s) => s.va?.length))
 const loading = ref(true)
 const failed = ref(false)   // the detail didn't load (TMDB stayed quiet): error with retry
 const openSeason = ref(null)   // number of the expanded season
@@ -307,6 +314,25 @@ async function loadLibSeasons() {
   } catch { /* no children: the detail stays as usual */ }
 }
 
+// one click on a service logo: the core searches the title in the plugin
+// that fronts that service and we land on its ficha; if the catalogs drifted
+// (the plugin doesn't carry what TMDB says) the honest stop is the search tab
+async function openWhere(s) {
+  whereBusy.value = true
+  try {
+    const r = await whereOpen(kind.value, tmdbId.value, s.provider_id,
+                              d.value?.title || '', d.value?.year || '')
+    const f = r?.found
+    if (f) {
+      const q = { ref: f.ref, title: f.title }
+      if (f.poster) q.poster = f.poster
+      router.push({ path: `/plugin-ficha/${f.plugin_id}/${f.provider}`, query: q })
+      return
+    }
+    router.push(`/search?q=${encodeURIComponent(r?.search || d.value?.title || '')}`)
+  } finally { whereBusy.value = false }
+}
+
 // Popcornmeter and Tomatometer per season: RT is scraped one by one, in
 // batches of three so as not to bombard them; each row fills in as it arrives.
 const rtS = ref({})   // n → {tomato, avg, pop}
@@ -383,6 +409,8 @@ async function load() {
     inLib.value = libs[`${kind.value}:${tmdbId.value}`] || null
     seerr.value = se || { configured: false }
     recs.value = rec || []
+    whereFor(kind.value, tmdbId.value)
+      .then((s) => { if (!disposed) where.value = s })
     loadLibSeasons()
     if (isTv.value) libState.check([[tmdbId.value, inLib.value?.seasons]])
     if (recs.value.length)   // which of the related ones you already have (green band)
@@ -602,6 +630,20 @@ function goGenre(g) {
                 </template>
               </template>
             </div>
+            <!-- «Otras formas de ver»: services of the configured country that
+                 the house has a plugin for; the click lands inside the plugin.
+                 No logos of services we can't play: a logo you can't follow is
+                 a small lie (the owner asked exactly for this, 27-dic) -->
+            <div v-if="whereMine.length" class="where-row mt-3">
+              <span class="hero-note">{{ t('where.title') }}</span>
+              <button v-for="s in whereMine" :key="s.provider_id"
+                      class="where-chip" :disabled="whereBusy"
+                      :title="`${s.name} · ${t(wherePkgKey(s.pkg))}`"
+                      @click="openWhere(s)">
+                <img v-if="s.logo" :src="s.logo" :alt="s.name" />
+                <span v-else>{{ s.name }}</span>
+              </button>
+            </div>
             <div v-if="d.genres?.length" class="d-flex flex-wrap ga-1 mt-3">
               <v-chip v-for="g in d.genres" :key="g" size="small" variant="tonal"
                       class="genre-chip" :title="g" @click="goGenre(g)">
@@ -804,6 +846,16 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   border: 1px solid rgba(255, 255, 255, 0.35); transition: background 0.15s; }
 .trailer-play:hover { background: rgba(3, 169, 244, 0.85); }
 .hero-note { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
+/* «Otras formas de ver»: the service logos, small squares on a soft chip;
+   the click jumps into the plugin (the core resolves the title there) */
+.where-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.where-chip {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35); color: #fff; cursor: pointer; font-size: 12px;
+}
+.where-chip:disabled { opacity: 0.6; cursor: default; }
+.where-chip img { height: 20px; width: 20px; object-fit: contain; border-radius: 4px; }
 .back-btn {
   position: absolute; top: 14px; left: 14px; z-index: 3;
   width: 38px; height: 38px; border-radius: 50%;

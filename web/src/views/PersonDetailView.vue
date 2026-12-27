@@ -15,6 +15,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { toolbarTitle, toolbarIcon } from '../lib/toolbar'
 import { filterFilmography, SOURCE, STATE } from '../lib/personview'
+import { whereMine } from '../lib/where'
 import SourceIcon from '../components/SourceIcon.vue'
 
 const { t, locale } = useI18n()
@@ -70,6 +71,32 @@ function go(f) {
   else router.push(`/tmdb/${f.kind}/${f.tmdb_id}`)
 }
 
+// the cyan frame (owner, 27-dic): «no lo tienes descargado, pero está en un
+// servicio tuyo». Asked after the grid is up — the grid never waits on it —
+// and only for the titles the libraries don't already mark (green wins).
+const streaming = ref({})       // "kind:id" → the services that carry it
+async function markStreaming() {
+  const items = (d.value?.filmography || [])
+    .filter((f) => f.tmdb_id && !f.in_library)
+    .map((f) => ({ kind: f.kind, tmdb_id: f.tmdb_id }))
+  if (!items.length) return
+  const w = await whereMine(items)
+  if (!disposed) streaming.value = w
+}
+function frameStyle(f) {
+  const st = STATE[f.state]
+  if (st) return { boxShadow: `0 0 0 2px ${st.color}` }
+  if (streaming.value[`${f.kind}:${f.tmdb_id}`])
+    return { boxShadow: '0 0 0 2px #00bcd4' }
+  return null
+}
+function streamTitle(f) {
+  const svcs = streaming.value[`${f.kind}:${f.tmdb_id}`]
+  if (!svcs) return ''
+  return t('person.onStreaming',
+           { services: svcs.map((s) => s.name).join(', ') })
+}
+
 // the toolbar says who we're looking at (same late-cleanup dance as the
 // title detail: the old view unmounts after the new one has spoken)
 let myTitle = ''
@@ -79,6 +106,7 @@ async function load() {
   loading.value = true
   failed.value = false
   d.value = null
+  streaming.value = {}
   try {
     const det = await api.get(`/api/person/${tmdbId.value}`, { lang: locale.value })
     if (!det) throw new Error('empty detail')
@@ -91,6 +119,7 @@ async function load() {
   if (disposed || !d.value) return
   myTitle = toolbarTitle.value = d.value.name || t('person.title')
   myIcon = toolbarIcon.value = 'mdi-account-circle-outline'
+  markStreaming()   // the cyan frames arrive on their own, the grid doesn't wait
 }
 onMounted(load)
 watch(tmdbId, load)
@@ -159,8 +188,8 @@ onUnmounted(() => {
         <div v-if="shown.length" class="film-grid">
           <div v-for="f in shown" :key="f.kind + ':' + f.tmdb_id"
                class="grid-card" @click="go(f)">
-            <div class="grid-poster"
-                 :style="STATE[f.state] ? { boxShadow: `0 0 0 2px ${STATE[f.state].color}` } : null">
+            <div class="grid-poster" :style="frameStyle(f)"
+                 :title="streamTitle(f) || (STATE[f.state] ? t('person.state.' + f.state) : '')">
               <img v-if="f.poster" :src="f.poster" loading="lazy" :alt="f.title" />
               <div v-else class="poster-fallback">
                 <v-icon size="30">{{ f.kind === 'movie' ? 'mdi-filmstrip' : 'mdi-television-classic' }}</v-icon>

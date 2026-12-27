@@ -18,7 +18,8 @@ from .. import metadata
 from .. import watch
 from .. import warmup
 from ..auth import require_user
-from ..db import Favorite, Library, User, engine, get_session, kv_put
+from ..db import Favorite, KV, Library, User, engine, get_session, kv_put
+from ..plugins import registry
 
 router = APIRouter(prefix="/api", tags=["series"])
 
@@ -469,6 +470,126 @@ def tmdb_enrich(imdb: str = "", tmdb: int = 0, kind: str = "", lang: str = "en",
         raise HTTPException(502, f"TMDB didn't respond: {e}")
 
 
+# --- where to watch: TMDB's watch/providers, married to the VA plugins ------
+
+_PERSON_MARK_TTL = 600.0     # the marked person card, ten honest minutes
+
+class WhereBatchIn(BaseModel):
+    items: list[dict]          # [{"kind": "movie", "tmdb_id": 123}, …]
+
+
+_WHERE_BATCH_MAX = 40          # a grid page, not a whole library
+_WHERE_POOL = 4                # TMDB is fine with four, the rate-limit less so
+
+
+def _where_country() -> str:
+    from .. import settings as settings_mod
+    return (settings_mod.current().get("whereCountry") or "ES")
+
+
+@router.get("/tmdb/where/{kind}/{tmdb_id}")
+def tmdb_where(kind: str, tmdb_id: int,
+               user: User = Depends(require_user),
+               db: Session = Depends(get_session)):
+    """«Otras formas de ver»: where a card streams in the configured country
+    (Settings → System), straight from TMDB's watch/providers — the same
+    shelf Seerr reads, but reading every package: subscriptions AND the free
+    ones (rtve, Pluto, Runtime), which is where Seerr goes blind. Each service
+    carries `va`: the live plugins that declare that TMDB provider id, so the
+    card can offer a one-click jump into the plugin instead of a shrug."""
+    _require_tmdb()
+    if kind not in ("movie", "tv"):
+        raise HTTPException(400, "invalid kind")
+    country = _where_country()
+    try:
+        services = metadata.where_to_watch(db, kind, tmdb_id, country)
+    except Exception as e:
+        raise HTTPException(502, f"TMDB didn't respond: {e}")
+    wmap = registry.where_map(kind)
+    for s in services:
+        s["va"] = wmap.get(s["provider_id"]) or []
+    return {"country": country, "services": services}
+
+
+@router.post("/tmdb/where/batch")
+def tmdb_where_batch(body: WhereBatchIn,
+                     user: User = Depends(require_user),
+                     db: Session = Depends(get_session)):
+    """The grid's frames: of these cards, which stream in a service that has
+    a VA plugin (the cyan frame: «está en un servicio tuyo»). Cache-first —
+    the warm answer is free; the cold ones are fetched with a small pool
+    (the grid paints first and frames later: this call never blocks a
+    screen). Only services with a plugin answer: the frame says «tuyo»,
+    not «the world has it»."""
+    _require_tmdb()
+    country = _where_country()
+    items = [i for i in (body.items or [])[:_WHERE_BATCH_MAX]
+             if isinstance(i, dict) and i.get("kind") in ("movie", "tv")
+             and str(i.get("tmdb_id") or "").isdigit()]
+
+    def one(item):
+        kind, tid = item["kind"], int(item["tmdb_id"])
+        try:
+            # a session of its own per thread (the house pattern, see
+            # _mark_filmography): the request's session is not thread-safe
+            with Session(engine) as s:
+                services = metadata.where_to_watch(s, kind, tid, country)
+                wmap = registry.where_map(kind)
+                return kind, tid, [x for x in services
+                                   if wmap.get(x["provider_id"])]
+        except Exception:
+            return kind, tid, []
+
+    out: dict[str, list[dict]] = {}
+    if items:
+        with ThreadPoolExecutor(max_workers=_WHERE_POOL) as ex:
+            for kind, tid, mine in ex.map(one, items):
+                if mine:
+                    out[f"{kind}:{tid}"] = mine
+    return {"country": country, "where": out}
+
+
+@router.get("/tmdb/where/{kind}/{tmdb_id}/open")
+async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
+                          title: str = "", year: str = "",
+                          user: User = Depends(require_user),
+                          db: Session = Depends(get_session)):
+    """One click from the «where» band into the plugin: search the title in
+    the plugin that fronts this TMDB provider and answer the ref of the
+    matching item (the palette's similarity rules: a resembling title and a
+    year that agrees). Nothing matched — the plugin's catalog and TMDB do
+    drift — answers the search query instead: the SPA lands on the honest
+    search tab rather than on a wrong play."""
+    _require_tmdb()
+    va = registry.where_map(kind).get(provider_id) or []
+    if not va:
+        raise HTTPException(404, "no VA plugin fronts that provider")
+    if not title.strip():
+        raise HTTPException(400, "the card must lend its title to search with")
+    y = str(year or "").strip()[:4]
+    # a service may be fronted by several providers (rtve has a movie shelf
+    # and a series one and declares no media): walk them, first match wins
+    for target in va:
+        try:
+            items = await registry.search_in(target["provider"], title, 10)
+        except Exception:
+            continue
+        for it in items or []:
+            if not isinstance(it, dict) or not it.get("ref"):
+                continue
+            if max(metadata._similar(title, str(it.get("title") or "")), 0.0) < 0.6:
+                continue
+            iy = str(it.get("year") or "").strip()[:4]
+            if y.isdigit() and iy.isdigit() and abs(int(iy) - int(y)) > 1:
+                continue
+            return {"found": {"plugin_id": target["plugin_id"],
+                              "provider": target["provider"],
+                              "ref": str(it["ref"]),
+                              "title": str(it.get("title") or title),
+                              "poster": str(it.get("poster") or "")}}
+    return {"found": None, "search": title}
+
+
 @router.get("/tmdb/ratings/{kind}/{tmdb_id}")
 def tmdb_ratings(kind: str, tmdb_id: int, lang: str = "en",
                  user: User = Depends(require_user),
@@ -610,9 +731,24 @@ async def person_card(tmdb_id: int, lang: str = "en",
     the library (with its source badge), purple half-downloaded, orange
     waiting for the next season, red canceled; what can't be computed isn't
     painted. Titles you have jump to the local card; the rest open the TMDB
-    one, with its Seerr button."""
+    one, with its Seerr button.
+
+    The marked answer is cached ten minutes (the owner, 27-dic: «no mola que
+    haya tanto delay»): the marks walk every title against the libraries and
+    the Dispatcharr index, and a second visit must not pay that — nor watch
+    the grid grow a title at a time. While the VOD index is still being
+    built the answer is known-incomplete, so it is only held a minute."""
     _require_tmdb()
     from urllib.error import HTTPError
+    ck = f"person:marked:{tmdb_id}:{lang}"
+    hit = db.get(KV, ck)
+    if hit:
+        try:
+            cached = json.loads(hit.value)
+        except ValueError:
+            cached = None
+        if cached and time.time() - cached.get("ts", 0) < cached.get("ttl", 0):
+            return cached["data"]
     try:
         data = await run_in_threadpool(metadata.person_details, db, tmdb_id, lang)
     except HTTPError as e:
@@ -625,10 +761,14 @@ async def person_card(tmdb_id: int, lang: str = "en",
         raise HTTPException(404, "TMDB doesn't know this person")
     from .. import darrvod
     vod = await run_in_threadpool(darrvod.inlib_index, db)
-    if vod is None:
+    incomplete = vod is None
+    if incomplete:
         darrvod.kick_inlib_build()    # async context: the rebuild heals the next visit
         vod = {}
     await run_in_threadpool(_mark_filmography, db, data["filmography"], vod)
+    kv_put(db, ck, json.dumps(
+        {"ts": time.time(), "ttl": 60.0 if incomplete else _PERSON_MARK_TTL,
+         "data": data}))
     return data
 
 

@@ -849,6 +849,8 @@
     "seerrApiKeyDesc": "En Ajustes → General de Seerr. Solo se usa para pedir títulos que aún no tienes.",
     "omdbApiKey": "Clave API de OMDb",
     "omdbApiKeyDesc": "Gratis en omdbapi.com: añade las valoraciones de IMDb y Rotten Tomatoes a las fichas TMDB. Vacía = solo TMDB.",
+    "whereCountry": "País del «dónde ver»",
+    "whereCountryDesc": "Código ISO de dos letras (ES, MX, PL…). Los catálogos de streaming van por país: es el país con el que TMDB responde dónde está disponible cada título.",
     "playback": "Reproducción",
     "tv": "Televisión y guía",
     "tvDesc": "Caché de la guía de programación (EPG) de la TDT",
@@ -1006,12 +1008,19 @@
     "filterSeries": "Series",
     "filterMovies": "Películas",
     "filterEmpty": "Nada aquí coincide con los filtros",
+    "onStreaming": "Disponible en {services}",
     "state": {
       "have": "En tu biblioteca",
       "partial": "Descarga parcial",
       "waiting": "Esperando próxima temporada",
       "canceled": "Cancelada"
     }
+  },
+  "where": {
+    "title": "Otras formas de ver",
+    "sub": "De tu suscripción",
+    "free": "Gratis",
+    "buy": "Alquiler / compra"
   },
   "interface": {
     "appearance": "Apariencia",

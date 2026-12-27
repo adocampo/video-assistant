@@ -88,6 +88,7 @@ PART_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|part(?:e)?|disco)\s*\.?\s*(\d{1,2})\b"
 # remains; «parte» does NOT go in (it can be an official title)
 CUT_RX_DEFAULT = r"(?<![a-z0-9])(?:pt|cd|disco|disk)\s*\.?\s*\d{1,2}\b.*$"
 DEFAULTS = {"pgsSubs": False, "groupSync": True, "tmdbApiKey": "",
+            "whereCountry": "ES",
             "teleEpgEnabled": True,
             "epgDays": 30, "epgRefreshMins": 30, "movieDetail": "page",
             "heroAuto": "off", "heroTrailerSound": False,

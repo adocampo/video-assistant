@@ -20,6 +20,13 @@ from vass.routers import series
 def db():
     with Session(engine) as s:
         yield s
+    # the marked person card caches its answer (the owner's anti-delay):
+    # a test's marks must not leak into the next one's question
+    from sqlmodel import delete
+    from vass.db import KV
+    with Session(engine) as s:
+        s.exec(delete(KV).where(KV.key.like("person:marked:%")))
+        s.commit()
 
 
 @pytest.fixture()
