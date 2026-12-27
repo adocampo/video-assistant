@@ -20,7 +20,7 @@ import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
 import { crumbs } from '../lib/toolbar'
-import { whereMine } from '../lib/where'
+import { whereFor, whereOpen, wherePkgKey, whereMine } from '../lib/where'
 import { recOpen, recMarks } from '../lib/recroute'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
@@ -378,6 +378,57 @@ watch(recs, async (list) => {
   whereMine(list.map((r) => ({ kind, tmdb_id: r.tmdb_id })))
     .then((w) => { recsWhere.value = w }).catch(() => {})
 }, { immediate: true })
+
+// --- «Otras formas de ver» en la ficha del plugin (el dueño, 27-dic): la
+// tarjeta conoce su id TMDB gracias al enrich, así que puede fusionarse con
+// el resto de la casa. Si tienes copia en tu biblioteca, eso es lo primero:
+// reproducir lo tuyo no gasta un slot del servicio. Los demás servicios con
+// plugin saltan de un clic; el servicio actual no se repite (ya estamos en
+// su casa) y no hay logos de servicios que no podemos reproducir.
+const where = ref([])
+const whereLib = ref(null)
+const whereBusy = ref(false)
+const whereOthers = computed(() => where.value.filter((s) =>
+  (s.va || []).length && !(s.va || []).some((v) => v.provider === props.provider)))
+const whereAny = computed(() => !!whereLib.value?.library_id || whereOthers.value.length > 0)
+watch(() => [enrich.value?.tmdb_id, enrich.value?.kind], async ([id, k]) => {
+  where.value = []
+  whereLib.value = null
+  if (!id) return
+  const kind = k || 'movie'
+  whereFor(kind, id).then((svcs) => {
+    if (enrich.value?.tmdb_id === id) where.value = svcs
+  })
+  try {
+    const m = await api.get('/api/inlibrary',
+      kind === 'tv' ? { tv: String(id) } : { movie: String(id) })
+    if (enrich.value?.tmdb_id === id) whereLib.value = m?.[`${kind}:${id}`] || null
+  } catch { /* sin respuesta de biblioteca: la banda, si hay, solo con servicios */ }
+}, { immediate: true })
+function goWhereLib() {
+  const l = whereLib.value
+  if (!l?.library_id) return
+  router.push(enrich.value?.kind === 'tv'
+    ? `/series/${l.library_id}/${l.ratingKey}`
+    : `/movie/${l.library_id}/${l.ratingKey}`)
+}
+async function openWhere(s) {
+  const e = enrich.value
+  if (!e?.tmdb_id) return
+  whereBusy.value = true
+  try {
+    const r = await whereOpen(e.kind || 'movie', e.tmdb_id, s.provider_id,
+                              e.title || d.value.title, e.year || d.value.year)
+    const f = r?.found
+    if (f) {
+      const q = { ref: f.ref, title: f.title }
+      if (f.poster) q.poster = f.poster
+      router.push({ path: `/plugin-ficha/${f.plugin_id}/${f.provider}`, query: q })
+      return
+    }
+    router.push(`/search?q=${encodeURIComponent(r?.search || d.value.title || '')}`)
+  } finally { whereBusy.value = false }
+}
 
 // --- trailer in the hero: whenever TMDB matches the card (by IMDb or by
 // title+year), its trailer plays in the hero for ANY source — Pluto, Runtime
@@ -751,6 +802,23 @@ async function loadPage() {
           <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
         </a>
       </div>
+      <!-- «Otras formas de ver» fusionada: la copia de tu biblioteca abre
+           primero (lo tuyo no gasta slot), luego los otros servicios con
+           plugin; el de la ficha queda fuera, ya estamos aquí -->
+      <div v-if="whereAny" class="where-row mt-3">
+        <span class="hero-note">{{ t('where.title') }}</span>
+        <button v-if="whereLib?.library_id" class="where-chip"
+                :title="t('series.inLibrary')" @click="goWhereLib">
+          <v-icon size="15" color="#4caf50">mdi-check-circle</v-icon>
+          <span>{{ t('series.inLibrary') }}</span>
+        </button>
+        <button v-for="s in whereOthers" :key="s.provider_id" class="where-chip"
+                :disabled="whereBusy" :title="`${s.name} · ${t(wherePkgKey(s.pkg))}`"
+                @click="openWhere(s)">
+          <img v-if="s.logo" :src="s.logo" :alt="s.name" />
+          <span v-else>{{ s.name }}</span>
+        </button>
+      </div>
     </template>
     <template #actions>
       <v-select v-if="audioItems.length" v-model="audio" :items="audioItems"
@@ -878,6 +946,17 @@ async function loadPage() {
   background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px; padding: 4px 10px; font-size: 13px;
   color: inherit; text-decoration: none; }
+/* «Otras formas de ver» fusionada en la ficha del plugin: la biblioteca
+   primero, luego los logos de los otros servicios con plugin */
+.where-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hero-note { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
+.where-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35); color: #fff; cursor: pointer; font-size: 12px;
+}
+.where-chip:disabled { opacity: 0.6; cursor: default; }
+.where-chip img { height: 20px; width: 20px; object-fit: contain; border-radius: 4px; }
 a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }

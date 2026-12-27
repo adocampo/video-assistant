@@ -491,6 +491,12 @@ class MiProvider:
   ficha de persona pinta el marco cian en lo que no tienes descargado pero
   sí en un servicio tuyo. Un plugin sin `tmdb_providers` no aparece: nadie
   le presupone un servicio que no ha dicho tener.
+* **La ficha del plugin también se fusiona** (el dueño, 27-dic: «si veo la
+  ficha de Ice Age en Netflix y la tengo en Plex, quiero verlo ahí»): cuando
+  el enrich le da id TMDB, la ficha pregunta por su biblioteca y por `where`
+  y pinta la misma banda — la copia propia sale **primera** (reproducir lo
+  tuyo no gasta un slot del servicio), el servicio de la ficha no se repite
+  (ya estamos en su casa) y los demás logos con plugin saltan de un clic.
 
 
 ### La ficha de canal (`detail` con `channel_meta`)
