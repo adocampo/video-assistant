@@ -12,7 +12,7 @@ import { loadPluginSources } from '../lib/plugins'
 import { fichaQuery } from '../lib/pluginficha'
 import { interleave, freshItems, pageMore, showFallbackButton, withTimeout,
          pluginRound, nativeInPlay } from '../lib/mixgrid'
-import { filterRows } from '../lib/genres'
+import { filterRows, CANON, canonicalOf, toCanonical } from '../lib/genres'
 import { parseFilterQuery, buildFilterQuery } from '../lib/filters'
 import ItemDetailDialog from '../components/ItemDetailDialog.vue'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
@@ -113,20 +113,39 @@ const nativePlay = computed(() => nativeInPlay({
 const targetLibs = computed(() =>
   selLibs.value.size ? libs.value.filter((l) => selLibs.value.has(l.id)) : libs.value)
 
-const genreUnion = computed(() => {
+// one chip per CONCEPT (lib/genres CANON): the raw zoo of the libraries —
+// «Family»/«Familia»/«Kids + Family»/«Dibujos animados»… — folds into it,
+// and only concepts some library can actually answer become chips
+const genreChoices = computed(() => {
   const s = new Set()
   for (const l of libs.value)
-    for (const g of genresByLib.value[l.id] || []) s.add(g.title)
-  return [...s].sort((a, b) => a.localeCompare(b))
+    for (const g of genresByLib.value[l.id] || [])
+      for (const k of canonicalOf(g.title)) s.add(k)
+  return [...s].sort((a, b) => glabel(a).localeCompare(glabel(b)))
 })
-// Plex ids of the genres chosen in that library; null if the library misses
-// any: with AND semantics no item of it could satisfy them
-function genreKeysFor(libId) {
-  if (!genresSel.value.length) return []
-  const list = genresByLib.value[libId] || []
-  const keys = genresSel.value
-    .map((g) => list.find((x) => x.title === g)?.key).filter((k) => k !== undefined)
-  return keys.length === genresSel.value.length ? keys : null
+const glabel = (g) => CANON.find((c) => c.k === g)?.[locale.value === 'es' ? 'es' : 'en'] ?? g
+// Plex keys of the chosen concepts in that library: one list per concept
+// (a concept may wear several raw tags at home: Infantil IS Kids IS
+// «Kids + Family»); null if the library misses any — with AND semantics no
+// item of it could satisfy them. Plex only intersects repeated genres, so
+// the synonyms of one concept become OR by fanning one request per combo
+function genreKeysPerLib(libId) {
+  if (!genresSel.value.length) return [[]]
+  const lists = genresSel.value.map((g) => {
+    const list = genresByLib.value[libId] || []
+    return list.filter((x) => canonicalOf(x.title).includes(g)).map((x) => x.key)
+  })
+  return lists.some((l) => !l.length) ? null : lists
+}
+function keyCombos(lists) {
+  let combos = [[]]
+  for (const l of lists) {
+    const next = []
+    for (const c of combos) for (const k of l) next.push([...c, k])
+    combos = next
+    if (combos.length > 6) return [lists.map((x) => x[0])]   // too many
+  }                                                       // synonyms:
+  return combos                                           // the main one
 }
 function libName(id) {
   const l = libs.value.find((x) => x.id === id)
@@ -216,22 +235,37 @@ function sortItems(list) {
 // re-sort the merged on the client). Multi-genre = AND: Plex already intersects
 // the repeated genre parameter, so we pass it as-is ---
 async function fetchPage(from) {
-  const reqs = targetLibs.value.map(async (l) => {
-    const gks = genreKeysFor(l.id)
-    if (gks === null) return { items: [], total: 0 }
-    const d = await api.get(`/api/libraries/${l.id}/items`,
-      { start: from, size: PAGE, sort: plexSort.value, genre: gks.join(','),
-        lang: locale.value })
-    for (const it of d.items) it.library_id = l.id
-    return { items: d.items, total: d.total }
-  })
+  const reqs = []
+  for (const l of targetLibs.value) {
+    const per = genreKeysPerLib(l.id)
+    if (per === null) continue
+    for (const combo of keyCombos(per)) {
+      reqs.push(api.get(`/api/libraries/${l.id}/items`,
+        { start: from, size: PAGE, sort: plexSort.value, genre: combo.join(','),
+          lang: locale.value }).then((d) => ({ id: l.id, d })))
+    }
+  }
   // allSettled: one library down (source just deleted, NAS unmounted…)
   // must not empty the grid of the others
   const res = await Promise.allSettled(reqs)
-  const ok = res.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+  const seen = new Set()
+  const items = []
+  const perLib = {}
+  for (const r of res) {
+    if (r.status !== 'fulfilled') continue
+    const { id, d } = r.value
+    for (const it of d.items) {
+      const k = `${id}:${it.ratingKey}`
+      if (seen.has(k)) continue          // OR siblings: same item, two tags
+      seen.add(k)
+      it.library_id = id
+      items.push(it)
+    }
+    perLib[id] = Math.max(perLib[id] || 0, d.total)
+  }
   return {
-    items: ok.flatMap((r) => r.items),
-    total: ok.reduce((s, r) => s + r.total, 0),
+    items,
+    total: Object.values(perLib).reduce((s, v) => s + v, 0),
   }
 }
 
@@ -365,11 +399,14 @@ async function loadSearch(gen) {
 }
 
 function pluginBrowse(pid, offset, limit = 100) {
-  // a single genre rides to the source (contract genre keyword): providers
-  // that declare it filter at home and answer genre_filtered; the rest get
-  // their rows cut client-side (lib/genres). Multiple genres are AND — the
-  // source contract is one name, so the cut stays in the house
-  const g = genresSel.value.length === 1 ? genresSel.value[0] : ''
+  // one genre rides to the source as its Spanish name (the providers are
+  // Spanish catalogs; the canonical key is internal): providers that
+  // declare the keyword filter at home and answer genre_filtered; the rest
+  // get their rows cut client-side (lib/genres). Multiple genres are AND —
+  // the source contract is one name, so the cut stays in the house
+  const g = genresSel.value.length === 1
+    ? (CANON.find((c) => c.k === genresSel.value[0])?.es ?? genresSel.value[0])
+    : ''
   return api.get(`/api/plugins/browse/${encodeURIComponent(pid)}`,
     { q: q.value.trim(), limit, offset, genre: g })
 }
@@ -703,7 +740,7 @@ const validFilters = (query) => {
   return {
     libs: new Set([...f.libs].filter((id) => libs.value.some((l) => l.id === id))),
     plugins: new Set([...f.plugins].filter((id) => pluginSources.value.some((p) => p.id === id))),
-    genres: f.genres,
+    genres: toCanonical(f.genres),
     fav: f.fav,
   }
 }
@@ -814,7 +851,7 @@ onUnmounted(() => {
       </v-btn>
       <v-chip v-for="g in genresSel" :key="g" size="small" variant="tonal"
               closable @click:close="toggleGenre(g)">
-        {{ g }}
+        {{ glabel(g) }}
       </v-chip>
       <v-chip v-for="id in selLibs" :key="`lib-${id}`" size="small" variant="tonal"
               closable @click:close="toggleLib(id)">
@@ -863,10 +900,10 @@ onUnmounted(() => {
           <!-- the same at-a-glance state as the TV guide's badges (owner,
                20-dic): picked = solid blue, free = outline — providers and
                genres wear one criterion, not two palettes -->
-          <v-chip v-for="g in genreUnion" :key="g" size="small" color="primary"
+          <v-chip v-for="g in genreChoices" :key="g" size="small" color="primary"
                   :variant="genresSel.includes(g) ? 'flat' : 'outlined'"
                   @click="toggleGenre(g)">
-            {{ g }}
+            {{ glabel(g) }}
           </v-chip>
         </div>
         <v-checkbox :model-value="favOnly" hide-details density="compact"
