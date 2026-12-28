@@ -16,6 +16,14 @@ engine = create_engine(
     # timeout: sqlite3 busy_timeout in seconds — without it, a concurrent
     # reader blows up with "database is locked" as soon as there's a writer
     connect_args={"check_same_thread": False, "timeout": 15},
+    # every authenticated request holds a session for its whole life (the
+    # auth lookup opens it), and a slow plugin or Plex fetch holds it long.
+    # The default 5+10 drained under a normal Películas page (60 proxied
+    # posters + library fetches + shelf builds) and the whole server froze:
+    # the watch tick waited for a connection ON the event loop. anyio gives
+    # requests 40 worker threads, so 20+30 can never be starved by them.
+    pool_size=20,
+    max_overflow=30,
 )
 
 

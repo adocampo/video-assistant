@@ -84,14 +84,22 @@ async def _signature(db: Session, target: dict) -> tuple[str, str]:
     return "", ""
 
 
+def _live_playing() -> list[PlaybackSession]:
+    """The playing sessions, read in a worker thread: when the pool is
+    drained by slow requests, waiting for a connection must never freeze
+    the event loop (that freeze is what took the whole site down on 28-dic).
+    Plain sync def on purpose: it runs via to_thread.run_sync."""
+    with Session(engine) as db:
+        return db.exec(select(PlaybackSession).where(
+            PlaybackSession.state == "playing")).all()
+
+
 async def tick(states: dict) -> None:
     """states: entity_id → (state, attributes, last_updated), as watch builds it.
     """
     if not (ha.ha_url() and ha.ha_token()):
         return
-    with Session(engine) as db:
-        live = db.exec(select(PlaybackSession).where(
-            PlaybackSession.state == "playing")).all()
+    live = await anyio.to_thread.run_sync(_live_playing)
     ids = {s.id for s in live}
     # closed sessions: drop their history (a new session starts clean)
     _healed.intersection_update(ids)

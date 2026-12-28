@@ -19,6 +19,7 @@ import logging
 import threading
 import time
 
+import anyio
 from sqlmodel import Session, select
 
 from . import config, ha, players, plex
@@ -430,9 +431,8 @@ async def tick() -> None:
         await autoheal.tick(st)
     except Exception:          # noqa: BLE001 — the remedy must never take the clock down
         log.exception("autoheal failed")
-    with Session(engine) as db:
-        live = db.exec(select(PlaybackSession).where(
-            PlaybackSession.state == "playing")).all()
+    # same rule as autoheal: a drained pool must never freeze the event loop
+    live = await anyio.to_thread.run_sync(autoheal._live_playing)
     if not live:
         return
     now = utcnow()
