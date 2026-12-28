@@ -27,7 +27,7 @@ STATES = [
 ]
 
 
-async def _sweep(monkeypatch, db):
+async def _sweep(monkeypatch, db, platforms=()):
     async def states(*a):
         return STATES
 
@@ -37,11 +37,14 @@ async def _sweep(monkeypatch, db):
     async def registry(*a):
         return []
 
+    async def entities(*a):
+        return [{"entity_id": e, "platform": p} for e, p in platforms]
+
     monkeypatch.setattr(ha, "ha_url", lambda: "http://ha")
     monkeypatch.setattr(ha, "ha_token", lambda: "t")
     monkeypatch.setattr(ha, "get_states", states)
     monkeypatch.setattr(ha, "get_services", services)
-    monkeypatch.setattr(ha, "get_entity_registry", registry)
+    monkeypatch.setattr(ha, "get_entity_registry", entities)
     monkeypatch.setattr(ha, "get_device_registry", registry)
     await hadiscover.discover(db)
 
@@ -88,6 +91,22 @@ async def test_existing_players_get_the_default_once(monkeypatch):
             patch_player(echo.id, PlayerPatch(hidden=False), None, db)
             await _sweep(monkeypatch, db)
             assert not player_json(_mine(db)["HP Echo"])["hidden"]
+        finally:
+            _clean(db)
+
+
+async def test_registered_android_tv_remotes_are_hidden_once(monkeypatch):
+    remote = [("media_player.hp_cast", "androidtv_remote")]
+    with Session(engine) as db:
+        try:
+            await _sweep(monkeypatch, db)
+            await _sweep(monkeypatch, db, remote)
+            cast = _mine(db)["HP Cast"]
+            assert player_json(cast)["hidden"]
+
+            patch_player(cast.id, PlayerPatch(hidden=False), None, db)
+            await _sweep(monkeypatch, db, remote)
+            assert not player_json(_mine(db)["HP Cast"])["hidden"]
         finally:
             _clean(db)
 

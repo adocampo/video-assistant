@@ -387,6 +387,15 @@ async def discover(db: Session) -> int:
             db.add(old)
             by_name[cand["name"].strip().lower()] = old
             dirty = True
+    # already registered Android TV remotes (they take no URLs): out of the
+    # pickers, once
+    for p in players:
+        cfg = json.loads(p.config_json or "{}")
+        entity = cfg.get("media_player_entity", "")
+        if ent_platform.get(entity) == "androidtv_remote" and "hidden" not in cfg:
+            p.config_json = json.dumps({**cfg, "hidden": True})
+            db.add(p)
+            dirty = True
     if dirty:
         db.commit()
     return added
