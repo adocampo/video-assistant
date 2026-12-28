@@ -1347,7 +1347,15 @@ def _rewrite_hls(text: str, base: str, token: str, ent: dict | None = None,
         the plugin's own word (the relay only ever fetches playlists that
         passed the guard), so the hosts its URIs name join the session's
         allow-list: segments and keys may live on another domain than the
-        master (Pluto: ipv4.pluto.tv vs siloh-ns1.plutotv.net)."""
+        master (Pluto: ipv4.pluto.tv vs siloh-ns1.plutotv.net).
+
+        A data: URI rides untouched: it is self-contained (a Widevine PSSH
+        comes inline as `URI="data:text/plain;base64,…"` in Disney+'s HLS),
+        and proxying it would hand the player a relay URL the relay itself
+        cannot fetch — the key would never resolve and the license never be
+        asked (owner capture 28-dic: black screen, no license request)."""
+        if raw.startswith("data:"):
+            return raw
         absu = urljoin(base, raw)
         if ent is not None:
             try:
