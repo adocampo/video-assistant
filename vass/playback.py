@@ -1203,6 +1203,12 @@ async def _resolve_plugin(request, target: dict, player: Player,
     extra: dict = {}
     title, thumb, dur = _announced_meta(r, target, ref)
     announced = _announced_tracks(r)
+    if announced and is_mpd:
+        # DASH has no relay-side selectors (Shaka reads the manifest itself),
+        # but the manifest may be stingy with names (HBO Max: audio sets
+        # without <Label>, text sets wearing raw codes) — the relay dresses
+        # it with the plugin's announcement (see _mpd_label_tracks)
+        ent["announced"] = announced
     if is_hls:
         # what the stream really announces: its tracks (the web paints its
         # selectors with them) and its rewind window (what «from the

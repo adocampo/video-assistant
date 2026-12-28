@@ -278,3 +278,42 @@ def test_mpd_injection_is_surgical():
     out = RP._mpd_inject_base('<MPD a="1&b"><Period/></MPD>', "http://o/m?a=1&b=2")
     assert out == '<MPD a="1&b"><BaseURL>http://o/m?a=1&amp;b=2</BaseURL><Period/></MPD>'
     assert RP._mpd_inject_base("<MPD/>", "http://o/m") == "<MPD/>"
+
+
+def test_mpd_label_tracks_dresses_hbo_shapes():
+    # the HBO Max shape (28-dic): audio sets with no Label (they take the
+    # announced names, in order, per language), text sets wearing raw codes
+    # (traded for the announced name, Forced/CC hint kept), a set with a real
+    # name and a language nobody announced ride untouched
+    mpd = (
+        "<MPD><Period>"
+        '<AdaptationSet contentType="audio" lang="en-US"><ContentProtection a="1">'
+        "</ContentProtection><Representation/></AdaptationSet>"
+        '<AdaptationSet contentType="audio" lang="en-US"><Representation/></AdaptationSet>'
+        '<AdaptationSet contentType="audio" lang="de"><Representation/></AdaptationSet>'
+        '<AdaptationSet contentType="text" lang="es-ES"><Label>es-ES Forced</Label></AdaptationSet>'
+        '<AdaptationSet contentType="text" lang="bg"><Label>bg</Label></AdaptationSet>'
+        '<AdaptationSet contentType="text" lang="ca-ES"><Label>Subtítol propi</Label></AdaptationSet>'
+        "</Period></MPD>"
+    )
+    announced = {"audio": [{"name": "Inglés - Original", "lang": "en-US"},
+                           {"name": "Inglés - Descripción de audio", "lang": "en-US"},
+                           {"name": "Español (España)", "lang": "es-ES"}],
+                 "subs": [{"name": "Español (España)", "lang": "es-ES"},
+                          {"name": "Búlgaro", "lang": "bg"}]}
+    out = RP._mpd_label_tracks(mpd, announced)
+    assert "<Label>Inglés - Original</Label>" in out
+    assert "<Label>Inglés - Descripción de audio</Label>" in out
+    assert out.count('lang="de"') == 1 and "<Label>de</Label>" not in out
+    assert "<Label>Español (España) (forzada)</Label>" in out
+    assert "<Label>Búlgaro</Label>" in out
+    assert "<Label>Subtítol propi</Label>" in out
+
+
+def test_mpd_label_tracks_escapes_and_keeps_quiet():
+    mpd = '<AdaptationSet contentType="audio" lang="nb"><Representation/></AdaptationSet>'
+    announced = {"audio": [{"name": "Noruego (bokmål) & <c>", "lang": "nb"}], "subs": []}
+    out = RP._mpd_label_tracks(mpd, announced)
+    assert "<Label>Noruego (bokmål) &amp; &lt;c&gt;</Label>" in out
+    # nothing announced → the manifest rides untouched
+    assert RP._mpd_label_tracks(mpd, {"audio": [], "subs": []}) == mpd

@@ -1541,6 +1541,66 @@ def _mpd_inject_base(text: str, base: str) -> str:
     return text[:m.end()] + f"<BaseURL>{base}</BaseURL>" + text[m.end():]
 
 
+def _mpd_label_tracks(text: str, announced: dict) -> str:
+    """Dress a DASH manifest with the plugin's announced track names. Some
+    origins are stingy in the manifest (HBO Max, 28-dic: audio AdaptationSets
+    carry no <Label> at all, text ones wear raw codes like «es-ES Forced»)
+    and Shaka then paints «Audio 1 (es)». Audio sets take the next announced
+    name of their language, in announcement order; text sets only trade a
+    raw-code Label for the announced name, keeping the Forced/CC hint."""
+    queues: dict[str, dict[str, list[str]]] = {}
+    for kind in ("audio", "subs"):
+        q: dict[str, list[str]] = {}
+        for e in announced.get(kind) or []:
+            if e.get("name") and e.get("lang"):
+                q.setdefault(e["lang"], []).append(str(e["name"]))
+        queues[kind] = q
+    if not queues["audio"] and not queues["subs"]:
+        return text
+
+    def esc(s: str) -> str:
+        return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+    edits: list[tuple[int, int, str]] = []
+    for m in re.finditer(r"<AdaptationSet\b[^>]*>", text):
+        ct = re.search(r'contentType="([^"]+)"', m.group(0))
+        lang_m = re.search(r'lang="([^"]+)"', m.group(0))
+        kind = {"audio": "audio", "text": "subs"}.get(ct.group(1) if ct else "")
+        if not kind or not lang_m:
+            continue
+        lang = lang_m.group(1)
+        end = text.find("</AdaptationSet>", m.end())
+        if end < 0:
+            continue
+        body = text[m.end():end]
+        lm = re.search(r"<Label[^>]*>([^<]*)</Label>", body)
+        if kind == "audio":
+            names = queues["audio"].get(lang)
+            if not names or (lm and lm.group(1).strip()):
+                continue        # nothing announced, or it already has a name
+            ins = m.end()
+            cps = list(re.finditer(r"</ContentProtection>", body))
+            if cps:             # the schema wants Label after ContentProtection
+                ins = m.end() + cps[-1].end()
+            edits.append((ins, ins, f"<Label>{esc(names.pop(0))}</Label>"))
+        else:
+            if not lm:
+                continue
+            cur = lm.group(1).strip()
+            if not re.fullmatch(re.escape(lang) + r"(\s+(Forced|CC))?", cur, re.I):
+                continue        # already a human name
+            names = queues["subs"].get(lang)
+            if not names:
+                continue
+            suffix = " (forzada)" if re.search(r"\bForced\b", cur, re.I) else \
+                     " (CC)" if re.search(r"\bCC\b", cur, re.I) else ""
+            edits.append((m.end() + lm.start(1), m.end() + lm.end(1),
+                          esc(names[0] + suffix)))
+    for start, stop, new in sorted(edits, reverse=True):
+        text = text[:start] + new + text[stop:]
+    return text
+
+
 async def _plugin_mpd(url: str, headers: dict, token: str,
                       ent: dict | None = None) -> Response:
     """DASH manifest fetched and served whole: unlike HLS there's nothing to
@@ -1558,6 +1618,8 @@ async def _plugin_mpd(url: str, headers: dict, token: str,
         if r.status_code != 200:
             raise HTTPException(502, f"the plugin's origin responded {r.status_code}")
     text = r.text
+    if ent and ent.get("announced"):
+        text = _mpd_label_tracks(text, ent["announced"])
     if ent is not None:
         # the hosts the stream itself named join the session's allow-list:
         # every absolute URL in the manifest, plus the final URL after
@@ -1677,6 +1739,11 @@ async def serve_plugin_license(token: str, request: Request):
             r = await client.post(lic, content=body, headers=h)
         except httpx.HTTPError:
             raise HTTPException(502, "the license server didn't respond")
+    if r.status_code >= 400:
+        # a refused license is the player's worst silent failure: the licensor
+        # says why, so the log says it too (owner's rule: failures visible)
+        log.warning("license relay: %s… -> %s: %s", lic[:70], r.status_code,
+                    r.content[:240])
     return Response(content=r.content, status_code=r.status_code,
                     media_type=r.headers.get("content-type")
                     or "application/octet-stream")
