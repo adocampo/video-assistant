@@ -11,8 +11,9 @@
 // browser) does the tune roll MUTED with a pulsing invite: a press starts
 // the sound. The tune ending by itself is not a close: it had its say and
 // leaves the quiet backdrop (the parent decides what the default state is).
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { releaseMedia } from '../lib/media'
 
 const props = defineProps({
   song: { type: Object, required: true },   // {url, title, artist} from iTunes
@@ -70,7 +71,7 @@ function close() {
   emit('close')
 }
 onMounted(tryPlay)
-onUnmounted(() => audio.value?.pause?.())
+onBeforeUnmount(() => releaseMedia(audio.value))
 </script>
 
 <template>
