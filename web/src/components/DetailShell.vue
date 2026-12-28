@@ -158,12 +158,16 @@ function maybeAutoplay() {
   // the pieces arrive async (trailer, theme, the setting itself): the card
   // autoplays whatever the switches say, never over what's already playing.
   // In theme mode the card waits for the probe to settle before choosing
-  // trailer-or-tune (no flicker)
-  if (!props.page || trailerOn.value || themeOn.value) return
+  // trailer-or-tune (no flicker). Since 28-dic this rides BOTH modes: the
+  // dialog wears the trailer too (owner: «¿no se supone que usan todos el
+  // mismo template?» — it does now, cast and all)
+  if (trailerOn.value || themeOn.value) return
   if (heroAuto(gsettings.value.heroAuto) === 'theme' && props.themePending) return
   const plan = heroPlan(heroCfg(), {
     hasTrailer: !!props.trailer?.key,
-    hasTheme: !!props.themeSong?.url,
+    // the tune rides the hero's backdrop: the dialog has no hero to wear it,
+    // so in dialog mode the plan only ever speaks of the trailer
+    hasTheme: props.page && !!props.themeSong?.url,
     activated: userActivated(),
   })
   if (plan.play === 'theme') {
@@ -415,12 +419,27 @@ function themeEnded() {
               </v-chip>
             </div>
             <p v-if="summary" class="text-body-2 detail-summary">{{ summary }}</p>
+            <!-- the trailer in the dialog (owner, 28-dic): the same player
+                 the hero wears, in its own 16:9 frame, riding right above
+                 the cast. The dialog is the other face of the same template
+                 — Pluto or Plex, the trailer with its actors here too -->
+            <div v-if="trailerOn && trailer" class="dialog-trailer">
+              <HeroTrailer :key="'dt' + trailerSeq" :trailer="trailer"
+                           :muted="trailerMuted" :invite="trailerInvite"
+                           @close="stopTrailer" />
+            </div>
             <template v-if="cast.length">
               <div class="text-caption detail-cast-head">{{ t('detail.cast') }}</div>
               <CastRow :cast="cast" :hint="title" class="mt-1" />
             </template>
             <slot name="extra" />
-            <div v-if="hasActions" class="play-bar mt-4"><slot name="actions" :page="false" /></div>
+            <div v-if="hasActions" class="play-bar mt-4">
+              <button v-if="trailer && !trailerOn" class="trailer-play"
+                      :title="t('detail.trailer')" @click="startTrailer">
+                <v-icon size="22">mdi-movie-roll</v-icon>
+              </button>
+              <slot name="actions" :page="false" />
+            </div>
             <slot name="notes" />
             <template v-if="hasMedia"><slot name="media" /></template>
             <slot name="body" />
@@ -552,6 +571,10 @@ function themeEnded() {
 .detail-meta { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
 .detail-summary { margin-top: 12px; line-height: 1.5; color: #c9c9c9; white-space: pre-wrap; }
 .detail-cast-head { margin-top: 12px; color: #a9a9a9; text-transform: uppercase; letter-spacing: 0.4px; }
+/* the trailer's frame in the dialog: its own 16:9 band, the same HeroTrailer
+   as the hero (its absolute fill finds this box as its stage) */
+.dialog-trailer { position: relative; margin-top: 16px; aspect-ratio: 16 / 9;
+  border-radius: 10px; overflow: hidden; background: #000; }
 .play-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .genre-chip { cursor: pointer; }
 .genre-chip:hover { background: rgba(3, 169, 244, 0.3); color: #fff; }

@@ -535,7 +535,7 @@ const themePending = ref(false)
 let trailerGen = 0
 let themeGen = 0
 const trailerTmdb = computed(() => {
-  if (!props.page || !props.open) return null
+  if (!props.open) return null
   if (head()?.kind !== 'movie' || !movieTmdbId.value) return null
   return movieTmdbId.value
 })

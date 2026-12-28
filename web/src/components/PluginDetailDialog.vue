@@ -436,10 +436,12 @@ async function openWhere(s) {
 // title+year), its trailer plays in the hero for ANY source — Pluto, Runtime
 // and RTVE dress theirs exactly like a Plex one (owner, 20-dic). Channel
 // cards and live streams have no trailer to play; no match, no button.
+// Since 28-dic the trailer rides BOTH faces of the card (page and dialog):
+// the dialog wears it above the cast, the same template for every source.
 const trailer = ref(null)
 let trailerGen = 0
 const trailerFor = computed(() => {
-  if (!props.page || cmeta.value || d.value.live) return ''
+  if (cmeta.value || d.value.live) return ''    // channels and live: no trailer
   const e = enrich.value
   return e?.tmdb_id ? `${e.kind || 'movie'}:${e.tmdb_id}` : ''
 })
