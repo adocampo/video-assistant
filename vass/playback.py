@@ -957,6 +957,15 @@ async def announced_card(provider: str, ref: str) -> dict:
     desc = str(r.get("description") or "").strip()
     if desc:
         card["synopsis"] = desc
+    # when the title is from, and what kind: the detail() shape always
+    # carried year/genres, the resolve announcement carries them too (the
+    # ficha's meta line and genre chips read both sources alike)
+    year = str(r.get("year") or "").strip()
+    if year:
+        card["year"] = year
+    genres = [str(g).strip() for g in (r.get("genres") or []) if str(g).strip()]
+    if genres:
+        card["genres"] = genres
     tk = _announced_tracks(r)
     if tk:
         for kind, key2 in (("audio", "audio"), ("subs", "subtitles")):
