@@ -332,7 +332,8 @@ async function goRec(r) {
 
 // one click on a service logo: the core searches the title in the plugin
 // that fronts that service and we land on its ficha; if the catalogs drifted
-// (the plugin doesn't carry what TMDB says) the honest stop is the search tab
+// (the plugin doesn't carry what TMDB says) the ficha says so and stays put
+// — the search tab is not the honest stop, it is the noisy one (owner, 28-dic)
 async function openWhere(s) {
   whereBusy.value = true
   try {
@@ -345,7 +346,9 @@ async function openWhere(s) {
       router.push({ path: `/plugin-ficha/${f.plugin_id}/${f.provider}`, query: q })
       return
     }
-    router.push(`/search?q=${encodeURIComponent(r?.search || d.value?.title || '')}`)
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('where.gone', {
+      title: d.value?.title || '', service: s.name || s.provider_id,
+    }) }))
   } finally { whereBusy.value = false }
 }
 

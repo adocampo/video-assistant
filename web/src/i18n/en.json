@@ -1024,7 +1024,8 @@
     "title": "Other ways to watch",
     "sub": "From your subscription",
     "free": "Free",
-    "buy": "Rent / buy"
+    "buy": "Rent / buy",
+    "gone": "“{title}” is no longer on {service}: service guides lie sometimes"
   },
   "interface": {
     "appearance": "Appearance",

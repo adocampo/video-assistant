@@ -1024,7 +1024,8 @@
     "title": "Otras formas de ver",
     "sub": "De tu suscripción",
     "free": "Gratis",
-    "buy": "Alquiler / compra"
+    "buy": "Alquiler / compra",
+    "gone": "«{title}» ya no está en {service}: las guías de los servicios a veces mienten"
   },
   "interface": {
     "appearance": "Apariencia",

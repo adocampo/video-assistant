@@ -426,7 +426,9 @@ async function openWhere(s) {
       router.push({ path: `/plugin-ficha/${f.plugin_id}/${f.provider}`, query: q })
       return
     }
-    router.push(`/search?q=${encodeURIComponent(r?.search || d.value.title || '')}`)
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('where.gone', {
+      title: e.title || d.value.title || '', service: s.name || s.provider_id,
+    }) }))
   } finally { whereBusy.value = false }
 }
 
