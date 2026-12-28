@@ -253,8 +253,16 @@ async function playOnInner(playerId, target, audio, subs, meta, start) {
     // startTrimmed: the relay already cut the HLS (DVR «from the beginning»):
     // the stream starts at the requested point, the <video> must not seek.
     // drm: the resolve declared a licensor — the web player mounts Shaka
+    const drm = drmFromPlay(r)
+    if (drm) {
+      // the ficha's language pick rides on the DRM announcement: Shaka
+      // preselects it once its own track lists exist (the card's index is
+      // meaningless to Shaka, the language tag is what bridges them)
+      if (meta.prefAudio) drm.prefAudio = String(meta.prefAudio)
+      if (meta.prefSubs) drm.prefSubs = String(meta.prefSubs)
+    }
     playWeb(r.url, r.title, r.via, r.duration, r.cacheKey || '', r.start || 0,
-            !!r.startTrimmed, drmFromPlay(r))
+            !!r.startTrimmed, drm)
     // the chosen subtitle may ride a sidecar VTT — the plugin's announcement
     // (the relay already routed it through itself) or the Dispatcharr
     // recipe: it mounts over the stream that just started
@@ -354,7 +362,8 @@ export async function playPluginItem(provider, item, opts = {}) {
   if (opts.programEnd) target.program_end = Math.round(opts.programEnd)
   const meta = { title: item.title,
                  subtitle: item.program || item.channel || '',
-                 thumb: item.poster || '' }
+                 thumb: item.poster || '',
+                 prefAudio: opts.prefAudio || '', prefSubs: opts.prefSubs || '' }
   const r = await playOn(p.id, target, opts.audio || '', opts.subs || '',
                          meta, Math.max(0, Math.round(opts.start || 0)))
   if (r.via !== 'webplayer') {

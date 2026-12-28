@@ -550,17 +550,26 @@ async function restoreScroll(y) {
 }
 
 // the selectors born with something chosen, like on Plex: the track marked
-// default in the provider's detail() (if none, the first), and the resolution
-// chosen last time — preselected only when this ladder actually offers it
+// default in the provider's detail() (if none, the first), and the audio/
+// subs/resolution chosen last time for this item — preselected only when
+// this ladder actually offers it
 async function pickTracks() {
+  if (!prefsReady()) await loadPrefs()
+  const saved = playPrefs.value[itemKey.value] || {}
   const a = full.value?.audio || []
   const adef = a.findIndex((x) => x.default)
   audio.value = adef >= 0 ? String(adef) : (a.length ? '0' : '')
   const s = full.value?.subtitles || []
   const sdef = s.findIndex((x) => x.default)
   subs.value = sdef >= 0 ? String(sdef) : ''
-  if (!prefsReady()) await loadPrefs()
-  quality.value = savedQuality(playPrefs.value[itemKey.value], qualityItems.value)
+  // the last pick wins over the provider's default, while the list still
+  // offers it (providers reshuffle their tracks between visits). An empty
+  // saved sub is NOT restored: before the selectors existed every play
+  // saved «''», and honoring that would silence the provider's default for
+  // everyone who ever pressed Play. Only explicit choices are memories.
+  if (saved.audio && a[Number(saved.audio)]) audio.value = String(saved.audio)
+  if (saved.sub && s[Number(saved.sub)]) subs.value = String(saved.sub)
+  quality.value = savedQuality(saved, qualityItems.value)
 }
 
 // immediate: in page mode open is already true on mount — without this the
@@ -630,6 +639,15 @@ async function play(player) {
     // masters ship turned on and the player would enable by itself)
     const sub = subs.value
       || ((full.value?.subtitles || []).length ? 'none' : '')
+    // the language behind each chosen index: the web player's Shaka reads
+    // its own track list and can't know the card's numbering — the tag is
+    // the bridge (empty when the selector had nothing to choose)
+    const aList = full.value?.audio || []
+    const sList = full.value?.subtitles || []
+    const prefAudio = audio.value !== ''
+      ? ((aList[Number(audio.value)] || {}).language || '') : ''
+    const prefSubs = sub === 'none' && sList.length ? 'none'
+      : (subs.value !== '' ? ((sList[Number(subs.value)] || {}).language || '') : '')
     if (itemKey.value)
       savePrefs(itemKey.value, audio.value, subs.value, quality.value)
     // resume where it was left — the plugin's mark or VA's own ledger, the
@@ -639,7 +657,7 @@ async function play(player) {
     const start = resumeStartOf(props.item, full.value)
     await playPluginItem(props.provider, { ...d.value },
                          { audio: audio.value, subs: sub, player,
-                           q: quality.value, start })
+                           q: quality.value, start, prefAudio, prefSubs })
     emit('update:open', false)
   } catch (e) {
     window.dispatchEvent(new CustomEvent('vass:toast',

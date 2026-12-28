@@ -58,6 +58,10 @@ export const webPlayer = reactive({
   tracks: null,        // DRM: { audio: [...], subs: [...] } from Shaka itself
 })
 
+// Console handle: the player's live state readable from devtools (and from
+// the test harness) without the Vue devtools extension.
+if (typeof window !== 'undefined') window.__webPlayer = webPlayer
+
 let video = null
 let tsPlayer = null    // mpegts.js instance when we are in TS mode
 let hlsPlayer = null   // hls.js instance when the stream is M3U8 (plugins)
@@ -127,6 +131,7 @@ function destroyHls() {
 
 function destroyShaka() {
   webPlayer.tracks = null
+  drmPref = null
   if (!shakaPlayer) return
   const p = shakaPlayer
   shakaPlayer = null
@@ -141,6 +146,49 @@ function destroyShaka() {
 // the raw objects are kept and handed back to selectAudioTrack.
 let drmAudio = []
 let drmText = []
+
+// Preselection from the ficha: the language the card chose (the provider's
+// own default, or this item's last pick) rides on the drm announcement and
+// is applied once Shaka's track lists exist — audio arrives on
+// 'trackschanged', text on 'texttrackschanged', so each half of the wish
+// is consumed the moment its list answers. Tags match on their base: the
+// ficha says «es», the MPD says «es-ES».
+let drmPref = null   // { audio: 'es', subs: 'es-ES' | 'none' }
+
+function langMatch(have, want) {
+  if (!have || !want) return false
+  return String(have).toLowerCase().split('-')[0]
+    === String(want).toLowerCase().split('-')[0]
+}
+
+function applyDrmPref() {
+  if (!drmPref || !shakaPlayer) return
+  try {
+    if (drmPref.audio) {
+      const t = drmAudio.find((x) => langMatch(x.language, drmPref.audio))
+      if (t) {
+        if (!t.active) shakaPlayer.selectAudioTrack(t)
+        drmPref.audio = ''
+      }
+    }
+    if (drmPref.subs) {
+      if (drmPref.subs === 'none') {
+        if (drmText.some((x) => x.active)) shakaPlayer.selectTextTrack(null)
+        drmPref.subs = ''
+      } else {
+        const t = drmText.find((x) => langMatch(x.language, drmPref.subs))
+        if (t) {
+          if (!t.active) shakaPlayer.selectTextTrack(t)
+          drmPref.subs = ''
+        }
+      }
+    }
+  } catch (e) {
+    console.error('[vass] shaka preselect failed', e)
+    drmPref = null
+  }
+  if (drmPref && !drmPref.audio && !drmPref.subs) drmPref = null
+}
 
 function refreshDrmTracks() {
   if (!shakaPlayer) {
@@ -157,6 +205,7 @@ function refreshDrmTracks() {
                                           active: !!t.active }))
     webPlayer.tracks = audio.length || subs.length ? { audio, subs } : null
   } catch { webPlayer.tracks = null }
+  applyDrmPref()
 }
 
 export function setDrmTrack(kind, value) {
@@ -189,6 +238,9 @@ export function setDrmTrack(kind, value) {
 // its weight, the rest of the plugins never touch it.
 async function createShaka(url, drm) {
   webPlayer.drm = true
+  drmPref = drm.prefAudio || drm.prefSubs
+    ? { audio: String(drm.prefAudio || ''), subs: String(drm.prefSubs || '') }
+    : null
   const token = relayTokenOf(url)
   let me = null
   try {
