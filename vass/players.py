@@ -254,6 +254,7 @@ def player_json(p: Player, webplayer: dict | None = None) -> dict:
     out = {"id": p.id, "name": p.name, "kind": p.kind,
            "builtin": p.builtin, "profile": profile_of(p).get("label", p.kind),
            "darr_norm": darr_norm_of(p),
+           "hidden": bool(cfg.get("hidden")),
            "supports_pause": bool(cfg.get("pause_service")),
            "supports_volume": bool(cfg.get("volume_entity")),
            # seek on externals = stop + relaunch with start= via play_service;

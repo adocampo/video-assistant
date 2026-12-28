@@ -1,8 +1,8 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
-import { players, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn, playCtx } from '../lib/players'
+import { allPlayers, refreshPlayers, nowPlaying, stopOn, pauseOn, resumeOn, playCtx } from '../lib/players'
 import { webPlayer } from '../lib/webplayer'
 import { histState, canStop, viaLabel } from '../lib/history'
 import { crumbs } from '../lib/toolbar'
@@ -12,6 +12,25 @@ const { t } = useI18n()
 crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.players.title') }]
 const ha = ref(null)
+const showHidden = ref(false)
+const hiddenCount = computed(() => allPlayers.value.filter((p) => p.hidden).length)
+const listed = computed(() => allPlayers.value.filter((p) => showHidden.value || !p.hidden))
+const audioOnly = ref({ count: 0, show: false })
+async function loadAudioOnly() {
+  audioOnly.value = await api.get('/api/ha/audio-only').catch(() => audioOnly.value)
+}
+async function setAudioOnly(show) {
+  try {
+    audioOnly.value = await api.put('/api/ha/audio-only', { show })
+    await refreshPlayers()
+  } catch (e) { toast(e.message || String(e)) }
+}
+async function toggleHidden(p) {
+  try {
+    await api.put(`/api/players/${p.id}`, { hidden: !p.hidden })
+    await refreshPlayers()
+  } catch (e) { toast(e.message || String(e)) }
+}
 const history = ref([])
 const snackbar = ref({ show: false, text: '' })
 function toast(text) { snackbar.value = { show: true, text } }
@@ -21,6 +40,8 @@ async function scanHa() {
   try {
     const r = await api.post('/api/players/scan')
     await refreshPlayers()
+    window.dispatchEvent(new CustomEvent('vass:ha-synced'))
+    await loadAudioOnly()
     toast(r.added ? t('players.scanFound', { n: r.added }) : t('players.scanNone'))
   } catch (e) { toast(e.message || String(e)) } finally { scanning.value = false }
 }
@@ -28,12 +49,17 @@ async function scanHa() {
 async function load() {
   ha.value = await api.get('/api/ha/status').catch(() => null)
   await refreshPlayers()
+  await loadAudioOnly()
   await loadHistory()
 }
 async function loadHistory() {
   history.value = await api.get('/api/play/history').catch(() => [])
 }
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('vass:audio-only', loadAudioOnly)
+})
+onUnmounted(() => window.removeEventListener('vass:audio-only', loadAudioOnly))
 
 // stop from a history row: media_stop to that device (stopOn also covers
 // this tab's own <video> when the row is the browser player) and the row
@@ -85,8 +111,8 @@ const blank = () => ({ name: '', kind: 'generic', play_service: '',
                        darr_norm: { vh: '', vb: '', vmr: '', ab: '', ac: '' } })
 const form = ref(blank())
 // member candidates: any player that is not a group
-const memberCandidates = () => players.value.filter((p) => p.kind !== 'group')
-const nameOf = (id) => players.value.find((p) => p.id === id)?.name ?? `#${id}`
+const memberCandidates = () => allPlayers.value.filter((p) => p.kind !== 'group')
+const nameOf = (id) => allPlayers.value.find((p) => p.id === id)?.name ?? `#${id}`
 function openAdd() {
   editing.value = null
   form.value = blank()
@@ -225,7 +251,7 @@ const stateChip = (s) => ({
 // this tab's own <video> is the one truth only we know (the browser player
 // has no HA sensor to ask)
 const histStateOf = (h) => histState(h, {
-  browserPlayerId: players.value.find((p) => p.kind === 'browser')?.id,
+  browserPlayerId: allPlayers.value.find((p) => p.kind === 'browser')?.id,
   webActive: webPlayer.active, webPlaying: webPlayer.playing,
 })
 </script>
@@ -261,10 +287,11 @@ const histStateOf = (h) => histState(h, {
         </v-btn>
       </template>
 
-      <div v-if="!players.length" class="text-body-2 text-medium-emphasis">
+      <div v-if="!listed.length" class="text-body-2 text-medium-emphasis">
         {{ t('players.none') }}
       </div>
-      <div v-for="p in players" :key="p.id" class="pl-row"
+      <div v-for="p in listed" :key="p.id" class="pl-row"
+           :class="{ 'pl-hidden': p.hidden }"
            :title="t('players.edit')" @click="openEdit(p)">
         <v-avatar :color="kindBadge(p).color" rounded="lg" size="34">
           <v-icon color="white" size="19">{{ kindIcon(p) }}</v-icon>
@@ -323,11 +350,26 @@ const histStateOf = (h) => histState(h, {
                :title="t('players.edit')" @click.stop="openEdit(p)">
           <v-icon size="18">mdi-cog-outline</v-icon>
         </v-btn>
+        <v-btn icon variant="text" size="small"
+               :title="p.hidden ? t('players.show') : t('players.hide')"
+               @click.stop="toggleHidden(p)">
+          <v-icon size="18">{{ p.hidden ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}</v-icon>
+        </v-btn>
         <v-btn v-if="!p.builtin" icon variant="text" size="small"
                :title="t('common.delete')" @click.stop="del(p)">
           <v-icon size="18">mdi-delete-outline</v-icon>
         </v-btn>
       </div>
+      <v-btn v-if="hiddenCount" variant="text" size="small" class="mt-2"
+             :prepend-icon="showHidden ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+             @click="showHidden = !showHidden">
+        {{ showHidden ? t('players.concealHidden') : t('players.showHidden', { n: hiddenCount }) }}
+      </v-btn>
+      <v-btn v-if="audioOnly.count" variant="text" size="small" class="mt-2"
+             prepend-icon="mdi-speaker" @click="setAudioOnly(!audioOnly.show)">
+        {{ audioOnly.show ? t('players.audioOnly.remove', { n: audioOnly.count })
+          : t('players.audioOnly.addAll', { n: audioOnly.count }) }}
+      </v-btn>
     </SectionCard>
 
     <!-- history: table with borders and stripes, more data than before -->
@@ -515,4 +557,5 @@ const histStateOf = (h) => histState(h, {
   font-size: 14px; min-height: 34px; cursor: pointer;
 }
 .mem-row :deep(.v-checkbox-btn) { width: auto; flex: none; margin: 0; }
+.pl-hidden { opacity: .55; }
 </style>
