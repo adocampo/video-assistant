@@ -30,6 +30,10 @@ log = logging.getLogger("vass.hadiscover")
 
 _INTERVAL = 120          # s between sweeps
 _DISMISS_KEY = "ha:dismissed"
+# media_player platforms that can't be handed a video URL: Music Assistant
+# plays music, the Android TV remote only takes apps, links and channels
+_REMOTE_ONLY = "androidtv_remote"
+_NO_VIDEO = ("music_assistant", _REMOTE_ONLY)
 _TAKEN = object()        # marker: a name already assigned in this sweep
 
 
@@ -178,6 +182,14 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
     techo5. Those of VASS's own custom component too: they're the photo in HA
     of a player that already exists here — rediscovering them would be a loop
     (entity → player → entity…)."""
+    platforms = ent_platform or {}
+    # names that some entity can really play video on, available or not: a
+    # Music Assistant twin must never stand in for it
+    video = {((s.get("attributes") or {}).get("friendly_name")
+              or s.get("entity_id", "")).strip()
+             for s in states
+             if platforms.get(s.get("entity_id", ""), "") not in
+             (*_NO_VIDEO, "video_assistant")}
     best: dict[str, tuple[int, dict]] = {}
     for s in states:
         eid = s.get("entity_id", "")
@@ -197,13 +209,17 @@ def _media_players(states: list, show_slugs: tuple[str, ...] = (),
         # Not discovered.
         if eid.startswith("media_player.plex") or name.startswith("Plex ("):
             continue
+        platform = platforms.get(eid, "")
+        if platform == _REMOTE_ONLY or (platform in _NO_VIDEO and name in video):
+            continue
         feats = a.get("supported_features") or 0
         if name not in best or feats > best[name][0]:
             best[name] = (feats, s)
     return [{"name": name, "kind": "ha",
              "config": {"media_player_entity": s["entity_id"],
                         "volume_entity": s["entity_id"]},
-             "device": (ent_dev or {}).get(s["entity_id"], "")}
+             "device": (ent_dev or {}).get(s["entity_id"], ""),
+             "cast": platforms.get(s["entity_id"]) == "cast"}
             for name, (_, s) in best.items()]
 
 
@@ -279,9 +295,12 @@ async def discover(db: Session) -> int:
         if old is None:
             if key in used_ents:
                 continue
+            new_cfg = {**cfg_c, "ha_name": cand["name"]}
+            if cand.get("cast"):
+                new_cfg["cast"] = True
             db.add(Player(name=cand["name"], kind=cand["kind"],
                           profile_json=json.dumps(PROFILES[cand["kind"]]),
-                          config_json=json.dumps({**cfg_c, "ha_name": cand["name"]})))
+                          config_json=json.dumps(new_cfg)))
             by_name[cand["name"].strip().lower()] = _TAKEN   # don't double up in the sweep
             added += 1
             dirty = True
@@ -304,6 +323,19 @@ async def discover(db: Session) -> int:
             changed = True
             added += 1
             log.info("player upgraded to TECHO5 Show: %s", old.name)
+        if old.kind == "ha" and cand["kind"] == "ha" and ent_platform:
+            current = cfg.get("media_player_entity", "")
+            new = cfg_c["media_player_entity"]
+            # registered before video-capable entities were preferred
+            if current != new and ent_platform.get(current) in _NO_VIDEO \
+                    and ent_platform.get(new) not in _NO_VIDEO:
+                log.info("%s: %s can't play video, using %s", old.name,
+                         current, new)
+                cfg.update(cfg_c)
+                current, changed = new, True
+            if current == new and bool(cfg.get("cast")) != cand["cast"]:
+                cfg["cast"] = cand["cast"]
+                changed = True
         ha_name = cfg.get("ha_name") or old.name   # legacy: the current name
         if old.kind == "techo5" and cand["kind"] == "techo5":
             # re-pairing changes the services and the entity_ids (and the area
