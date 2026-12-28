@@ -603,10 +603,17 @@ async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
             for it in items or []:
                 if not isinstance(it, dict) or not it.get("ref"):
                     continue
-                if max(metadata._similar(q, str(it.get("title") or "")), 0.0) < 0.6:
+                sim = max(metadata._similar(q, str(it.get("title") or "")), 0.0)
+                if sim < 0.6:
                     continue
                 iy = str(it.get("year") or "").strip()[:4]
-                if y.isdigit() and iy.isdigit() and abs(int(iy) - int(y)) > 1:
+                if y.isdigit() and iy.isdigit():
+                    if abs(int(iy) - int(y)) > 1:
+                        continue
+                elif sim < 0.8:
+                    # a search result without a year can't prove which entry
+                    # of a saga it is: alone, the title must be nearly the
+                    # same (MI: Fallout matched the 1996 original at 0.67)
                     continue
                 return {"plugin_id": target["plugin_id"],
                         "provider": target["provider"],
