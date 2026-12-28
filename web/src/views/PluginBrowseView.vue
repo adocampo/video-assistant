@@ -140,6 +140,24 @@ function play(it) {
 let myMenu = null
 let myCrumb = ''
 let disposed = false
+// shelves warm in the background (va-nfl builds them all after the sign-in,
+// va-movistar builds one per first visit): while a tab lacks its number,
+// re-read the declaration every so often — the counts arrive as the shelves
+// are born. Only the numbers update: the tab the reader picked stays put
+async function pollCounts() {
+  for (let i = 0; i < 30 && !disposed; i++) {
+    if (sections.value.every((s) => s.count)) return
+    await new Promise((r) => setTimeout(r, 10000))
+    if (disposed || sections.value.every((s) => s.count)) return
+    const d = await api.get(`/api/plugins/${me.value.pluginId}/sections`,
+                            { provider: provider.value }).catch(() => null)
+    if (!d || disposed) return
+    const fresh = d.sections || []
+    sections.value = sections.value.map((s) => ({
+      ...s, count: fresh.find((f) => f.id === s.id)?.count,
+    }))
+  }
+}
 onMounted(async () => {
   // the title comes from the same sources list (kind=plugin) that brought us here
   const browsable = await api.get('/api/browse').catch(() => [])
@@ -155,6 +173,7 @@ onMounted(async () => {
                             { provider: provider.value }).catch(() => null)
     sections.value = (d && d.sections) || []
     sec.value = mainSection(sections.value)
+    pollCounts()
   }
   myCrumb = title.value
   if (!disposed) toolbarCrumb.value = myCrumb
