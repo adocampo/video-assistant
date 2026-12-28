@@ -13,6 +13,7 @@ import { api } from '../lib/api'
 import { toolbarMenu, toolbarCrumb } from '../lib/toolbar'
 import { gsettings } from '../lib/settings'
 import { fichaQuery } from '../lib/pluginficha'
+import { mainSection } from '../lib/pluginhub'
 import { freshItems, pageMore, showFallbackButton, withTimeout } from '../lib/mixgrid'
 import PluginDetailDialog from '../components/PluginDetailDialog.vue'
 
@@ -24,6 +25,8 @@ const provider = computed(() => route.params.provider)
 const title = ref('')
 const me = ref({ detail: false, pluginId: '' })   // provider detail card (if any)
 const pdetail = ref(null)
+const sections = ref([])         // the provider's apartados (tabs), [] if none
+const sec = ref('')              // the apartado being shown ('' = search mode)
 const items = ref([])
 const loading = ref(false)
 const more = ref(false)          // the provider paginates and the page came back full
@@ -47,6 +50,14 @@ function subFor(it) {
 }
 
 function browsePage(offset) {
+  // a live query always means the provider's own search; without one, the
+  // apartado under the tabs answers the page (when the provider declares
+  // apartados at all — a provider without them keeps the flat browse grid)
+  if (sec.value && !q.value.trim()) {
+    return api.get(`/api/plugins/${me.value.pluginId}/section`,
+                   { provider: provider.value, id: sec.value,
+                     limit: 100, offset })
+  }
   return api.get(`/api/plugins/browse/${encodeURIComponent(provider.value)}`
     + `?q=${encodeURIComponent(q.value.trim())}&limit=100&offset=${offset}`)
 }
@@ -113,6 +124,8 @@ let io = null
 
 let deb = null
 watch(q, () => { clearTimeout(deb); deb = setTimeout(load, 400) })
+// an apartado switch is a new grid: same generation guard, same pacing
+watch(sec, () => { if (!q.value.trim()) load() })
 
 function play(it) {
   // every item gets the card (Play-on with the screen chooser): page or
@@ -133,6 +146,16 @@ onMounted(async () => {
   const me2 = browsable.find((r) => r.kind === 'plugin' && r.id === provider.value)
   title.value = me2?.title || provider.value
   me.value = { detail: !!me2?.detail, pluginId: me2?.plugin_id || '' }
+  // the apartados this provider fills (the same declaration the Plugins tab
+  // reads): with them the grid wears tabs and each one carries its count —
+  // the number of titles VA holds there, once the shelf exists. The landing
+  // is the provider's main apartado, the contract's one rule for tabs.
+  if (me.value.pluginId) {
+    const d = await api.get(`/api/plugins/${me.value.pluginId}/sections`,
+                            { provider: provider.value }).catch(() => null)
+    sections.value = (d && d.sections) || []
+    sec.value = mainSection(sections.value)
+  }
   myCrumb = title.value
   if (!disposed) toolbarCrumb.value = myCrumb
   await load()
@@ -160,6 +183,15 @@ onUnmounted(() => {
         <span>{{ snackbar.text }}</span>
       </div>
     </v-snackbar>
+
+    <v-tabs v-if="sections.length" v-model="sec" density="compact"
+            class="mb-3" color="primary" slider-color="primary">
+      <v-tab v-for="s in sections" :key="s.id" :value="s.id" class="text-none"
+             @click="q = ''">
+        {{ s.title }}
+        <span v-if="s.count" class="sec-count">{{ s.count.toLocaleString() }}</span>
+      </v-tab>
+    </v-tabs>
 
     <v-text-field v-model="q" density="compact" variant="outlined" hide-details
                   class="mb-4" :placeholder="t('search.placeholder')"
@@ -208,6 +240,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.sec-count {
+  margin-left: 6px;
+  opacity: 0.55;
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(180px, 46vw), 1fr));

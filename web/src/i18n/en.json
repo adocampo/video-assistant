@@ -214,7 +214,8 @@
     "sortTitle": "Sort: title",
     "sortYear": "Sort: year",
     "viewGrid": "Thumbnail view",
-    "viewList": "List view"
+    "viewList": "List view",
+    "countTitles": "{n} titles"
   },
   "series": {
     "searchPlaceholder": "Search series…",

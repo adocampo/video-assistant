@@ -88,6 +88,7 @@ async function load(reset = true) {
           sourceKind: ['dispatcharr', 'plugin'].includes(r.kind) ? r.kind : '',
           sourceName: r.title,
           sourcePluginId: r.plugin_id || r.id,
+          providerId: r.id,
           sub: r.kind === 'library'
             ? `${r.sub} · ${r.lib_kind === 'movie' ? t('nav.movies') : t('nav.shows')}`
             : r.sub,
@@ -97,6 +98,22 @@ async function load(reset = true) {
                 : `/browse/fs/${r.id}`,
         }
       })
+      // a plugin row announces its media count once VA holds one: the biggest
+      // of its declared apartados is the catalogue that row has in hand
+      // (Netflix's Destacados, Movistar's Catálogo). Asked quietly and patched
+      // when it answers — Browse never waits on a plugin, and a plugin without
+      // counts simply shows none.
+      for (const row of rows.value) {
+        if (row.sourceKind !== 'plugin' || !row.sourcePluginId) continue
+        api.get(`/api/plugins/${row.sourcePluginId}/sections`,
+                { provider: row.providerId })
+          .then((d) => {
+            const n = Math.max(0, ...(d.sections || []).map((s) => s.count || 0))
+            if (n) row.sub = [row.sub, t('browse.countTitles', { n })]
+              .filter(Boolean).join(' · ')
+          })
+          .catch(() => { /* a plugin that won't answer has no count to show */ })
+      }
       total.value = rows.value.length
       setCrumb('')
     } else {

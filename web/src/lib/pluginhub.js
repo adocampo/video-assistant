@@ -11,6 +11,13 @@ export function hubCards(list) {
   const out = []
   for (const p of list || []) {
     if (p.state === 'disabled' || p.state === 'failed') continue
+    // A plugin declaring `capabilities.nav: "browse"` (Netflix, Movistar…)
+    // is a full catalogue: its home is the Browse grid, with its apartados
+    // and their counts — the Plugins group is left for plugins that are a
+    // destination in themselves (YouTube for now). The declaration hides the
+    // sidebar entry, it never retires the view: an old /plugins/… link or a
+    // hand-typed URL still opens.
+    if ((p.capabilities || {}).nav === 'browse') continue
     for (const pr of p.providers_detail || []) {
       if (!pr || !pr.sections || pr.enabled === false) continue
       out.push({

@@ -214,7 +214,8 @@
     "sortTitle": "Ordenar: título",
     "sortYear": "Ordenar: año",
     "viewGrid": "Ver en miniaturas",
-    "viewList": "Ver en lista"
+    "viewList": "Ver en lista",
+    "countTitles": "{n} títulos"
   },
   "series": {
     "searchPlaceholder": "Buscar serie…",
