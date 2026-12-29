@@ -273,6 +273,10 @@ async def start(db: Session, launch_id: str, token: str) -> dict:
         desc["drm"] = {"keySystem": str(drm.get("keySystem") or ""),
                        "license": _repoint(str(drm.get("license") or ""),
                                            origin)}
+        if drm.get("cert"):
+            desc["drm"]["cert"] = str(drm["cert"])
+        if drm.get("tolerate_restricted"):
+            desc["drm"]["tolerate_restricted"] = True
     if r.get("tracks"):
         desc["tracks"] = r["tracks"]
     # the DVR window the relay probed (live): the remote seek caps to it (V5)

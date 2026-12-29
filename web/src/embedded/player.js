@@ -219,8 +219,22 @@ async function mountLaunch(launchId, paths) {
     const cfg = {
       streaming: { bufferingGoal: 8, rebufferingGoal: 2, bufferBehind: 6 },
     }
-    if (desc.drm && desc.drm.keySystem)
-      cfg.drm = { servers: { [desc.drm.keySystem]: desc.drm.license } }
+    if (desc.drm && desc.drm.keySystem) {
+      // licensors whose output-restricted keys decrypt fine (Prime): relax
+      // Shaka's 4012 guard (build patch in vite.config.js)
+      window.__vassTolerateOutputRestricted = !!desc.drm.tolerate_restricted
+      const drmCfg = { servers: { [desc.drm.keySystem]: desc.drm.license } }
+      // Shaka 5 dict-shaped advanced with string-array robustness; no
+      // serverCertificate (Chrome refuses Prime's cert, the licensor
+      // doesn't need it — see webplayer.js)
+      drmCfg.advanced = {
+        [desc.drm.keySystem]: {
+          videoRobustness: ['SW_SECURE_DECODE'],
+          audioRobustness: ['SW_SECURE_CRYPTO'],
+        },
+      }
+      cfg.drm = drmCfg
+    }
     // the player's global quality cap: Shaka won't pick a rendition taller
     // than this. The webplayer can't transcode DRM, the ABR ladder is the
     // only lever (desc.max_height comes from the player's quality setting)

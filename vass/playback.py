@@ -711,7 +711,19 @@ def drm_of(r: dict) -> dict | None:
     ks = str(r.get("keySystem") or "").strip()
     if not lic.startswith(("http://", "https://")) or not ks:
         return None
-    return {"keySystem": ks, "license_url": lic}
+    out = {"keySystem": ks, "license_url": lic}
+    # a licensor that demands a Widevine service certificate (Prime Video)
+    # declares it here: it's public (the player installs it in the CDM), and
+    # without it the license door answers refusals to honest challenges
+    cert = str(r.get("license_certificate") or "").strip()
+    if cert:
+        out["certificate"] = cert
+    # a licensor whose keys come back output-restricted yet decrypt fine
+    # (Prime Video): the web player tolerates those statuses instead of
+    # throwing 4012 (see web/vite.config.js's shaka patch)
+    if r.get("tolerate_restricted"):
+        out["tolerate_restricted"] = True
+    return out
 
 
 def sidecar_via_relay(token: str, url: str) -> str:
@@ -1308,6 +1320,10 @@ async def _resolve_plugin(request, target: dict, player: Player,
         # browser must never talk cross-origin with the DRM tokens
         extra["drm"] = {"keySystem": drm["keySystem"],
                         "license": f"{base}/play/plugin/{tok}/license"}
+        if drm.get("certificate"):
+            extra["drm"]["cert"] = drm["certificate"]
+        if drm.get("tolerate_restricted"):
+            extra["drm"]["tolerate_restricted"] = True
     out = {"url": stream,
            "title": title,
            "via": "plugin",

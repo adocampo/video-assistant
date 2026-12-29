@@ -238,6 +238,10 @@ export function setDrmTrack(kind, value) {
 // its weight, the rest of the plugins never touch it.
 async function createShaka(url, drm) {
   webPlayer.drm = true
+  // Prime's keys come back output-restricted yet Chrome's L3 CDM decrypts
+  // them anyway: relax Shaka's 4012 guard for licensors that declare it
+  // (build patch in vite.config.js reads this per key-status check)
+  window.__vassTolerateOutputRestricted = !!drm.tolerate
   drmPref = drm.prefAudio || drm.prefSubs
     ? { audio: String(drm.prefAudio || ''), subs: String(drm.prefSubs || '') }
     : null
@@ -251,7 +255,19 @@ async function createShaka(url, drm) {
     }
     me = new shaka.Player(video)
     shakaPlayer = me
-    me.configure({ drm: { servers: { [drm.keySystem]: drm.license } } })
+    const drmCfg = { servers: { [drm.keySystem]: drm.license } }
+    // Shaka 5: drm.advanced is a dict keyed by key system (an array is
+    // rejected outright) and its robustness fields are string arrays.
+    // No serverCertificate: Chrome's CDM refuses Prime's cert with
+    // InvalidStateError (Shaka 6004) and the licensor answers honest
+    // challenges fine without it (proven 29-dic, 200 + usable keys).
+    drmCfg.advanced = {
+      [drm.keySystem]: {
+        videoRobustness: ['SW_SECURE_DECODE'],
+        audioRobustness: ['SW_SECURE_CRYPTO'],
+      },
+    }
+    me.configure({ drm: drmCfg })
     me.getNetworkingEngine().registerRequestFilter((type, request) => {
       // the license rides the relay already (servers above); manifests and
       // segments get routed here once Shaka has expanded their templates

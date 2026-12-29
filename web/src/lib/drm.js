@@ -66,9 +66,23 @@ export function attachSegFilter(player, shaka, token) {
 
 // The play response's DRM announcement → what Shaka needs (null when the
 // item isn't DRM: every Shaka branch sits behind this check, so plugins
-// without DRM never touch it).
+// without DRM never touch it). `cert` is a licensor's Widevine service
+// certificate (base64): public, installed in the CDM before the first
+// license — Prime Video refuses honest challenges without it. `tolerate`
+// means the licensor hands back output-restricted keys that the CDM
+// decrypts anyway (Prime): the Shaka build lets them through.
 export function drmFromPlay(r) {
   const d = r?.drm
   if (!d || !d.keySystem || !d.license) return null
-  return { keySystem: String(d.keySystem), license: String(d.license) }
+  return { keySystem: String(d.keySystem), license: String(d.license),
+           cert: d.cert ? String(d.cert) : '',
+           tolerate: !!d.tolerate_restricted }
+}
+
+// base64 → the bytes Shaka wants for drm.advanced.serverCertificate
+export function b64Bytes(b64) {
+  const raw = atob(b64)
+  const out = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
+  return out
 }
