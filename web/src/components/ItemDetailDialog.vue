@@ -11,7 +11,7 @@ import { langName } from '../lib/langs'
 import { plexKey, fileKey, watchOf, resumeAt, seenFor, progressPct, markSeen, markUnseen, fmtResume, playPrefs, loadPrefs, prefsReady, savePrefs, loadWatch } from '../lib/watch'
 import { startTask, updateTask, endTask, isCancelled, cancelTask, taskOf, sharedRun } from '../lib/tasks'
 import { libProviders } from '../lib/providers'
-import { whereMine } from '../lib/where'
+import { whereMine, whereFor, whereOpen, wherePkgKey, whereDistinct } from '../lib/where'
 import { recOpen, recMarks } from '../lib/recroute'
 import ProviderBadge from './ProviderBadge.vue'
 import PlayButton from './PlayButton.vue'
@@ -523,6 +523,38 @@ const movieTmdbId = computed(() => {
   const g = (head()?.guids || []).find((x) => x.startsWith('tmdb://'))
   return g ? Number(g.slice(7)) : null
 })
+// --- «Otras formas de ver» on the local ficha: the same band the plugin's
+// wears, minus the library chip (we're already inside the library). A logo
+// jumps with one click into the plugin that fronts that service (Esa cosa
+// con alas, 29-dic: the VOD copy stayed blind to its Movistar twin).
+const where = ref([])
+const whereBusy = ref(false)
+const whereOthers = computed(() => whereDistinct(where.value))
+watch(() => props.open && movieTmdbId.value, async (id) => {
+  where.value = []
+  if (!id) return
+  const svcs = await whereFor('movie', id)
+  if (props.open && movieTmdbId.value === id) where.value = svcs
+}, { immediate: true })
+async function openWhere(s) {
+  const it = head()
+  if (!movieTmdbId.value || !it) return
+  whereBusy.value = true
+  try {
+    const r = await whereOpen('movie', movieTmdbId.value, s.provider_id,
+                              it.title, it.year)
+    const f = r?.found
+    if (f) {
+      const q = { ref: f.ref, title: f.title }
+      if (f.poster) q.poster = f.poster
+      router.push({ path: `/plugin-ficha/${f.plugin_id}/${f.provider}`, query: q })
+      return
+    }
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('where.gone', {
+      title: it.title || '', service: s.name || s.provider_id,
+    }) }))
+  } finally { whereBusy.value = false }
+}
 // --- trailer in the hero (page mode): a Plex movie carries its own TMDB id,
 // so the trailer comes from the same endpoint the TMDB card uses. TMDB has
 // none → no button on the hero, never a ghost one.
@@ -727,6 +759,18 @@ const titleChips = computed(() => {
           <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
         </a>
       </div>
+      <!-- «Otras formas de ver»: the services with a plugin that stream the
+           title elsewhere in the house (the library chip is out: here we
+           already are in the library) -->
+      <div v-if="whereOthers.length" class="where-row mt-3">
+        <span class="hero-note">{{ t('where.title') }}</span>
+        <button v-for="s in whereOthers" :key="s.provider_id" class="where-chip"
+                :disabled="whereBusy" :title="`${s.name} · ${t(wherePkgKey(s.pkg))}`"
+                @click="openWhere(s)">
+          <img v-if="s.logo" :src="s.logo" :alt="s.name" />
+          <span v-else>{{ s.name }}</span>
+        </button>
+      </div>
     </template>
 
     <!-- the tracks travel next to the button: part (if there are several), audio and
@@ -925,6 +969,16 @@ const titleChips = computed(() => {
 .pcrumb-sep { margin: 0 6px; opacity: 0.45; }
 
 .hero-ratings { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+/* «Otras formas de ver» en la ficha local: la misma banda de la del plugin */
+.where-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hero-note { font-size: 12.5px; color: rgba(var(--v-theme-on-surface), 0.62); }
+.where-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35); color: #fff; cursor: pointer; font-size: 12px;
+}
+.where-chip:disabled { opacity: 0.6; cursor: default; }
+.where-chip img { height: 20px; width: 20px; object-fit: contain; border-radius: 4px; }
 .rating-chip { display: inline-flex; align-items: center; gap: 6px;
   background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px; padding: 4px 10px; font-size: 13px;

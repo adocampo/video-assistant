@@ -19,7 +19,7 @@ import CastRow from '../components/CastRow.vue'
 import HeroTrailer from '../components/HeroTrailer.vue'
 import HeroThemeSong from '../components/HeroThemeSong.vue'
 import { heroAuto, heroPlan, userActivated } from '../lib/trailer'
-import { whereFor, whereOpen, wherePkgKey, whereMine as whereMineScan } from '../lib/where'
+import { whereFor, whereOpen, wherePkgKey, whereMine as whereMineScan, whereDistinct } from '../lib/where'
 import { recOpen } from '../lib/recroute'
 
 const props = defineProps({
@@ -48,7 +48,7 @@ const seerr = ref({ configured: false, requested: false })
 // the plugin (the rest are honest logos: «the world has it», not «you can»).
 const where = ref([])
 const whereBusy = ref(false)
-const whereMine = computed(() => where.value.filter((s) => s.va?.length))
+const whereMine = computed(() => whereDistinct(where.value))
 const loading = ref(true)
 const failed = ref(false)   // the detail didn't load (TMDB stayed quiet): error with retry
 const openSeason = ref(null)   // number of the expanded season

@@ -47,6 +47,22 @@ export async function whereOpen (kind, id, providerId, title, year) {
   } catch { return { found: null, search: title } }
 }
 
+// The band's logos, one per house service: TMDB sometimes tags the same
+// title with two ids of one service (Movistar 2241 «Plus+» and 149
+// «Ficción Total») and the band would repeat the logo. `exclude` drops the
+// service whose ficha we're already in.
+export function whereDistinct (services, exclude) {
+  const seen = new Set(exclude ? [exclude] : [])
+  const out = []
+  for (const s of services || []) {
+    const provs = (s.va || []).map((v) => v.provider)
+    if (!provs.length || provs.some((p) => seen.has(p))) continue
+    provs.forEach((p) => seen.add(p))
+    out.push(s)
+  }
+  return out
+}
+
 // The package word under a logo: subscription, free with ads, or rent/buy.
 export function wherePkgKey (pkg) {
   return { flatrate: 'where.sub', free: 'where.free', ads: 'where.free',

@@ -20,7 +20,7 @@ import { fmtDuration } from '../lib/plex'
 import { playPluginItem } from '../lib/players'
 import { channelMeta, compactCount } from '../lib/channel'
 import { crumbs } from '../lib/toolbar'
-import { whereFor, whereOpen, wherePkgKey, whereMine } from '../lib/where'
+import { whereFor, whereOpen, wherePkgKey, whereMine, whereDistinct } from '../lib/where'
 import { recOpen, recMarks } from '../lib/recroute'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
@@ -388,8 +388,7 @@ watch(recs, async (list) => {
 const where = ref([])
 const whereLib = ref(null)
 const whereBusy = ref(false)
-const whereOthers = computed(() => where.value.filter((s) =>
-  (s.va || []).length && !(s.va || []).some((v) => v.provider === props.provider)))
+const whereOthers = computed(() => whereDistinct(where.value, props.provider))
 const whereAny = computed(() => !!whereLib.value?.library_id || whereOthers.value.length > 0)
 watch(() => [enrich.value?.tmdb_id, enrich.value?.kind], async ([id, k]) => {
   where.value = []
