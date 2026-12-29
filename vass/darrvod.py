@@ -302,6 +302,7 @@ async def _build_inlib() -> None:
                         name, year = _split_name(r.get("name") or r.get("title") or "")
                         out[str(tid)] = {
                             "library_id": lib.id, "rating_key": str(r.get("id")),
+                            "kind": "movie" if movie else "tv",
                             "title": name, "year": year or m.get("year") or "",
                         }
                     if not rows or page * 200 >= (data.get("count") or 0):

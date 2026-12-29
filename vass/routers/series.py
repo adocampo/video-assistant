@@ -211,6 +211,24 @@ async def in_library(tv: str = "", movie: str = "", all: bool = False,
     if not want and not all:
         return {}
     out = await run_in_threadpool(_inlibrary_added, db, want, all)
+    # the dispatcharr VOD copies: the filmography already merges them, and
+    # the grids and the TMDB ficha must see the same truth (Die My Love,
+    # 29-dic: owned on VOD yet «no está en tus bibliotecas» everywhere else)
+    from .. import darrvod
+    vod = await run_in_threadpool(darrvod.inlib_index, db)
+    if vod is None:
+        darrvod.kick_inlib_build()   # async context: the rebuild heals the next visit
+    else:
+        for tid, e in vod.items():
+            kind = e.get("kind") or "movie"   # old caches predate the kind
+            if want and tid not in want.get(kind, set()):
+                continue
+            k = f"{kind}:{tid}"
+            if k not in out:
+                out[k] = {"library_id": e.get("library_id"),
+                          "ratingKey": str(e.get("rating_key") or ""),
+                          "title": e.get("title") or "",
+                          "year": e.get("year") or ""}
     if want:   # the whole grid (all=1) doesn't need the rest of the server
         for sec in await _unadded_sections(db):
             kind = "tv" if sec["kind"] == "show" else "movie"
