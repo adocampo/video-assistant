@@ -621,12 +621,15 @@ class Registry:
             entry = info.reg.providers.get(provider_id)
             if not entry:
                 continue
-            prov, _ = entry
+            prov, timeout = entry
 
             async def go(prov=prov):
                 return await prov.resolve(ref)
 
-            r = await self.call(info, go())
+            # the provider's own registered timeout, like browse: a plugin
+            # whose resolve drives a browser (va-prm's playback courier)
+            # honestly needs more than the 15 s default
+            r = await self.call(info, go(), timeout=max(timeout, 10.0))
             if r is None:
                 raise LookupError(f"provider {provider_id} unavailable")
             return r
