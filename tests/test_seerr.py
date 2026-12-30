@@ -136,6 +136,27 @@ def test_request_series_seasons_are_plain_numbers(fake_seerr):
         "mediaType": "tv", "mediaId": 42, "seasons": [2, 3]}
 
 
+def test_request_whole_series_sends_the_season_list(fake_seerr):
+    # Jellyseerr se plega (500, «reading 'filter'») si se le pide la serie
+    # entera sin lista: la lista se lee de su propio detalle y viaja entera
+    fake_seerr["routes"][("GET", "/api/v1/tv/42")] = (
+        200, {"seasons": [{"seasonNumber": 1}, {"seasonNumber": 2},
+                          {"seasonNumber": None}]})   # basura: fuera
+    fake_seerr["routes"][("POST", "/api/v1/request")] = (201, {"id": 57})
+    r = seerr.request("tv", 42)
+    assert r == {"ok": True, "requestId": 57}
+    assert fake_seerr["last"]["body"] == {
+        "mediaType": "tv", "mediaId": 42, "seasons": [1, 2]}
+
+
+def test_request_whole_series_without_readable_detail_rides_bare(fake_seerr):
+    # si el detalle no se puede leer (Seerr viejo, sin endpoint), se intenta
+    # la petición a pelo como siempre: nada nuevo se rompe
+    fake_seerr["routes"][("POST", "/api/v1/request")] = (201, {"id": 58})
+    seerr.request("tv", 42)
+    assert fake_seerr["last"]["body"] == {"mediaType": "tv", "mediaId": 42}
+
+
 def test_request_falls_back_to_the_parents_body(fake_seerr):
     # an Overseerr that never migrated: it rejects mediaId and wants tmdbId
     def route(body):

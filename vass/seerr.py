@@ -112,6 +112,19 @@ def request(kind: str, tmdb_id: int,
     Anything else raises with the server's own words."""
     base, key = _base()
     heads = {"X-Api-Key": key, "Content-Type": "application/json"}
+    if kind == "tv" and not seasons:
+        # Some Jellyseerr versions die (500, «reading 'filter'») when the
+        # whole series is requested without a season list (owner, 30-dic,
+        # The Bridge): hand them the list, read from Seerr's own detail.
+        # If the detail can't be read, ride without seasons as before.
+        try:
+            d = httpx.get(f"{base}/api/v1/tv/{tmdb_id}", headers=heads, timeout=10)
+            d.raise_for_status()
+            seasons = [s.get("seasonNumber")
+                       for s in (d.json() or {}).get("seasons") or []
+                       if s.get("seasonNumber") is not None] or None
+        except Exception:
+            seasons = None
     bodies = [
         {"mediaType": kind, "mediaId": tmdb_id,
          **({"seasons": [int(n) for n in seasons]} if kind == "tv" and seasons else {})},
