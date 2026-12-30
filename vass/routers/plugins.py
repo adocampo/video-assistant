@@ -23,7 +23,12 @@ api = APIRouter(prefix="/api/plugins", tags=["plugins"])
 
 @api.get("")
 def list_plugins(user: User = Depends(require_user)):
-    return registry.status()
+    out = registry.status()
+    # each row says whether VA installed it (marketplace): the SPA only
+    # offers «uninstall» where it can actually deliver it
+    for p in out:
+        p["marketplace"] = marketplace.installed_via_marketplace(p["id"])
+    return out
 
 
 @api.get("/search")

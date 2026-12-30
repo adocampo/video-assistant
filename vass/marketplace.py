@@ -144,6 +144,13 @@ def _install_record(pid: str) -> dict:
         return {}
 
 
+def installed_via_marketplace(pid: str) -> bool:
+    """True when VA itself installed the plugin (install record): only those
+    can be uninstalled from the UI — a pip-installed dev plugin has no
+    record, and pretending otherwise would be a dead button."""
+    return bool(_install_record(pid))
+
+
 async def _entry(domain: str) -> dict:
     cat = await catalog()
     for e in cat["plugins"]:

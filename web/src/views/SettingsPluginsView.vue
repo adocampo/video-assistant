@@ -197,6 +197,13 @@ async function saveCat() {
                        :loading="busy === p.id" @click.stop="toggle(p)">
                   {{ t('plugins.disable') }}
                 </v-btn>
+                <!-- uninstall lives where the installed live (only for what
+                     VA itself installed): same asking dialog as the catalog -->
+                <v-btn v-if="p.marketplace" icon="mdi-delete-outline" size="small"
+                       variant="text" :title="t('plugins.catalog.uninstall')"
+                       :loading="catBusy === p.id"
+                       @click.stop="uninstalling = { domain: p.id, name: p.name };
+                                     purgeData = false" />
               </template>
             </div>
           </template>
