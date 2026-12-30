@@ -134,3 +134,81 @@ def test_config_roundtrip():
     # url vacía vuelve al catálogo oficial
     cfg = mkt.set_config({"url": "", "enabled": True})
     assert cfg["url"] == mkt.DEFAULT_URL and cfg["enabled"] is True
+
+
+async def test_uninstall_keeps_data(monkeypatch):
+    # desinstalar a secas: el paquete fuera, los datos del plugin intactos
+    # (reinstalar recupera la sesión); solo muere el registro de instalación
+    _cfg(monkeypatch)
+    from sqlmodel import Session
+    from vass.db import KV, engine, init_db
+    init_db()
+    with Session(engine) as db:
+        db.add(KV(key="plugin.vass_hello", value='{"email": "a@b"}'))
+        db.commit()
+
+    async def fake_fetch(url):
+        return CAT
+    async def ok_pip(*a):
+        return True, "ok"
+    monkeypatch.setattr(mkt, "_fetch", fake_fetch)
+    monkeypatch.setattr(mkt, "_pip", ok_pip)
+    try:
+        r = await mkt.uninstall("vass_hello")
+        assert r["purged"] == []
+        with Session(engine) as db:
+            assert db.get(KV, "plugin.vass_hello") is not None, "los datos se conservan"
+            assert db.get(KV, "plugin.vass_hello.install") is None
+    finally:
+        with Session(engine) as db:
+            r = db.get(KV, "plugin.vass_hello")
+            if r:
+                db.delete(r)
+                db.commit()
+
+
+async def test_uninstall_purge_deletes_data(monkeypatch, tmp_path):
+    # «eliminar también los datos»: ajustes (KV), bóveda sellada (<pkg>.key/
+    # .vault) y los apagones manuales de SUS proveedores; lo ajeno no se toca
+    _cfg(monkeypatch)
+    from sqlmodel import Session
+    from vass import config as cfg_mod
+    from vass.db import KV, engine, init_db
+    from vass.plugins import PluginInfo
+    init_db()
+    (tmp_path / "vass-hello.key").write_text("k")
+    (tmp_path / "vass-hello.vault").write_text("v")
+    monkeypatch.setattr(cfg_mod, "DATA_DIR", tmp_path)
+    with Session(engine) as db:
+        db.add(KV(key="plugin.vass_hello", value='{"email": "a@b"}'))
+        db.add(KV(key="plugin.providers_off", value='["hello_p", "otro_p"]'))
+        db.commit()
+    class _Prov:
+        id = "hello_p"
+    info = PluginInfo(id="vass_hello")
+    info.reg.providers["hello_p"] = (_Prov(), 15)
+    mkt.registry.plugins["vass_hello"] = info
+
+    async def fake_fetch(url):
+        return CAT
+    async def ok_pip(*a):
+        return True, "ok"
+    monkeypatch.setattr(mkt, "_fetch", fake_fetch)
+    monkeypatch.setattr(mkt, "_pip", ok_pip)
+    try:
+        r = await mkt.uninstall("vass_hello", purge=True)
+        assert "settings" in r["purged"] and "provider switches" in r["purged"]
+        assert "vass-hello.key" in r["purged"] and "vass-hello.vault" in r["purged"]
+        assert not (tmp_path / "vass-hello.vault").exists()
+        with Session(engine) as db:
+            assert db.get(KV, "plugin.vass_hello") is None
+            assert db.get(KV, "plugin.providers_off").value == '["otro_p"]', \
+                "el apagón de otro proveedor sigue ahí"
+    finally:
+        mkt.registry.plugins.pop("vass_hello", None)
+        with Session(engine) as db:
+            for k in ("plugin.vass_hello", "plugin.providers_off"):
+                r = db.get(KV, k)
+                if r:
+                    db.delete(r)
+            db.commit()

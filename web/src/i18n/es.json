@@ -61,6 +61,9 @@
       "install": "Instalar",
       "update": "Actualizar",
       "uninstall": "Desinstalar",
+      "uninstallTitle": "¿Desinstalar {name}?",
+      "uninstallBody": "Se desinstalará el paquete del plugin. Los datos que guardó (credenciales selladas y ajustes) se conservan salvo que marques lo contrario.",
+      "purgeData": "Eliminar también todos los datos almacenados (credenciales y ajustes)",
       "installed": "Instalado",
       "empty": "El catálogo está vacío (o no responde).",
       "disabled": "El catálogo está desactivado. Actívalo en la rueda de arriba.",
@@ -72,7 +75,8 @@
       "did": {
         "install": "Plugin instalado y cargado en caliente",
         "update": "Plugin actualizado",
-        "uninstall": "Plugin desinstalado"
+        "uninstall": "Plugin desinstalado",
+        "uninstallPurged": "Plugin desinstalado; datos eliminados: {items}"
       }
     }
   },

@@ -271,6 +271,11 @@ class DomainIn(BaseModel):
     domain: str
 
 
+class UninstallIn(DomainIn):
+    purge: bool = False   # also delete the plugin's stored data (settings,
+                          # sealed credentials): the UI must ask first
+
+
 @api.post("/marketplace/install")
 async def marketplace_install(payload: DomainIn,
                               user: User = Depends(require_admin)):
@@ -283,10 +288,10 @@ async def marketplace_install(payload: DomainIn,
 
 
 @api.post("/marketplace/uninstall")
-async def marketplace_uninstall(payload: DomainIn,
+async def marketplace_uninstall(payload: UninstallIn,
                                 user: User = Depends(require_admin)):
     try:
-        return await marketplace.uninstall(payload.domain)
+        return await marketplace.uninstall(payload.domain, purge=payload.purge)
     except LookupError as e:
         raise HTTPException(404, str(e))
     except RuntimeError as e:

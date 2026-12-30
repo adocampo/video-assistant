@@ -61,6 +61,9 @@
       "install": "Install",
       "update": "Update",
       "uninstall": "Uninstall",
+      "uninstallTitle": "Uninstall {name}?",
+      "uninstallBody": "The plugin package will be removed. Data it stored (sealed credentials and settings) is kept unless you say otherwise.",
+      "purgeData": "Also delete all stored data (credentials and settings)",
       "installed": "Installed",
       "empty": "The catalog is empty (or unreachable).",
       "disabled": "The catalog is off. Enable it from the gear above.",
@@ -72,7 +75,8 @@
       "did": {
         "install": "Plugin installed and hot-loaded",
         "update": "Plugin updated",
-        "uninstall": "Plugin uninstalled"
+        "uninstall": "Plugin uninstalled",
+        "uninstallPurged": "Plugin uninstalled; deleted data: {items}"
       }
     }
   },

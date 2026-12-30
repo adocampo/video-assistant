@@ -165,14 +165,70 @@ async def install(domain: str) -> dict:
             if domain in registry.plugins else None}
 
 
-async def uninstall(domain: str) -> dict:
+def _drop_install_record(pid: str) -> None:
+    with Session(engine) as db:
+        r = db.get(KV, INSTALL_KEY.format(pid=pid))
+        if r:
+            db.delete(r)
+            db.commit()
+
+
+def _purge_data(pid: str, pkg: str, providers: list[str]) -> list[str]:
+    """The «also delete the data» half of an uninstall: the plugin's settings
+    (its KV config), the sealed vault with its credentials (the
+    `<data>/<pkg>.key` + `<pkg>.vault` convention every plugin with a login
+    follows) and the hand-turned-off flags of its providers. Returns what was
+    really deleted — the UI says it out loud, it doesn't promise silently.
+    """
+    from .config import DATA_DIR
+    from .plugins import CONFIG_PREFIX, PROVIDERS_OFF_KEY
+    gone: list[str] = []
+    with Session(engine) as db:
+        r = db.get(KV, CONFIG_PREFIX + pid)
+        if r:
+            db.delete(r)
+            gone.append("settings")
+        if providers:
+            off = db.get(KV, PROVIDERS_OFF_KEY)
+            try:
+                cur = set(json.loads(off.value)) if off else set()
+            except ValueError:
+                cur = set()
+            left = cur - set(providers)
+            if left != cur:
+                if off:
+                    off.value = json.dumps(sorted(left))
+                else:
+                    db.add(KV(key=PROVIDERS_OFF_KEY, value=json.dumps(sorted(left))))
+                gone.append("provider switches")
+        db.commit()
+    for suffix in (".key", ".vault"):
+        f = DATA_DIR / f"{pkg}{suffix}"
+        try:
+            if f.is_file():
+                f.unlink()
+                gone.append(f.name)
+        except OSError:  # a vault we can't delete is told, not hidden
+            gone.append(f"{f.name} (FAILED to delete)")
+    return gone
+
+
+async def uninstall(domain: str, purge: bool = False) -> dict:
     rec = _install_record(domain)
     pkg = rec.get("pkg") or (await _entry(domain)).get("pkg", domain)
+    # what the plugin owned, remembered before it disappears: the purge
+    # deletes data by those names
+    info = registry.plugins.get(domain)
+    providers = sorted(info.reg.providers) if info else []
     await registry.drop(domain)
     ok, out = await _pip("uninstall", "-y", pkg)
     if not ok:
         raise RuntimeError(f"pip uninstall failed:\n{out}")
-    return {"uninstalled": domain}
+    _drop_install_record(domain)
+    purged = _purge_data(domain, pkg, providers) if purge else []
+    log.info("marketplace: uninstalled %s (purged: %s)",
+             domain, ", ".join(purged) if purged else "nothing, data kept")
+    return {"uninstalled": domain, "purged": purged}
 
 
 async def update(domain: str) -> dict:

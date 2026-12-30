@@ -95,6 +95,26 @@ async function catAction(action, p) {
     toast(e.message || String(e))
   } finally { catBusy.value = '' }
 }
+// uninstall asks: the package goes for sure, the stored data is the admin's
+// call — credentials and settings survive unless they're explicitly purged
+const uninstalling = ref(null)   // catalog entry awaiting confirmation
+const purgeData = ref(false)
+async function confirmUninstall() {
+  const p = uninstalling.value
+  if (!p) return
+  uninstalling.value = null
+  catBusy.value = p.domain
+  try {
+    const r = await api.post('/api/plugins/marketplace/uninstall',
+                             { domain: p.domain, purge: purgeData.value })
+    await Promise.all([refreshCat(true), refresh()])
+    toast(r?.purged?.length
+      ? t('plugins.catalog.did.uninstallPurged', { items: r.purged.join(', ') })
+      : t('plugins.catalog.did.uninstall'))
+  } catch (e) {
+    toast(e.message || String(e))
+  } finally { catBusy.value = '' }
+}
 async function saveCat() {
   savingCat.value = true
   try {
@@ -265,7 +285,7 @@ async function saveCat() {
                   <v-btn icon="mdi-delete-outline" size="small" variant="text"
                          :title="t('plugins.catalog.uninstall')"
                          :loading="catBusy === p.domain"
-                         @click="catAction('uninstall', p)" />
+                         @click="uninstalling = p; purgeData = false" />
                 </template>
               </div>
             </template>
@@ -294,6 +314,26 @@ async function saveCat() {
           <v-btn variant="text" @click="showCatCfg = false">{{ t('common.cancel') }}</v-btn>
           <v-btn color="teal" variant="flat" :loading="savingCat" @click="saveCat">
             {{ t('common.save') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="uninstalling" max-width="520">
+      <v-card variant="flat" class="vass-card">
+        <v-card-title>
+          {{ t('plugins.catalog.uninstallTitle', { name: uninstalling?.name || '' }) }}
+        </v-card-title>
+        <v-card-text>
+          <p class="text-body-2 mb-3">{{ t('plugins.catalog.uninstallBody') }}</p>
+          <v-checkbox v-model="purgeData" color="error" density="compact" hide-details
+                      :label="t('plugins.catalog.purgeData')" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="uninstalling = null">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" @click="confirmUninstall">
+            {{ t('plugins.catalog.uninstall') }}
           </v-btn>
         </v-card-actions>
       </v-card>
