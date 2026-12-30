@@ -140,6 +140,9 @@ function genreKeysPerLib(libId) {
 function keyCombos(lists) {
   let combos = [[]]
   for (const l of lists) {
+    if (!l.length) continue   // no genre picked (the [[]] case): nothing to
+                              // multiply — folding it would erase the only
+                              // combo and fetchPage would request nothing
     const next = []
     for (const c of combos) for (const k of l) next.push([...c, k])
     combos = next

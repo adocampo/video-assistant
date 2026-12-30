@@ -45,7 +45,15 @@ test('routeToRelay: lo nuestro intacto, lo del origen pasa por el relay', () => 
 test('drmFromPlay: la declaración del play → lo que Shaka necesita', () => {
   const r = { drm: { keySystem: 'com.widevine.alpha', license: 'http://v/play/plugin/t/license' } }
   assert.deepEqual(drmFromPlay(r), { keySystem: 'com.widevine.alpha',
-                                     license: 'http://v/play/plugin/t/license' })
+                                     license: 'http://v/play/plugin/t/license',
+                                     cert: '', tolerate: false })
+  // el certificado y la tolerancia a claves output-restricted viajan si el
+  // play los declara (Prime las declara; el reproductor las pinta igual)
+  const r2 = { drm: { keySystem: 'com.widevine.alpha', license: 'http://l',
+                     cert: 'Zm9v', tolerate_restricted: true } }
+  assert.deepEqual(drmFromPlay(r2), { keySystem: 'com.widevine.alpha',
+                                      license: 'http://l', cert: 'Zm9v',
+                                      tolerate: true })
   assert.equal(drmFromPlay({}), null)
   assert.equal(drmFromPlay({ drm: { keySystem: 'com.widevine.alpha' } }), null)
   assert.equal(drmFromPlay({ drm: { license: 'http://l' } }), null)
