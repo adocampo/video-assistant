@@ -643,6 +643,7 @@
     "loginOk": "Sesión iniciada",
     "loginLoggedAs": "Sesión de {user} activa",
     "loginNone": "Sin sesión",
+    "loginFlowCode": "Teclea el código {code} en {url}",
     "kinds": {
       "plex": "Plex",
       "local": "Disco / ruta local",

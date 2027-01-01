@@ -642,6 +642,7 @@
     "loginOk": "Session started",
     "loginLoggedAs": "Signed in as {user}",
     "loginNone": "No session",
+    "loginFlowCode": "Enter code {code} at {url}",
     "addForm": "Add — {kind}",
     "kinds": {
       "plex": "Plex",

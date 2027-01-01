@@ -499,6 +499,9 @@ async function delSource() {
                 <template v-if="login.error">
                   · <span class="text-error">{{ login.error }}</span>
                 </template>
+                <template v-if="flowPending(login.state)">
+                  · {{ t('sourcesHub.loginFlowCode', { code: login.state.code, url: login.state.url }) }}
+                </template>
               </span>
               <v-spacer />
               <v-btn size="small" variant="tonal" :loading="login.busy"
