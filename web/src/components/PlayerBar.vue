@@ -513,6 +513,32 @@ function toggleFs() {
   if (expanded.value) enterFs()
   else exitFs()
 }
+// manual exit from the top bar: if the phone is lying flat, ask it back to
+// portrait first (owner, 2-ene: «le doy a la flecha para salir y, como sigo
+// en landscape, se pone inmediatamente en pantalla completa»). The web can
+// only lock the orientation while fullscreen: where the browser refuses
+// (Firefox, auto-rotate off) the collapse simply sticks and the owner turns
+// the phone by hand; either way the choice to re-maximize is theirs.
+function collapseFs() {
+  const so = screen.orientation
+  if (touchDev && window.innerWidth > window.innerHeight && so?.lock) {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      try { so.unlock() } catch { /* already free */ }
+      expanded.value = false
+      exitFs()
+    }
+    so.lock('portrait')
+      .then(() => so.addEventListener('change', finish, { once: true }))
+      .catch(finish)
+    setTimeout(finish, 1500)   // a phone that won't turn shouldn't hold the exit hostage
+    return
+  }
+  expanded.value = false
+  exitFs()
+}
 // if the user leaves fullscreen their own way (ESC, browser gesture),
 // we put back the expanded mode so it doesn't get out of sync
 function onFsChange() {
@@ -538,11 +564,17 @@ function onVideoClick() {
 // all when the fullscreen API rotates the viewport): trust the viewport's own
 // geometry, and listen to both signals, debounced through the rotation ---
 let orientT = null
+let lastLand = null
 function onOrient() {
   clearTimeout(orientT)
   orientT = setTimeout(() => {
     if (!touchDev || !isWeb.value) return
     const land = window.innerWidth > window.innerHeight
+    // only real rotations move the player: leaving the fullscreen also
+    // resizes the viewport, and without this guard that same-orientation
+    // resize re-maximized what the owner had just collapsed by hand
+    if (land === lastLand) return
+    lastLand = land
     if (land && !expanded.value) { expanded.value = true; enterFs() }
     else if (!land && expanded.value) { expanded.value = false; exitFs() }
   }, 150)
@@ -551,6 +583,7 @@ function onOrient() {
 // closes the fullscreen: an expanded overlay over nothing would wait there
 // for the next video to ambush its owner
 watch(isWeb, (on) => {
+  lastLand = window.innerWidth > window.innerHeight
   if (!on && expanded.value) { expanded.value = false; exitFs() }
 })
 
@@ -808,10 +841,8 @@ onUnmounted(() => {
 
       <!-- fullscreen overlay (Web) -->
       <template v-if="expanded && isWeb">
-        <!-- the top bar doesn't ride the idle fade: the exit and close are
-             the two buttons the owner must always have at hand (2-ene) -->
-        <div class="wp-fs-top">
-          <v-btn icon variant="text" :title="t('play.collapse')" @click="toggleFs">
+        <div class="wp-fs-top" :class="{ 'fs-hidden': idle }">
+          <v-btn icon variant="text" :title="t('play.collapse')" @click="collapseFs">
             <v-icon size="26">mdi-chevron-down</v-icon>
           </v-btn>
           <div class="wp-fs-title text-truncate">{{ shownTitle }}</div>
@@ -823,7 +854,7 @@ onUnmounted(() => {
           <div v-if="webPlayer.seekable" class="wp-fs-row">
             <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
             <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
-                      :thumb-size="touchDev ? 22 : 14"
+                      :thumb-size="touchDev ? 26 : 14" :track-size="touchDev ? 6 : 4"
                       v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
             <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
           </div>
@@ -845,29 +876,28 @@ onUnmounted(() => {
           <div v-else class="wp-fs-row">
             <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
           </div>
-          <div class="wp-fs-row wp-fs-center">
-            <!-- the queue skips never had a queue behind them; on the web
-                 player that space is worth more as real ±30 s (the proxy's
-                 coalescing already folds fast taps into one seek) -->
+          <!-- one row, YouTube-style: transport left, chips right. Stacking
+               three centered rows ate the phone's landscape height and left
+               the slider stranded mid-screen (owner's photo, 2-ene) -->
+          <div class="wp-fs-row wp-fs-main">
             <button class="wp-ctl" :disabled="!webPlayer.seekable"
                     :title="t('play.seekBack')" @click="nudgeSecs(-30)">
-              <v-icon size="26">mdi-rewind</v-icon>
+              <v-icon :size="touchDev ? 34 : 26">mdi-rewind</v-icon>
             </button>
             <button class="wp-big" :title="bigTitle" @click="bigBtn">
-              <v-icon size="30">{{ bigIcon }}</v-icon>
+              <v-icon :size="touchDev ? 40 : 30">{{ bigIcon }}</v-icon>
             </button>
             <button class="wp-ctl" :disabled="!webPlayer.seekable"
                     :title="t('play.seekFwd')" @click="nudgeSecs(30)">
-              <v-icon size="26">mdi-fast-forward</v-icon>
+              <v-icon :size="touchDev ? 34 : 26">mdi-fast-forward</v-icon>
             </button>
-          </div>
-          <div class="wp-fs-row wp-fs-center">
+            <v-spacer />
             <v-menu v-model="fsVolD" location="top" offset="16" scrim
                     content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
-                <v-btn v-bind="mp" icon variant="text" :title="t('play.volume')">
-                  <v-icon size="21">{{ volIcon }}</v-icon>
-                </v-btn>
+                <button class="wp-devchip" v-bind="mp" :title="t('play.volume')">
+                  <v-icon size="17">{{ volIcon }}</v-icon> {{ volPct ?? '—' }}
+                </button>
               </template>
               <VolumePopup :members="volMembers" :player-name="activePlayer?.name" />
             </v-menu>
@@ -877,7 +907,7 @@ onUnmounted(() => {
                     content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
                 <button class="wp-devchip" v-bind="mp">
-                  <v-icon size="15">mdi-web</v-icon> {{ activePlayer?.name }}
+                  <v-icon size="17">mdi-web</v-icon> {{ activePlayer?.name }}
                 </button>
               </template>
               <VolumePopup v-if="groupCount > 1" :members="volMembers"
@@ -888,7 +918,7 @@ onUnmounted(() => {
                     content-class="vass-blur-content" :close-on-content-click="false">
               <template #activator="{ props: mp }">
                 <button class="wp-devchip" v-bind="mp" :title="t('play.tracks')">
-                  <v-icon size="15">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
+                  <v-icon size="17">mdi-subtitles-outline</v-icon> {{ t('play.tracks') }}
                 </button>
               </template>
               <TracksPopup :info="trackInfo" :local="drmTrackCtl" />
@@ -1292,6 +1322,8 @@ onUnmounted(() => {
 .fs-hidden { opacity: 0; pointer-events: none; }
 .wp-fs-row { display: flex; align-items: center; gap: 16px; }
 .wp-fs-center { justify-content: center; gap: 34px; }
+/* the web fullscreen's single control row: transport left, chips right */
+.wp-fs-main { gap: 18px; }
 .wp-devchip {
   background: rgba(255, 255, 255, 0.12);
   border: none;
@@ -1473,16 +1505,16 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
    indicator were eating the chips), bigger targets, roomier skips ── */
 @media (pointer: coarse) {
   .wp-fs-ctrls {
-    padding: 70px 14px calc(16px + env(safe-area-inset-bottom));
-    gap: 8px;
+    padding: 46px 14px calc(14px + env(safe-area-inset-bottom));
+    gap: 4px;
   }
   .wp-fs-top { padding-top: env(safe-area-inset-top); }
   .wp-fs-top .v-btn { min-width: 48px; min-height: 48px; }
-  .wp-fs-center { gap: 56px; }
-  .wp-fs-center .wp-ctl { display: flex; width: 48px; height: 48px; }
-  .wp-fs-center .wp-big { width: 60px; height: 60px; }
+  .wp-fs-main { gap: 10px; }
+  .wp-fs-main .wp-ctl { display: flex; width: 54px; height: 54px; }
+  .wp-fs-main .wp-big { width: 66px; height: 66px; }
   .wp-fs-ctrls .wp-time { font-size: 12.5px; min-width: 40px; }
-  .wp-fs-ctrls .v-slider { min-height: 36px; }
-  .wp-devchip { padding: 10px 16px; font-size: 13.5px; }
+  .wp-fs-ctrls .v-slider { min-height: 40px; }
+  .wp-devchip { padding: 12px 16px; font-size: 14px; }
 }
 </style>
