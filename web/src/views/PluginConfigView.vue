@@ -119,25 +119,37 @@ async function doLogin() {
 // lands — the page flips to «logged in» by itself, no manual refresh — and
 // stop on any terminal state (expired, denied: the error line says why).
 let flowTimer = null
+let flowVis = null
 function watchFlow() {
   clearInterval(flowTimer)
+  if (flowVis) { document.removeEventListener('visibilitychange', flowVis); flowVis = null }
   if (!login.value || !flowPending(login.value.state)) return
-  flowTimer = setInterval(async () => {
+  const tick = async () => {
     try {
       const s = await api.get(`${plugin.value.router}/status`)
       if (!login.value) return
       login.value.state = s
       if (s.logged) {
         clearInterval(flowTimer)
+        if (flowVis) document.removeEventListener('visibilitychange', flowVis)
         login.value.error = ''
         toast(t('sourcesHub.loginOk'))
       } else if (!flowPending(s)) {
         clearInterval(flowTimer)
+        if (flowVis) document.removeEventListener('visibilitychange', flowVis)
       }
     } catch { /* transient: the next tick tries again */ }
-  }, 3000)
+  }
+  flowTimer = setInterval(tick, 3000)
+  // mobile browsers freeze intervals on background tabs: when the owner
+  // returns from the login-tv tab, poll at once, no waiting for the timer
+  flowVis = () => { if (!document.hidden) tick() }
+  document.addEventListener('visibilitychange', flowVis)
 }
-onUnmounted(() => clearInterval(flowTimer))
+onUnmounted(() => {
+  clearInterval(flowTimer)
+  if (flowVis) document.removeEventListener('visibilitychange', flowVis)
+})
 
 async function togglePlugin() {
   const p = plugin.value

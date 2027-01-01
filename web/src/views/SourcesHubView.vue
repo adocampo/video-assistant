@@ -142,23 +142,31 @@ async function doLogin(p) {
 // plugin's /status answers pending+code; poll until the flow lands so the
 // row flips to «logged in» without a manual refresh (see PluginConfigView).
 let flowTimer = null
+let flowVis = null
 function watchFlow(p) {
   clearInterval(flowTimer)
+  if (flowVis) { document.removeEventListener('visibilitychange', flowVis); flowVis = null }
   if (!login.value || !flowPending(login.value.state)) return
-  flowTimer = setInterval(async () => {
+  const tick = async () => {
     try {
       const s = await api.get(`${p.router}/status`)
       if (!login.value) return
       login.value.state = s
       if (s.logged) {
         clearInterval(flowTimer)
+        if (flowVis) document.removeEventListener('visibilitychange', flowVis)
         login.value.error = ''
         toast(t('sourcesHub.loginOk'))
       } else if (!flowPending(s)) {
         clearInterval(flowTimer)
+        if (flowVis) document.removeEventListener('visibilitychange', flowVis)
       }
     } catch { /* transient: the next tick tries again */ }
-  }, 3000)
+  }
+  flowTimer = setInterval(tick, 3000)
+  // mobile browsers freeze intervals on background tabs (see PluginConfigView)
+  flowVis = () => { if (!document.hidden) tick() }
+  document.addEventListener('visibilitychange', flowVis)
 }
 const enabled = (p) => p.state !== 'disabled'
 // Plugins that declared they aren't a navigable source (manifest
@@ -196,7 +204,7 @@ crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.sources.title') }]
 onMounted(loadPh)
 phTimer = setInterval(loadPh, 10000)
-onUnmounted(() => { clearInterval(phTimer); clearInterval(flowTimer) })
+onUnmounted(() => { clearInterval(phTimer); clearInterval(flowTimer); if (flowVis) document.removeEventListener('visibilitychange', flowVis) })
 
 async function load() { sources.value = await api.get('/api/sources') }
 onMounted(load)
