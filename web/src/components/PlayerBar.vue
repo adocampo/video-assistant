@@ -177,7 +177,8 @@ const stageLeft = ref(null)
 let centerRO = null
 function centerStage() {
   const el = centerEl.value
-  if (!el) return
+  // offsetParent: a bar hidden by the mobile rules has no layout to measure
+  if (!el || !el.offsetParent) return
   const r = el.getBoundingClientRect()
   stageLeft.value = r.left + r.width / 2
 }
@@ -533,7 +534,7 @@ function collapseFs() {
     so.lock('portrait')
       .then(() => so.addEventListener('change', finish, { once: true }))
       .catch(finish)
-    setTimeout(finish, 1500)   // a phone that won't turn shouldn't hold the exit hostage
+    setTimeout(finish, 3500)   // the owner wants time to actually reach for the turn
     return
   }
   expanded.value = false
@@ -672,7 +673,7 @@ onUnmounted(() => {
       <video ref="videoEl" class="wp-video" playsinline />
     </div>
 
-    <div class="wp-bar" :class="{ 'wp-expanded': expanded && isWeb }"
+    <div class="wp-bar" :class="{ 'wp-expanded': expanded && isWeb, 'wp-web-mini': isWeb }"
          @mousemove="expanded && isWeb && poke()">
       <!-- the mini-player's background is the blurred fanart with a gradient -->
       <template v-if="leftArt && !(expanded && isWeb)">
@@ -791,7 +792,7 @@ onUnmounted(() => {
           <v-menu v-if="trackInfo" v-model="trackD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
-              <button class="wp-side" v-bind="mp" :title="t('play.tracks')">
+              <button class="wp-side wp-side-tracks" v-bind="mp" :title="t('play.tracks')">
                 <v-icon size="21">mdi-subtitles-outline</v-icon>
                 <span class="wp-side-label">{{ t('play.tracks') }}</span>
               </button>
@@ -812,7 +813,7 @@ onUnmounted(() => {
           <v-menu v-model="groupD" location="top" offset="16" scrim
                   content-class="vass-blur-content" :close-on-content-click="false">
             <template #activator="{ props: mp }">
-              <button class="wp-side" v-bind="mp" :title="t('play.groupMembers')">
+              <button class="wp-side wp-side-group" v-bind="mp" :title="t('play.groupMembers')">
                 <v-badge :content="groupCount" color="#4a4a4a" :model-value="true"
                          offset-top="-3" offset-end="-4">
                   <v-icon size="21" :color="groupCount > 1 ? 'primary' : undefined">
@@ -1487,7 +1488,13 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
      crushing the fullscreen overlay into a strip at the bottom — the owner's
      photos (2-ene): «top bar» at the feet and the chips piled mid-screen */
   .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
-  .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
+  /* when the phone itself is the screen the bar is redundant: a tap on the
+     stage reaches every control through the fullscreen, and the bar was
+     eating vertical space (owner, 2-ene). The remote for external players
+     (the Show) keeps its bar, minus the two buttons that never fit */
+  .wp-bar.wp-web-mini:not(.wp-expanded) { display: none; }
+  .wp-side-tracks, .wp-side-group { display: none; }
+  .wp-stage { bottom: 56px; width: 100vw; border-radius: 0; }
   .wp-stage.stage-fs { bottom: 0; }
   .wp-fanart { display: none; }
   .wp-meta { max-width: 40vw; gap: 8px; }
