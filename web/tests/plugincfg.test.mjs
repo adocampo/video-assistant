@@ -21,6 +21,20 @@ test('configFields keeps a stored false or zero (only missing keys default)', ()
   assert.deepEqual(configFields([{ key: 'b' }], { b: false }), { b: false })
 })
 
+test('configFields: bool fields ride the switch truth', () => {
+  const schema = [{ key: 'cw', type: 'bool', default: true },
+                  { key: 'sr', type: 'bool', default: false }]
+  // unset: the schema's default decides what the switch shows
+  assert.deepEqual(configFields(schema, {}), { cw: true, sr: false })
+  assert.deepEqual(configFields(schema), { cw: true, sr: false })
+  // stored booleans ride as themselves
+  assert.deepEqual(configFields(schema, { cw: false, sr: true }), { cw: false, sr: true })
+  // legacy 'on'/'off' strings from the old text fields normalize
+  assert.deepEqual(configFields(schema, { cw: 'off', sr: 'on' }), { cw: false, sr: true })
+  // an empty string is unset, not off (plugins read '' as their default)
+  assert.deepEqual(configFields(schema, { cw: '', sr: '' }), { cw: true, sr: false })
+})
+
 test('navigablePlugins drops only the explicit opt-out', () => {
   const list = [
     { id: 'a' },                       // no declaration: a source like any other

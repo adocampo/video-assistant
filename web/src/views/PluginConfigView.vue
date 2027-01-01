@@ -238,13 +238,17 @@ async function toggleProvider(pr) {
       <div v-if="cfg?.error && !Object.keys(cfg.fields).length"
            class="text-body-2 text-medium-emphasis">{{ cfg.error }}</div>
       <template v-else-if="cfg">
-        <v-text-field v-for="f in plugin.config_schema" :key="f.key"
-                      v-model="cfg.fields[f.key]"
-                      :label="f.label || f.key"
-                      :type="f.type === 'password' ? 'password' : 'text'"
-                      :hint="f.help" :required="f.required"
-                      persistent-hint variant="outlined" density="compact"
-                      class="mb-3" />
+        <template v-for="f in plugin.config_schema" :key="f.key">
+          <v-switch v-if="f.type === 'bool'" v-model="cfg.fields[f.key]"
+                    :label="f.label || f.key" :hint="f.help"
+                    persistent-hint color="primary" density="compact" class="mb-3" />
+          <v-text-field v-else v-model="cfg.fields[f.key]"
+                        :label="f.label || f.key"
+                        :type="f.type === 'password' ? 'password' : 'text'"
+                        :hint="f.help" :required="f.required"
+                        persistent-hint variant="outlined" density="compact"
+                        class="mb-3" />
+        </template>
         <div v-if="cfg.error" class="text-caption text-error mb-2">{{ cfg.error }}</div>
         <v-btn size="small" color="primary" variant="flat" :loading="cfg.busy"
                prepend-icon="mdi-content-save-outline" @click="saveCfg">

@@ -4,9 +4,22 @@
 // The generic config form the manifest declares (config_schema): one field per
 // schema key, filled from the plugin's current config ('' when unset). Both
 // the sources hub (inline form) and the plugin's settings page ride this.
+// A `bool` field renders as a switch: its value is the stored one, or the
+// schema's `default` when unset — and legacy 'on'/'off' strings stored by the
+// old text fields normalize to the switch's truth (empty string counts as
+// unset: plugins read `'' or "on"` as the default, the switch must agree).
 export function configFields(schema, current = {}) {
   const cur = current || {}
-  return Object.fromEntries((schema || []).map((f) => [f.key, cur[f.key] ?? '']))
+  return Object.fromEntries((schema || []).map((f) => {
+    if (f.type === 'bool') {
+      const raw = (cur[f.key] === '' || cur[f.key] == null)
+        ? (f.default ?? false) : cur[f.key]
+      if (typeof raw === 'string')
+        return [f.key, !['off', '0', 'false', 'no', 'n'].includes(raw.trim().toLowerCase())]
+      return [f.key, !!raw]
+    }
+    return [f.key, cur[f.key] ?? '']
+  }))
 }
 
 // Plugins that may be offered as sources: everything except those that
