@@ -517,23 +517,63 @@ function onFsChange() {
 }
 function onVideoClick() {
   if (!isWeb.value) return
-  if (expanded.value) togglePlay()   // in big mode, clicking the video = play/pause
-  else toggleFs()
+  if (expanded.value) {
+    // on touch, the first tap after the controls hid just wakes them back
+    // (YouTube's own manners: waking shouldn't pause what you're watching)
+    if (touchDev && idle.value) { poke(); return }
+    togglePlay()
+    poke()
+  } else toggleFs()
 }
 
-// in fullscreen the controls hide themselves after a few seconds
-// (on touch devices they stay always visible: there is no hover with which
-// to 'wake them' without ending up pausing the video)
+// --- mobile: turning the phone sideways maximizes the player, back to
+// portrait folds it into the thumbnail bar (owner, 2-ene). No orientation
+// lock: the device rotates free and the app follows it both ways; the
+// Fullscreen API inside enterFs may refuse without a gesture, the in-app
+// 100dvh mode always works ---
+const orientMq = window.matchMedia('(orientation: landscape)')
+function onOrient() {
+  if (!touchDev || !isWeb.value) return
+  if (orientMq.matches && !expanded.value) { expanded.value = true; enterFs() }
+  else if (!orientMq.matches && expanded.value) { expanded.value = false; exitFs() }
+}
+// whatever closes the web player (the X, the stop, the server) also
+// closes the fullscreen: an expanded overlay over nothing would wait there
+// for the next video to ambush its owner
+watch(isWeb, (on) => {
+  if (!on && expanded.value) { expanded.value = false; exitFs() }
+})
+
+// in fullscreen the controls hide themselves after a few seconds — on touch
+// too: the strip used to stay nailed to the screen forever (owner, 2-ene:
+// «se ve SIEMPRE una franja que no desaparece»); a tap on the video wakes them
 const touchDev = window.matchMedia('(hover: none)').matches
 const idle = ref(false)
 let idleT = null
 function poke() {
   idle.value = false
   clearTimeout(idleT)
-  if (!touchDev && expanded.value && webPlayer.playing)
-    idleT = setTimeout(() => { idle.value = true }, 3000)
+  if (expanded.value && webPlayer.playing)
+    idleT = setTimeout(() => { idle.value = true }, touchDev ? 3500 : 3000)
 }
 watch([expanded, () => webPlayer.playing], poke)
+
+// ±n seconds with the arrows' own coalescing: each seek on the proxy destroys
+// and relaunches the transcode session, so fast presses (or taps on the skip
+// buttons) fold into a single relaunch
+function nudgeSecs(d) {
+  if (!webPlayer.seekable) return
+  // base = target of the pending nudge (if any): during coalescing
+  // currentTime keeps ticking and the sync watch would stomp seekPos between
+  // presses, so 4 fast presses would add up on the same point
+  const base = nudgeTo ?? (seekPos.value || webPlayer.currentTime)
+  const to = Math.min(Math.max(0, base + d), webPlayer.duration || 1e9)
+  nudgeTo = to
+  seekPos.value = to   // move the thumb right away: the proxy's seek takes a while to answer
+  clearTimeout(nudgeT)
+  nudgeT = setTimeout(() => { nudgeTo = null; seekTo(seekPos.value) }, 450)
+  poke()
+}
 
 function onKey(e) {
   if (!active.value) return
@@ -549,20 +589,7 @@ function onKey(e) {
   else if (isWeb.value && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
     if (!webPlayer.seekable) return
     e.preventDefault()
-    const d = e.key === 'ArrowRight' ? 10 : -10
-    // base = target of the pending nudge (if any): during coalescing
-    // currentTime keeps ticking and the sync watch would stomp seekPos between
-    // presses, so 4 fast arrow presses would add up on the same point
-    const base = nudgeTo ?? (seekPos.value || webPlayer.currentTime)
-    const to = Math.min(Math.max(0, base + d), webPlayer.duration || 1e9)
-    nudgeTo = to
-    seekPos.value = to   // move the thumb right away: the proxy's seek takes a while to answer
-    // each seek destroys and relaunches the transcode session: if the user
-    // holds the arrow (auto-repeat) or presses fast, coalesce into a single
-    // relaunch or playback breaks between chained destructions
-    clearTimeout(nudgeT)
-    nudgeT = setTimeout(() => { nudgeTo = null; seekTo(seekPos.value) }, 450)
-    poke()
+    nudgeSecs(e.key === 'ArrowRight' ? 10 : -10)
   } else if (isWeb.value && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
     e.preventDefault()
     const v = (webPlayer.muted ? 0 : webPlayer.volume) + (e.key === 'ArrowUp' ? 0.05 : -0.05)
@@ -573,10 +600,12 @@ function onKey(e) {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   document.addEventListener('fullscreenchange', onFsChange)
+  orientMq.addEventListener('change', onOrient)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('fullscreenchange', onFsChange)
+  orientMq.removeEventListener('change', onOrient)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
@@ -766,9 +795,13 @@ onUnmounted(() => {
 
       <!-- fullscreen overlay (Web) -->
       <template v-if="expanded && isWeb">
-        <div class="wp-fs-exit" :class="{ 'fs-hidden': idle }">
+        <div class="wp-fs-top" :class="{ 'fs-hidden': idle }">
           <v-btn icon variant="text" :title="t('play.collapse')" @click="toggleFs">
             <v-icon size="26">mdi-chevron-down</v-icon>
+          </v-btn>
+          <div class="wp-fs-title text-truncate">{{ shownTitle }}</div>
+          <v-btn icon variant="text" :title="t('play.close')" @click="stopAll()">
+            <v-icon size="24">mdi-close</v-icon>
           </v-btn>
         </div>
         <div class="wp-fs-ctrls" :class="{ 'fs-hidden': idle }">
@@ -786,14 +819,20 @@ onUnmounted(() => {
             <span v-if="liveProg.live" class="wp-live-chip">{{ t('play.live') }}</span>
           </div>
           <div class="wp-fs-row wp-fs-center">
-            <button class="wp-ctl" disabled><v-icon size="26">mdi-skip-previous</v-icon></button>
+            <!-- the queue skips never had a queue behind them; on the web
+                 player that space is worth more as real ±30 s (the proxy's
+                 coalescing already folds fast taps into one seek) -->
+            <button class="wp-ctl" :disabled="!webPlayer.seekable"
+                    :title="t('play.seekBack')" @click="nudgeSecs(-30)">
+              <v-icon size="26">mdi-rewind</v-icon>
+            </button>
             <button class="wp-big" :title="bigTitle" @click="bigBtn">
               <v-icon size="30">{{ bigIcon }}</v-icon>
             </button>
-            <button class="wp-stop" :title="t('play.stop')" @click="stopAll()">
-              <v-icon size="16">mdi-stop</v-icon>
+            <button class="wp-ctl" :disabled="!webPlayer.seekable"
+                    :title="t('play.seekFwd')" @click="nudgeSecs(30)">
+              <v-icon size="26">mdi-fast-forward</v-icon>
             </button>
-            <button class="wp-ctl" disabled><v-icon size="26">mdi-skip-next</v-icon></button>
           </div>
           <div class="wp-fs-row wp-fs-center">
             <v-menu v-model="fsVolD" location="top" offset="16" scrim
@@ -980,6 +1019,7 @@ onUnmounted(() => {
    the video is painted by the fullscreen stage underneath */
 .wp-expanded {
   height: 100vh;
+  height: 100dvh;   /* mobile browsers' dynamic toolbars: no phantom strip */
   padding: 0;
   background: transparent;
   border-top: none;
@@ -987,7 +1027,7 @@ onUnmounted(() => {
   display: block;
   pointer-events: none;   /* let clicks through to the video… */
 }
-.wp-expanded .wp-fs-exit,
+.wp-expanded .wp-fs-top,
 .wp-expanded .wp-fs-ctrls { pointer-events: auto; }   /* …except the controls */
 /* big preview of the web video floating over the bar, centered */
 .wp-stage {
@@ -1188,6 +1228,25 @@ onUnmounted(() => {
 
 /* --- fullscreen overlay --- */
 .wp-fs-exit { position: absolute; top: 10px; left: 10px; z-index: 2; }
+/* the web fullscreen's top bar: collapse, title, close */
+.wp-fs-top {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 0.35s;
+}
+.wp-fs-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: #eee;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
 .wp-fs-ctrls {
   position: absolute;
   left: 0;
@@ -1374,5 +1433,16 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   .wp-progress { max-width: none; }
   .wp-time { min-width: 34px; font-size: 10.5px; }
   .wp-full-art { max-width: 82vw; }
+  /* fullscreen built for a finger: safe areas respected (the notch and the
+     home indicator were eating the chips), bigger targets, roomier skips */
+  .wp-fs-ctrls {
+    padding: 70px 14px calc(14px + env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .wp-fs-top { padding-top: env(safe-area-inset-top); }
+  .wp-fs-center { gap: 52px; }
+  .wp-fs-center .wp-ctl { display: flex; }   /* the ±30 s skips are not surplus here */
+  .wp-devchip { padding: 9px 16px; font-size: 13.5px; }
+  .wp-fs-ctrls .v-slider { min-height: 32px; }
 }
 </style>

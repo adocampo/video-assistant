@@ -457,6 +457,7 @@
     "seekFailed": "Seek failed: {error}",
     "expand": "Fullscreen",
     "collapse": "Exit fullscreen",
+    "close": "Close player",
     "playError": "playback error",
     "drmNoCdm": "this browser has no Widevine (CDM unavailable)",
     "play": "Play",
