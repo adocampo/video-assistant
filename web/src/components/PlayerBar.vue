@@ -182,6 +182,11 @@ function centerStage() {
   stageLeft.value = r.left + r.width / 2
 }
 watch(active, () => nextTick(centerStage))
+// when the fullscreen closes the bar's center is recomputed: while expanded
+// the center column is hidden (centerEl is null and centerStage skips), so
+// without this the mini-stage would reopen at a stale position — the old
+// orientation's bar width included (owner: «no siempre se queda centrado»)
+watch(expanded, () => nextTick(centerStage))
 onMounted(() => {
   centerStage()
   centerRO = new ResizeObserver(centerStage)
@@ -527,15 +532,20 @@ function onVideoClick() {
 }
 
 // --- mobile: turning the phone sideways maximizes the player, back to
-// portrait folds it into the thumbnail bar (owner, 2-ene). No orientation
-// lock: the device rotates free and the app follows it both ways; the
-// Fullscreen API inside enterFs may refuse without a gesture, the in-app
-// 100dvh mode always works ---
-const orientMq = window.matchMedia('(orientation: landscape)')
+// portrait folds it into the thumbnail (owner, 2-ene). No orientation lock:
+// the device rotates free and the app follows it both ways. Some mobile
+// browsers are slow firing the orientation media query (or don't fire it at
+// all when the fullscreen API rotates the viewport): trust the viewport's own
+// geometry, and listen to both signals, debounced through the rotation ---
+let orientT = null
 function onOrient() {
-  if (!touchDev || !isWeb.value) return
-  if (orientMq.matches && !expanded.value) { expanded.value = true; enterFs() }
-  else if (!orientMq.matches && expanded.value) { expanded.value = false; exitFs() }
+  clearTimeout(orientT)
+  orientT = setTimeout(() => {
+    if (!touchDev || !isWeb.value) return
+    const land = window.innerWidth > window.innerHeight
+    if (land && !expanded.value) { expanded.value = true; enterFs() }
+    else if (!land && expanded.value) { expanded.value = false; exitFs() }
+  }, 150)
 }
 // whatever closes the web player (the X, the stop, the server) also
 // closes the fullscreen: an expanded overlay over nothing would wait there
@@ -600,12 +610,15 @@ function onKey(e) {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   document.addEventListener('fullscreenchange', onFsChange)
-  orientMq.addEventListener('change', onOrient)
+  window.addEventListener('orientationchange', onOrient)
+  window.addEventListener('resize', onOrient)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('fullscreenchange', onFsChange)
-  orientMq.removeEventListener('change', onOrient)
+  window.removeEventListener('orientationchange', onOrient)
+  window.removeEventListener('resize', onOrient)
+  clearTimeout(orientT)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
@@ -795,7 +808,9 @@ onUnmounted(() => {
 
       <!-- fullscreen overlay (Web) -->
       <template v-if="expanded && isWeb">
-        <div class="wp-fs-top" :class="{ 'fs-hidden': idle }">
+        <!-- the top bar doesn't ride the idle fade: the exit and close are
+             the two buttons the owner must always have at hand (2-ene) -->
+        <div class="wp-fs-top">
           <v-btn icon variant="text" :title="t('play.collapse')" @click="toggleFs">
             <v-icon size="26">mdi-chevron-down</v-icon>
           </v-btn>
@@ -808,6 +823,7 @@ onUnmounted(() => {
           <div v-if="webPlayer.seekable" class="wp-fs-row">
             <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
             <v-slider hide-details class="wp-seek" color="primary" :min="0" :max="webPlayer.duration" :step="1"
+                      :thumb-size="touchDev ? 22 : 14"
                       v-model="seekPos" @start="dragging = true" @end="onSeekEnd" />
             <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
           </div>
@@ -817,6 +833,17 @@ onUnmounted(() => {
                       :max="liveProg.total" disabled color="grey" />
             <span class="wp-time">{{ fmt(liveProg.total) }}</span>
             <span v-if="liveProg.live" class="wp-live-chip">{{ t('play.live') }}</span>
+          </div>
+          <div v-else-if="webPlayer.duration" class="wp-fs-row">
+            <!-- not seekable through the proxy, but the clock still rides:
+                 a fullscreen without any progress bar reads as broken -->
+            <span class="wp-time">{{ fmt(webPlayer.currentTime) }}</span>
+            <v-slider hide-details class="wp-seek" :min="0" :max="webPlayer.duration"
+                      :model-value="webPlayer.currentTime" disabled color="grey" />
+            <span class="wp-time">{{ fmt(webPlayer.duration) }}</span>
+          </div>
+          <div v-else class="wp-fs-row">
+            <span class="wp-live-chip">{{ webPlayer.via === 'darr' ? t('play.live') : t('play.noSeek') }}</span>
           </div>
           <div class="wp-fs-row wp-fs-center">
             <!-- the queue skips never had a queue behind them; on the web
@@ -1433,16 +1460,23 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
   .wp-progress { max-width: none; }
   .wp-time { min-width: 34px; font-size: 10.5px; }
   .wp-full-art { max-width: 82vw; }
-  /* fullscreen built for a finger: safe areas respected (the notch and the
-     home indicator were eating the chips), bigger targets, roomier skips */
+}
+
+/* ── touch devices (portrait AND landscape phones, tablets): the fullscreen
+   is built for a finger — safe areas respected (the notch and the home
+   indicator were eating the chips), bigger targets, roomier skips ── */
+@media (pointer: coarse) {
   .wp-fs-ctrls {
-    padding: 70px 14px calc(14px + env(safe-area-inset-bottom));
-    gap: 6px;
+    padding: 70px 14px calc(16px + env(safe-area-inset-bottom));
+    gap: 8px;
   }
   .wp-fs-top { padding-top: env(safe-area-inset-top); }
-  .wp-fs-center { gap: 52px; }
-  .wp-fs-center .wp-ctl { display: flex; }   /* the ±30 s skips are not surplus here */
-  .wp-devchip { padding: 9px 16px; font-size: 13.5px; }
-  .wp-fs-ctrls .v-slider { min-height: 32px; }
+  .wp-fs-top .v-btn { min-width: 48px; min-height: 48px; }
+  .wp-fs-center { gap: 56px; }
+  .wp-fs-center .wp-ctl { display: flex; width: 48px; height: 48px; }
+  .wp-fs-center .wp-big { width: 60px; height: 60px; }
+  .wp-fs-ctrls .wp-time { font-size: 12.5px; min-width: 40px; }
+  .wp-fs-ctrls .v-slider { min-height: 36px; }
+  .wp-devchip { padding: 10px 16px; font-size: 13.5px; }
 }
 </style>
