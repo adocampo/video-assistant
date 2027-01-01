@@ -187,7 +187,14 @@ watch(active, () => nextTick(centerStage))
 // the center column is hidden (centerEl is null and centerStage skips), so
 // without this the mini-stage would reopen at a stale position — the old
 // orientation's bar width included (owner: «no siempre se queda centrado»)
-watch(expanded, () => nextTick(centerStage))
+watch(expanded, (on) => {
+  // no scroll rail in fullscreen (desktop owner, 2-ene): the page behind is
+  // taller than the screen, and both the Fullscreen API and the in-app mode
+  // would happily show its scrollbar down the right edge
+  document.documentElement.style.overflow = on ? 'hidden' : ''
+  document.body.style.overflow = on ? 'hidden' : ''
+  nextTick(centerStage)
+})
 onMounted(() => {
   centerStage()
   centerRO = new ResizeObserver(centerStage)
