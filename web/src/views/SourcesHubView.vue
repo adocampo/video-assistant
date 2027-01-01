@@ -9,7 +9,7 @@ import PreheatConfig from '../components/PreheatConfig.vue'
 import ContentScanResult from '../components/ContentScanResult.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import { primePluginIcons } from '../lib/plugins'
-import { configFields, navigablePlugins, loginSupported } from '../lib/plugincfg'
+import { configFields, navigablePlugins, loginSupported, flowPending } from '../lib/plugincfg'
 
 const { t, n } = useI18n()
 const router = useRouter()
@@ -106,6 +106,7 @@ async function toggleExpand(p) {
     try {
       const st = await api.get(`${p.router}/status`)
       if (loginSupported(st)) login.value = { state: st, busy: false, error: '' }
+      watchFlow(p)   // a flow left in flight (collapsed mid-code) keeps polling
     } catch { login.value = null }
   }
 }
@@ -131,9 +132,33 @@ async function doLogin(p) {
   } catch (e) {
     login.value.error = e.message || String(e)
     try { login.value.state = await api.get(`${p.router}/status`) } catch { /* the error is enough */ }
+    watchFlow(p)
   } finally {
     login.value.busy = false
   }
+}
+
+// Device-flow pairing (va-yt, va-3cat): while the code is on screen the
+// plugin's /status answers pending+code; poll until the flow lands so the
+// row flips to «logged in» without a manual refresh (see PluginConfigView).
+let flowTimer = null
+function watchFlow(p) {
+  clearInterval(flowTimer)
+  if (!login.value || !flowPending(login.value.state)) return
+  flowTimer = setInterval(async () => {
+    try {
+      const s = await api.get(`${p.router}/status`)
+      if (!login.value) return
+      login.value.state = s
+      if (s.logged) {
+        clearInterval(flowTimer)
+        login.value.error = ''
+        toast(t('sourcesHub.loginOk'))
+      } else if (!flowPending(s)) {
+        clearInterval(flowTimer)
+      }
+    } catch { /* transient: the next tick tries again */ }
+  }, 3000)
 }
 const enabled = (p) => p.state !== 'disabled'
 // Plugins that declared they aren't a navigable source (manifest
@@ -171,7 +196,7 @@ crumbs.value = [{ title: t('settings.title'), to: '/settings' },
                 { title: t('settings.sources.title') }]
 onMounted(loadPh)
 phTimer = setInterval(loadPh, 10000)
-onUnmounted(() => clearInterval(phTimer))
+onUnmounted(() => { clearInterval(phTimer); clearInterval(flowTimer) })
 
 async function load() { sources.value = await api.get('/api/sources') }
 onMounted(load)

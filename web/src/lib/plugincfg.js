@@ -26,3 +26,11 @@ export function navigablePlugins(list) {
 export function loginSupported(status) {
   return !(status && status.login === false)
 }
+
+// Device-flow pairing (va-yt, va-3cat): while the code is on screen the
+// plugin's /status keeps answering `pending` with the `code` the user is
+// typing on their phone. The screen that offered the code polls until the
+// flow lands, so nobody has to refresh the page when 3Cat says «connectat».
+export function flowPending(status) {
+  return !!status && status.state === 'pending' && !!status.code
+}

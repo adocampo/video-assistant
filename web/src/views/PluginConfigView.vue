@@ -6,14 +6,14 @@
 // «plugin configuration» used to be, gathered per plugin instead of crammed
 // into the sources hub. The guardrails are the backend's: a plugin without a
 // schema has nothing to edit here, and reading the config needs admin.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../lib/api'
 import { crumbs } from '../lib/toolbar'
 import SectionCard from '../components/SectionCard.vue'
 import { primePluginIcons } from '../lib/plugins'
-import { configFields, loginSupported } from '../lib/plugincfg'
+import { configFields, loginSupported, flowPending } from '../lib/plugincfg'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -73,6 +73,7 @@ async function loadExtras() {
       // the plugin has no session — the whole section stays hidden
       const st = await api.get(`${p.router}/status`)
       if (loginSupported(st)) login.value = { state: st, busy: false, error: '' }
+      watchFlow()   // a flow left in flight (navigated away mid-code) keeps polling
     } catch { login.value = null }
   }
 }
@@ -107,10 +108,36 @@ async function doLogin() {
     login.value.error = e.message || String(e)
     try { login.value.state = await api.get(`${plugin.value.router}/status`) }
     catch { /* the error is enough */ }
+    watchFlow()
   } finally {
     login.value.busy = false
   }
 }
+
+// Device-flow pairing (va-yt, va-3cat): the code went to the screen and the
+// user is typing it on their phone. Poll the plugin's /status until the flow
+// lands — the page flips to «logged in» by itself, no manual refresh — and
+// stop on any terminal state (expired, denied: the error line says why).
+let flowTimer = null
+function watchFlow() {
+  clearInterval(flowTimer)
+  if (!login.value || !flowPending(login.value.state)) return
+  flowTimer = setInterval(async () => {
+    try {
+      const s = await api.get(`${plugin.value.router}/status`)
+      if (!login.value) return
+      login.value.state = s
+      if (s.logged) {
+        clearInterval(flowTimer)
+        login.value.error = ''
+        toast(t('sourcesHub.loginOk'))
+      } else if (!flowPending(s)) {
+        clearInterval(flowTimer)
+      }
+    } catch { /* transient: the next tick tries again */ }
+  }, 3000)
+}
+onUnmounted(() => clearInterval(flowTimer))
 
 async function togglePlugin() {
   const p = plugin.value
