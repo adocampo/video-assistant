@@ -673,7 +673,7 @@ onUnmounted(() => {
       <video ref="videoEl" class="wp-video" playsinline />
     </div>
 
-    <div class="wp-bar" :class="{ 'wp-expanded': expanded && isWeb, 'wp-web-mini': isWeb }"
+    <div class="wp-bar" :class="{ 'wp-expanded': expanded && isWeb, 'wp-idle-mini': !active && !wpOrder }"
          @mousemove="expanded && isWeb && poke()">
       <!-- the mini-player's background is the blurred fanart with a gradient -->
       <template v-if="leftArt && !(expanded && isWeb)">
@@ -1488,13 +1488,12 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
      crushing the fullscreen overlay into a strip at the bottom — the owner's
      photos (2-ene): «top bar» at the feet and the chips piled mid-screen */
   .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
-  /* when the phone itself is the screen the bar is redundant: a tap on the
-     stage reaches every control through the fullscreen, and the bar was
-     eating vertical space (owner, 2-ene). The remote for external players
-     (the Show) keeps its bar, minus the two buttons that never fit */
-  .wp-bar.wp-web-mini:not(.wp-expanded) { display: none; }
+  /* the idle bar is what the owner didn't want on mobile (2-ene): a «Nothing
+     playing» strip with dead buttons is pure stolen height. It appears the
+     moment something actually plays — web or external — with its controls */
+  .wp-bar.wp-idle-mini { display: none; }
   .wp-side-tracks, .wp-side-group { display: none; }
-  .wp-stage { bottom: 56px; width: 100vw; border-radius: 0; }
+  .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
   .wp-stage.stage-fs { bottom: 0; }
   .wp-fanart { display: none; }
   .wp-meta { max-width: 40vw; gap: 8px; }
