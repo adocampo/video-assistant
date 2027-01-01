@@ -369,8 +369,8 @@ refreshPlayers()
   <v-dialog :model-value="!!resumeAsk" max-width="420" persistent>
     <v-card v-if="resumeAsk" :title="t('play.resumeQ')" prepend-icon="mdi-bookmark-check">
       <v-card-text>{{ t('play.resumeSub', { time: fmtResume(resumeAsk.at) }) }}</v-card-text>
-      <v-card-actions>
-        <v-spacer />
+      <!-- flex-wrap: three buttons don't fit a phone's 420px dialog -->
+      <v-card-actions class="flex-wrap justify-end">
         <v-btn variant="text" @click="resumeAsk = null">{{ t('common.cancel') }}</v-btn>
         <v-btn variant="text" prepend-icon="mdi-skip-forward"
                @click="playOnPlayer(resumeAsk.player, 0)">{{ t('play.startOver') }}</v-btn>

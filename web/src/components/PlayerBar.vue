@@ -1255,9 +1255,11 @@ onUnmounted(() => {
 
 /* --- fullscreen overlay --- */
 .wp-fs-exit { position: absolute; top: 10px; left: 10px; z-index: 2; }
-/* the web fullscreen's top bar: collapse, title, close */
+/* the web fullscreen's top bar: collapse, title, close. Fixed to the
+   viewport, not absolute to the bar: whatever the cascade does to the bar's
+   height, these two stay at the screen's edges */
 .wp-fs-top {
-  position: absolute;
+  position: fixed;
   top: 8px;
   left: 8px;
   right: 8px;
@@ -1275,7 +1277,7 @@ onUnmounted(() => {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 .wp-fs-ctrls {
-  position: absolute;
+  position: fixed;   /* same as .wp-fs-top: anchored to the screen itself */
   left: 0;
   right: 0;
   bottom: 0;
@@ -1448,7 +1450,11 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 /* ── mobile: compact mini-player — no fanart nor side labels, the progress
    bar rules and the controls shrink to icons ── */
 @media (max-width: 959px) {
-  .wp-bar { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
+  /* :not(.wp-expanded) because this block sits later in the cascade than
+     .wp-expanded and shares its specificity: the mini-bar's 64px was
+     crushing the fullscreen overlay into a strip at the bottom — the owner's
+     photos (2-ene): «top bar» at the feet and the chips piled mid-screen */
+  .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
   .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
   .wp-stage.stage-fs { bottom: 0; }
   .wp-fanart { display: none; }
