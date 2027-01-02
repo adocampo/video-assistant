@@ -529,6 +529,14 @@ function seasonRequested(n) {
   const s = seerr.value
   return !!s.requested && (!!s.whole || !!(s.seasons || {})[n])
 }
+// the hero's «Pedida» only crowns the series when the WHOLE of it stands
+// requested (owner, 2-ene: «he solicitado la primera temporada y me aparece
+// como requested la serie completa»); a partial request rides as its own
+// modest chip, and the menu stays open for the seasons still missing
+const requestedSeasonCount = computed(() =>
+  Object.keys(seerr.value.seasons || {}).length)
+const heroWholeRequested = computed(() =>
+  !!seerr.value.requested && (!isTv.value || !!seerr.value.whole))
 
 // the web player speaking means the hero falls silent (owner, 2-ene:
 // «la música se sigue escuchando cuando pongo un vídeo» — this view wears
@@ -667,15 +675,24 @@ function goGenre(g) {
               </template>
               <template v-else>
                 <span class="hero-note">{{ t('tmdbd.notInLibrary') }}</span>
-                <v-chip v-if="seerr.requested" size="small" variant="tonal"
+                <v-chip v-if="heroWholeRequested" size="small" variant="tonal"
                         color="success" :title="t('tmdbd.alreadyRequested')">
                   <v-icon size="14" class="me-1">mdi-check-circle</v-icon>
                   {{ t('tmdbd.requestedNow') }}
                 </v-chip>
                 <!-- series: the request opens a menu — the whole series or
                      one of its seasons (owner, 2-ene: «no solo de la serie
-                     al completo»); movies keep the one-tap request -->
-                <v-menu v-else-if="seerr.configured && isTv" offset="y">
+                     al completo»); movies keep the one-tap request. When
+                     only some seasons stand requested the menu stays open
+                     (there are seasons still missing) with a small chip
+                     counting what's already asked for -->
+                <template v-else-if="seerr.configured && isTv">
+                  <v-chip v-if="requestedSeasonCount" size="small" variant="tonal"
+                          color="info" :title="t('tmdbd.alreadyRequested')">
+                    <v-icon size="14" class="me-1">mdi-check-circle</v-icon>
+                    {{ t('tmdbd.requestedSeasonsN', { n: requestedSeasonCount }) }}
+                  </v-chip>
+                  <v-menu offset="y">
                   <template #activator="{ props: mp }">
                     <v-btn color="primary" variant="flat" v-bind="mp"
                            :loading="requesting"
@@ -694,7 +711,8 @@ function goGenre(g) {
                                    @click="requestMedia({ seasons: [s.season] })" />
                     </template>
                   </v-list>
-                </v-menu>
+                  </v-menu>
+                </template>
                 <v-btn v-else-if="seerr.configured" color="primary" variant="flat"
                        prepend-icon="mdi-download" :loading="requesting"
                        @click="requestMedia()">

@@ -996,6 +996,7 @@
     "requestWhole": "Whole series",
     "requestSeason": "Request this season",
     "requestedNow": "Requested",
+    "requestedSeasonsN": "{n} season requested | {n} seasons requested",
     "alreadyRequested": "Already requested",
     "requestFailed": "Seerr could not take the request: {error}",
     "notInLibrary": "Not in your libraries",
