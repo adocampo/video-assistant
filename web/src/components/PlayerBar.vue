@@ -1505,7 +1505,11 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
      moment something actually plays — web or external — with its controls */
   .wp-bar.wp-idle-mini { display: none; }
   .wp-side-tracks, .wp-side-group { display: none; }
-  .wp-stage { bottom: 120px; width: 100vw; border-radius: 0; }
+  /* the stage sits flush on the mini-bar: 64 + the safe area the bar now
+     swallows (the old 120px still paid for the dead bottomnav — owner,
+     2-ene: «el vídeo sigue saliendo lejos del footer») */
+  .wp-stage { bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    width: 100vw; border-radius: 0; }
   .wp-stage.stage-fs { bottom: 0; }
   .wp-fanart { display: none; }
   .wp-meta { max-width: 40vw; gap: 8px; }

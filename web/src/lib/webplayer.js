@@ -491,6 +491,9 @@ function createTs(url, autoplay = true) {
 export function playWeb(url, title, via, duration = 0, cacheKey = '', start = 0,
                         preCut = false, drm = null) {
   stopWeb()
+  // the detail card's hero (trailer/theme song) falls silent when the web
+  // player speaks: no double audio (owner, 2-ene)
+  window.dispatchEvent(new CustomEvent('vass:webplay'))
   webPlayer.active = true
   webPlayer.title = title
   webPlayer.via = via

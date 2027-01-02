@@ -9,7 +9,7 @@
 // and places each block; what is source-specific enters through slots
 // (slot content is compiled at the caller, so its scoped styles travel
 // with it).
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProviderBadge from './ProviderBadge.vue'
 import CastRow from './CastRow.vue'
@@ -219,6 +219,16 @@ function stopTheme() {
 function themeEnded() {
   themeOn.value = false          // the tune had its say: quiet backdrop, no replay
 }
+// the web player speaking means the hero falls silent (owner, 2-ene:
+// «cuando reproduces algo en la web, si hay trailer o música, se tiene
+// que parar y mostrar el fanart»): no double audio, and the static
+// backdrop returns on the hero's own (trailerOn/themeOn false → hero-bg)
+function silenceHero() {
+  trailerOn.value = false
+  themeOn.value = false
+}
+onMounted(() => window.addEventListener('vass:webplay', silenceHero))
+onUnmounted(() => window.removeEventListener('vass:webplay', silenceHero))
 </script>
 
 <template>
