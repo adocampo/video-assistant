@@ -180,5 +180,11 @@ const fell = (k) => { if (!broken.value.has(k)) broken.value = new Set([...broke
   .season-eps { padding-left: 8px; }
   .ep-still { width: 110px; }
   .ep-summary { display: none; }
+  /* season row on a phone: the text takes the whole first line next to
+     the cover, and the extras (request, eye, chevron) drop below —
+     one line can't carry title + «Request» + eye + chevron (owner, 2-ene:
+     «colocarías el texto arriba y los botones por debajo») */
+  .season-row { flex-wrap: wrap; }
+  .season-main { flex: 1 1 calc(100% - 70px); }
 }
 </style>

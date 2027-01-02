@@ -831,13 +831,10 @@ const recRows = computed(() => recs.value.map((r) => {
 <style scoped>
 /* the season row's extras keep their own width (the title column shrinks
    first — on a phone that meant one letter per line, owner 2-ene); on
-   narrow screens the request button folds to its bell: the row has no
-   room for the word and the tooltip says what it is */
+   narrow screens the row itself breaks: text above, buttons below */
 .se-extra { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 @media (max-width: 959px) {
-  .se-extra { gap: 4px; }
-  .se-req :deep(.v-btn__content) { display: none; }
-  .se-req :deep(.v-btn__prepend) { margin-inline-end: 0; }
+  .se-extra { gap: 6px; }
 }
 /* styles of the slot content: they travel with this caller because the slot
    is compiled here (ratings, the RT badges, the quick-play button, the
