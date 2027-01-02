@@ -994,7 +994,6 @@
     "addSection": "Añadir a VASS",
     "request": "Pedir",
     "requestWhole": "Toda la serie",
-    "requestEpisode": "Solo este episodio",
     "requestSeason": "Pedir esta temporada",
     "requestedNow": "Pedida",
     "alreadyRequested": "Ya pedida",

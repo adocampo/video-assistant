@@ -715,7 +715,6 @@ const seerrHref = computed(() => {
   if (!base || !seerr.value.configured || !seerrTmdbId.value) return ''
   return `${base}/${isEpisode.value ? 'tv' : 'movie'}/${seerrTmdbId.value}`
 })
-const epNumber = computed(() => head()?.index || 0)
 async function requestMedia(extras = {}) {
   requesting.value = true
   try {
@@ -883,13 +882,14 @@ const titleChips = computed(() => {
       <v-menu v-if="isEpisode && seerr.configured && !seasonRequested()" offset="y">
         <template #activator="{ props: mp }">
           <v-btn color="primary" variant="flat" v-bind="mp" :loading="requesting"
-                 prepend-icon="mdi-bell-plus-outline">
+                 prepend-icon="mdi-download">
             {{ t('tmdbd.request') }}
           </v-btn>
         </template>
         <v-list density="compact" width="240">
-          <v-list-item v-if="epNumber" :title="t('tmdbd.requestEpisode')"
-                       @click="requestMedia({ episodes: [{ season: seerrSeason, episode: epNumber }] })" />
+          <!-- no «this episode only»: the Seerr wire only knows seasons —
+               an episode request silently becomes the whole season (owner,
+               2-ene), so the menu doesn't offer what Seerr can't keep -->
           <v-list-item :title="t('tmdbd.requestSeason')"
                        @click="requestMedia({ seasons: [seerrSeason] })" />
           <v-list-item :title="t('tmdbd.requestWhole')" @click="requestMedia({})" />
@@ -897,7 +897,7 @@ const titleChips = computed(() => {
       </v-menu>
       <v-btn v-else-if="seerr.configured && !isEpisode && !seerr.requested"
              color="primary" variant="flat"
-             prepend-icon="mdi-bell-plus-outline" :loading="requesting"
+             prepend-icon="mdi-download" :loading="requesting"
              :title="t('tmdbd.request')"
              @click="requestMedia()">
         {{ t('tmdbd.request') }}

@@ -522,13 +522,13 @@ async function requestMedia(extras = {}) {
 const reqSeasons = computed(() =>
   (d.value?.seasons || []).filter((s) => (s.season ?? 0) >= 1))
 // does a request already stand for this season (whole-series counts for all)?
+// (episode-level requests don't exist on the Seerr wire — its MediaRequestBody
+// only knows seasons; asking for one episode silently degrades to the season,
+// so the UI never promises them — owner, 2-ene)
 function seasonRequested(n) {
   const s = seerr.value
   return !!s.requested && (!!s.whole || !!(s.seasons || {})[n])
 }
-// an episode rides inside its season's request: while the season stands
-// requested, its episodes need no bell of their own
-function episodeRequested(sn) { return seasonRequested(sn) }
 
 // the web player speaking means the hero falls silent (owner, 2-ene:
 // «la música se sigue escuchando cuando pongo un vídeo» — this view wears
@@ -679,7 +679,7 @@ function goGenre(g) {
                   <template #activator="{ props: mp }">
                     <v-btn color="primary" variant="flat" v-bind="mp"
                            :loading="requesting"
-                           prepend-icon="mdi-bell-plus-outline">
+                           prepend-icon="mdi-download">
                       {{ t('tmdbd.request') }}
                     </v-btn>
                   </template>
@@ -696,7 +696,7 @@ function goGenre(g) {
                   </v-list>
                 </v-menu>
                 <v-btn v-else-if="seerr.configured" color="primary" variant="flat"
-                       prepend-icon="mdi-bell-plus-outline" :loading="requesting"
+                       prepend-icon="mdi-download" :loading="requesting"
                        @click="requestMedia()">
                   {{ t('tmdbd.request') }}
                 </v-btn>
@@ -800,7 +800,7 @@ function goGenre(g) {
                    color="primary" :loading="requesting"
                    :title="t('series.requestSeason')"
                    @click.stop="requestMedia({ seasons: [s.season] })">
-              <v-icon size="14" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
+              <v-icon size="14" class="me-1">mdi-download</v-icon>{{ t('tmdbd.request') }}
             </v-btn>
             <v-icon size="16">{{ openSeason === s.season ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </div>
@@ -819,14 +819,6 @@ function goGenre(g) {
                 </div>
                 <div v-if="e.overview" class="ep-overview">{{ e.overview }}</div>
               </div>
-              <!-- and even the single episode can be asked for (owner, 2-ene:
-                   «de serie, de temporada o incluso de episodio») -->
-              <v-btn v-if="seerr.configured && !episodeRequested(s.season, e.episode)"
-                     icon size="x-small" variant="text"
-                     :title="t('tmdbd.requestEpisode')"
-                     @click.stop="requestMedia({ seasons: [s.season], episodes: [e.episode] })">
-                <v-icon size="16">mdi-bell-plus-outline</v-icon>
-              </v-btn>
             </div>
           </div>
         </div>

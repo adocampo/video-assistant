@@ -107,6 +107,10 @@ def request(kind: str, tmdb_id: int,
             episodes: list[dict] | None = None) -> dict:
     """Requests the whole series/movie, only the given seasons (series), or
     single episodes ([{season, episode}]).
+    NOTE (2-ene, read from the seerr source): today's MediaRequestBody only
+    knows `seasons` — an `episodes` field is ignored and the request silently
+    becomes the whole season. The UI therefore never offers episode-level
+    requests; this parameter rides on for the day Seerr grows the muscle.
     The Seerr wire speaks episodes per-season: seasons:[s] plus episodes:[n]
     — the episode numbers within that season (the owner's Jellyseerr dies
     500 «reading 'filter'» on any richer shape, 2-ene). So episodes are

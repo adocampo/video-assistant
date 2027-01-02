@@ -728,7 +728,7 @@ const recRows = computed(() => recs.value.map((r) => {
       <v-btn v-else-if="season.missing && seerr.configured" size="small"
              variant="tonal" color="primary" class="se-req" :loading="seerrBusy === season.n"
              :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
-        <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
+        <v-icon size="15" class="me-1">mdi-download</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
       <!-- a season you DO have can still be incomplete (Radarr kept 3 of 10
            episodes), and «available» on Seerr may be the provider's copy
@@ -739,7 +739,7 @@ const recRows = computed(() => recs.value.map((r) => {
              size="small" variant="tonal" color="primary" class="se-req"
              :loading="seerrBusy === season.n"
              :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
-        <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
+        <v-icon size="15" class="me-1">mdi-download</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
       <v-btn v-if="!season.missing" icon size="small" variant="text"
              :title="t(seasonSeen(season.raw) ? 'play.markUnseen' : 'play.markSeen')"
