@@ -1495,9 +1495,11 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
      crushing the fullscreen overlay into a strip at the bottom — the owner's
      photos (2-ene): «top bar» at the feet and the chips piled mid-screen */
   /* the bottomnav is gone (owner, 2-ene): the mini-bar sits at the very
-     bottom now, clear of the gesture bar */
-  .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px;
-    bottom: env(safe-area-inset-bottom, 0px); }
+     bottom. The safe area is paid INSIDE the bar (extra height + padding),
+     never as a bottom offset: lifting the bar left a transparent gap under
+     it on gesture-nav phones (owner, 2-ene: «se ve separado del pie») */
+  .wp-bar:not(.wp-expanded) { height: calc(64px + env(safe-area-inset-bottom, 0px));
+    gap: 10px; padding: 0 10px env(safe-area-inset-bottom, 0px); bottom: 0; }
   /* the idle bar is what the owner didn't want on mobile (2-ene): a «Nothing
      playing» strip with dead buttons is pure stolen height. It appears the
      moment something actually plays — web or external — with its controls */

@@ -595,7 +595,8 @@ function applyRename() {
 @media (max-width: 959px) {
   .vass-main {
     padding-left: 0 !important;
-    padding-bottom: 80px !important;    /* mini-player only */
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
+    /* mini-player only, plus the safe area it now swallows */
   }
   .vass-drawer {
     height: calc(100vh - 64px) !important;
