@@ -698,16 +698,30 @@ const providerRows = computed(() => {
 // it fires immediately and touches these.
 const seerr = ref({ configured: false })
 const requesting = ref(false)
+// an episode ficha borrows its show's TMDB guid: Seerr must hear «tv» and,
+// when asked, request the season the episode belongs to — not the movie
+// the guid would suggest, nor the whole series
+const isEpisode = computed(() => !!head()?.parentIndex)
+const seerrSeason = computed(() => head()?.parentIndex || 0)
+function seasonRequested() {
+  const s = seerr.value
+  return !!s.requested && (!!s.whole || !!(s.seasons || {})[seerrSeason.value])
+}
 const seerrHref = computed(() => {
   const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
   if (!base || !seerr.value.configured) return ''
-  return `${base}/movie/${movieTmdbId.value}`
+  return `${base}/${isEpisode.value ? 'tv' : 'movie'}/${movieTmdbId.value}`
 })
 async function requestMedia() {
   requesting.value = true
   try {
-    await api.post('/api/seerr/request', { kind: 'movie', tmdb_id: movieTmdbId.value })
-    seerr.value = { ...seerr.value, requested: true }
+    const payload = isEpisode.value
+      ? { kind: 'tv', tmdb_id: movieTmdbId.value, seasons: [seerrSeason.value] }
+      : { kind: 'movie', tmdb_id: movieTmdbId.value }
+    await api.post('/api/seerr/request', payload)
+    seerr.value = await api.get('/api/seerr/status',
+      { kind: isEpisode.value ? 'tv' : 'movie', tmdb_id: movieTmdbId.value })
+      .catch(() => ({ ...seerr.value, requested: true }))
     window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('tmdbd.requestedNow') }))
   } catch (err) {
     window.dispatchEvent(new CustomEvent('vass:toast',
@@ -723,7 +737,8 @@ watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   tmdb.value = await api.get(`/api/tmdb/movie/${id}`, { lang }).catch(() => null)
   ratings.value = await api.get(`/api/tmdb/ratings/movie/${id}`, { lang })
     .catch(() => ({}))
-  seerr.value = await api.get('/api/seerr/status', { kind: 'movie', tmdb_id: id })
+  seerr.value = await api.get('/api/seerr/status',
+    { kind: isEpisode.value ? 'tv' : 'movie', tmdb_id: id })
     .catch(() => ({ configured: false }))
 }, { immediate: true })
 
@@ -833,10 +848,13 @@ const titleChips = computed(() => {
           <v-icon>mdi-eye-off-outline</v-icon>
         </v-btn>
         <!-- Seerr's hand: ask for the title while no request stands (the
-             chip among the ratings carries those who already have one) -->
-        <v-btn v-if="seerr.configured && !seerr.requested && !seerr.available"
+             chip among the ratings carries those who already have one).
+             On an episode it asks for its season, not the whole series -->
+        <v-btn v-if="seerr.configured && !seerr.available &&
+                     (isEpisode ? !seasonRequested() : !seerr.requested)"
                icon variant="text" :disabled="requesting"
-               :title="t('tmdbd.request')" @click="requestMedia">
+               :title="t(isEpisode ? 'tmdbd.requestSeason' : 'tmdbd.request')"
+               @click="requestMedia">
           <v-icon :class="{ 'mdi-spin': requesting }">
             {{ requesting ? 'mdi-loading' : 'mdi-hand-heart-outline' }}
           </v-icon>

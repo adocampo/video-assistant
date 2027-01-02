@@ -993,6 +993,7 @@
     "inPlexNotAdded": "La tienes en tu Plex («{section}»), pero esa librería no está dada de alta en VASS",
     "addSection": "Añadir a VASS",
     "request": "Pedir",
+    "requestSeason": "Pedir esta temporada",
     "requestedNow": "Pedida",
     "alreadyRequested": "Ya pedida",
     "requestFailed": "Seerr no ha aceptado la petición: {error}",
