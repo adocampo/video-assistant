@@ -794,7 +794,10 @@ const recRows = computed(() => recs.value.map((r) => {
 
     <!-- hover play on the episode still: you pick the screen and it starts -->
     <template #episode-still="{ episode, season }">
-      <v-menu v-if="players.length && !season.raw?.missing" :offset="4"
+      <!-- episode.raw guards the TMDB previews: the merged rows that Plex
+           lacks have no raw and would crash the whole season list (2-ene:
+           «al expandir la temporada 1 han desaparecido todas las temporadas») -->
+      <v-menu v-if="players.length && episode.raw && !season.raw?.missing" :offset="4"
               location="top start">
         <template #activator="{ props: pp }">
           <button v-bind="pp" class="ep-play" :title="t('play.playOn')"
@@ -818,7 +821,7 @@ const recRows = computed(() => recs.value.map((r) => {
 
     <!-- the single watched/unwatched of the chapter -->
     <template #episode-extra="{ episode, season }">
-      <v-btn v-if="!season.raw?.missing" icon size="x-small" variant="text"
+      <v-btn v-if="episode.raw && !season.raw?.missing" icon size="x-small" variant="text"
              :title="t(epSeen(episode.raw) ? 'play.markUnseen' : 'play.markSeen')"
              @click.stop="toggleEp(season.raw, episode.raw)">
         <v-icon size="17" :color="epSeen(episode.raw) ? 'success' : 'grey'">
