@@ -557,13 +557,45 @@ function onFsChange() {
 function onVideoClick() {
   if (!isWeb.value) return
   if (expanded.value) {
-    // on touch, the first tap after the controls hid just wakes them back
-    // (YouTube's own manners: waking shouldn't pause what you're watching)
-    if (touchDev && idle.value) { poke(); return }
+    // the tap that carried the swipe-up reveal must not pause the film
+    if (swipeRevealed) { swipeRevealed = false; return }
+    // on touch the controls no longer wake with a tap: they only answer to
+    // the upward drag from the bottom (see onStageTouch), so a tap on the
+    // dark screen simply does nothing
+    if (touchDev && idle.value) return
     togglePlay()
     poke()
   } else toggleFs()
 }
+
+// --- touch: the controls only come back on a deliberate drag from the
+// bottom of the screen upward (owner, 2-ene: «quiero que para que se
+// muestren los controles, previamente se tenga que arrastrar de abajo a
+// arriba»). The drag must START near the bottom edge and climb: whatever
+// begins mid-screen is not the gesture, and a stray tap in the dark
+// neither lights the controls nor pauses the film.
+let swipeX = null
+let swipeY = null
+let swipeRevealed = false
+function onStageTouch(e) {
+  if (!touchDev || !expanded.value || !isWeb.value) return
+  const t = e.touches[0]
+  if (!t) return
+  if (e.type === 'touchstart') {
+    swipeX = t.clientX
+    swipeY = t.clientY
+    swipeRevealed = false
+    return
+  }
+  if (swipeY === null || swipeRevealed) return
+  if (swipeY < window.innerHeight * 0.65) { swipeY = null; return }
+  const dy = swipeY - t.clientY
+  if (dy > 60 && dy > Math.abs(t.clientX - swipeX)) {
+    swipeRevealed = true
+    poke()
+  }
+}
+function onStageTouchEnd() { swipeY = null }
 
 // --- mobile: turning the phone sideways maximizes the player, back to
 // portrait folds it into the thumbnail (owner, 2-ene). No orientation lock:
@@ -676,7 +708,9 @@ onUnmounted(() => {
          expanded, takes the whole screen (the expanded bar's controls overlay
          it with selective pointer-events) -->
     <div v-show="isWeb" class="wp-stage" :class="{ 'stage-fs': expanded && isWeb }"
-         :style="stageStyle" @click="onVideoClick">
+         :style="stageStyle" @click="onVideoClick"
+         @touchstart.passive="onStageTouch" @touchmove.passive="onStageTouch"
+         @touchend.passive="onStageTouchEnd" @touchcancel.passive="onStageTouchEnd">
       <video ref="videoEl" class="wp-video" playsinline />
     </div>
 
