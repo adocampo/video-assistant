@@ -33,6 +33,22 @@ const menu = ref(false)
 const rail = ref(false)
 // on mobile the drawer becomes an overlay (temporary) and the bottom bar appears
 const drawer = ref(false)
+// the toolbar's three-dot menu: on touch there is no hover to raise a
+// submenu, so the children drill in place (tap «Sort options» → the list
+// becomes the sort options, ‹ goes back). Desktop keeps the hover flyout.
+const touchDev = window.matchMedia('(hover: none)').matches
+const menuOpen = ref(false)
+const subOpen = ref(null)
+function menuTap(it) {
+  if (touchDev && it.children) { subOpen.value = it; return }
+  menuOpen.value = false
+  it.onClick()
+}
+function menuChildTap(c) {
+  menuOpen.value = false
+  subOpen.value = null
+  c.onClick()
+}
 watch(smAndDown, (m) => { if (!m) drawer.value = false })
 
 // global toast: any view can fire it with window.dispatchEvent(
@@ -453,16 +469,33 @@ function applyRename() {
                :title="toolbarAction.title" @click="toolbarAction.onClick">
           <v-icon>{{ toolbarAction.icon }}</v-icon>
         </v-btn>
-        <v-menu v-if="toolbarMenu" :offset="8" location="bottom end">
+        <v-menu v-if="toolbarMenu" v-model="menuOpen" :offset="8" location="bottom end"
+                :close-on-content-click="false"
+                @update:model-value="(v) => { if (!v) subOpen = null }">
           <template #activator="{ props }">
             <v-btn v-bind="props" icon variant="text">
               <v-icon>mdi-dots-vertical</v-icon>
             </v-btn>
           </template>
-          <v-list density="compact" min-width="240" class="py-1">
+          <!-- touch drill-in: the submenu replaces the list in place -->
+          <v-list v-if="touchDev && subOpen" density="compact" min-width="240" class="py-1">
+            <v-list-item @click="subOpen = null">
+              <template #prepend><v-icon size="18">mdi-arrow-left</v-icon></template>
+              <v-list-item-title class="text-medium-emphasis">{{ subOpen.label }}</v-list-item-title>
+            </v-list-item>
+            <v-divider class="my-1" />
+            <v-list-item v-for="c in subOpen.children" :key="c.label"
+                         @click="menuChildTap(c)">
+              <v-list-item-title>{{ c.label }}</v-list-item-title>
+              <template v-if="c.checked" #append>
+                <v-icon size="16" color="primary">mdi-check</v-icon>
+              </template>
+            </v-list-item>
+          </v-list>
+          <v-list v-else density="compact" min-width="240" class="py-1">
             <template v-for="it in toolbarMenu.items" :key="it.label">
-              <!-- item with children → submenu (MA style) -->
-              <v-menu v-if="it.children" :offset="0" location="end"
+              <!-- desktop: item with children → hover submenu (MA style) -->
+              <v-menu v-if="it.children && !touchDev" :offset="0" location="end"
                       open-on-hover :close-delay="150">
                 <template #activator="{ props: cprops }">
                   <v-list-item v-bind="cprops">
@@ -478,7 +511,7 @@ function applyRename() {
                 <v-list density="compact" min-width="200" max-height="420"
                         class="py-1" style="overflow-y: auto">
                   <v-list-item v-for="c in it.children" :key="c.label"
-                               @click="c.onClick()">
+                               @click="menuChildTap(c)">
                     <v-list-item-title>{{ c.label }}</v-list-item-title>
                     <template v-if="c.checked" #append>
                       <v-icon size="16" color="primary">mdi-check</v-icon>
@@ -486,13 +519,16 @@ function applyRename() {
                   </v-list-item>
                 </v-list>
               </v-menu>
-              <v-list-item v-else @click="it.onClick()">
+              <v-list-item v-else @click="menuTap(it)">
                 <template #prepend>
                   <v-icon size="18">{{ it.icon }}</v-icon>
                 </template>
                 <v-list-item-title>{{ it.label }}</v-list-item-title>
                 <template v-if="it.checked" #append>
                   <v-icon size="16" color="primary">mdi-check</v-icon>
+                </template>
+                <template v-else-if="touchDev && it.children" #append>
+                  <v-icon size="16">mdi-chevron-right</v-icon>
                 </template>
               </v-list-item>
             </template>
