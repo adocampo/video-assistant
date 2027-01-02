@@ -726,6 +726,17 @@ const recRows = computed(() => recs.value.map((r) => {
              :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
         <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
+      <!-- a season you DO have can still be incomplete (Radarr kept 3 of 10
+           episodes): while Seerr says the series is partial, every season
+           row carries its request heart (owner, 2-ene: «no sale por
+           temporada») -->
+      <v-btn v-if="!season.missing && seerr.configured && !seerr.available &&
+                   !seasonRequested(season.n)"
+             icon size="small" variant="text"
+             :title="t('series.requestSeason')" :loading="seerrBusy === season.n"
+             @click.stop="requestSeason(season.raw)">
+        <v-icon size="17">mdi-hand-heart-outline</v-icon>
+      </v-btn>
       <v-btn v-if="!season.missing" icon size="small" variant="text"
              :title="t(seasonSeen(season.raw) ? 'play.markUnseen' : 'play.markSeen')"
              :loading="seasonBusyKey === season.raw.ratingKey"
