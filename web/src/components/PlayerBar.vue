@@ -1362,6 +1362,14 @@ onUnmounted(() => {
   transition: opacity 0.35s;
 }
 .fs-hidden { opacity: 0; pointer-events: none; }
+/* the sleep must be deaf as well as blind: `.wp-expanded .wp-fs-ctrls`
+   declares pointer-events:auto and OUTCLASSES `.fs-hidden`, so the hidden
+   controls used to stay invisible-but-touchable — a tap down there seeked
+   on the ghost slider and woke the bar with its mousemove (owner, 2-ene:
+   «el tap, si cae en la barra de progreso, salta el seek hasta donde le
+   has dado»). Same selector, same specificity war, won */
+.wp-expanded .wp-fs-top.fs-hidden,
+.wp-expanded .wp-fs-ctrls.fs-hidden { pointer-events: none; }
 .wp-fs-row { display: flex; align-items: center; gap: 16px; }
 .wp-fs-center { justify-content: center; gap: 34px; }
 /* the web fullscreen's single control row: transport left, chips right */
