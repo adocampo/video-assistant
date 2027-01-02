@@ -614,6 +614,11 @@ async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
             return {"found": found}
 
     async def try_query(q: str):
+        # an empty query is no query: the plugins answer their catalog's head
+        # to it and the similarity gate is 1.0 by design (see _original_title
+        # — the Sissi affair, 2-ene). Never sent.
+        if not q.strip():
+            return None
         # a service may be fronted by several providers (rtve has a movie shelf
         # and a series one and declares no media): walk them, first match wins
         for target in va:
@@ -621,6 +626,9 @@ async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
                 items = await registry.search_in(target["provider"], q, 10)
             except Exception:
                 continue
+            print("DBG try_query q=%r provider=%s items=%s" % (q,
+                  target["provider"],
+                  [(str(i.get("title"))[:40], i.get("year")) for i in (items or [])][:10]), flush=True)
             for it in items or []:
                 if not isinstance(it, dict) or not it.get("ref"):
                     continue
@@ -657,11 +665,16 @@ async def tmdb_where_open(kind: str, tmdb_id: int, provider_id: int,
 
 def _original_title(db, kind: str, tmdb_id: int) -> str:
     """TMDB's original title of a card (the cached details answer: free when
-    the card was already read). The where-open's second query."""
+    the card was already read). The where-open's second query.
+    (2-ene, the Sissi affair: this read `original_title` — a key the details
+    answer never carries (it says `original`) — so it always came back empty,
+    and the empty query sailed through the similarity gate (`_similar("", x)`
+    is 1.0 by design) into whatever the plugin's catalog answers to nothing:
+    Jumanji landed on Sissi.)"""
     try:
         d = (metadata.tv_details(db, tmdb_id, "en") if kind == "tv"
              else metadata.movie_details(db, tmdb_id, "en"))
-        return str((d or {}).get("original_title") or "")
+        return str((d or {}).get("original") or "")
     except Exception:
         return ""
 

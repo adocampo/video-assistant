@@ -633,6 +633,7 @@ def tv_details(db, tmdb_id: int, lang: str = "en",
     out = {
         "tmdb_id": tmdb_id,
         "title": d.get("name"),
+        "original": d.get("original_name"),
         "year": (d.get("first_air_date") or "")[:4] or None,
         "genres": [g["name"] for g in (d.get("genres") or [])],
         "overview": d.get("overview") or "",

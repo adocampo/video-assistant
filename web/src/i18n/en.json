@@ -639,7 +639,7 @@
     "cfgSaved": "Plugin settings saved",
     "cfgNoAccess": "You need to be an admin to view this plugin's settings.",
     "pluginLogin": "Sign in",
-    "pluginLoginHint": "Optional: the session is only used to sync progress with the plugin's service, never to play.",
+    "pluginLoginHint": "The plugin uses the session as its service requires: some need it to browse and play (Disney+), others only to sync progress. If it's missing, the plugin says so.",
     "loginOk": "Session started",
     "loginLoggedAs": "Signed in as {user}",
     "loginNone": "No session",

@@ -19,7 +19,7 @@ defineProps({
       <v-avatar :color="color" rounded="lg" size="36" style="flex: none">
         <v-icon color="white" size="20">{{ icon }}</v-icon>
       </v-avatar>
-      <div style="min-width: 0; flex: 1">
+      <div style="min-width: 0; flex: 1 1 220px">
         <div class="text-subtitle-1">{{ title }}</div>
         <div v-if="desc" class="text-caption text-medium-emphasis">{{ desc }}</div>
       </div>
@@ -32,9 +32,15 @@ defineProps({
 </template>
 
 <style scoped>
+/* the head wraps (owner, 2-ene, photo: «en modo móvil se ve como el culo
+   la descripción»): with a chip and a button in #actions, a phone's width
+   squeezed the title column to a few letters per line — «Disney+: movi es
+   and serie s…». With a floor of 220px for the text, the actions drop to
+   their own line instead of crushing it; on desktop nothing moves. */
 .sec-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 16px 24px 4px;
 }

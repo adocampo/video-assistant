@@ -640,7 +640,7 @@
     "cfgSaved": "Ajustes del plugin guardados",
     "cfgNoAccess": "Hace falta ser admin para ver los ajustes de este plugin.",
     "pluginLogin": "Iniciar sesión",
-    "pluginLoginHint": "Opcional: la sesión solo se usa para sincronizar el seguimiento con el servicio del plugin, nunca para reproducir.",
+    "pluginLoginHint": "La sesión la usa el propio plugin según pida su servicio: algunos la necesitan para ver y reproducir (Disney+), otros solo para sincronizar el progreso. Si falta, el plugin lo dice.",
     "loginOk": "Sesión iniciada",
     "loginLoggedAs": "Sesión de {user} activa",
     "loginNone": "Sin sesión",
