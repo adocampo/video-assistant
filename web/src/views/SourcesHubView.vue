@@ -127,8 +127,16 @@ async function doLogin(p) {
   login.value.error = ''
   try {
     const r = await api.post(`${p.router}/login`)
-    login.value.state = { ...(login.value.state || {}), logged: true, user: r.user }
-    toast(t('sourcesHub.loginOk'))
+    if (r && (r.logged || r.awaiting_code)) {
+      // two-beat doors (Disney+): the POST starts the flow; awaiting_code
+      // means the browser waits on a mailed one-time code (see PluginConfigView)
+      login.value.state = r
+      if (r.logged) toast(t('sourcesHub.loginOk'))
+    } else {
+      login.value.state = { ...(login.value.state || {}), logged: true, user: r.user }
+      toast(t('sourcesHub.loginOk'))
+    }
+    watchFlow(p)
   } catch (e) {
     login.value.error = e.message || String(e)
     try { login.value.state = await api.get(`${p.router}/status`) } catch { /* the error is enough */ }
@@ -138,15 +146,35 @@ async function doLogin(p) {
   }
 }
 
+// the one-time code the human read from the mail (Disney+'s beat)
+const codeValue = ref('')
+async function sendCode(p) {
+  const c = (codeValue.value || '').trim()
+  if (!c) return
+  login.value.busy = true
+  login.value.error = ''
+  try {
+    login.value.state = await api.post(`${p.router}/login/code`, { code: c })
+    codeValue.value = ''
+    if (login.value.state.logged) toast(t('sourcesHub.loginOk'))
+  } catch (e) {
+    login.value.error = e.message || String(e)
+  } finally {
+    login.value.busy = false
+  }
+}
+
 // Device-flow pairing (va-yt, va-3cat): while the code is on screen the
 // plugin's /status answers pending+code; poll until the flow lands so the
 // row flips to «logged in» without a manual refresh (see PluginConfigView).
+// The same poll carries Disney+'s awaiting_code beat to its end.
 let flowTimer = null
 let flowVis = null
 function watchFlow(p) {
   clearInterval(flowTimer)
   if (flowVis) { document.removeEventListener('visibilitychange', flowVis); flowVis = null }
-  if (!login.value || !flowPending(login.value.state)) return
+  if (!login.value || !(flowPending(login.value.state)
+                        || login.value.state?.awaiting_code)) return
   const tick = async () => {
     try {
       const s = await api.get(`${p.router}/status`)
@@ -157,7 +185,7 @@ function watchFlow(p) {
         if (flowVis) document.removeEventListener('visibilitychange', flowVis)
         login.value.error = ''
         toast(t('sourcesHub.loginOk'))
-      } else if (!flowPending(s)) {
+      } else if (!flowPending(s) && !s.awaiting_code) {
         clearInterval(flowTimer)
         if (flowVis) document.removeEventListener('visibilitychange', flowVis)
       }
@@ -520,6 +548,21 @@ async function delSource() {
                      prepend-icon="mdi-login" @click.stop="doLogin(p)">
                 {{ t('sourcesHub.pluginLogin') }}
               </v-btn>
+            </div>
+            <!-- the two-beat door: disney+ emailed the code, the human
+                 types it here (see PluginConfigView) -->
+            <div v-if="login.state?.awaiting_code" class="mt-2">
+              <div class="text-body-2">{{ t('sourcesHub.loginCodeSent') }}</div>
+              <div class="d-flex align-center flex-wrap mt-2" style="gap: 10px">
+                <v-text-field v-model="codeValue" density="compact" variant="outlined"
+                              hide-details :label="t('sourcesHub.loginCodeAsk')"
+                              inputmode="numeric" maxlength="8"
+                              style="max-width: 200px" @keyup.enter="sendCode(p)" />
+                <v-btn size="small" color="primary" variant="flat" :loading="login.busy"
+                       prepend-icon="mdi-send" @click.stop="sendCode(p)">
+                  {{ t('sourcesHub.loginCodeSend') }}
+                </v-btn>
+              </div>
             </div>
             <div class="text-caption text-medium-emphasis mt-1">
               {{ t('sourcesHub.pluginLoginHint') }}
