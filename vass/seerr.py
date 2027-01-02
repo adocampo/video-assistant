@@ -103,8 +103,10 @@ def check(kind: str, tmdb_id: int) -> dict:
 
 
 def request(kind: str, tmdb_id: int,
-            seasons: list[int] | None = None) -> dict:
-    """Requests the whole series/movie, or only the given seasons (series).
+            seasons: list[int] | None = None,
+            episodes: list[dict] | None = None) -> dict:
+    """Requests the whole series/movie, only the given seasons (series), or
+    single episodes ([{season, episode}]).
     New wire first (`mediaId`, seasons as numbers); on a 400 the parents'
     body is tried once (`tmdbId`, seasons as objects), so old Overseerr and
     Jellyseerr keep answering. A duplicate (409) is not a failure: the
@@ -112,7 +114,9 @@ def request(kind: str, tmdb_id: int,
     Anything else raises with the server's own words."""
     base, key = _base()
     heads = {"X-Api-Key": key, "Content-Type": "application/json"}
-    if kind == "tv" and not seasons:
+    eps = [{"seasonNumber": int(e["season"]), "episodeNumber": int(e["episode"])}
+           for e in (episodes or [])] or None
+    if kind == "tv" and not seasons and not eps:
         # Some Jellyseerr versions die (500, «reading 'filter'») when the
         # whole series is requested without a season list (owner, 30-dic,
         # The Bridge): hand them the list, read from Seerr's own detail.
@@ -127,10 +131,12 @@ def request(kind: str, tmdb_id: int,
             seasons = None
     bodies = [
         {"mediaType": kind, "mediaId": tmdb_id,
-         **({"seasons": [int(n) for n in seasons]} if kind == "tv" and seasons else {})},
+         **({"seasons": [int(n) for n in seasons]} if kind == "tv" and seasons else {}),
+         **({"episodes": eps} if eps else {})},
         {"mediaType": kind, "tmdbId": tmdb_id,
          **({"seasons": [{"seasonNumber": int(n)} for n in seasons]}
-            if kind == "tv" and seasons else {})},
+            if kind == "tv" and seasons else {}),
+         **({"episodes": eps} if eps else {})},
     ]
     last_err = ""
     for i, body in enumerate(bodies):

@@ -338,6 +338,8 @@ class SeerrReqIn(BaseModel):
     kind: str = "tv"           # tv | movie
     tmdb_id: int
     seasons: list[int] | None = None   # series: request only these seasons
+    # series: request single episodes, [{season, episode}]
+    episodes: list[dict] | None = None
 
 
 @router.get("/seerr/status")
@@ -357,7 +359,8 @@ def seerr_request(payload: SeerrReqIn, user: User = Depends(require_user)):
     if payload.kind not in ("tv", "movie") or not payload.tmdb_id:
         raise HTTPException(400, "invalid kind/tmdb_id")
     try:
-        return seerr.request(payload.kind, payload.tmdb_id, payload.seasons)
+        return seerr.request(payload.kind, payload.tmdb_id,
+                             payload.seasons, payload.episodes)
     except Exception as e:
         raise HTTPException(502, str(e))
 

@@ -715,11 +715,12 @@ const seerrHref = computed(() => {
   if (!base || !seerr.value.configured || !seerrTmdbId.value) return ''
   return `${base}/${isEpisode.value ? 'tv' : 'movie'}/${seerrTmdbId.value}`
 })
-async function requestMedia() {
+const epNumber = computed(() => head()?.index || 0)
+async function requestMedia(extras = {}) {
   requesting.value = true
   try {
     const payload = isEpisode.value
-      ? { kind: 'tv', tmdb_id: seerrTmdbId.value, seasons: [seerrSeason.value] }
+      ? { kind: 'tv', tmdb_id: seerrTmdbId.value, ...extras }
       : { kind: 'movie', tmdb_id: seerrTmdbId.value }
     await api.post('/api/seerr/request', payload)
     seerr.value = await api.get('/api/seerr/status',
@@ -875,13 +876,30 @@ const titleChips = computed(() => {
       </v-btn>
       <!-- Seerr's request, the SAME button the TMDB detail wears (owner,
            2-ene: «no me gusta el corazón, quiero el mismo botón de
-           Request»): asks while no request stands — for the episode's
-           season on episodes, the title on movies -->
-      <v-btn v-if="seerr.configured && (isEpisode ? !seasonRequested() : !seerr.requested)"
+           Request»). On an episode the button opens a menu — this episode,
+           its season, or the whole series (owner, 2-ene: «poder solicitar
+           la descarga de serie, de temporada o incluso de episodio»);
+           movies keep the one-tap request -->
+      <v-menu v-if="isEpisode && seerr.configured && !seasonRequested()" offset="y">
+        <template #activator="{ props: mp }">
+          <v-btn color="primary" variant="flat" v-bind="mp" :loading="requesting"
+                 prepend-icon="mdi-bell-plus-outline">
+            {{ t('tmdbd.request') }}
+          </v-btn>
+        </template>
+        <v-list density="compact" width="240">
+          <v-list-item v-if="epNumber" :title="t('tmdbd.requestEpisode')"
+                       @click="requestMedia({ episodes: [{ season: seerrSeason, episode: epNumber }] })" />
+          <v-list-item :title="t('tmdbd.requestSeason')"
+                       @click="requestMedia({ seasons: [seerrSeason] })" />
+          <v-list-item :title="t('tmdbd.requestWhole')" @click="requestMedia({})" />
+        </v-list>
+      </v-menu>
+      <v-btn v-else-if="seerr.configured && !isEpisode && !seerr.requested"
              color="primary" variant="flat"
              prepend-icon="mdi-bell-plus-outline" :loading="requesting"
-             :title="t(isEpisode ? 'tmdbd.requestSeason' : 'tmdbd.request')"
-             @click="requestMedia">
+             :title="t('tmdbd.request')"
+             @click="requestMedia()">
         {{ t('tmdbd.request') }}
       </v-btn>
     </template>

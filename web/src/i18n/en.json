@@ -993,6 +993,8 @@
     "inPlexNotAdded": "It's in your Plex (“{section}”), but that library isn't added to VASS",
     "addSection": "Add to VASS",
     "request": "Request",
+    "requestWhole": "Whole series",
+    "requestEpisode": "This episode only",
     "requestSeason": "Request this season",
     "requestedNow": "Requested",
     "alreadyRequested": "Already requested",

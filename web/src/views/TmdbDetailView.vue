@@ -488,15 +488,21 @@ function openInLibrary() {
 }
 
 // the request itself: POST /api/seerr/request (a series without seasons is
-// the whole series). Errors surface verbatim in the toast — Seerr's own
-// words are the most useful ones. Without config the button doesn't hide:
-// it says where to configure it (the owner's rule: no silent failures)
+// the whole series; extras can carry seasons:[n] or episodes:[{season,
+// episode}] — the owner, 2-ene: «poder solicitar la descarga de serie, de
+// temporada o incluso de episodio»). Errors surface verbatim in the toast —
+// Seerr's own words are the most useful ones. Without config the button
+// doesn't hide: it says where to configure it (the owner's rule: no silent
+// failures)
 const requesting = ref(false)
-async function requestMedia() {
+async function requestMedia(extras = {}) {
   requesting.value = true
   try {
-    await api.post('/api/seerr/request', { kind: kind.value, tmdb_id: tmdbId.value })
-    seerr.value = { ...seerr.value, requested: true }
+    await api.post('/api/seerr/request',
+                   { kind: kind.value, tmdb_id: tmdbId.value, ...extras })
+    seerr.value = await api.get('/api/seerr/status',
+      { kind: kind.value, tmdb_id: tmdbId.value })
+      .catch(() => ({ ...seerr.value, requested: true }))
     window.dispatchEvent(new CustomEvent('vass:toast',
       { detail: t('tmdbd.requestedNow') }))
   } catch (err) {
@@ -504,6 +510,19 @@ async function requestMedia() {
       { detail: t('tmdbd.requestFailed', { error: err.message || err }) }))
   } finally { requesting.value = false }
 }
+// the seasons the request menu offers: TMDB's own list, specials aside
+const reqSeasons = computed(() =>
+  (d.value?.seasons || []).filter((s) => (s.season ?? 0) >= 1))
+
+// the web player speaking means the hero falls silent (owner, 2-ene:
+// «la música se sigue escuchando cuando pongo un vídeo» — this view wears
+// its own hero, so it answers the call too, not only the shell)
+function silenceHero() {
+  trailerOn.value = false
+  themeOn.value = false
+}
+onMounted(() => window.addEventListener('vass:webplay', silenceHero))
+onUnmounted(() => window.removeEventListener('vass:webplay', silenceHero))
 
 // it's in Plex but in a section VASS hasn't registered: one click adds it
 // and the detail repositions itself (play button right away)
@@ -637,9 +656,32 @@ function goGenre(g) {
                   <v-icon size="14" class="me-1">mdi-check-circle</v-icon>
                   {{ t('tmdbd.requestedNow') }}
                 </v-chip>
+                <!-- series: the request opens a menu — the whole series or
+                     one of its seasons (owner, 2-ene: «no solo de la serie
+                     al completo»); movies keep the one-tap request -->
+                <v-menu v-else-if="seerr.configured && isTv" offset="y">
+                  <template #activator="{ props: mp }">
+                    <v-btn color="primary" variant="flat" v-bind="mp"
+                           :loading="requesting"
+                           prepend-icon="mdi-bell-plus-outline">
+                      {{ t('tmdbd.request') }}
+                    </v-btn>
+                  </template>
+                  <v-list density="compact" max-height="340" width="240">
+                    <v-list-item :title="t('tmdbd.requestWhole')"
+                                 @click="requestMedia()" />
+                    <template v-if="reqSeasons.length">
+                      <v-divider />
+                      <v-list-item v-for="s in reqSeasons" :key="s.season"
+                                   :title="t('series.seasonN', { n: s.season })
+                                           + (s.year ? ` · ${s.year}` : '')"
+                                   @click="requestMedia({ seasons: [s.season] })" />
+                    </template>
+                  </v-list>
+                </v-menu>
                 <v-btn v-else-if="seerr.configured" color="primary" variant="flat"
                        prepend-icon="mdi-bell-plus-outline" :loading="requesting"
-                       @click="requestMedia">
+                       @click="requestMedia()">
                   {{ t('tmdbd.request') }}
                 </v-btn>
                 <!-- no Seerr configured: say where, don't fail in silence -->
@@ -864,7 +906,10 @@ function goGenre(g) {
 a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
-.hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px;
+  /* the row wraps: with trailer + theme + note + Request the button used to
+     hang off the right edge on a phone (owner's photo, 2-ene) */
+  flex-wrap: wrap; }
 /* the hero's round buttons (reel + music note): the same circle the other
    fichas wear (DetailShell) — this card follows the unified treatment */
 .trailer-play { flex: none; width: 46px; height: 46px; border-radius: 50%;
