@@ -727,11 +727,10 @@ const recRows = computed(() => recs.value.map((r) => {
         <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
       <!-- a season you DO have can still be incomplete (Radarr kept 3 of 10
-           episodes): while Seerr says the series is partial, every season
-           row carries its request heart (owner, 2-ene: «no sale por
-           temporada») -->
-      <v-btn v-if="!season.missing && seerr.configured && !seerr.available &&
-                   !seasonRequested(season.n)"
+           episodes), and «available» on Seerr may be the provider's copy
+           while the owner wants it on their own shelves (2-ene): the heart
+           rides every season row without a request standing -->
+      <v-btn v-if="!season.missing && seerr.configured && !seasonRequested(season.n)"
              icon size="small" variant="text"
              :title="t('series.requestSeason')" :loading="seerrBusy === season.n"
              @click.stop="requestSeason(season.raw)">

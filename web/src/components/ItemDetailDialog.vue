@@ -874,10 +874,12 @@ const titleChips = computed(() => {
         {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
       </v-btn>
       <!-- Seerr's hand, in both modes (the episode popup is where the
-           per-season request earns its keep): asks while no request stands,
-           for the episode's season on episodes, the title on movies -->
-      <v-btn v-if="seerr.configured && !seerr.available &&
-                   (isEpisode ? !seasonRequested() : !seerr.requested)"
+           per-season request earns its keep): asks while no request stands.
+           No «available» lock: what Seerr calls available may be the
+           provider's copy, and the owner may still want it on their own
+           Plex/local (2-ene); if the request is a duplicate, Seerr says so
+           verbatim -->
+      <v-btn v-if="seerr.configured && (isEpisode ? !seasonRequested() : !seerr.requested)"
              icon variant="text" :disabled="requesting"
              :title="t(isEpisode ? 'tmdbd.requestSeason' : 'tmdbd.request')"
              @click="requestMedia">
