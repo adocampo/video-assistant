@@ -223,14 +223,6 @@ const toolbarIcon = computed(() =>
             : '')
         || route.meta.lucide])
 
-// mobile bottom bar: the main destinations (like MA on mobile)
-const mobileNav = computed(() => [
-  { to: '/', icon: 'compass', title: t('nav.discover') },
-  { to: '/search', icon: 'search', title: t('nav.search'), palette: true },
-  { to: '/browse', icon: 'folder', title: t('nav.browse') },
-  { to: '/movies', icon: 'clapperboard', title: t('nav.movies') },
-])
-
 // "Go up a level": parent of the current route, only if that parent exists as
 // a page (sidebar items have no parent, their subpages do)
 const parentRoute = computed(() => {
@@ -541,28 +533,6 @@ function applyRename() {
 
       <!-- single playback bar (web + external), fixed at the bottom -->
       <PlayerBar />
-
-      <!-- mobile bottom navigation; the playback bar sits above it
-           (see PlayerBar) -->
-      <nav v-if="smAndDown" class="vass-bottomnav">
-        <template v-for="it in mobileNav" :key="it.to">
-          <!-- the search tab opens the palette, same as the sidebar entry -->
-          <div v-if="it.palette" class="bn-item" @click="palette = true">
-            <component :is="icons[it.icon]" :size="20" />
-            <span>{{ it.title }}</span>
-          </div>
-          <router-link v-else :to="it.to"
-                       class="bn-item" :class="{ active: isActive(it.to) }">
-            <component :is="icons[it.icon]" :size="20" />
-            <span>{{ it.title }}</span>
-          </router-link>
-        </template>
-        <div class="bn-item" :class="{ active: isActive('/settings') }"
-             @click="drawer = true">
-          <EllipsisVertical :size="20" />
-          <span>{{ t('nav.more') }}</span>
-        </div>
-      </nav>
     </v-main>
 
     <!-- Dialog: rename section -->
@@ -619,46 +589,19 @@ function applyRename() {
 .vass-main {
   padding-bottom: 80px !important;
 }
-/* on mobile: drawer without permanent offset (overlay) and extra room for
-   the bottom navigation bar */
+/* on mobile: drawer without permanent offset (overlay); the bottomnav is
+   gone (owner, 2-ene: redundant with the menu and it ate vertical space),
+   so the mobile page only pays for the mini-player */
 @media (max-width: 959px) {
   .vass-main {
     padding-left: 0 !important;
-    padding-bottom: 140px !important;   /* mini-player (64) + bottomnav (56) */
+    padding-bottom: 80px !important;    /* mini-player only */
   }
   .vass-drawer {
     height: calc(100vh - 64px) !important;
     max-height: calc(100vh - 64px) !important;
   }
 }
-
-.vass-bottomnav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 56px;
-  display: flex;
-  align-items: stretch;
-  background: rgb(var(--v-theme-surface-variant));
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  z-index: 1550;   /* below the mini-player, above the content */
-  padding-bottom: env(safe-area-inset-bottom, 0);
-}
-.bn-item {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  font-size: 10.5px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  text-decoration: none;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.bn-item.active { color: #03a9f4; }
 
 .sidebar-header {
   display: flex;

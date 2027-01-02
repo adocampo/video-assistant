@@ -1494,7 +1494,10 @@ a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
      .wp-expanded and shares its specificity: the mini-bar's 64px was
      crushing the fullscreen overlay into a strip at the bottom — the owner's
      photos (2-ene): «top bar» at the feet and the chips piled mid-screen */
-  .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px; bottom: 56px; }
+  /* the bottomnav is gone (owner, 2-ene): the mini-bar sits at the very
+     bottom now, clear of the gesture bar */
+  .wp-bar:not(.wp-expanded) { height: 64px; gap: 10px; padding: 0 10px;
+    bottom: env(safe-area-inset-bottom, 0px); }
   /* the idle bar is what the owner didn't want on mobile (2-ene): a «Nothing
      playing» strip with dead buttons is pure stolen height. It appears the
      moment something actually plays — web or external — with its controls */
