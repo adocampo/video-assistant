@@ -60,6 +60,7 @@ const fell = (k) => { if (!broken.value.has(k)) broken.value = new Set([...broke
       <div v-if="s.open" class="season-eps">
         <v-progress-linear v-if="epsBusy === s.key" indeterminate color="primary" />
         <div v-for="e in epsOf[s.key] || []" :key="e.key" class="ep-row"
+             :class="{ 'ep-missing': e.missing }"
              @click="emit('episode', e, s)">
           <div class="ep-still">
             <img v-if="e.thumb && !broken.has('e' + e.key)" :src="e.thumb"
@@ -71,6 +72,12 @@ const fell = (k) => { if (!broken.value.has(k)) broken.value = new Set([...broke
                  null paints nothing, a source never guesses a viewer -->
             <span v-if="e.seen === false && !e.pct" class="ep-unseen"
                   :title="t('series.unwatched')" />
+            <!-- an episode the shelf lacks: lila while Seerr is fetching it,
+                 rojo otherwise (owner, 2-ene) -->
+            <span v-if="e.missing" class="ep-want"
+                  :class="e.want === 'downloading' ? 'want-dl' : 'want-absent'"
+                  :title="t(e.want === 'downloading' ? 'series.epDownloading'
+                            : 'series.epAbsent')" />
             <div v-if="e.pct" class="watch-progress">
               <div :style="{ width: e.pct + '%' }" />
             </div>
@@ -149,6 +156,17 @@ const fell = (k) => { if (!broken.value.has(k)) broken.value = new Set([...broke
   padding: 8px; border-radius: 10px; cursor: pointer;
 }
 .ep-row:hover { background: rgba(var(--v-theme-on-surface), 0.07); }
+/* an episode the shelf lacks: dimmed, unplayable, and dotted by state
+   (lila en descarga, rojo no la tienes) — owner, 2-ene */
+.ep-row.ep-missing { cursor: default; }
+.ep-row.ep-missing:hover { background: transparent; }
+.ep-row.ep-missing .ep-still img { filter: grayscale(0.75) opacity(0.45); }
+.ep-want {
+  position: absolute; top: 6px; right: 6px;
+  width: 8px; height: 8px; border-radius: 50%;
+}
+.ep-want.want-dl { background: #ab47bc; box-shadow: 0 0 6px rgba(171, 71, 188, 0.8); }
+.ep-want.want-absent { background: #e53935; box-shadow: 0 0 6px rgba(229, 57, 53, 0.8); }
 .ep-still {
   position: relative; flex: none;
   width: 156px; aspect-ratio: 16 / 9;

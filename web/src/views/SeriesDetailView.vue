@@ -162,6 +162,17 @@ function seasonRequested(n) {
   if (!s.requested) return false
   return !!s.whole || !!(s.seasons || {})[n]
 }
+// what a missing episode of a season you DO have is: Seerr knows the season
+// asked for and not yet delivered (lila, en descarga); anything else simply
+// isn't yours (rojo). Per-episode download state is Sonarr's private knowledge
+// — the owner, 2-ene: «marcar los que están siendo descargados en lila, o si
+// no se puede… rojo los que no se tengan» — so the colour rides the season.
+function wantState(n) {
+  const s = seerr.value
+  if (s.whole) return 'downloading'
+  const q = (s.seasons || {})[n]
+  return q && !q.available ? 'downloading' : 'absent'
+}
 async function requestSeason(s) {
   seerrBusy.value = s.n
   try {
@@ -572,8 +583,12 @@ const seasonRowsShell = computed(() => seasonRows.value.map((s) => ({
   sub: [
     t('series.seasonN', { n: s.n }),
     s.missing ? (s.ts?.air_date || '').slice(0, 4) : (s.year || (s.ts?.air_date || '').slice(0, 4)),
-    s.leafCount ? t('series.episodesN', { n: s.leafCount })
-      : (s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : ''),
+    // a half-downloaded season must not read as complete (owner, 2-ene):
+    // TMDB's count is the truth Plex hasn't caught up with yet
+    s.leafCount && s.ts?.episode_count > s.leafCount
+      ? t('series.episodesOf', { have: s.leafCount, n: s.ts.episode_count })
+      : (s.leafCount ? t('series.episodesN', { n: s.leafCount })
+         : (s.ts?.episode_count ? t('series.episodesN', { n: s.ts.episode_count }) : '')),
   ].filter(Boolean).join(' · '),
   summary: s.ts?.overview || '',
   poster: s.missing
@@ -601,7 +616,11 @@ const epsOfShell = computed(() => {
       }))
       continue
     }
-    out[key] = (epsOf.value[s.ratingKey] || []).map((e) => ({
+    // a season you have is not necessarily a season you HAVE: TMDB's list is
+    // walked and every episode Plex lacks joins the row marked (lila while
+    // Seerr is fetching the season, rojo otherwise) — owner, 2-ene: «deberían
+    // salir todos los capítulos de la temporada»
+    const plex = (epsOf.value[s.ratingKey] || []).map((e) => ({
       key: String(e.ratingKey),
       num: e.index,
       title: e.title,
@@ -611,11 +630,32 @@ const epsOfShell = computed(() => {
       seen: epSeen(e), pct: epPct(e),
       raw: e,
     }))
+    const tEps = tmdbSeasons.value[s.n]?.episodes || []
+    if (!tEps.length) { out[key] = plex; continue }
+    const mine = new Map(plex.map((r) => [r.num, r]))
+    const merged = []
+    for (const e of tEps) {
+      const own = mine.get(e.episode)
+      if (own) { mine.delete(e.episode); merged.push(own); continue }
+      merged.push({
+        key: `tmdb-${s.n}-${e.episode}`,
+        num: e.episode,
+        title: e.title,
+        thumb: e.still || '',
+        meta: [e.air_date, e.runtime ? t('tmdbd.runtimeMin', { n: e.runtime }) : '']
+          .filter(Boolean).join(' · '),
+        summary: e.overview || '',
+        seen: null, pct: 0, missing: true, want: wantState(s.n),
+      })
+    }
+    merged.push(...mine.values())   // Plex extras TMDB doesn't know about
+    merged.sort((a, b) => (a.num || 0) - (b.num || 0))
+    out[key] = merged
   }
   return out
 })
 function onEpRow(row, season) {
-  if (season?.raw?.missing) return          // TMDB previews don't open
+  if (season?.raw?.missing || row?.missing) return   // previews don't open
   openEp(row.raw)
 }
 
