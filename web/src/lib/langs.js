@@ -24,3 +24,31 @@ export function langName (tag) {
 export function streamLang (s) {
   return langName(s?.languageTag) || s?.language || '?'
 }
+
+// A plugin's track name is the service's own word, and services are not
+// always tidy: Disney+ labels its forced subs with raw codes like
+// «fr-FR--forced--» (owner, 2-ene: «los subs no salen siempre con el
+// nombre del idioma en bonito»). A name that is really a dressed-up
+// language code gets rewritten through Intl — in the UI's language — and
+// the forced flag survives as a suffix; any name with a word in it stays
+// exactly as the service wrote it («Spanish (Latin America)» is Disney's
+// own and earns its keep).
+const RAW_CODE = /^[a-z]{2,3}(?:[-_][a-z0-9]{1,4})*(?:--?forced--?)?$/i
+// the private-use codes the house uses for «original version» (RTVE labels
+// its V.O. tracks qaa/mul): no Intl name exists for them, and V.O. reads
+const SPECIAL = { qaa: 'V.O.', qav: 'V.O.', mul: 'V.O.' }
+export function looksRaw (name) {
+  const n = String(name || '').trim()
+  return !n || RAW_CODE.test(n)
+}
+export function trackLabel (name, language) {
+  const n = String(name || '').trim()
+  if (!looksRaw(n)) return n
+  const sp = SPECIAL[String(language || '').toLowerCase()]
+  if (sp) return sp
+  const base = langName(language || n) || n || String(language || '')
+  if (!base) return n
+  return /forced/i.test(n)
+    ? `${base} (${i18n.global.t('play.forced')})`
+    : base
+}

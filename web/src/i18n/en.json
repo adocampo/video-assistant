@@ -414,6 +414,7 @@
     "playOn": "Play on",
     "audioTrack": "Audio",
     "noSubs": "No subtitles",
+    "forced": "forced",
     "audioN": "Track {n}",
     "subTrack": "Subtitles",
     "quality": "Quality",

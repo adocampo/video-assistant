@@ -24,6 +24,7 @@ import { whereFor, whereOpen, wherePkgKey, whereMine, whereDistinct } from '../l
 import { recOpen, recMarks } from '../lib/recroute'
 import { tileFrom } from '../lib/tiles'
 import { cacheKey, channelCache } from '../lib/channelcache'
+import { trackLabel } from '../lib/langs'
 import { fichaQuery, channelLinkOf, mediaRowsOf, resumeStartOf } from '../lib/pluginficha'
 import { isSeasonCard, seasonNumbers, seasonPage, episodesOfSeason, epRowFrom,
          enrichKindOf, tmdbSeasonPlan, groupFlatBySeasons, singleSeasonOf } from '../lib/seasons'
@@ -98,10 +99,6 @@ const declared = computed(() => (props.section && mutateOk.value ? props.mutatio
   .filter((m) => m && m.action)
   .map((m) => ({ ...m, icon: houseIcon(m), removes: mutationTakesRowOut(m) })))
 
-const LANGS = { es: 'Spanish', ca: 'Catalan', gl: 'Galician', eu: 'Basque',
-                en: 'English', fr: 'French', qaa: 'Original', qav: 'Original' }
-const langName = (l) => LANGS[(l || '').toLowerCase()] || (l || '').toUpperCase()
-
 const d = computed(() => ({ ...(props.item || {}), ...(full.value || {}) }))
 const refStr = computed(() => props.refStr || props.item?.ref || '')
 // the channel declaration (channel_meta in the detail): it decorates the
@@ -167,12 +164,12 @@ const imdbUrl = computed(() => {
   return id ? `https://www.imdb.com/title/${id.startsWith('tt') ? id : `tt${id}`}/` : ''
 })
 const audioItems = computed(() => (full.value?.audio || []).map((a, i) => ({
-  title: a.name || langName(a.language), value: String(i),
+  title: trackLabel(a.name, a.language), value: String(i),
 })))
 const subItems = computed(() => [
   { title: t('play.noSubs'), value: '' },
   ...(full.value?.subtitles || []).map((s, i) => ({
-    title: s.name || langName(s.language), value: String(i),
+    title: trackLabel(s.name, s.language), value: String(i),
   })),
 ])
 // the resolution ladder the resolve announced (grafted onto the detail by

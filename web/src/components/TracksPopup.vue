@@ -6,6 +6,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { switchTracks, startFromBeginning } from '../lib/players'
+import { looksRaw, trackLabel } from '../lib/langs'
 
 const props = defineProps({
   // { tracks, audio, subs, dvr, programStart } del reproductor que controla la barra
@@ -28,9 +29,14 @@ const LANG_ES = { es: 'Español', spa: 'Español', ca: 'Català', cat: 'Català'
                   en: 'Inglés', eng: 'Inglés', fr: 'Francés', fra: 'Francés',
                   de: 'Alemán', deu: 'Alemán', it: 'Italiano', ita: 'Italiano',
                   pt: 'Portugués', por: 'Portugués', qaa: 'V.O.', mul: 'V.O.' }
-const trackName = (x) => x.name
-  || LANG_ES[String(x.lang || '').toLowerCase()] || x.lang
-  || t('play.audioN', { n: x.index + 1 })
+const trackName = (x) => {
+  // a tidy label stays the service's own; a raw code goes through the
+  // house's language names (the qaa/mul → V.O. special case rides first)
+  if (x.name && !looksRaw(x.name)) return x.name
+  return LANG_ES[String(x.lang || '').toLowerCase()]
+    || trackLabel(x.name, x.lang) || x.lang
+    || t('play.audioN', { n: x.index + 1 })
+}
 // En modo local (DRM) siempre hay una pista de audio activa: no hay «por
 // defecto» que elegir, la lista es la lista.
 const audioItems = computed(() => [
