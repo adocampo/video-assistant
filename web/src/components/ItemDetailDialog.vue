@@ -691,14 +691,40 @@ const providerRows = computed(() => {
                 link: true })
   return rows
 })
+// Seerr on the darr ficha: the same door the TMDB detail has — the chip
+// walks to the title's Seerr page, and while no request stands, the heart
+// asks for it (owner, 2-ene: «en las cosas de dispatcharr no sale lo de
+// seerr, me puede llegar a interesar»). Declared before the watch below:
+// it fires immediately and touches these.
+const seerr = ref({ configured: false })
+const requesting = ref(false)
+const seerrHref = computed(() => {
+  const base = (gsettings.value.seerrUrl || '').replace(/\/+$/, '')
+  if (!base || !seerr.value.configured) return ''
+  return `${base}/movie/${movieTmdbId.value}`
+})
+async function requestMedia() {
+  requesting.value = true
+  try {
+    await api.post('/api/seerr/request', { kind: 'movie', tmdb_id: movieTmdbId.value })
+    seerr.value = { ...seerr.value, requested: true }
+    window.dispatchEvent(new CustomEvent('vass:toast', { detail: t('tmdbd.requestedNow') }))
+  } catch (err) {
+    window.dispatchEvent(new CustomEvent('vass:toast',
+      { detail: t('tmdbd.requestFailed', { error: err.message || err }) }))
+  } finally { requesting.value = false }
+}
 watch(() => [props.open && props.page, movieTmdbId.value], async ([on, id]) => {
   tmdb.value = null
   ratings.value = {}
+  seerr.value = { configured: false }
   if (!on || !id) return
   const lang = locale.value
   tmdb.value = await api.get(`/api/tmdb/movie/${id}`, { lang }).catch(() => null)
   ratings.value = await api.get(`/api/tmdb/ratings/movie/${id}`, { lang })
     .catch(() => ({}))
+  seerr.value = await api.get('/api/seerr/status', { kind: 'movie', tmdb_id: id })
+    .catch(() => ({ configured: false }))
 }, { immediate: true })
 
 // --- what the shell asks for, already normalized ---
@@ -758,6 +784,12 @@ const titleChips = computed(() => {
           <b>{{ r.score }}</b>
           <span v-if="r.sub" class="rating-sub">{{ r.sub }}</span>
         </a>
+        <a v-if="seerrHref" class="rating-chip" :href="seerrHref"
+           target="_blank" rel="noopener"
+           :title="t(seerr.requested ? 'tmdbd.alreadyRequested' : 'tmdbd.openInSeerr')">
+          <BrandIcon brand="seerr" :size="17" />
+          <v-icon v-if="seerr.requested" size="13" color="success">mdi-check</v-icon>
+        </a>
       </div>
       <!-- «Otras formas de ver»: the services with a plugin that stream the
            title elsewhere in the house (the library chip is out: here we
@@ -799,6 +831,15 @@ const titleChips = computed(() => {
         </v-btn>
         <v-btn icon variant="text" :title="t('play.markUnseen')" @click="setSeen(false)">
           <v-icon>mdi-eye-off-outline</v-icon>
+        </v-btn>
+        <!-- Seerr's hand: ask for the title while no request stands (the
+             chip among the ratings carries those who already have one) -->
+        <v-btn v-if="seerr.configured && !seerr.requested && !seerr.available"
+               icon variant="text" :disabled="requesting"
+               :title="t('tmdbd.request')" @click="requestMedia">
+          <v-icon :class="{ 'mdi-spin': requesting }">
+            {{ requesting ? 'mdi-loading' : 'mdi-hand-heart-outline' }}
+          </v-icon>
         </v-btn>
       </template>
       <v-btn v-else variant="text" size="small" class="ml-1"
