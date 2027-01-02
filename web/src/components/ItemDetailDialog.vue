@@ -873,19 +873,16 @@ const titleChips = computed(() => {
              :color="seen ? 'success' : undefined" @click="toggleSeen">
         {{ seen ? t('play.markUnseen') : t('play.markSeen') }}
       </v-btn>
-      <!-- Seerr's hand, in both modes (the episode popup is where the
-           per-season request earns its keep): asks while no request stands.
-           No «available» lock: what Seerr calls available may be the
-           provider's copy, and the owner may still want it on their own
-           Plex/local (2-ene); if the request is a duplicate, Seerr says so
-           verbatim -->
+      <!-- Seerr's request, the SAME button the TMDB detail wears (owner,
+           2-ene: «no me gusta el corazón, quiero el mismo botón de
+           Request»): asks while no request stands — for the episode's
+           season on episodes, the title on movies -->
       <v-btn v-if="seerr.configured && (isEpisode ? !seasonRequested() : !seerr.requested)"
-             icon variant="text" :disabled="requesting"
+             color="primary" variant="flat"
+             prepend-icon="mdi-bell-plus-outline" :loading="requesting"
              :title="t(isEpisode ? 'tmdbd.requestSeason' : 'tmdbd.request')"
              @click="requestMedia">
-        <v-icon :class="{ 'mdi-spin': requesting }">
-          {{ requesting ? 'mdi-loading' : 'mdi-hand-heart-outline' }}
-        </v-icon>
+        {{ t('tmdbd.request') }}
       </v-btn>
     </template>
 

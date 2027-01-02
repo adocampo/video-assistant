@@ -728,13 +728,14 @@ const recRows = computed(() => recs.value.map((r) => {
       </v-btn>
       <!-- a season you DO have can still be incomplete (Radarr kept 3 of 10
            episodes), and «available» on Seerr may be the provider's copy
-           while the owner wants it on their own shelves (2-ene): the heart
-           rides every season row without a request standing -->
+           while the owner wants it on their own shelves (2-ene): the same
+           «Pedir» button the missing seasons wear, on every season row
+           without a request standing -->
       <v-btn v-if="!season.missing && seerr.configured && !seasonRequested(season.n)"
-             icon size="small" variant="text"
-             :title="t('series.requestSeason')" :loading="seerrBusy === season.n"
-             @click.stop="requestSeason(season.raw)">
-        <v-icon size="17">mdi-hand-heart-outline</v-icon>
+             size="small" variant="tonal" color="primary"
+             :loading="seerrBusy === season.n"
+             :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
+        <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
       <v-btn v-if="!season.missing" icon size="small" variant="text"
              :title="t(seasonSeen(season.raw) ? 'play.markUnseen' : 'play.markSeen')"
