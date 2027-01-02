@@ -11,7 +11,7 @@
 // browser) does the tune roll MUTED with a pulsing invite: a press starts
 // the sound. The tune ending by itself is not a close: it had its say and
 // leaves the quiet backdrop (the parent decides what the default state is).
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
@@ -25,6 +25,7 @@ const emit = defineEmits(['close', 'ended'])
 const { t } = useI18n()
 
 const audio = ref(null)
+let el = null                    // the element, held past the ref's death
 const isMuted = ref(props.muted)
 const invited = ref(props.invite)
 const blocked = ref(false)     // even the muted start was refused: press to try
@@ -69,8 +70,21 @@ function close() {
   audio.value?.pause?.()
   emit('close')
 }
-onMounted(tryPlay)
-onUnmounted(() => audio.value?.pause?.())
+onMounted(() => {
+  el = audio.value
+  tryPlay()
+})
+// pause BEFORE the unmount: by onUnmounted Vue has already nulled the ref,
+// and a detached <audio> keeps singing (owner, 2-ene: «sigue sonando la
+// música al poner el vídeo» — the web player's silence call unmounted the
+// hero theme, and the ghost tune outlived the element)
+onBeforeUnmount(() => {
+  if (!el) return
+  el.pause()
+  el.removeAttribute('src')   // drop the stream for good (src='' would
+  el.load()                   // reload the page as media in some browsers)
+  el = null
+})
 </script>
 
 <template>
