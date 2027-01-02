@@ -98,6 +98,10 @@ const themeInvite = ref(false)
 // key remounts it: a new audio element, a new embed — no paused ghost)
 const trailerSeq = ref(0)
 const themeSeq = ref(0)
+// the user closed the hero's voice by hand: after a manual close the
+// autoplay stays quiet for this title — fanart and the buttons, no ambush
+// replay (owner, 2-ene)
+const heroClosed = ref(false)
 function heroCfg() {
   return {
     heroAuto: gsettings.value.heroAuto,
@@ -108,6 +112,7 @@ function heroCfg() {
 }
 function maybeAutoplay() {
   if (trailerOn.value || themeOn.value) return
+  if (heroClosed.value) return
   if (heroAuto(gsettings.value.heroAuto) === 'theme' && themePending.value) return
   const plan = heroPlan(heroCfg(), {
     hasTrailer: !!trailer.value?.key,
@@ -128,6 +133,7 @@ function maybeAutoplay() {
 }
 function startTrailer() {
   themeOn.value = false          // the trailer wins the hero's speakers
+  heroClosed.value = false       // a fresh press: the user is choosing again
   trailerMuted.value = false
   trailerInvite.value = false
   trailerSeq.value++
@@ -135,6 +141,7 @@ function startTrailer() {
 }
 function startTheme() {
   trailerOn.value = false        // the tune wins the hero's speakers
+  heroClosed.value = false
   themeMuted.value = false       // a manual press always speaks
   themeInvite.value = false
   themeSeq.value++
@@ -142,11 +149,11 @@ function startTheme() {
 }
 function stopTrailer() {
   trailerOn.value = false
-  maybeAutoplay()                // back to the default state per the setting
-}
+  heroClosed.value = true        // closed by hand: the fanart stays, the
+}                                // buttons wait for the user (2-ene)
 function stopTheme() {
   themeOn.value = false
-  maybeAutoplay()                // back to the default state per the setting
+  heroClosed.value = true
 }
 function themeEnded() {
   themeOn.value = false          // the tune had its say: quiet backdrop, no replay
@@ -154,6 +161,7 @@ function themeEnded() {
 watch(() => [kind.value, tmdbId.value], () => {
   trailerOn.value = false
   themeOn.value = false
+  heroClosed.value = false
   maybeAutoplay()
 })
 watch(() => [trailer.value?.key, themeSong.value?.url, themePending.value,
@@ -513,6 +521,14 @@ async function requestMedia(extras = {}) {
 // the seasons the request menu offers: TMDB's own list, specials aside
 const reqSeasons = computed(() =>
   (d.value?.seasons || []).filter((s) => (s.season ?? 0) >= 1))
+// does a request already stand for this season (whole-series counts for all)?
+function seasonRequested(n) {
+  const s = seerr.value
+  return !!s.requested && (!!s.whole || !!(s.seasons || {})[n])
+}
+// an episode rides inside its season's request: while the season stands
+// requested, its episodes need no bell of their own
+function episodeRequested(sn) { return seasonRequested(sn) }
 
 // the web player speaking means the hero falls silent (owner, 2-ene:
 // «la música se sigue escuchando cuando pongo un vídeo» — this view wears
@@ -772,6 +788,20 @@ function goGenre(g) {
               </div>
               <div v-if="s.overview" class="season-overview text-truncate-2">{{ s.overview }}</div>
             </div>
+            <!-- the request rides the season row itself (owner, 2-ene, photo
+                 of Criminal Minds: «el Request por temporada sigue sin
+                 funcionar» — the hero menu was too far away to find): one
+                 tap asks Seerr for this season, and the row says so -->
+            <v-chip v-if="seasonRequested(s.season)" size="x-small" variant="tonal"
+                    color="success" :title="t('tmdbd.alreadyRequested')">
+              <v-icon size="12" class="me-1">mdi-check-circle</v-icon>{{ t('tmdbd.requestedNow') }}
+            </v-chip>
+            <v-btn v-else-if="seerr.configured" size="small" variant="tonal"
+                   color="primary" :loading="requesting"
+                   :title="t('series.requestSeason')"
+                   @click.stop="requestMedia({ seasons: [s.season] })">
+              <v-icon size="14" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
+            </v-btn>
             <v-icon size="16">{{ openSeason === s.season ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </div>
           <div v-if="openSeason === s.season" class="ep-list">
@@ -789,6 +819,14 @@ function goGenre(g) {
                 </div>
                 <div v-if="e.overview" class="ep-overview">{{ e.overview }}</div>
               </div>
+              <!-- and even the single episode can be asked for (owner, 2-ene:
+                   «de serie, de temporada o incluso de episodio») -->
+              <v-btn v-if="seerr.configured && !episodeRequested(s.season, e.episode)"
+                     icon size="x-small" variant="text"
+                     :title="t('tmdbd.requestEpisode')"
+                     @click.stop="requestMedia({ seasons: [s.season], episodes: [e.episode] })">
+                <v-icon size="16">mdi-bell-plus-outline</v-icon>
+              </v-btn>
             </div>
           </div>
         </div>
@@ -906,6 +944,13 @@ function goGenre(g) {
 a.rating-chip:hover { border-color: #03a9f4; color: #fff; }
 .rating-chip b { font-size: 14px; }
 .rating-sub { color: rgba(var(--v-theme-on-surface), 0.62); font-size: 11.5px; }
+/* mobile portrait: no vote counts (the chips stop stacking one per line)
+   and the action icons travel together (owner, 2-ene) */
+@media (max-width: 700px) {
+  .rating-sub { display: none; }
+  .hero-actions { gap: 2px; }
+  .hero-actions :deep(.v-btn.icon) { margin-inline: -5px; }
+}
 .hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px;
   /* the row wraps: with trailer + theme + note + Request the button used to
      hang off the right edge on a phone (owner's photo, 2-ene) */

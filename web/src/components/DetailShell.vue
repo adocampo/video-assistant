@@ -146,6 +146,11 @@ const themeInvite = ref(false)
 // key remounts it: a new audio element, a new embed — no paused ghost)
 const trailerSeq = ref(0)
 const themeSeq = ref(0)
+// the user closed the hero's voice by hand (owner, 2-ene: «si cierro un
+// tráiler y la sintonía, se me tiene que poner el fanart… y el usuario
+// elige qué poner»): after a manual close the autoplay stays quiet for this
+// card — fanart and the trailer/tune buttons, no ambush replay
+const heroClosed = ref(false)
 function heroCfg() {
   return {
     heroAuto: gsettings.value.heroAuto,
@@ -162,6 +167,7 @@ function maybeAutoplay() {
   // dialog wears the trailer too (owner: «¿no se supone que usan todos el
   // mismo template?» — it does now, cast and all)
   if (trailerOn.value || themeOn.value) return
+  if (heroClosed.value) return
   if (heroAuto(gsettings.value.heroAuto) === 'theme' && props.themePending) return
   const plan = heroPlan(heroCfg(), {
     hasTrailer: !!props.trailer?.key,
@@ -186,6 +192,7 @@ function maybeAutoplay() {
 watch(() => props.title, () => {
   trailerOn.value = false
   themeOn.value = false
+  heroClosed.value = false
   maybeAutoplay()
 }, { immediate: true })
 // the pieces arriving (trailer, theme, the probe settling) or the switches
@@ -196,6 +203,7 @@ watch(() => [props.trailer?.key, props.themeSong?.url, props.themePending,
   () => maybeAutoplay())
 function startTrailer() {
   themeOn.value = false          // the trailer wins the hero's speakers
+  heroClosed.value = false       // a fresh press: the user is choosing again
   trailerMuted.value = false
   trailerInvite.value = false
   trailerSeq.value++
@@ -203,6 +211,7 @@ function startTrailer() {
 }
 function startTheme() {
   trailerOn.value = false        // the tune wins the hero's speakers
+  heroClosed.value = false
   themeMuted.value = false       // a manual press always speaks
   themeInvite.value = false
   themeSeq.value++
@@ -210,11 +219,11 @@ function startTheme() {
 }
 function stopTrailer() {
   trailerOn.value = false
-  maybeAutoplay()                // back to the default state per the setting
-}
+  heroClosed.value = true        // closed by hand: the fanart stays, the
+}                                // buttons wait for the user (2-ene)
 function stopTheme() {
   themeOn.value = false
-  maybeAutoplay()                // back to the default state per the setting
+  heroClosed.value = true
 }
 function themeEnded() {
   themeOn.value = false          // the tune had its say: quiet backdrop, no replay
@@ -539,6 +548,17 @@ onUnmounted(() => window.removeEventListener('vass:webplay', silenceHero))
 .meta-chan { color: #4fc3f7; cursor: pointer; text-decoration: none; }
 .meta-chan:hover { text-decoration: underline; }
 .hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+/* mobile portrait (owner, 2-ene: «que no haya tanta línea de chips y
+   badges… el número de votos… los iconos pueden ir más juntos»): the vote
+   counts are reading material for the couch, not the phone — the score is
+   what matters at a glance, and with the counts gone the chips stop
+   stacking one per line; the action icons, meanwhile, stop drifting apart
+   (v-btn icon carries its own 48px of air) */
+@media (max-width: 700px) {
+  :deep(.rating-sub) { display: none; }
+  .hero-actions { gap: 2px; }
+  .hero-actions :deep(.v-btn.icon) { margin-inline: -5px; }
+}
 .hero-summary { margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: #c9c9c9;
   max-width: 760px; white-space: pre-wrap; }
 .back-btn { position: absolute; top: 14px; left: 14px; z-index: 3;
