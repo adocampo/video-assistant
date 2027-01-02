@@ -707,6 +707,10 @@ const recRows = computed(() => recs.value.map((r) => {
     <!-- Plex furniture on the season row: RT badges, the Seerr request for
          the seasons you don't have, and the watch mark for the ones you do -->
     <template #season-extra="{ season }">
+      <!-- one flex:none wrapper: without it the row lets the extras squeeze
+           the title column to one letter per line on a phone (owner's
+           photo, 2-ene: «el texto se descuajerinja») -->
+      <span class="se-extra">
       <template v-if="season.raw">
         <span v-if="rtS[season.n]?.tomato" class="rt-badge"
               :title="`Tomatometer${rtS[season.n].avg ? ' · ' + rtS[season.n].avg + '/10' : ''}`">
@@ -722,7 +726,7 @@ const recRows = computed(() => recs.value.map((r) => {
         <v-icon size="13" class="me-1">mdi-check-circle</v-icon>{{ t('tmdbd.requestedNow') }}
       </v-chip>
       <v-btn v-else-if="season.missing && seerr.configured" size="small"
-             variant="tonal" color="primary" :loading="seerrBusy === season.n"
+             variant="tonal" color="primary" class="se-req" :loading="seerrBusy === season.n"
              :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
         <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
       </v-btn>
@@ -732,7 +736,7 @@ const recRows = computed(() => recs.value.map((r) => {
            «Pedir» button the missing seasons wear, on every season row
            without a request standing -->
       <v-btn v-if="!season.missing && seerr.configured && !seasonRequested(season.n)"
-             size="small" variant="tonal" color="primary"
+             size="small" variant="tonal" color="primary" class="se-req"
              :loading="seerrBusy === season.n"
              :title="t('series.requestSeason')" @click.stop="requestSeason(season.raw)">
         <v-icon size="15" class="me-1">mdi-bell-plus-outline</v-icon>{{ t('tmdbd.request') }}
@@ -745,6 +749,7 @@ const recRows = computed(() => recs.value.map((r) => {
           {{ seasonSeen(season.raw) ? 'mdi-eye' : 'mdi-eye-off-outline' }}
         </v-icon>
       </v-btn>
+      </span>
     </template>
 
     <!-- hover play on the episode still: you pick the screen and it starts -->
@@ -824,6 +829,16 @@ const recRows = computed(() => recs.value.map((r) => {
 </template>
 
 <style scoped>
+/* the season row's extras keep their own width (the title column shrinks
+   first — on a phone that meant one letter per line, owner 2-ene); on
+   narrow screens the request button folds to its bell: the row has no
+   room for the word and the tooltip says what it is */
+.se-extra { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+@media (max-width: 959px) {
+  .se-extra { gap: 4px; }
+  .se-req :deep(.v-btn__content) { display: none; }
+  .se-req :deep(.v-btn__prepend) { margin-inline-end: 0; }
+}
 /* styles of the slot content: they travel with this caller because the slot
    is compiled here (ratings, the RT badges, the quick-play button, the
    season foot and the provider list). section-head is duplicated from the
