@@ -205,6 +205,8 @@
   "browse": {
     "searchPlaceholder": "Search title…",
     "allLibraries": "All",
+    "pluginsLoading": "Checking {names}…",
+    "refreshing": "Refreshing…",
     "empty": "Nothing here yet.",
     "noResults": "No results for your search.",
     "goSources": "Add a library",

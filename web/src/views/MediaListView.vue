@@ -49,6 +49,12 @@ const pdetail = ref(null)        // {item, provider, pluginId} plugin detail
 // one cursor per plugin source in play — { fetched, more, failed } — so the
 // infinite scroll chains pages of every active source, one provider or many
 const plug = ref({})
+// the round the owner is waiting on: true while the plugin sources of the
+// round are still answering (owner, 2-ene: «cuando se aplique un filtro,
+// que aparezca un spinner para saber que está intentando obtener videos de
+// Disney» — the plugin pages used to land in silence, minutes after the
+// native grid painted)
+const plugBusy = ref(false)
 // the fallback button only speaks when the observer can't (or a page failed)
 const ioOk = typeof IntersectionObserver !== 'undefined'
 const PLUGIN_TIMEOUT = 8000      // a slow provider can't freeze the native grid
@@ -106,6 +112,9 @@ const filtersOn = computed(() =>
 const roundPlugs = computed(() => pluginRound(pluginSources.value, {
   selPlugs: [...selPlugs.value], selLibs: [...selLibs.value],
 }))
+// who the busy strip names while the round is in the air
+const plugNames = computed(() =>
+  roundPlugs.value.map((s) => s.title || s.id).join(' · '))
 const nativePlay = computed(() => nativeInPlay({
   selPlugs: [...selPlugs.value], selLibs: [...selLibs.value],
 }))
@@ -315,6 +324,7 @@ async function load() {
   loading.value = true
   start = 0
   plug.value = {}
+  plugBusy.value = false
   try {
     if (favOnly.value) {
       items.value = []
@@ -440,7 +450,8 @@ function pump(gen) {
 // freeze the rest. The cursors are planted up front: the infinite scroll
 // chains from them even if this round ends up orphan
 function startPluginFan(srcs) {
-  if (!srcs.length) return null
+  if (!srcs.length) { plugBusy.value = false; return null }
+  plugBusy.value = true
   for (const s of srcs)
     plug.value[s.id] = { fetched: 0, more: false, failed: false, trusted: false }
   return Promise.all(srcs.map((s) =>
@@ -457,6 +468,7 @@ function startPluginFan(srcs) {
 // grid that no longer asks for them)
 async function weavePluginPages(jobs, gen, needle = '') {
   const res = await jobs
+  if (gen === loadGen) plugBusy.value = false
   if (gen !== loadGen || favOnly.value || q.value.trim() !== needle) return
   const batches = []
   for (const r of res) {
@@ -917,6 +929,19 @@ onUnmounted(() => {
 
     <v-progress-linear v-if="loading && !shown.length" indeterminate color="primary" />
 
+    <!-- the round in the air: while the picked plugins are still fetching
+         their shelves, the strip says who is being consulted (and covers
+         the native reload too, whose only sign used to be a bar off-screen
+         at the sentinel) — owner, 2-ene -->
+    <div v-if="plugBusy || (loading && shown.length)"
+         class="d-flex align-center pl-busy">
+      <v-progress-linear indeterminate color="primary" class="pl-busy-bar" />
+      <span class="text-caption text-medium-emphasis ms-3 text-truncate">
+        {{ plugBusy ? t('browse.pluginsLoading', { names: plugNames })
+                    : t('browse.refreshing') }}
+      </span>
+    </div>
+
     <!-- poster grid (thumbnails / compact view) -->
     <div v-else-if="shown.length && view !== 'list'"
          class="poster-grid" :class="{ compact: view === 'compact' }">
@@ -1131,6 +1156,8 @@ onUnmounted(() => {
 .row-title { font-size: 14px; }
 .row-sub { font-size: 12px; color: rgba(var(--v-theme-on-surface), 0.62); }
 .sentinel { height: 24px; margin-top: 12px; }
+.pl-busy { margin: 10px 0 2px; }
+.pl-busy-bar { width: 160px; flex: none; }
 .filter-panel { border-radius: 10px; }
 .filter-label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
                 color: rgba(var(--v-theme-on-surface), 0.55); }
