@@ -107,6 +107,10 @@ def request(kind: str, tmdb_id: int,
             episodes: list[dict] | None = None) -> dict:
     """Requests the whole series/movie, only the given seasons (series), or
     single episodes ([{season, episode}]).
+    The Seerr wire speaks episodes per-season: seasons:[s] plus episodes:[n]
+    — the episode numbers within that season (the owner's Jellyseerr dies
+    500 «reading 'filter'» on any richer shape, 2-ene). So episodes are
+    grouped by season and each group rides its own request.
     New wire first (`mediaId`, seasons as numbers); on a 400 the parents'
     body is tried once (`tmdbId`, seasons as objects), so old Overseerr and
     Jellyseerr keep answering. A duplicate (409) is not a failure: the
@@ -114,29 +118,47 @@ def request(kind: str, tmdb_id: int,
     Anything else raises with the server's own words."""
     base, key = _base()
     heads = {"X-Api-Key": key, "Content-Type": "application/json"}
-    eps = [{"seasonNumber": int(e["season"]), "episodeNumber": int(e["episode"])}
-           for e in (episodes or [])] or None
-    if kind == "tv" and not seasons and not eps:
-        # Some Jellyseerr versions die (500, «reading 'filter'») when the
-        # whole series is requested without a season list (owner, 30-dic,
-        # The Bridge): hand them the list, read from Seerr's own detail.
-        # If the detail can't be read, ride without seasons as before.
-        try:
-            d = httpx.get(f"{base}/api/v1/tv/{tmdb_id}", headers=heads, timeout=10)
-            d.raise_for_status()
-            seasons = [s.get("seasonNumber")
-                       for s in (d.json() or {}).get("seasons") or []
-                       if s.get("seasonNumber") is not None] or None
-        except Exception:
-            seasons = None
+    # episodes grouped by season: {season: [episode numbers]}
+    ep_groups: dict[int, list[int]] = {}
+    for e in (episodes or []):
+        ep_groups.setdefault(int(e["season"]), []).append(int(e["episode"]))
+    if ep_groups:
+        specs = [([s], nums) for s, nums in ep_groups.items()]
+    else:
+        if kind == "tv" and not seasons:
+            # Some Jellyseerr versions die (500, «reading 'filter'») when the
+            # whole series is requested without a season list (owner, 30-dic,
+            # The Bridge): hand them the list, read from Seerr's own detail.
+            # If the detail can't be read, ride without seasons as before.
+            try:
+                d = httpx.get(f"{base}/api/v1/tv/{tmdb_id}", headers=heads, timeout=10)
+                d.raise_for_status()
+                seasons = [s.get("seasonNumber")
+                           for s in (d.json() or {}).get("seasons") or []
+                           if s.get("seasonNumber") is not None] or None
+            except Exception:
+                seasons = None
+        specs = [(seasons if kind == "tv" else None, None)]
+    last: dict = {"ok": True}
+    for szn, eps in specs:
+        last = _request_one(base, heads, kind, tmdb_id, szn, eps)
+    return last
+
+
+def _request_one(base: str, heads: dict, kind: str, tmdb_id: int,
+                 seasons: list[int] | None,
+                 episodes: list[int] | None) -> dict:
+    """One POST /api/v1/request: seasons as numbers on the new wire, as
+    objects on the parents'; episodes (when any) ride as plain numbers
+    beside their season."""
     bodies = [
         {"mediaType": kind, "mediaId": tmdb_id,
          **({"seasons": [int(n) for n in seasons]} if kind == "tv" and seasons else {}),
-         **({"episodes": eps} if eps else {})},
+         **({"episodes": [int(n) for n in episodes]} if episodes else {})},
         {"mediaType": kind, "tmdbId": tmdb_id,
          **({"seasons": [{"seasonNumber": int(n)} for n in seasons]}
             if kind == "tv" and seasons else {}),
-         **({"episodes": eps} if eps else {})},
+         **({"episodes": [int(n) for n in episodes]} if episodes else {})},
     ]
     last_err = ""
     for i, body in enumerate(bodies):
